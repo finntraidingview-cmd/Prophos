@@ -52903,9 +52903,22 @@
     if(!job) return { ok: false, msg: 'Einrichtung läuft noch nach 6 min — im Echo-Panel nachsehen' }
     return job.error ? { ok: false, msg: String(job.error) } : { ok: true, msg: 'eingerichtet' }
   }
+  /* SC3 Stufe 1 (Finn 30.11.2026: „Es wird ein Signal an den PC [der ID] geschickt … Das geht, glaube ich, gerade nicht.“): true nur, wenn auf
+   * diesem Rechner ein Copier-Panel antwortet. localhost allein reicht nicht — der Mac läuft auch auf localhost, hat aber kein Panel.
+   * Dieselbe Probe wie in mt5CreateAccountInCopier (instances ohne copier_offline/_httpFail). Kein Panel → false, nie ein Fehler. */
+  async function mt5PanelHier(ms){
+    if(!((location.hostname === 'localhost' || location.hostname === '127.0.0.1') && typeof window.mtcApi === 'function')) return false
+    try{ const dd = await window.mtcApi('instances', ms ? { timeoutMs: ms } : undefined); return !!(dd && !dd.copier_offline && !dd._httpFail) }catch(_){ return false }
+  }
+  window._mt5PanelHier = mt5PanelHier   // Test-Haken
+  // (Der Signal-Takt orderSignalTick braucht diese Probe nicht: er steigt ohne Panel schon vor der Schleife aus — ein Tab ohne Panel
+  //  holt also nie ein mt5_provision-Signal ab.)
   async function mt5EchoEinrichtenListe(accs){
     const banner = (t, k) => { if(typeof showSyncBanner === 'function') showSyncBanner(t, k) }
-    const amPc = (location.hostname === 'localhost' || location.hostname === '127.0.0.1') && typeof window.mtcApi === 'function'
+    // SC3 Stufe 1 (30.11.2026): „am PC“ hieß bisher nur „localhost“ — Finns Mac läuft aber auch auf localhost:5000 (ohne Copier-Panel).
+    // Dort lief der Weg unten ins Leere („übersprungen (offline)“) und das Signal an den PC der ID wurde nie geschickt. Jetzt zählt, ob
+    // auf DIESEM Rechner ein Panel antwortet (mt5PanelHier); an den PCs mit Panel bleibt alles wie bisher.
+    const amPc = await mt5PanelHier(3000)
     if(!amPc){
       let n = 0
       for(const a of accs){
@@ -62626,7 +62639,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2365'
+  const OS_TAB_BUILD = '2026-09-22.2366'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
