@@ -14,7 +14,9 @@ self.addEventListener('push', event => {
     self.registration.showNotification(d.titel || 'To-dos', {
       body: d.text || '', icon, badge: icon,
       // ein Eintrag je To-do; renotify, damit eine Erinnerung zum selben To-do wieder klingelt
-      tag: d.tag || 'todo', renotify: true, data: { url: self.registration.scope },
+      // url bringt den Raum-Schlüssel mit (#k=…) — nur annehmen, wenn sie in diesen Ordner zeigt
+      tag: d.tag || 'todo', renotify: true,
+      data: { url: (d.url || '').startsWith(self.registration.scope) ? d.url : self.registration.scope },
     }),
     // offene App sofort nachladen lassen
     self.clients.matchAll({ type: 'window', includeUncontrolled: true })
@@ -24,10 +26,12 @@ self.addEventListener('push', event => {
 
 self.addEventListener('notificationclick', event => {
   event.notification.close()
-  const ziel = self.registration.scope
+  // Zwei Räume (Finn + Pascal, Finn + Emin) können nebeneinander offen sein → das Fenster mit GENAU diesem Raum
+  // nach vorn holen, sonst den Raum neu öffnen
+  const ziel = (event.notification.data && event.notification.data.url) || self.registration.scope
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
-      const offen = cs.find(c => c.url.startsWith(ziel))
+      const offen = cs.find(c => c.url === ziel)
       return offen ? offen.focus() : self.clients.openWindow(ziel)
     })
   )
