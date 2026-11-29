@@ -10,7 +10,7 @@ Ohne Netz, Platzhalter-IDs. Prüft:
  2 Rechnung: Ein-Trade-Tag = TP Tagesziel / SL Verlustgrenze des Tages, Flags ein_trade + ein_wurf, Lots wie Trade 1; Zwei-Trade-Tag bitgleich zu vorher;
    Reparatur-Tag unverändert; letzter Tag (Rest ≤ Tagesziel) = Rest + Puffer; Kette ohne DLL.
  3 Kein Trade 2: ap_kette_trade2 riegelt, ap_kette_letzter_trade = letzter Trade, ap_kette_lesen_bis = None, ap_kette_tick legt nichts an (Zwei-Trade-Tag schon).
- 4 ap_planen (Probelauf, nachgebaute DB): je Topstep-Konto genau EIN Plan; die gewürfelten Konten Ein-Trade (TP 4.500 / SL 2.700–2.850), die übrigen
+ 4 ap_planen (Probelauf, nachgebaute DB): je Topstep-Konto genau EIN Plan; die gewürfelten Konten Ein-Trade (TP 4.450–4.550 fest je Konto × Tag / SL 2.700–2.850), die übrigen
    „Topstep-Kette 1/2“ mit den Trade-1-Spannen; mit 0 % kein einziger Ein-Trade-Tag; zweiter Lauf am selben Tag = dieselben Konten.
  5 SQL-Datei: Check erweitert, HT 75, idempotent, keine Zeile für ein Unternehmen.
 (Mit „--wo <regex>“ druckt die Datei Zeilennummern aus app.py — Suchhilfe beim Bauen.)"""
@@ -59,7 +59,7 @@ def ts1_laden(ns):
         return src[i:src.find("\n\n\n", i)]
     for k in ("TS1_PLANER", "TS1_STANDARD_PCT"):
         exec(re.search(rf"^{k} = .*$", src, re.M).group(0), ns)
-    for f in ("fest_wurf", "ts1_wurf", "ts1_ein_trade", "ts1_pct_von", "ts1_pct", "ts1_ein_trade_konto"):
+    for f in ("fest_wurf", "ts1_wurf", "ts1_tp_wurf", "ts1_ein_trade", "ts1_pct_von", "ts1_pct", "ts1_ein_trade_konto"):
         exec(block(f), ns)
     for f in ("ap_kette_trade1", "ap_kette_trade2", "ap_kette_letzter_trade", "ap_kette_lesen_bis", "ap_kette_angefressen"):
         if f not in ns:
@@ -88,6 +88,11 @@ def main():
     tage = [(datetime(2026, 12, 1) + timedelta(days=d)).strftime("%Y-%m-%d") for d in range(400)]
     je_konto = sum(1 for t in tage if E("konto-fest", t, 75)) / len(tage)
     check(0.68 <= je_konto <= 0.82, f"ein Konto über 400 Tage: {je_konto:.1%} Ein-Trade-Tage (≈ 75 %, jeden Tag neu gewürfelt)")
+    TPW = a["ts1_tp_wurf"]
+    tps = [round(4450 + 100 * TPW(f"konto-{x}", TAG)) for x in range(n)]
+    check(TPW("konto-1", TAG) == TPW("konto-1", TAG + "T05:00:00Z") and TPW("konto-1", TAG) != W("konto-1", TAG)
+          and min(tps) == 4450 and max(tps) == 4550 and 4490 <= sum(tps) / n <= 4510 and all(4450 <= t <= 4550 for t in tps),
+          f"TP-Wurf: fest je Konto × Tag, eigener Schlüssel (≠ Ein-Trade-Wurf), gleichverteilt 4.450–4.550 (Mittel {sum(tps) / n:.0f})")
     check(not any(E(f"k{x}", TAG, 0) or E(f"k{x}", TAG, None) or E(f"k{x}", TAG, "") for x in range(300)) and all(E(f"k{x}", TAG, 100) for x in range(300))
           and not E("", TAG, 100), "0 % / keine Zeile → nie, 100 % → immer, ohne Konto-ID → nie")
     tw = lambda k: int(__import__("hashlib").sha256(f"tw1|challenge_futures|{k}|{TAG}".encode()).hexdigest()[:13], 16) / float(16 ** 13)   # noqa: E731
@@ -136,26 +141,51 @@ def main():
           and all("ein_trade" not in x[0]["kette"] and "ein_wurf" not in x[0]["kette"] and "t2_grund" not in x[0]["kette"]
                   and 1950 <= x[0]["tp"] <= 2650 and 1250 <= x[0]["sl"] <= 1750 and "Topstep-Kette 1/2 (Tagesziel +4.500 $)" == x[0]["stufe"] for x in alt),
           "Zwei-Trade-Tag: ohne Wurf bzw. ein_trade False bitgleich zu vorher (Trade 1 TP 1.950–2.650 / SL 1.250–1.750, „Topstep-Kette 1/2“, keine neuen Felder)")
-    neu = [R(KETTE, "challenge", 150000.0, dict(u, ein_trade=True))[0] for u in us]
-    check(all(w["tp"] == 4500 and w["sl"] == w["kette"]["verlust_grenze"] == 3000 - w["kette"]["dll_puffer"] and 2700 <= w["sl"] <= 2850 and w["risiko"] == w["sl"]
-              for w in neu) and len({w["sl"] for w in neu}) > 1,
-          f"Ein-Trade-Tag frisch (150.000): TP = Tagesziel 4.500, SL = Verlustgrenze 2.700–2.850 (DLL 3.000 − dll_puffer, gestreut) ({[(w['tp'], w['sl']) for w in neu]})")
+    neu = [R(KETTE, "challenge", 150000.0, dict(u, ein_trade=True, ein_tp=u["tp"]))[0] for u in us]
+    check(all(4450 <= w["tp"] <= 4550 and w["tp"] == round(w["tp"]) and w["tp"] == round(4450 + 100 * u["tp"]) and w["tp"] == w["kette"]["tagesziel"]
+              and w["sl"] == w["kette"]["verlust_grenze"] == 3000 - w["kette"]["dll_puffer"] and 2700 <= w["sl"] <= 2850 and w["risiko"] == w["sl"]
+              for u, w in zip(us, neu)) and len({w["sl"] for w in neu}) > 1 and len({w["tp"] for w in neu}) > 3,
+          f"Ein-Trade-Tag frisch (150.000): TP 4.450–4.550 aus u[ein_tp] (ganze $, = kette.tagesziel), SL = Verlustgrenze 2.700–2.850 ({[(w['tp'], w['sl']) for w in neu]})")
+    check([R(KETTE, "challenge", 150000.0, dict(us[3], ein_trade=True, ein_tp=x))[0]["tp"] for x in (0.0, 0.5, 0.9999)] == [4450, 4500, 4550]
+          and R(KETTE, "challenge", 150000.0, dict(us[3], ein_trade=True))[0]["tp"] == 4500
+          and R(dict(TOPSTEP, kette=dict(KETTE["kette"], ein_trade_tp=[4400, 4600])), "challenge", 150000.0, dict(us[3], ein_trade=True, ein_tp=0.0))[0]["tp"] == 4400,
+          "TP-Spanne: u 0 → 4.450, 0,5 → 4.500, ~1 → 4.550; ohne ein_tp Mitte 4.500; Spanne aus kette.ein_trade_tp (Einstellung) gilt, Standard sonst")
     check(all(w["kette"].get("ein_trade") is True and w["kette"].get("ein_wurf") is True and w["kette"].get("t2_grund") == a["AP_KETTE_EIN_GRUND"]
               and not w["kette"].get("reparatur") and w["kette"].get("angefressen") is False and w["kette"]["nr"] == 1 and "von" not in w["kette"]
-              and w["kette"]["tagesziel"] == 4500 and w["kette"]["tag_typ"] == "erster" for w in neu),
+              and w["kette"]["tag_typ"] == "erster" for w in neu),
           "Block kette: ein_trade + ein_wurf + t2_grund, nicht reparatur/angefressen, nr 1 ohne von (bleibt im Ketten-Weg, nicht WS2), Tag-Typ wie bisher")
-    check(all(w["stufe"] == f"Topstep-Kette Ein-Trade-Tag · 1 Trade (+4.500 $ oder −{w['sl']:,} $)".replace(",", ".") for w in neu),
+    check(all(w["stufe"] == f"Topstep-Kette Ein-Trade-Tag · 1 Trade (+{w['tp']:,} $ oder −{w['sl']:,} $)".replace(",", ".") for w in neu),
           f"Stufe im Planer: „{neu[0]['stufe']}“")
     check([w["menge"] for w in neu] == [x[0]["menge"] for x in alt] and {w["menge"] for w in neu} <= {1, 2, 3},
           f"Lots wie Trade 1 (gleiche Spanne/Gewichte, gleicher Zufallsanteil): {[w['menge'] for w in neu]}")
     # nach Gewinn-/Verlusttag gesund (Abstand MLL ≥ DLL)
-    wv = R(KETTE, "challenge", 148750.0, dict(us[3], ein_trade=True), peak=150000.0)[0]
-    check(wv["tp"] == 4500 and wv["sl"] == 2775 and wv["kette"]["mll"] == 145500.0 and wv["kette"]["ein_wurf"] is True and wv["kette"]["tag_typ"] == "normal",
-          f"148.750 (gesund, Abstand MLL 3.250): Ein-Trade TP 4.500 / SL 2.775 ({wv['tp']}, {wv['sl']})")
+    wv = R(KETTE, "challenge", 148750.0, dict(us[3], ein_trade=True, ein_tp=0.2), peak=150000.0)[0]
+    check(wv["tp"] == 4470 and wv["sl"] == 2775 and wv["kette"]["mll"] == 145500.0 and wv["kette"]["ein_wurf"] is True and wv["kette"]["tag_typ"] == "normal",
+          f"148.750 (gesund, Abstand MLL 3.250): Ein-Trade TP 4.470 (u 0,2) / SL 2.775 ({wv['tp']}, {wv['sl']})")
     # letzter Tag: Rest ≤ Tagesziel → TP = Rest + Puffer (wie bisher das Tagesziel des letzten Tags)
     wf = R(KETTE, "challenge", 156000.0, dict(us[3], ein_trade=True), peak=156000.0)[0]
     check(3025 <= wf["tp"] <= 3040 and wf["tp"] == wf["kette"]["tagesziel"] and wf["sl"] == 2775 and wf["kette"]["tag_typ"] == "final" and wf["kette"]["ein_wurf"] is True,
           f"letzter Tag (156.000, Rest 3.000): Ein-Trade TP = Rest + Puffer {wf['tp']}, SL 2.775")
+    # TS1b: gewürfelter TP unter dem Rest darf die Kette nie knapp unter dem Ziel stehen lassen (AP_REST_MIN = Rest von Hand)
+    wr1 = R(KETTE, "challenge", 154480.0, dict(us[3], ein_trade=True, ein_tp=0.1), peak=154480.0)[0]       # Rest 4.520, gewürfelt 4.460 → 60 $ übrig
+    check(wr1["tp"] == wr1["kette"]["tagesziel"] and 4545 <= wr1["tp"] <= 4560 and wr1["kette"]["tag_typ"] == "final",
+          f"Rest 4.520, gewürfelt 4.460 (60 $ blieben übrig < AP_REST_MIN): TP = Rest + Puffer {wr1['tp']}, Finaler Tag")
+    wr2 = R(KETTE, "challenge", 154400.0, dict(us[3], ein_trade=True, ein_tp=0.0), peak=154400.0)[0]       # Rest 4.600, gewürfelt 4.450 → 150 $ übrig ≥ 100
+    check(wr2["tp"] == 4450 and wr2["kette"]["tag_typ"] == "normal", f"Rest 4.600, gewürfelt 4.450 (150 $ bleiben ≥ AP_REST_MIN): TP 4.450 ({wr2['tp']})")
+    haengt = []
+    for x in (0.0, 0.05, 0.1, 0.33, 0.5, 0.77, 0.9999):
+        for start in (150000.0, 150013.0, 150060.0, 150110.0, 150150.0, 150480.0, 152000.0):
+            bal, tage_n = start, 0
+            while bal < 159000.0 and tage_n < 10:
+                w_, g_ = R(KETTE, "challenge", bal, dict(us[3], ein_trade=True, ein_tp=x), peak=bal)
+                if not w_:
+                    haengt.append((x, start, bal, g_))
+                    break
+                bal, tage_n = bal + w_["tp"], tage_n + 1
+            if bal < 159000.0 and not (haengt and haengt[-1][1] == start and haengt[-1][0] == x):
+                haengt.append((x, start, bal, "nach 10 Tagen nicht am Ziel"))
+    check(not haengt, f"Kette nur aus Ein-Trade-Gewinntagen (TP-Anteil 0 … 1, 7 Startstände): erreicht 159.000 immer, nie „Rest von Hand“ ({haengt[:3]})")
+
     # Reparatur-Tag bleibt genau wie vorher — der Wurf ändert dort nichts
     ra = R(KETTE, "challenge", 147000.0, dict(us[3]), peak=150000.0)
     rb = R(KETTE, "challenge", 147000.0, dict(us[3], ein_trade=True), peak=150000.0)
@@ -165,8 +195,8 @@ def main():
     check(ga[0] is None and "geblowt?" in ga[1], "Balance unter dem MLL: weiter kein Plan, auch mit Wurf")
     # Kette ohne DLL (alte Regel): Verlustgrenze DD + blow_puffer
     ALT = dict(TOPSTEP, kette={"daily_usd": 0})
-    wo = R(ALT, "challenge", 150000.0, dict(us[3], ein_trade=True))[0]
-    check(wo["tp"] == 4500 and wo["sl"] == 4700 and wo["kette"]["ein_wurf"] is True, f"Kette ohne DLL: Ein-Trade TP 4.500 / SL 4.700 (DD + 200) ({wo['tp']}, {wo['sl']})")
+    wo = R(ALT, "challenge", 150000.0, dict(us[3], ein_trade=True, ein_tp=0.9999))[0]
+    check(wo["tp"] == 4550 and wo["sl"] == 4700 and wo["kette"]["ein_wurf"] is True, f"Kette ohne DLL: Ein-Trade TP 4.550 / SL 4.700 (DD + 200) ({wo['tp']}, {wo['sl']})")
     ohne, _ = R(TOPSTEP, "challenge", 150000.0, dict(us[3], ein_trade=True))
     check(ohne["sl"] is None and "kette" not in ohne, "Firma ohne Kette: der Wurf ändert nichts (ein Trade ohne SL wie bisher)")
 
@@ -289,8 +319,9 @@ def main():
               f"genau die gewürfelten Konten sind Ein-Trade-Tage ({len(ein_g)} von {len(ts)} = {len(ein_g) / max(1, len(ts)):.0%})")
         # Der Anteil selbst hängt am Plan-Tag (jeden Tag andere Würfe) — die Verteilung prüft Teil 1 fest mit 20.000 Würfen; hier nur: beide Arten kommen vor
         check(len(ts) == N, f"alle {N} Topstep-Konten im Lauf ({len(ts)})")
-        check(all(g["tp"] == 4500 and 2700 <= g["sl"] <= 2850 and g["menge"] in (1, 2, 3) for g in ein_g) and ein_g,
-              f"Ein-Trade-Pläne: TP 4.500, SL 2.700–2.850 ({sorted({(g['tp'], g['sl']) for g in ein_g})[:4]} …)")
+        check(all(g["tp"] == round(4450 + 100 * p75["ts1_tp_wurf"](g["konto_id"], tag_s)) and 2700 <= g["sl"] <= 2850 and g["menge"] in (1, 2, 3) for g in ein_g)
+              and ein_g and len({g["tp"] for g in ein_g}) > len(ein_g) // 2,
+              f"Ein-Trade-Pläne: TP 4.450–4.550 genau aus dem festen TP-Wurf je Konto × Tag, gestreut, SL 2.700–2.850 ({sorted({(g['tp'], g['sl']) for g in ein_g})[:4]} …)")
         check(all("Topstep-Kette 1/2 (Tagesziel +4.500 $)" in str(g.get("stufe")) and 1950 <= g["tp"] <= 2650 and 1250 <= g["sl"] <= 1750 for g in zwei_g),
               f"Zwei-Trade-Pläne ({len(zwei_g)}): „Topstep-Kette 1/2“, Trade 1 TP 1.950–2.650 / SL 1.250–1.750 wie bisher")
         st = {}
@@ -302,6 +333,9 @@ def main():
               | ({g["konto_id"] for g in ts_b if soll.get(g["konto_id"], p75["ts1_ein_trade"](g["konto_id"], tag_s, 75)) and "Ein-Trade-Tag" in str(g.get("stufe"))}),
               "zweiter Lauf am selben Tag (anderer Zufall): dieselben Konten sind Ein-Trade-Tage")
         check(all(("Ein-Trade-Tag" in str(g.get("stufe"))) == p75["ts1_ein_trade"](g["konto_id"], tag_s, 75) for g in ts_b), "zweiter Lauf: jedes Konto folgt wieder seinem festen Wurf")
+        tp_a = {g["konto_id"]: g["tp"] for g in ein_g}
+        check(all(tp_a[g["konto_id"]] == g["tp"] for g in ts_b if g["konto_id"] in tp_a and "Ein-Trade-Tag" in str(g.get("stufe"))),
+              "zweiter Lauf: dieselben TPs je Konto (TP fest je Konto × Tag, nicht je Lauf)")
         _p0, erg0, ts0 = lauf(0, 4711)
         check(ts0 and not any("Ein-Trade-Tag" in str(g.get("stufe")) for g in ts0) and all("Topstep-Kette 1/2" in str(g.get("stufe")) for g in ts0),
               f"0 %: kein einziger Ein-Trade-Tag, alle {len(ts0)} „Topstep-Kette 1/2“")
@@ -315,7 +349,7 @@ def main():
     # Verdrahtung im Quelltext: nur ap_planen setzt den Wurf, kein rnd-Zug dafür
     i = src.index("\ndef ap_planen(")
     planen = src[i:src.index("\ndef ", i + 5)]
-    check(planen.count('u_k["ein_trade"] = True') == 2 and "ts1_ein_trade_konto(k[\"a\"], tag, _tw_w, _tw_k)" in planen,
+    check(planen.count('u_k["ein_tp"] = ts1_tp_wurf(k["a"].get("id"), tag)') == 2 and planen.count('u_k["ein_trade"] = True') == 2 and "ts1_ein_trade_konto(k[\"a\"], tag, _tw_w, _tw_k)" in planen,
           "ap_planen: Wurf am ersten Satz UND am neu gezogenen Satz gesetzt, aus Tag + Werten des Laufs")
     i = src.index("\ndef gp_planen(")
     check("ein_trade" not in src[i:src.index("\ndef ", i + 5)], "Gruppen-Planer (gp_planen) unberührt")
@@ -327,8 +361,13 @@ def main():
           and all(f"'{x}'::text" in aktiv for x in ("challenge_cfd", "challenge_futures", "funded_cfd", "funded_futures", "winning_days", "firma_je_id")),
           "SQL: Check erweitert um topstep_ein_trade, alle bisherigen Arten bleiben erlaubt")
     check(re.search(r"values \('topstep_ein_trade', '', 75\)\s+on conflict \(planer, gruppe\) do nothing;", aktiv) is not None
-          and aktiv.count("insert into") == 1 and "delete" not in aktiv.lower() and "update " not in aktiv.lower(),
+          and aktiv.count("insert into") == 1 and "delete" not in aktiv.lower() and aktiv.lower().count("update ") == 1,
           "SQL: genau eine Zeile (HT, 75 %), idempotent, keine Zeile für ein Unternehmen, nichts gelöscht/überschrieben")
+
+    check("jsonb_set(f.elem, '{kette,ein_trade_tp}', '[4450, 4550]'::jsonb)" in aktiv and "not (f.elem->'kette' ? 'ein_trade_tp')" in aktiv
+          and "not (e->'kette' ? 'ein_trade_tp')" in aktiv and "where r.id = 1" in aktiv,
+          "SQL: Spanne kette.ein_trade_tp [4450, 4550] an der Topstep-Kette, nur wenn noch nicht gesetzt (idempotent, Handwert bleibt)")
+    check('"ein_trade_tp": [4450, 4550]' in src, "Code-Standard AP_KETTE_STANDARD.ein_trade_tp = [4450, 4550]")
 
     print()
     if FEHLER:

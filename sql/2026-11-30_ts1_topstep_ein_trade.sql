@@ -19,7 +19,23 @@ insert into public.planer_handel_wuerfel (planer, gruppe, pct)
 values ('topstep_ein_trade', '', 75)
 on conflict (planer, gruppe) do nothing;
 
+-- 3) TS1b (Finn 30.11.2026 „4450–4550“): TP am Ein-Trade-Tag gestreut — Spanne an der Topstep-Kette (kette.ein_trade_tp), fest je Konto × Tag gewürfelt.
+--    Der Code hat dieselbe Spanne als Standard; die Zeile macht sie in der Regel sichtbar und änderbar. Ein schon gesetzter Wert bleibt.
+--    Rückweg: jsonb_set(…, '{kette}', kette - 'ein_trade_tp') — dann gilt der Code-Standard 4.450–4.550.
+update public.auto_plan_regeln r
+   set regeln = jsonb_set(r.regeln, '{firmen}', (
+         select jsonb_agg(case when f.elem->'namen' ? 'topstep' and f.elem ? 'kette' and not (f.elem->'kette' ? 'ein_trade_tp')
+                               then jsonb_set(f.elem, '{kette,ein_trade_tp}', '[4450, 4550]'::jsonb)
+                               else f.elem end
+                          order by f.ord)
+           from jsonb_array_elements(r.regeln->'firmen') with ordinality f(elem, ord))),
+       updated_at = now()
+ where r.id = 1
+   and exists (select 1 from jsonb_array_elements(r.regeln->'firmen') e
+                where e->'namen' ? 'topstep' and e ? 'kette' and not (e->'kette' ? 'ein_trade_tp'));
+
 -- Kontrolle:
+-- select f->'kette'->'ein_trade_tp' from public.auto_plan_regeln r, jsonb_array_elements(r.regeln->'firmen') f where r.id = 1 and f->'namen' ? 'topstep';
 -- select planer, gruppe, pct, updated_at from public.planer_handel_wuerfel where planer = 'topstep_ein_trade';
 -- Anteil später ändern (z. B. 60 %):  update public.planer_handel_wuerfel set pct = 60, updated_at = now() where planer = 'topstep_ein_trade' and gruppe = '';
 -- Für ein Unternehmen (gruppe = dessen gruppe_id als Text) eine eigene Zeile anlegen, sonst gilt dort 0 %.

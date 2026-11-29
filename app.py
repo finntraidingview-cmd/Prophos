@@ -27969,7 +27969,7 @@ def _ap_runden(x, schritt):
 # landen"): an einem GESUNDEN Tag (Abstand MLL ≥ DLL) ist die Verlustgrenze jetzt DLL − dll_puffer (zufällig 150–300 → Tag endet
 # −2.700…−2.850 an UNSEREM SL2), nicht mehr DLL + 200 — Topsteps Tageslimit soll nie auslösen. Angefressen bleibt Weg B (Blow am MLL,
 # Abstand + 200). Der Kette-Block trägt dll_puffer; Pläne ohne dll_puffer (vor .1475) rechnen weiter mit der alten Grenze.
-AP_KETTE_STANDARD = {"t1_bis": "11:00", "t1_sl": [1250, 1750], "t1_tp": [1950, 2650], "t2_ab": "11:00", "t2_bis": "19:30", "tagesziel_usd": 4500, "blow_puffer_usd": 200, "daily_usd": 3000, "dll_puffer": [150, 300], "menge": [2, 3], "t2_menge": [3, 4], "puffer": [25, 40], "t2_abstand_min": [5, 20], "t2_streuung_min": [0, 45]}
+AP_KETTE_STANDARD = {"t1_bis": "11:00", "t1_sl": [1250, 1750], "t1_tp": [1950, 2650], "t2_ab": "11:00", "t2_bis": "19:30", "tagesziel_usd": 4500, "blow_puffer_usd": 200, "daily_usd": 3000, "dll_puffer": [150, 300], "menge": [2, 3], "t2_menge": [3, 4], "puffer": [25, 40], "t2_abstand_min": [5, 20], "t2_streuung_min": [0, 45], "ein_trade_tp": [4450, 4550]}
 AP_KETTE_TXT = "Topstep-Kette"
 AP_KETTE_EIN_GRUND = "Ein-Trade-Tag (Würfel): ein Trade (TP = Tagesziel, SL = Verlustgrenze) — kein Trade 2"   # TS1 30.11.2026, steht als kette.t2_grund am Plan
 AP_KETTE_DD_STANDARD = 4500.0          # Rückfall für den Blow-Vergleich beim Abhaken, wenn der Plan keine verlust_grenze trägt
@@ -28146,6 +28146,13 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
         # SL = Verlustgrenze (Abstand MLL + blow_puffer = Blow) — statt der T1-Spannen und eines Trade 2
         tp, sl = tagesziel, verlust
     elif ein_wurf:
+        # TS1b (Finn 30.11.2026 „4450–4550“): TP gestreut statt fest 4.500 — fest je Konto × Tag (u["ein_tp"] = ts1_tp_wurf, kein Zug je Lauf), ganze Dollar, Spanne
+        # kette.ein_trade_tp (Standard in AP_KETTE_STANDARD). Am letzten Tag (Rest ≤ tagesziel_usd) bleibt es bei Rest + Puffer. Bliebe nach einem Treffer weniger als
+        # AP_REST_MIN bis zum Phasenziel übrig (z. B. Rest 4.520, gewürfelt 4.460 → 60 $ = „Rest von Hand“), holt der Trade gleich Rest + Puffer — die Kette bleibt
+        # nie knapp unter dem Ziel hängen
+        if rest > float(kette["tagesziel_usd"]):
+            _tpw = round(_ap_spanne(kette.get("ein_trade_tp") or AP_KETTE_STANDARD["ein_trade_tp"], u.get("ein_tp", 0.5)))
+            tagesziel = round(rest + puffer) if rest - _tpw < float(globals().get("AP_REST_MIN", 100)) else _tpw
         tp, sl = tagesziel, verlust
     if sl > verlust:
         # angefressen (z. B. SL 1.750, Abstand 1.500 → Verlustgrenze 1.700): SL nie hinter der Verlustgrenze — ein T1-Verlust ist dann
@@ -28166,7 +28173,7 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
     # Konto (Balance = Startgröße, kein höherer Tagesschluss belegt); sonst normal. Nur Anzeige — keine Rechnung hängt daran.
     if reparatur:
         tag_typ = "reparatur"
-    elif rest <= float(kette["tagesziel_usd"]):
+    elif rest <= float(kette["tagesziel_usd"]) or (ein_wurf and tagesziel >= rest):   # TS1b: Ein-Trade-Tag holt den Rest bis zum Ziel
         tag_typ = "final"
     elif abs(float(balance) - float(groesse)) < 1 and float(peak or 0) <= float(groesse) + 1:
         tag_typ = "erster"
@@ -33880,6 +33887,7 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
                             and ts1_ein_trade_konto(k["a"], tag, _tw_w, _tw_k))
             if _ts1_ein:
                 u_k["ein_trade"] = True
+                u_k["ein_tp"] = ts1_tp_wurf(k["a"].get("id"), tag)   # TS1b: TP 4.450–4.550 fest je Konto × Tag
             if peaks_kette is None and (ap_kette_regel(k["regel"]) or {}).get("daily_usd") and k["a"].get("account_type") == "challenge":
                 ausgelassen.append(dict(k["zeile"], grund="MLL nicht prüfbar (Verlauf nicht lesbar) — kein Kettenplan"))
                 continue
@@ -33897,6 +33905,7 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
                 u_k = {x: rnd.random() for x in ("tp", "sl", "menge", "puffer")}
                 if _ts1_ein:
                     u_k["ein_trade"] = True   # TS1: der Wurf des Tages gilt auch für den neu gezogenen Satz
+                    u_k["ein_tp"] = ts1_tp_wurf(k["a"].get("id"), tag)
                 w, grund = ap_konto_rechnen(k["regel"], k["a"]["account_type"], k["bal"], u_k, peak=(peaks_kette or {}).get(str(k["a"].get("id"))),
                                             ppl=ap_cfd_ppl(stand.get("ctx"), k["a"]), tage=k.get("tage"),
                                             mll_belegt=(mlls_kette or {}).get(str(k["a"].get("id"))), rest_planer=bool(k["a"].get("rest_planer_at")))
@@ -46951,6 +46960,12 @@ TS1_STANDARD_PCT = 0.0
 def ts1_wurf(konto_id, tag):
     """REIN RECHNEND (testbar): fester Wurf in [0, 1) je Konto × Tag für „ein Trade oder zwei“ — gleiches Konto am gleichen Tag → gleicher Wurf, in jedem Lauf."""
     return fest_wurf(f"ts1|{konto_id}|{str(tag)[:10]}")
+
+
+def ts1_tp_wurf(konto_id, tag):
+    """REIN RECHNEND (testbar, TS1b): fester Anteil in [0, 1) für den TP des Ein-Trade-Tags (Spanne kette.ein_trade_tp) — eigener Schlüssel „ts1tp|…“, also
+    unabhängig vom Wurf „ein oder zwei Trades“; gleiches Konto am gleichen Tag → gleicher TP in jedem Lauf."""
+    return fest_wurf(f"ts1tp|{konto_id}|{str(tag)[:10]}")
 
 
 def ts1_ein_trade(konto_id, tag, pct):
