@@ -58414,6 +58414,12 @@ try:
 except Exception as _se:
     print(f"[support] Modul nicht geladen: {type(_se).__name__}: {_se}", flush=True)
 
+try:
+    import konto_bild           # Konto per Screenshot (SC3, 30.11.2026, Finn): POST /konten/bild-lesen — Bild → Login/Passwort/Server, Weg wie Mini-Finn
+    konto_bild.registrieren(app, globals())
+except Exception as _kbe:
+    print(f"[konto-bild] Modul nicht geladen: {type(_kbe).__name__}: {_kbe}", flush=True)
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     if os.environ.get("PROPHOS_FRONTEND"):
