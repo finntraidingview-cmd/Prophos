@@ -3328,6 +3328,20 @@
   .bulk-bild-zeile .bb-stand{font-weight:600;white-space:nowrap}
   .bulk-bild-zeile .bb-stand.liest{color:var(--violet)} .bulk-bild-zeile .bb-stand.ok{color:var(--good-ink,#067647)} .bulk-bild-zeile .bb-stand.fehl{color:var(--danger-ink,#b91c1c)}
   .bulk-bild-zeile button{border:0;background:none;color:var(--sub-2);cursor:pointer;font-size:14px;padding:2px 4px}
+  /* SC3 Stufe 4: Karte „Echo am PC“ unten rechts — Stand je Konto nach dem Senden an den PC der ID */
+  .echo-einricht-karte{position:fixed;right:18px;bottom:18px;z-index:9000;width:min(360px,calc(100vw - 36px));background:var(--surface);border:1px solid var(--border);
+    border-radius:12px;box-shadow:0 8px 24px rgba(16,24,40,.14);padding:10px 12px;font-size:12.5px}
+  .echo-einricht-karte[hidden]{display:none}
+  .echo-einricht-karte .eek-kopf{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}
+  .echo-einricht-karte .eek-kopf span{color:var(--sub);font-size:11.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .echo-einricht-karte .eek-kopf button{border:0;background:none;color:var(--sub-2);cursor:pointer;font-size:15px;padding:0 2px}
+  .echo-einricht-karte .eek-zeile{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;padding:5px 0;border-top:1px solid var(--border)}
+  .echo-einricht-karte .eek-zeile .mono{font-family:var(--mono);color:var(--ink)}
+  .echo-einricht-karte .eek-zeile.warten span:last-child{color:var(--violet)}
+  .echo-einricht-karte .eek-zeile.ok span:last-child{color:var(--good-ink,#067647);font-weight:600}
+  .echo-einricht-karte .eek-zeile.fehl span:last-child{color:var(--danger-ink,#b91c1c);font-weight:600}
+  .echo-einricht-karte .eek-zeile.aus span:last-child{color:var(--sub)}
+  .echo-einricht-karte .eek-fuss{color:var(--sub-2);font-size:11px;margin-top:4px}
   @media (max-width:820px){
     .kl-z{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"f a" "g a" "p a";row-gap:2px}
     .kl-z.kl-zr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"g p" "a a";row-gap:6px;padding:8px 2px 8px 10px}
@@ -53167,15 +53181,27 @@
     // auf DIESEM Rechner ein Panel antwortet (mt5PanelHier); an den PCs mit Panel bleibt alles wie bisher.
     const amPc = await mt5PanelHier(3000)
     if(!amPc){
-      let n = 0
+      // SC3 Stufe 4 (30.11.2026, Finn: „Es wird ein Signal an den PC von [der ID] geschickt … weil dort Echo läuft“): Ziel-PC = der PC, auf dem
+      // die Echo-Instanzen DIESER ID laufen (mt5_live, status.user_id) — so nimmt bei zwei PC-Kennungen einer ID (Tab-PC mit Panel und
+      // Puls-PC) nur der richtige das Signal. Ohne Instanzen der ID bleibt es offen wie bisher (erster PC mit Panel).
+      const ziel = await mt5ProvZielPc(typeof currentUserId !== 'undefined' ? currentUserId : '')
+      const gesendet = []
       for(const a of accs){
         try{
-          const { error } = await supabase.from('order_signale').insert({ plan_id: 'konto:' + a.id, params: { aktion: 'mt5_provision', account_id: String(a.id), login: String((a.creds || {}).login || ''), name: a.name, von: 'bulk' } })
-          if(!error) n++
+          const params = { aktion: 'mt5_provision', account_id: String(a.id), login: String((a.creds || {}).login || ''), name: a.name, von: 'bulk' }
+          if(ziel && ziel.pc) params.pc = ziel.pc
+          // plan_id 'echo:<id>' statt 'konto:<id>' (Prüfer S2 30.11.2026): unter 'konto:<id>' räumen die Balance-Lesungen offene Signale nach
+          // 10 min bzw. 'laeuft' nach 4 min ab (Backend ap_bal_auto_tick / konto-balance-lesen, hier accBalSignaleAufraeumen) — ein frisch
+          // angelegtes, nie gelesenes Konto ist genau ihr Ziel, eine laufende Einrichtung wäre mitten drin „verfallen“. Niemand sucht
+          // mt5_provision über die plan_id (der PC-Tab nimmt params.account_id); der Gegenrichtungs-Trigger lässt Nicht-UUID-plan_ids in Ruhe.
+          const { data, error } = await supabase.from('order_signale').insert({ plan_id: 'echo:' + a.id, params }).select('id').single()
+          if(!error && data) gesendet.push({ id: data.id, name: a.name, login: params.login })
         }catch(_){}
       }
-      banner(`⚡ Echo: ${n} von ${accs.length} Konto(s) an den PC dieser ID geschickt — dort werden die Terminals nacheinander eingerichtet`, n === accs.length ? 'ok' : 'err')
+      const wer = ziel && ziel.pc ? ((typeof pcLabel === 'function') ? pcLabel(ziel.pc) : ziel.pc) : 'dem PC dieser ID'
+      banner(`⚡ Echo: ${gesendet.length} von ${accs.length} Konto(s) an ${wer} geschickt — der Stand je Konto steht unten rechts`, gesendet.length === accs.length ? 'ok' : 'err')
       if(typeof hideSyncBannerSoon === 'function') hideSyncBannerSoon(8000)
+      if(gesendet.length) mt5ProvKarte(gesendet, ziel)
       return
     }
     let ok = 0; const fehl = []
@@ -53188,6 +53214,77 @@
     if(typeof hideSyncBannerSoon === 'function') hideSyncBannerSoon(fehl.length ? 15000 : 8000)
   }
   window.mt5EchoEinrichtenListe = mt5EchoEinrichtenListe
+  /* SC3 Stufe 4: Ziel-PC einer ID für 'mt5_provision' — der PC mit den meisten Echo-Instanzen dieser ID in mt5_live (bei Gleichstand der
+   * zuletzt gemeldete). → { pc, frisch } oder null (keine Instanz / nicht lesbar). frisch = in den letzten 2 min gemeldet (PC an). */
+  async function mt5ProvZielPc(uid){
+    uid = String(uid || ''); if(!uid) return null
+    let rows = null
+    try{
+      const r = await Promise.race([
+        supabase.from('mt5_live').select('pc_name,updated_at').eq('status->>user_id', uid).order('updated_at', { ascending: false }).limit(100),
+        new Promise(res => setTimeout(() => res({ error: 'timeout' }), 6000))])
+      if(r.error || !Array.isArray(r.data)) return null
+      rows = r.data
+    }catch(_){ return null }
+    // Nur FRISCHE Zeilen zählen (mt5_live-Zeilen werden nie gelöscht — ein alter PC/eine alte Kennung bliebe sonst mit vielen Zeilen
+    // stehen); keiner frisch → der zuletzt gemeldete PC, als „nicht erreichbar“ markiert (die Karte sagt es gleich)
+    const grenzeMs = typeof MT5_ORT_FRISCH_MS === 'number' ? MT5_ORT_FRISCH_MS : 120000, jetzt = Date.now(), je = new Map()
+    let zuletzt = null
+    for(const x of rows){
+      const pc = String(x.pc_name || ''); if(!pc) continue
+      const t = Date.parse(x.updated_at || '') || 0
+      if(!zuletzt || t > zuletzt.t) zuletzt = { pc, t }
+      if(jetzt - t >= grenzeMs) continue
+      const e = je.get(pc) || { n: 0, t: 0 }; je.set(pc, { n: e.n + 1, t: Math.max(e.t, t) })
+    }
+    const best = [...je.entries()].sort((a, b) => b[1].n - a[1].n || b[1].t - a[1].t)[0]
+    return best ? { pc: best[0], frisch: true } : zuletzt ? { pc: zuletzt.pc, frisch: false } : null
+  }
+  window._mt5ProvZielPc = mt5ProvZielPc   // Test-Haken
+  /* SC3 Stufe 4: Rückmeldung je Konto nach dem Senden (Finn: „wartet auf PC von <Name>“ → „eingerichtet ✓“ / „Login falsch“ / „PC aus“).
+   * Liest die eigenen order_signale-Zeilen (RLS: eigene ID) alle 5 s, höchstens 10 min; eine kleine Karte unten rechts, eigene Verdrahtung.
+   * „PC aus“ = Signal nach 3 min verfallen: der PC-Tab richtet neue Konten (≤ 7 Tage) beim nächsten Start von selbst ein (Nachzügler). */
+  function mt5ProvStand(s, pcText){
+    const st = String((s && s.status) || ''), e = (s && s.ergebnis) || {}, msg = String(e.msg || '')
+    if(st === 'wartet') return { art: 'warten', text: `wartet auf ${pcText}` }
+    if(st === 'laeuft') return { art: 'warten', text: `wird eingerichtet${s.pc ? ' · ' + ((typeof pcLabel === 'function') ? pcLabel(s.pc) : s.pc) : ''}` }
+    if(st === 'fertig' && e.ok) return { art: 'ok', text: /verknüpft/i.test(msg) ? 'schon in Echo ✓' : 'eingerichtet ✓' }
+    if(st === 'verfallen') return { art: 'aus', text: `nicht rechtzeitig abgeholt — ${pcText} richtet neue Konten beim nächsten Start von selbst ein` }
+    if(/authori[sz]|invalid account|login nicht best|anmeld|password|passwort/i.test(msg)) return { art: 'fehl', text: 'Login falsch — Passwort/Server am Konto prüfen' }
+    return { art: 'fehl', text: msg ? msg.slice(0, 140) : 'nicht eingerichtet' }
+  }
+  window._mt5ProvStand = mt5ProvStand   // Test-Haken
+  let _mt5ProvKarte = null
+  function mt5ProvKarte(gesendet, ziel){
+    if(_mt5ProvKarte && _mt5ProvKarte.timer) clearInterval(_mt5ProvKarte.timer)
+    let el = document.getElementById('echo-einricht-karte')
+    if(!el){ el = document.createElement('div'); el.id = 'echo-einricht-karte'; el.className = 'echo-einricht-karte'; document.body.appendChild(el) }
+    const pcText = ziel && ziel.pc ? ('PC von ' + ((typeof pcName === 'function' && pcName(ziel.pc)) || ziel.pc)) : 'den PC dieser ID'
+    const startText = ziel && ziel.pc && ziel.frisch === false ? `wartet — ${pcText} gerade nicht erreichbar` : `wartet auf ${pcText}`
+    const k = _mt5ProvKarte = { liste: gesendet.map(g => Object.assign({ stand: { art: 'warten', text: startText } }, g)), t0: Date.now(), timer: null }
+    const zeichnen = () => {
+      const fertig = k.liste.every(x => x.stand.art !== 'warten') || !k.timer
+      el.innerHTML = `<div class="eek-kopf"><b>Echo am PC</b><span>${escapeHtml(ziel && ziel.pc ? ((typeof pcLabel === 'function') ? pcLabel(ziel.pc) : ziel.pc) : 'PC dieser ID')}</span><button type="button" data-eek-zu title="Schließen">×</button></div>`
+        + k.liste.map(x => `<div class="eek-zeile ${x.stand.art}"><span class="mono">${escapeHtml(x.login || x.name || '')}</span><span>${escapeHtml(x.stand.text)}</span></div>`).join('')
+        + (fertig ? '' : '<div class="eek-fuss">wird alle 5 s nachgesehen</div>')
+      el.hidden = false
+    }
+    const holen = async () => {
+      if(k !== _mt5ProvKarte) return
+      try{
+        const { data } = await supabase.from('order_signale').select('id,status,ergebnis,pc').in('id', k.liste.map(x => x.id))
+        for(const s of (data || [])){ const x = k.liste.find(y => String(y.id) === String(s.id)); if(x) x.stand = mt5ProvStand(s, pcText) }
+      }catch(_){}
+      if(Date.now() - k.t0 > 10 * 60000){   // nach 10 min nicht weiter fragen — offen Gebliebenes ehrlich benennen
+        for(const x of k.liste) if(x.stand.art === 'warten') x.stand = { art: 'aus', text: `keine Antwort in 10 min — ${pcText} aus? Richtet neue Konten beim nächsten Start von selbst ein` }
+      }
+      if(k.liste.every(x => x.stand.art !== 'warten')){ clearInterval(k.timer); k.timer = null }
+      zeichnen()
+    }
+    el.onclick = ev => { if(ev.target.closest('[data-eek-zu]')){ el.hidden = true; if(k.timer){ clearInterval(k.timer); k.timer = null } } }
+    k.timer = setInterval(holen, 5000); zeichnen()
+  }
+  window._mt5ProvKarte = mt5ProvKarte   // Test-Haken
 
   if(accEls.modal)   accEls.modal.addEventListener('click', e => {
     if(e.target === accEls.modal) closeAccountModal()
@@ -53678,6 +53775,7 @@
 
     function closeBulkModal(){
       bEl.modal.classList.remove('open')
+      if(typeof bbLeeren === 'function') bbLeeren()   // SC3 (Prüfer S2 30.11.): Vorschaubilder mit Passwort nicht bis zum nächsten Öffnen im Speicher halten
       const kl = bulkKl; bulkKl = null; bulkKlKopf(null)
       if(kl && !kl._fertig){ kl._abgebrochen = true; if(typeof kl.abbruch === 'function') kl.abbruch() }   // Kaufliste: Abbrechen beendet die Block-Reihe — auch mitten im Speichern
     }
@@ -54308,6 +54406,7 @@
       const da = new Set(bpEl.box.value.split(/\r?\n/).map(z => bulkKey(z.trim())).filter(Boolean))
       const neu = ids.filter(id => !da.has(bulkKey(id)))
       if(neu.length){ const alt = bpEl.box.value.replace(/\s+$/, ''); bpEl.box.value = (alt ? alt + '\n' : '') + neu.join('\n') }
+      return neu   // nur diese Zeilen hat das Bild geschrieben — nur sie nimmt es beim Herausnehmen wieder mit
     }
     function bbIdsAusFeld(ids){
       if(!bpEl.box || !ids.length) return
@@ -54359,7 +54458,7 @@
         if(!res.ok || !d || !d.ok) throw new Error((d && d.msg) || `Lesen fehlgeschlagen (HTTP ${res.status}) — noch einmal einfügen`)
         r.konten = (Array.isArray(d.konten) ? d.konten : []).filter(k => k && typeof k === 'object')
         r.bloecke = r.konten.map(bbBlock).filter(Boolean); r.stand = 'ok'
-        bbIdsInsFeld(r.bloecke.map(b => b.id))
+        r.eigeneIds = bbIdsInsFeld(r.bloecke.map(b => b.id)) || []
         bbNeuMischen()
       }catch(e){
         if(lauf !== bulkBild.lauf) return
@@ -54415,12 +54514,16 @@
     bbEl.datei?.addEventListener('change', ev => { bbDazu(ev.target.files); ev.target.value = '' })
     bbEl.zone?.addEventListener('dragover', ev => { ev.preventDefault(); bbEl.zone.classList.add('zieh') })
     bbEl.zone?.addEventListener('dragleave', () => bbEl.zone.classList.remove('zieh'))
-    bbEl.zone?.addEventListener('drop', ev => { ev.preventDefault(); bbEl.zone.classList.remove('zieh'); bbDazu(ev.dataTransfer?.files) })
+    bbEl.zone?.addEventListener('drop', ev => { ev.preventDefault(); ev.stopPropagation(); bbEl.zone.classList.remove('zieh'); bbDazu(ev.dataTransfer?.files) })
+    // Bild neben die Ablage gezogen (Prüfer S2 30.11.): sonst öffnet der Browser die Datei und der Dialog ist weg — im ganzen Dialog abfangen
+    bEl.modal?.addEventListener('dragover', ev => { if([...(ev.dataTransfer?.types || [])].includes('Files')) ev.preventDefault() })
+    bEl.modal?.addEventListener('drop', ev => { if(!(ev.dataTransfer?.files || []).length) return; ev.preventDefault(); bbDazu(ev.dataTransfer.files) })
     bbEl.liste?.addEventListener('click', ev => {
       const b = ev.target.closest('[data-bb-weg]'); if(!b) return
       const r = bulkBild.zeilen.find(x => String(x.id) === b.dataset.bbWeg); if(!r || r.stand === 'liest') return
       bulkBild.zeilen = bulkBild.zeilen.filter(x => x !== r); bbRender()
-      if(r.stand === 'ok'){ bbIdsAusFeld((r.bloecke || []).map(b => b.id)); bbNeuMischen() }   // seine Konten wieder heraus
+      // seine Konten wieder heraus — aus dem Feld nur die Zeilen, die dieses Bild geschrieben hat (von Finn getippte bleiben, Prüfer S2 30.11.)
+      if(r.stand === 'ok'){ bbIdsAusFeld(r.eigeneIds || []); bbNeuMischen() }
     })
     window._bbDazu = bbDazu   // Test-Haken (Stub ohne Login)
 
@@ -63008,6 +63111,7 @@
    * Frische-Gate BEIDSEITIG (3 min): ein PC, der Stunden später aufwacht,
    * darf nie eine alte Order feuern; ein Signal ohne PC verfällt sichtbar. */
   const OS_FRISCHE_S = 180
+  const OS_PROV_FRISCHE_S = 1800   // SC3 Stufe 4: Einrichte-Signale (keine Order) — siehe orderSignalTick
   // Warum claimt kein PC? (23.09.2026 03:20 — Finn wartete 17 s vor „warte auf den PC…"
   // und brach ab; die Antwort stand längst in mt5_live.status.signal_rx: das Copier-
   // Backend am PC startete nach einem VERSION-Bump gerade neu bzw. am PC stand noch ein
@@ -63067,7 +63171,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2368'
+  const OS_TAB_BUILD = '2026-09-22.2369'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -65978,17 +66082,26 @@
       if(error){ _osStand = 'db-fehler: ' + String(error.message || error.code || '?').slice(0, 60); osFehlerBremse(true); return }   // Bremse: 01.10.2026
       osFehlerBremse(false)
       if(!sigs || !sigs.length){ _osStand = 'ok-leer'; return }
-      _osAktivAt = Date.now()   // Signal da → 10 min voller Takt (osPipelineAktiv)
+      // Signal da → 10 min voller Takt (osPipelineAktiv). SC3 Stufe 4: ein Einrichte-Signal für einen ANDEREN PC der ID zählt nicht — sonst
+      // liefen alle übrigen PC-Tabs der ID bis zu 30 min im vollen Takt, solange es dort wartet (Prüfer S2 30.11.2026)
+      const _osIch = (typeof mt5FleetPcId === 'function') ? mt5FleetPcId() : ''
+      if(sigs.some(sg => !(String((sg.params || {}).aktion || '') === 'mt5_provision' && (sg.params || {}).pc && String(sg.params.pc) !== _osIch))) _osAktivAt = Date.now()
       const dd = await window.mtcApi('instances')
       if(!dd || dd.copier_offline || dd._httpFail){ _osStand = 'copier-offline'; return }
       _osStand = 'kein-instanz-match'   // wird beim Claim/Beerdigen überschrieben
       for(const sig of sigs){
-        // Frische-Gate: alte Signale werden NIE ausgeführt, nur beerdigt.
+        // SC3 Stufe 4 (30.11.2026): ein Einrichte-Signal mit Ziel-PC (params.pc) ist nur Sache dieses PCs — die anderen PCs der ID lassen es
+        // ganz in Ruhe (kein Beerdigen, keine Polar-Antwort), sonst nahm bei zwei Kennungen einer ID der falsche es (Puls-PC statt Echo-PC).
+        const _osAkt = String((sig.params || {}).aktion || '')
+        if(_osAkt === 'mt5_provision'){ const zp = String((sig.params || {}).pc || ''); if(zp && typeof mt5FleetPcId === 'function' && zp !== mt5FleetPcId()){ _osStand = 'mt5-provision: für ' + zp; continue } }
+        // Frische-Gate: alte Signale werden NIE ausgeführt, nur beerdigt. Einrichten (mt5_provision) löst keine Order aus und läuft je PC
+        // nacheinander (bis zu 6 min je Konto) — dafür 30 min statt 3, sonst verfielen bei einem Bulk alle Konten nach dem ersten.
         const alter = (Date.now() - new Date(sig.created_at).getTime()) / 1000
-        if(!(alter < OS_FRISCHE_S)){
+        const _osGrenze = _osAkt === 'mt5_provision' ? OS_PROV_FRISCHE_S : OS_FRISCHE_S
+        if(!(alter < _osGrenze)){
           await supabase.from('order_signale')
             .update({ status:'verfallen', updated_at: new Date().toISOString(),
-                      ergebnis:{ ok:false, msg:'Signal älter als 3 Minuten — aus Sicherheit NICHT ausgeführt.' } })
+                      ergebnis:{ ok:false, msg: `Signal älter als ${Math.round(_osGrenze / 60)} Minuten — aus Sicherheit NICHT ausgeführt.` } })
             .eq('id', sig.id).eq('status', 'wartet')
           _osStand = 'verfallen-beerdigt'
           continue
@@ -68141,6 +68254,7 @@
   const pulsArtVonSignal = (planId, aktion) => {
     const a = String(aktion || ''), pid = String(planId || '')
     if(a === 'close') return 'Schließen'
+    if(a === 'mt5_provision' || pid.startsWith('echo:')) return 'Echo einrichten'   // SC3 Stufe 4: eigene plan_id 'echo:<id>'
     if(/balance|endlesung|rundgang/.test(a) || pid.startsWith('konto:')) return 'Balance lesen'
     if(a === 'tsx_inventar' || pid.startsWith('tsx:')) return 'Lesen'
     return 'Order'
