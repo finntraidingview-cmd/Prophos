@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#F2F3F7">
+<title>To-dos</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="To-dos">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" id="manifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!--
+  TO-DO-APP FINN + PASCAL (29.11.2026, Finn: To-dos per WhatsApp gehen unter → eigene kleine App).
+  Eigenständig und bewusst NICHT Teil von prophos.html: ein Service Worker braucht einen eigenen Ordner/Scope, und
+  prophos.html muss eine einzige Datei bleiben (lokale PCs holen sie über app.py von pages.dev).
+  Ausgeliefert von Cloudflare Pages unter /todo/. Kein Login (Finn): Geräte-Schlüssel aus dem persönlichen Link,
+  alle Daten laufen über die Supabase Edge Function „todo" (supabase/functions/todo), Tabellen todo_* (sql/2026-11-29_todo_app.sql).
+  Design: Prophos-Tokens und Handy-Maß-Satz --m-* aus prophos.html kopiert. Vorlage: demo/todo-app.html.
+-->
+<style>
+  :root{
+    --violet:#5447CE; --violet-dark:#4539b8; --violet-soft:#887CFC; --violet-tint:rgba(84,71,206,.08);
+    --blue:#4996FF; --ink:#101828; --ink-2:#1D2939; --sub:#667085; --sub-2:#98A2B3;
+    --border:#E5E7EB; --surface:#FFFFFF; --surface-tint:#E9EBF0; --bg:#F2F3F7;
+    --good:#12B76A; --warn:#F79009; --danger:#F04438; --warn-ink:#b45309; --warn-bg:#FFFBEB;
+    /* Handy-Maß-Satz v3 (prophos.html, 22.09.2026) */
+    --m-gut:16px; --m-gap:12px; --m-r-sheet:22px; --m-r-card:16px; --m-r-ctl:12px; --m-row:44px;
+    --shadow-mob-card:0 1px 2px rgba(16,24,40,.05);
+    --m-shadow-raised:0 4px 16px rgba(16,24,40,.10),0 1px 3px rgba(16,24,40,.06);
+    --m-hair:rgba(16,24,40,.07);
+    --m-spring:cubic-bezier(.32,.72,0,1);
+  }
+  html[data-theme="dark"]{
+    color-scheme:dark;
+    --violet:#7468F0; --violet-dark:#8A7FF5; --violet-soft:#A79FFF; --violet-tint:rgba(116,104,240,.16);
+    --blue:#5BA3FF; --ink:#F2F4F7; --ink-2:#E4E7EC; --sub:#98A2B3; --sub-2:#6F7A8C;
+    --border:#2A3242; --surface:#161B26; --surface-tint:#232A37; --bg:#090C12;
+    --good:#32D583; --warn:#FDB022; --danger:#F97066; --warn-ink:#FEC84B; --warn-bg:#2A2111;
+    --shadow-mob-card:0 1px 2px rgba(0,0,0,.4);
+    --m-shadow-raised:0 6px 20px rgba(0,0,0,.55),0 1px 3px rgba(0,0,0,.4);
+    --m-hair:rgba(255,255,255,.08);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{font-family:Inter,-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.4;
+    -webkit-font-smoothing:antialiased;overscroll-behavior-y:none}
+  button{font:inherit;color:inherit;border:none;background:none;cursor:pointer;padding:0}
+  input,textarea{font:inherit;color:inherit}
+  /* Am Desktop bleibt es eine Handy-Spalte */
+  .app{max-width:460px;margin:0 auto;min-height:100%;padding:0 var(--m-gut) calc(96px + env(safe-area-inset-bottom));position:relative}
+
+  .top{display:flex;align-items:center;justify-content:space-between;padding:calc(14px + env(safe-area-inset-top)) 0 10px}
+  .top h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:0}
+  .wer-chip{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 4px;border-radius:999px;background:var(--surface);
+    box-shadow:var(--shadow-mob-card);font-weight:600;font-size:13px}
+  .ava{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;flex:none}
+  .ava.Finn{background:var(--violet)} .ava.Pascal{background:var(--blue)}
+  .ava.kl{width:20px;height:20px;font-size:10px}
+
+  /* Segment: wessen To-dos */
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:var(--m-r-ctl);background:var(--surface-tint);margin-bottom:var(--m-gap)}
+  .seg button{height:38px;border-radius:9px;font-weight:600;font-size:14px;color:var(--sub);display:flex;align-items:center;justify-content:center;gap:8px;
+    transition:background .25s var(--m-spring),color .2s}
+  .seg button.an{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-mob-card)}
+  .zahl{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--violet-tint);color:var(--violet);font-size:12px;font-weight:700;
+    display:inline-grid;place-items:center}
+
+  .gruppe{font-size:12px;font-weight:600;color:var(--sub);text-transform:uppercase;letter-spacing:.04em;margin:18px 4px 8px;display:flex;justify-content:space-between}
+  .karte{background:var(--surface);border-radius:var(--m-r-card);box-shadow:var(--shadow-mob-card);padding:12px;display:flex;gap:12px;align-items:flex-start;
+    margin-bottom:8px;animation:rein .3s var(--m-spring)}
+  @keyframes rein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .haken{width:26px;height:26px;border-radius:50%;border:2px solid var(--sub-2);flex:none;margin-top:1px;display:grid;place-items:center;transition:all .2s var(--m-spring)}
+  .haken svg{width:14px;height:14px;opacity:0;stroke:#fff}
+  .haken.zu{background:var(--good);border-color:var(--good)} .haken.zu svg{opacity:1}
+  .k-mitte{flex:1;min-width:0}
+  .k-text{font-weight:500;word-break:break-word}
+  .karte.zu .k-text{color:var(--sub);text-decoration:line-through}
+  .k-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px;font-size:12px;color:var(--sub)}
+  .k-meta .alt{color:var(--warn-ink);font-weight:600}
+  .pille{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600}
+  .pille.frage{background:var(--warn-bg);color:var(--warn-ink)}
+  .pille.chat{background:var(--surface-tint);color:var(--sub)}
+  .pille.neu{background:var(--violet);color:#fff}
+  .k-bild{width:52px;height:52px;border-radius:10px;object-fit:cover;flex:none;background:var(--surface-tint)}
+  .leer{text-align:center;color:var(--sub);padding:48px 20px;font-size:14px}
+
+  .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom));height:52px;padding:0 24px;border-radius:999px;
+    background:var(--violet);color:#fff;font-weight:600;font-size:15px;box-shadow:var(--m-shadow-raised);display:flex;align-items:center;gap:8px;z-index:5}
+  .fab:active{background:var(--violet-dark)}
+
+  /* Bottom-Sheets — jedes Sheet hat seine eigene Verdrahtung, kein Sammel-Handler */
+  .abdunkeln{position:fixed;inset:0;background:rgba(9,12,18,.45);opacity:0;pointer-events:none;transition:opacity .25s;z-index:10}
+  .abdunkeln.auf{opacity:1;pointer-events:auto}
+  .sheet{position:fixed;left:0;right:0;bottom:0;max-width:460px;margin:0 auto;background:var(--surface);border-radius:var(--m-r-sheet) var(--m-r-sheet) 0 0;
+    box-shadow:var(--m-shadow-raised);transform:translateY(105%);transition:transform .38s var(--m-spring);z-index:11;max-height:92dvh;display:flex;flex-direction:column;
+    padding-bottom:env(safe-area-inset-bottom)}
+  .sheet.auf{transform:none}
+  .griff{width:36px;height:5px;border-radius:999px;background:var(--border);margin:8px auto 2px;flex:none}
+  .s-kopf{display:flex;align-items:center;justify-content:space-between;padding:8px var(--m-gut) 10px;flex:none}
+  .s-kopf h2{font-size:17px;font-weight:700;margin:0}
+  .s-zu{width:30px;height:30px;border-radius:50%;background:var(--surface-tint);color:var(--sub);font-size:18px;line-height:1}
+  .s-leib{padding:0 var(--m-gut) var(--m-gut);overflow-y:auto;flex:1}
+  .label{font-size:12px;font-weight:600;color:var(--sub);margin:12px 0 6px}
+  .feld{width:100%;min-height:var(--m-row);border-radius:var(--m-r-ctl);border:1px solid var(--border);background:var(--bg);padding:11px 12px;outline:none;resize:none;font-size:16px}
+  .feld:focus{border-color:var(--violet)}
+  .btn{height:var(--m-row);border-radius:var(--m-r-ctl);padding:0 14px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    background:var(--surface-tint);color:var(--ink)}
+  .btn.haupt{background:var(--violet);color:#fff;width:100%;height:50px;font-size:15px}
+  .btn.haupt:disabled{opacity:.4}
+  .btn.gut{background:var(--good);color:#fff}
+  .btn.still{background:none;color:var(--sub)}
+  .reihe{display:flex;gap:8px;flex-wrap:wrap}
+  .fuer{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .fuer button{height:var(--m-row);border-radius:var(--m-r-ctl);border:1.5px solid var(--border);display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600}
+  .fuer button.an{border-color:var(--violet);background:var(--violet-tint)}
+  .tipp{font-size:12px;color:var(--sub-2);margin-top:8px}
+  .vorschau{position:relative;margin-top:10px;border-radius:var(--m-r-ctl);overflow:hidden;background:var(--surface-tint)}
+  .vorschau img{display:block;width:100%;max-height:220px;object-fit:contain}
+  .vorschau .v-akt{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+  .vorschau .v-akt button{height:32px;padding:0 12px;border-radius:999px;background:rgba(16,24,40,.72);color:#fff;font-size:12px;font-weight:600}
+
+  /* Detail */
+  .d-text{font-size:17px;font-weight:600;word-break:break-word}
+  .d-bild{display:block;width:100%;border-radius:var(--m-r-ctl);margin-top:10px;background:var(--surface-tint)}
+  .d-akt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 4px}
+  .chat{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+  .blase{max-width:82%;padding:8px 12px;border-radius:16px;background:var(--surface-tint);align-self:flex-start;word-break:break-word;font-size:14px}
+  .blase.ich{align-self:flex-end;background:var(--violet);color:#fff}
+  .blase.frage{box-shadow:inset 0 0 0 1.5px var(--warn)}
+  .blase small{display:block;font-size:10px;opacity:.7;margin-top:2px}
+  .blase .f-marke{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;display:block;margin-bottom:2px;color:var(--warn-ink)}
+  .blase.ich .f-marke{color:#FFE8A3}
+  .sys{align-self:center;font-size:11px;color:var(--sub);padding:2px 0}
+  .c-zeile{display:flex;gap:8px;align-items:flex-end;padding:10px var(--m-gut);border-top:1px solid var(--m-hair);flex:none}
+  .c-zeile .feld{min-height:40px;max-height:96px;padding:9px 12px;border-radius:20px}
+  .c-frage{height:40px;padding:0 12px;border-radius:999px;font-size:12px;font-weight:600;background:var(--surface-tint);color:var(--sub);flex:none}
+  .c-frage.an{background:var(--warn-bg);color:var(--warn-ink);box-shadow:inset 0 0 0 1.5px var(--warn)}
+  .c-senden{width:40px;height:40px;border-radius:50%;background:var(--violet);color:#fff;flex:none;display:grid;place-items:center}
+
+  /* Mark-Editor: Vollbild, dunkel, damit der Screenshot im Mittelpunkt steht */
+  .editor{position:fixed;inset:0;background:#0B0E14;z-index:30;display:none;flex-direction:column;color:#fff}
+  .editor.auf{display:flex}
+  .e-kopf{display:flex;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;flex:none}
+  .e-kopf button{height:36px;padding:0 14px;border-radius:999px;font-weight:600;font-size:14px;background:rgba(255,255,255,.12)}
+  .e-kopf .fertig{background:var(--violet)}
+  .e-text{display:none;gap:8px;padding:0 12px 10px;flex:none}
+  .e-text.auf{display:flex}
+  .e-text input{flex:1;height:40px;border-radius:12px;border:none;padding:0 12px;font-size:16px;background:#fff;color:#101828;outline:none}
+  .e-text button{height:40px;padding:0 14px;border-radius:12px;background:var(--violet);font-weight:600}
+  .e-flaeche{flex:1;min-height:0;display:grid;place-items:center;padding:0 8px}
+  .e-flaeche canvas{max-width:100%;max-height:100%;touch-action:none;border-radius:6px;background:#222}
+  .e-fuss{display:flex;align-items:center;justify-content:center;gap:10px;padding:12px 12px calc(14px + env(safe-area-inset-bottom));flex:none}
+  .e-werk{height:40px;padding:0 14px;border-radius:999px;background:rgba(255,255,255,.12);font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px}
+  .e-werk.an{background:#fff;color:#101828}
+  .e-farbe{width:30px;height:30px;border-radius:50%;border:3px solid transparent;box-shadow:0 0 0 1px rgba(255,255,255,.25)}
+  .e-farbe.an{border-color:#fff}
+  .e-hinweis{text-align:center;font-size:12px;opacity:.6;padding-bottom:6px;flex:none}
+
+  /* Nachgestellte Push-Meldung */
+  .push{position:fixed;top:calc(8px + env(safe-area-inset-top));left:8px;right:8px;max-width:444px;margin:0 auto;background:var(--surface);border-radius:20px;
+    box-shadow:var(--m-shadow-raised);padding:12px 14px;display:flex;gap:10px;z-index:40;transform:translateY(-140%);transition:transform .45s var(--m-spring)}
+  .push.auf{transform:none}
+  .push .p-icon{width:38px;height:38px;border-radius:9px;background:var(--violet);display:grid;place-items:center;color:#fff;flex:none}
+  .push b{display:block;font-size:13px} .push span{font-size:13px;color:var(--ink-2);display:block}
+  .push em{font-style:normal;font-size:11px;color:var(--sub);display:block;margin-top:3px}
+  .toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--surface);padding:10px 16px;
+    border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:all .3s var(--m-spring);z-index:41;white-space:nowrap}
+  .toast.auf{opacity:1;transform:translate(-50%,0)}
+
+  /* Erster Start: wer bist du */
+  .wer{position:fixed;inset:0;background:var(--bg);z-index:50;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px}
+  .wer.auf{display:flex}
+  .wer h2{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}
+  .wer p{margin:0 0 10px;color:var(--sub);text-align:center;font-size:14px}
+  .wer button{width:100%;max-width:300px;height:64px;border-radius:var(--m-r-card);background:var(--surface);box-shadow:var(--shadow-mob-card);display:flex;align-items:center;
+    gap:14px;padding:0 18px;font-size:17px;font-weight:600}
+  .wer .ava{width:36px;height:36px;font-size:15px}
+  .hinweis{background:var(--surface);border-radius:var(--m-r-card);box-shadow:var(--shadow-mob-card);padding:10px 12px;margin-bottom:var(--m-gap);
+    display:flex;align-items:center;gap:10px;font-size:13px;color:var(--sub)}
+  .hinweis span{flex:1} .hinweis b{color:var(--ink)} .hinweis .btn{height:36px;flex:none;background:var(--violet);color:#fff;font-size:13px}
+  .hinweis[hidden]{display:none}
+  .wer .btn.haupt{max-width:300px;height:50px;background:var(--violet);color:#fff;font-size:15px}
+  .demo-fuss{text-align:center;font-size:11px;color:var(--sub-2);margin-top:26px}
+  .demo-fuss button{text-decoration:underline;font-size:11px;color:var(--sub-2)}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <h1>To-dos</h1>
+    <button class="wer-chip" id="wer-chip" title="Person wechseln"></button>
+  </div>
+  <div class="seg" id="seg"></div>
+  <div class="hinweis" id="push-leiste" hidden></div>
+  <main id="liste"></main>
+</div>
+
+<button class="fab" id="fab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Neues To-do</button>
+
+<!-- Sheet: neues To-do -->
+<div class="abdunkeln" id="neu-bg"></div>
+<div class="sheet" id="neu-sheet">
+  <div class="griff"></div>
+  <div class="s-kopf"><h2>Neues To-do</h2><button class="s-zu" id="neu-zu">×</button></div>
+  <div class="s-leib">
+    <div class="label" style="margin-top:0">Für wen</div>
+    <div class="fuer" id="neu-fuer"></div>
+    <div class="label">Was ist zu tun</div>
+    <textarea class="feld" id="neu-text" rows="2" placeholder="z. B. Mach das KYC für Julian"></textarea>
+    <div class="reihe" style="margin-top:10px" id="neu-foto-reihe">
+      <button class="btn" id="neu-foto"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>Foto / Screenshot</button>
+    </div>
+    <div class="tipp" id="neu-tipp">Am Rechner: Screenshot kopieren und mit Strg+V / ⌘V einfügen — geht überall in der App.</div>
+    <input type="file" id="neu-datei" accept="image/*" hidden>
+    <div class="vorschau" id="neu-vorschau" hidden>
+      <img id="neu-bild" alt="">
+      <div class="v-akt"><button id="neu-markieren">✎ Markieren</button><button id="neu-bild-weg">Entfernen</button></div>
+    </div>
+    <button class="btn haupt" id="neu-ok" style="margin-top:16px" disabled>To-do hinzufügen</button>
+  </div>
+</div>
+
+<!-- Sheet: To-do-Detail mit Chat -->
+<div class="abdunkeln" id="det-bg"></div>
+<div class="sheet" id="det-sheet" style="height:92dvh">
+  <div class="griff"></div>
+  <div class="s-kopf"><h2 id="det-titel">To-do</h2><button class="s-zu" id="det-zu">×</button></div>
+  <div class="s-leib" id="det-leib"></div>
+  <div class="c-zeile">
+    <button class="c-frage" id="det-frage" title="Nachricht als Rückfrage markieren">? Rückfrage</button>
+    <textarea class="feld" id="det-eingabe" rows="1" placeholder="Nachricht …"></textarea>
+    <button class="c-senden" id="det-senden" aria-label="Senden"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+  </div>
+</div>
+
+<!-- Mark-Editor -->
+<div class="editor" id="editor">
+  <div class="e-kopf"><button id="ed-abbruch">Abbrechen</button><button id="ed-zurueck">Rückgängig</button><button class="fertig" id="ed-fertig">Fertig</button></div>
+  <div class="e-text" id="ed-textzeile"><input id="ed-textfeld" placeholder="Text fürs Bild …" maxlength="60"><button id="ed-text-ok">Setzen</button></div>
+  <div class="e-flaeche"><canvas id="ed-canvas"></canvas></div>
+  <div class="e-hinweis" id="ed-hinweis"></div>
+  <div class="e-fuss">
+    <button class="e-werk an" id="ed-stift">✎ Stift</button>
+    <button class="e-werk" id="ed-text">T Text</button>
+    <span style="width:6px"></span>
+    <button class="e-farbe an" data-farbe="#F04438" style="background:#F04438"></button>
+    <button class="e-farbe" data-farbe="#FDB022" style="background:#FDB022"></button>
+    <button class="e-farbe" data-farbe="#4996FF" style="background:#4996FF"></button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="wer" id="schluessel">
+  <h2>Link fehlt</h2>
+  <p>Öffne die App einmal über deinen persönlichen Link — oder füge ihn hier ein.</p>
+  <input class="feld" id="schl-feld" placeholder="Link einfügen" style="max-width:300px" autocomplete="off">
+  <button class="btn haupt" id="schl-ok" style="justify-content:center">Weiter</button>
+</div>
+
+<div class="wer" id="wer">
+  <h2>Wer bist du?</h2>
+  <p>Einmal auswählen — das Handy merkt es sich.</p>
+  <button data-wer="Finn"><span class="ava Finn">F</span>Finn</button>
+  <button data-wer="Pascal"><span class="ava Pascal">P</span>Pascal</button>
+</div>
+
+<script>
+'use strict';
+// Hell/Dunkel folgt dem Handy
+const mq = matchMedia('(prefers-color-scheme: dark)');
+const themaSetzen = () => { document.documentElement.dataset.theme = mq.matches ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]').content = mq.matches ? '#090C12' : '#F2F3F7'; };
+themaSetzen(); mq.addEventListener('change', themaSetzen);
+
+const $ = id => document.getElementById(id);
+const LEUTE = ['Finn', 'Pascal'];
+const anderer = w => w === 'Finn' ? 'Pascal' : 'Finn';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STD = 3600e3, TAG = 24 * STD;
+// Ab hier gilt ein To-do als „liegt lange" → Alter orange
+const ALT_AB = TAG;
+const API = 'https://gxhkannmzpyuepxlepta.supabase.co/functions/v1/todo';
+
+/* ---------- Geräte-Schlüssel statt Login (Finn 29.11.2026: „kein Login") ----------
+   Der Schlüssel kommt einmal über den persönlichen Link (#k=…) und bleibt im Handy. Er steht absichtlich weiter in der
+   Adresse: iOS gibt der Home-Bildschirm-App einen eigenen, leeren Speicher — sie bekommt den Schlüssel nur über die
+   Adresse, mit der sie angelegt wurde (bzw. über start_url im Manifest unten). */
+const ausText = s => (String(s).match(/[0-9a-f]{36}/) || [])[0] || null;
+let SCHL = ausText(location.hash) || localStorage.getItem('todo-key');
+function schluesselMerken(){
+  if (!SCHL) return;
+  localStorage.setItem('todo-key', SCHL);
+  if (!ausText(location.hash)) history.replaceState(null, '', '#k=' + SCHL);
+  const basis = location.origin + location.pathname;
+  const m = { name:'To-dos', short_name:'To-dos', start_url:basis + '#k=' + SCHL, scope:basis, display:'standalone',
+    background_color:'#F2F3F7', theme_color:'#5447CE',
+    icons:[192, 512].map(g => ({ src:new URL(`icon-${g}.png`, location.href).href, sizes:`${g}x${g}`, type:'image/png', purpose:'any maskable' })) };
+  $('manifest').href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(m));
+}
+schluesselMerken();
+
+/* ---------- Zustand: wer ich bin + letzter Stand (für sofortigen Start) im Handy, Wahrheit in Supabase ---------- */
+const KEY = 'todo-app-v1';
+let S = { ich:null, tab:null, todos:[] };
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) || {}); } catch(e){}
+function speichern(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
+
+// Die Foto-Links sind befristet und bei jeder Antwort neu signiert. Ohne diesen Merker lüde jedes Bild alle 15 s neu (Flackern).
+let BILD = {}, BILD_SEIT = Date.now(), SIG = '';
+function uebernehmen(todos){
+  if (Date.now() - BILD_SEIT > 12 * STD){ BILD = {}; BILD_SEIT = Date.now(); SIG = ''; }
+  todos.forEach(t => { if (t.bild) t.bild = BILD[t.id] = BILD[t.id] || t.bild; });
+  S.todos = todos; speichern();
+  // Nur neu zeichnen, wenn sich wirklich etwas geändert hat — sonst springt die Liste unter dem Finger
+  const sig = JSON.stringify(todos);
+  if (sig === SIG) return;
+  SIG = sig; zeichnen(); if (DET) detailZeichnen();
+}
+
+let VAPID = null;
+async function api(a, daten){
+  const r = await fetch(API, { method:'POST', headers:{ 'content-type':'application/json', 'x-todo-key':SCHL || '' },
+    body:JSON.stringify({ a, wer:S.ich, ...daten }) });
+  if (r.status === 401){ localStorage.removeItem('todo-key'); SCHL = null; zeichnen(); throw new Error('schluessel'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.fehler || 'Fehler ' + r.status);
+  VAPID = j.vapid; uebernehmen(j.todos);
+  return j;
+}
+// Aktion mit Rückmeldung: sagt ehrlich, ob der andere eine Benachrichtigung bekommen hat
+async function tun(a, daten){
+  try {
+    const j = await api(a, daten);
+    if (j.push && j.push.an !== S.ich) toast(j.push.gesendet ? `${j.push.an} wurde benachrichtigt` : `Gespeichert — ${j.push.an} hat Benachrichtigungen noch aus`);
+    return j;
+  } catch(e){ if (e.message !== 'schluessel') toast(navigator.onLine ? 'Hat nicht geklappt: ' + e.message : 'Kein Netz'); return null; }
+}
+function laden(){ if (SCHL && S.ich) api('liste').catch(() => {}); }
+// Kein Realtime-Kanal (die Supabase-Realtime-Last gehört dem Trading-Teil): solange die App offen ist alle 15 s fragen,
+// dazu sofort beim Zurückkommen und wenn der Service Worker eine Push gemeldet hat.
+setInterval(() => { if (!document.hidden) laden(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) laden(); });
+
+/* ---------- Anzeige-Helfer ---------- */
+function seit(ts){
+  const d = Date.now() - ts;
+  if (d < 60e3) return 'gerade eben';
+  if (d < STD) return 'vor ' + Math.round(d / 60e3) + ' Min';
+  if (d < TAG) return 'vor ' + Math.round(d / STD) + ' Std';
+  const t = Math.floor(d / TAG); return 'vor ' + t + (t === 1 ? ' Tag' : ' Tagen');
+}
+const uhr = ts => new Date(ts).toLocaleString('de-DE', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+// Rückfrage offen = letzte Rückfrage, auf die der andere noch nicht geantwortet hat
+function frageOffen(t){
+  const m = t.chat.filter(x => !x.system);
+  for (let i = m.length - 1; i >= 0; i--){
+    if (m[i].frage) return m.slice(i + 1).some(x => x.von !== m[i].von) ? null : m[i].von;
+  }
+  return null;
+}
+const ungelesen = t => t.chat.filter(m => !m.system && m.von !== S.ich && m.ts > ((t.seen || {})[S.ich] || 0)).length
+  + (t.von !== S.ich && !(t.seen || {})[S.ich] ? 1 : 0);
+const HAKEN = '<svg viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>';
+
+function zeichnen(){
+  $('schluessel').classList.toggle('auf', !SCHL);
+  $('wer').classList.toggle('auf', !!SCHL && !S.ich);
+  if (!SCHL || !S.ich) return;
+  $('wer-chip').innerHTML = `<span class="ava ${S.ich}">${S.ich[0]}</span>${S.ich}`;
+  $('seg').innerHTML = LEUTE.map(w => {
+    const n = S.todos.filter(t => t.fuer === w && !t.erledigt_am).length;
+    return `<button data-tab="${w}" class="${S.tab === w ? 'an' : ''}">Für ${w === S.ich ? 'mich' : w}${n ? `<span class="zahl">${n}</span>` : ''}</button>`;
+  }).join('');
+  const meine = S.todos.filter(t => t.fuer === S.tab);
+  const offen = meine.filter(t => !t.erledigt_am).sort((a, b) => b.erstellt - a.erstellt);
+  const zu = meine.filter(t => t.erledigt_am).sort((a, b) => b.erledigt_am - a.erledigt_am).slice(0, 20);
+  const karte = t => {
+    const f = frageOffen(t), n = t.chat.filter(m => !m.system).length, neu = ungelesen(t);
+    const alt = !t.erledigt_am && Date.now() - t.erstellt > ALT_AB;
+    return `<div class="karte ${t.erledigt_am ? 'zu' : ''}" data-id="${t.id}">
+      <button class="haken ${t.erledigt_am ? 'zu' : ''}" data-haken="${t.id}" aria-label="Abhaken">${HAKEN}</button>
+      <div class="k-mitte"><div class="k-text">${esc(t.text)}</div>
+        <div class="k-meta"><span>von ${t.von === S.ich ? 'mir' : esc(t.von)}</span>
+          ${t.erledigt_am ? `<span>erledigt ${seit(t.erledigt_am)}</span>` : `<span class="${alt ? 'alt' : ''}">${alt ? 'offen seit ' + seit(t.erstellt).replace('vor ', '') : seit(t.erstellt)}</span>`}
+          ${f && !t.erledigt_am ? `<span class="pille frage">? Rückfrage von ${esc(f)}</span>` : ''}
+          ${neu && !t.erledigt_am ? `<span class="pille neu">${neu} neu</span>` : n ? `<span class="pille chat">${n} Nachr.</span>` : ''}
+        </div></div>
+      ${t.bild ? `<img class="k-bild" src="${esc(t.bild)}" alt="">` : ''}
+    </div>`;
+  };
+  $('liste').innerHTML =
+    (offen.length ? offen.map(karte).join('') : `<div class="leer">Nichts offen für ${S.tab === S.ich ? 'dich' : S.tab}.</div>`) +
+    (zu.length ? `<div class="gruppe"><span>Erledigt</span><span>${zu.length}</span></div>` + zu.map(karte).join('') : '');
+  pushLeiste();
+}
+
+/* ---------- Schlüssel-Schirm, Kopf, Segment, Liste ---------- */
+function schluesselAusFeld(){
+  const k = ausText($('schl-feld').value);
+  if (!k) return toast('Das ist kein gültiger Link');
+  SCHL = k; schluesselMerken(); zeichnen(); laden();
+}
+$('schl-ok').addEventListener('click', schluesselAusFeld);
+$('schl-feld').addEventListener('keydown', e => { if (e.key === 'Enter') schluesselAusFeld(); });
+$('wer').addEventListener('click', e => { const b = e.target.closest('[data-wer]'); if (!b) return;
+  S.ich = b.dataset.wer; S.tab = S.ich; speichern(); zeichnen(); laden();
+  // Das Handy gehört jetzt dieser Person → ein schon bestehendes Push-Abo auf sie umschreiben
+  if (ABO) api('abo', { abo:ABO.toJSON() }).catch(() => {}); });
+// Tipp auf den Namen: „Wer bist du?" noch einmal zeigen (falls am falschen Namen getippt)
+$('wer-chip').addEventListener('click', () => { S.ich = null; speichern(); zeichnen(); });
+$('seg').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; S.tab = b.dataset.tab; speichern(); zeichnen(); });
+$('liste').addEventListener('click', e => {
+  const h = e.target.closest('[data-haken]');
+  if (h) return abhaken(h.dataset.haken);
+  const k = e.target.closest('.karte'); if (k) detailAuf(k.dataset.id);
+});
+
+function abhaken(id){
+  const t = S.todos.find(x => x.id === id); if (!t) return;
+  const zu = !t.erledigt_am;
+  // Erst am Bildschirm, dann zum Server — der Haken soll sofort sitzen
+  if (zu){ t.erledigt_am = Date.now(); t.erledigt_von = S.ich; } else { delete t.erledigt_am; delete t.erledigt_von; }
+  SIG = ''; zeichnen(); if (DET === id) detailZeichnen();
+  tun('haken', { id, zu });
+}
+
+/* ---------- Neues To-do ---------- */
+// orig = unmarkiertes Bild, ops = Striche/Texte — so bleibt „Markieren" nach dem Schließen weiter bearbeitbar
+let NEU = { fuer:null, orig:null, ops:[], bild:null };
+function neuAuf(){
+  NEU = { fuer: S.tab !== S.ich ? S.tab : anderer(S.ich), orig:null, ops:[], bild:null };
+  $('neu-text').value = ''; neuZeichnen();
+  $('neu-bg').classList.add('auf'); $('neu-sheet').classList.add('auf');
+  setTimeout(() => $('neu-text').focus(), 350);
+}
+function neuZu(){ $('neu-bg').classList.remove('auf'); $('neu-sheet').classList.remove('auf'); $('neu-text').blur(); }
+function neuZeichnen(){
+  $('neu-fuer').innerHTML = LEUTE.map(w => `<button data-fuer="${w}" class="${NEU.fuer === w ? 'an' : ''}"><span class="ava kl ${w}">${w[0]}</span>${w === S.ich ? 'Mich' : w}</button>`).join('');
+  $('neu-vorschau').hidden = !NEU.bild; $('neu-foto-reihe').hidden = $('neu-tipp').hidden = !!NEU.bild;
+  if (NEU.bild) $('neu-bild').src = NEU.bild;
+  $('neu-ok').disabled = !$('neu-text').value.trim() && !NEU.bild;
+}
+$('fab').addEventListener('click', neuAuf);
+$('neu-bg').addEventListener('click', neuZu);
+$('neu-zu').addEventListener('click', neuZu);
+$('neu-fuer').addEventListener('click', e => { const b = e.target.closest('[data-fuer]'); if (b){ NEU.fuer = b.dataset.fuer; neuZeichnen(); } });
+$('neu-text').addEventListener('input', neuZeichnen);
+$('neu-foto').addEventListener('click', () => $('neu-datei').click());
+$('neu-datei').addEventListener('change', e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const r = new FileReader(); r.onload = () => bildGewaehlt(r.result); r.readAsDataURL(f);
+});
+// Nach der Auswahl direkt in den Mark-Editor — das ist der Weg, den Finn beschrieben hat
+function bildGewaehlt(src){ NEU.orig = src; NEU.ops = []; editorAuf(src, NEU.ops, (bild, ops) => { NEU.bild = bild; NEU.ops = ops; neuZeichnen(); }); }
+// Einfügen aus der Zwischenablage (Finn 29.11.2026: Screenshot kopieren, Strg+V, fertig). Egal wo man gerade ist:
+// ohne offenes „Neues To-do" geht das Sheet von selbst auf, schon getippter Text bleibt stehen.
+document.addEventListener('paste', e => {
+  const it = [...(e.clipboardData ? e.clipboardData.items : [])].find(i => i.type.startsWith('image/'));
+  if (!it || !S.ich || !SCHL || $('editor').classList.contains('auf')) return;
+  e.preventDefault();
+  if (!$('neu-sheet').classList.contains('auf')){ if (DET) detailZu(); neuAuf(); }
+  const r = new FileReader(); r.onload = () => bildGewaehlt(r.result); r.readAsDataURL(it.getAsFile());
+});
+$('neu-markieren').addEventListener('click', () => editorAuf(NEU.orig, NEU.ops, (bild, ops) => { NEU.bild = bild; NEU.ops = ops; neuZeichnen(); }));
+$('neu-bild-weg').addEventListener('click', () => { NEU.orig = NEU.bild = null; NEU.ops = []; neuZeichnen(); });
+$('neu-ok').addEventListener('click', async () => {
+  const knopf = $('neu-ok'); knopf.disabled = true; knopf.textContent = 'Wird gespeichert …';
+  const j = await tun('neu', { fuer:NEU.fuer, text:$('neu-text').value.trim(), bild:NEU.bild || undefined });
+  knopf.textContent = 'To-do hinzufügen'; knopf.disabled = false;
+  if (!j) return;                      // Fehler: Sheet bleibt offen, nichts geht verloren
+  S.tab = NEU.fuer; speichern(); neuZu(); zeichnen();
+});
+
+/* ---------- Detail + Chat ---------- */
+let DET = null, FRAGE = false;
+function detailAuf(id){
+  const t = S.todos.find(x => x.id === id); if (!t) return;
+  DET = id; FRAGE = false; $('det-eingabe').value = ''; $('det-eingabe').placeholder = 'Nachricht …';
+  (t.seen = t.seen || {})[S.ich] = Date.now(); SIG = ''; zeichnen();
+  detailZeichnen(true); $('det-bg').classList.add('auf'); $('det-sheet').classList.add('auf');
+  api('gelesen', { id }).catch(() => {});
+}
+function detailZu(){ DET = null; $('det-bg').classList.remove('auf'); $('det-sheet').classList.remove('auf'); $('det-eingabe').blur(); }
+function detailZeichnen(nachUnten){
+  const t = S.todos.find(x => x.id === DET); if (!t) return detailZu();
+  $('det-titel').textContent = `Für ${t.fuer === S.ich ? 'mich' : t.fuer}`;
+  $('det-frage').classList.toggle('an', FRAGE);
+  const alt = !t.erledigt_am && Date.now() - t.erstellt > ALT_AB;
+  const l = $('det-leib'), warUnten = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
+  l.innerHTML = `
+    <div class="d-text">${esc(t.text)}</div>
+    <div class="k-meta"><span>von ${t.von === S.ich ? 'mir' : esc(t.von)} · ${uhr(t.erstellt)}</span>
+      ${t.erledigt_am ? `<span>erledigt von ${esc(t.erledigt_von)} · ${uhr(t.erledigt_am)}</span>` : alt ? `<span class="alt">offen seit ${seit(t.erstellt).replace('vor ', '')}</span>` : ''}
+      ${t.erinnert_am ? `<span>zuletzt erinnert ${seit(t.erinnert_am)}</span>` : ''}</div>
+    ${t.bild ? `<a href="${esc(t.bild)}" target="_blank" rel="noopener"><img class="d-bild" src="${esc(t.bild)}" alt=""></a>` : ''}
+    <div class="d-akt">
+      <button class="btn ${t.erledigt_am ? '' : 'gut'}" data-akt="haken">${t.erledigt_am ? 'Wieder öffnen' : '✓ Abhaken'}</button>
+      ${!t.erledigt_am && t.fuer !== S.ich ? `<button class="btn" data-akt="erinnern">🔔 Erinnern</button>` : `<button class="btn still" data-akt="loeschen">Löschen</button>`}
+    </div>
+    ${!t.erledigt_am && t.fuer !== S.ich ? `<div style="text-align:right"><button class="btn still" style="height:32px;font-size:12px" data-akt="loeschen">Löschen</button></div>` : ''}
+    <div class="label">Chat</div>
+    <div class="chat">${t.chat.length ? t.chat.map(m => m.system
+      ? `<div class="sys">${esc(m.von)} ${esc(m.text)} · ${uhr(m.ts)}</div>`
+      : `<div class="blase ${m.von === S.ich ? 'ich' : ''} ${m.frage ? 'frage' : ''}">${m.frage ? '<span class="f-marke">Rückfrage</span>' : ''}${esc(m.text)}<small>${m.von === S.ich ? '' : esc(m.von) + ' · '}${uhr(m.ts)}</small></div>`).join('')
+      : `<div class="sys">Noch keine Nachrichten — unten schreiben oder „? Rückfrage“ antippen.</div>`}</div>`;
+  // Nur nach unten springen, wenn man dort schon war (oder gerade geöffnet/gesendet hat) — sonst reißt es einen beim Lesen weg
+  if (nachUnten === true || warUnten) l.scrollTop = l.scrollHeight;
+}
+$('det-bg').addEventListener('click', detailZu);
+$('det-zu').addEventListener('click', detailZu);
+$('det-leib').addEventListener('click', e => {
+  const b = e.target.closest('[data-akt]'); if (!b) return;
+  const id = DET;
+  if (b.dataset.akt === 'haken') abhaken(id);
+  if (b.dataset.akt === 'erinnern'){ b.disabled = true; tun('erinnern', { id }); }
+  if (b.dataset.akt === 'loeschen' && confirm('To-do wirklich löschen?')){
+    S.todos = S.todos.filter(x => x.id !== id); SIG = ''; detailZu(); zeichnen(); tun('loeschen', { id });
+  }
+});
+$('det-frage').addEventListener('click', () => { FRAGE = !FRAGE; $('det-frage').classList.toggle('an', FRAGE); $('det-eingabe').placeholder = FRAGE ? 'Rückfrage …' : 'Nachricht …'; $('det-eingabe').focus(); });
+function senden(){
+  const text = $('det-eingabe').value.trim(); if (!text) return;
+  const t = S.todos.find(x => x.id === DET); if (!t) return;
+  const frage = FRAGE;
+  // Sofort als Blase zeigen; der Server-Stand ersetzt sie gleich danach
+  t.chat.push({ von:S.ich, text, ts:Date.now(), frage:frage || undefined }); (t.seen = t.seen || {})[S.ich] = Date.now();
+  FRAGE = false; $('det-eingabe').value = ''; $('det-eingabe').placeholder = 'Nachricht …';
+  SIG = ''; detailZeichnen(true); zeichnen();
+  tun('nachricht', { id:DET, text, frage });
+}
+$('det-senden').addEventListener('click', senden);
+$('det-eingabe').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); senden(); } });
+
+/* ---------- Mark-Editor: Stift + Text auf dem Bild ---------- */
+const ED = { img:null, ops:[], werk:'stift', farbe:'#F04438', akt:null, textPos:null, cb:null };
+const cv = $('ed-canvas'), cx = cv.getContext('2d');
+function editorAuf(src, ops, cb){
+  const img = new Image();
+  img.onload = () => {
+    // Handy-Fotos sind riesig: auf 1280 px Kante deckeln, sonst sprengt das Bild Speicher und Upload
+    const f = Math.min(1, 1280 / Math.max(img.width, img.height));
+    cv.width = Math.round(img.width * f); cv.height = Math.round(img.height * f);
+    Object.assign(ED, { img, ops:ops.map(o => ({ ...o })), cb, akt:null, textPos:null });
+    werkSetzen('stift'); edZeichnen(); $('editor').classList.add('auf');
+  };
+  img.onerror = () => toast('Dieses Bild lässt sich nicht öffnen');
+  img.src = src;
+}
+function werkSetzen(w){
+  ED.werk = w; ED.textPos = null;
+  $('ed-stift').classList.toggle('an', w === 'stift'); $('ed-text').classList.toggle('an', w === 'text');
+  $('ed-textzeile').classList.remove('auf');
+  $('ed-hinweis').textContent = w === 'stift' ? 'Mit dem Finger umkreisen oder unterstreichen' : 'Auf die Stelle tippen, an der der Text stehen soll';
+}
+function edZeichnen(){
+  cx.drawImage(ED.img, 0, 0, cv.width, cv.height);
+  cx.lineCap = cx.lineJoin = 'round';
+  for (const o of ED.ops){
+    if (o.t === 's'){
+      cx.strokeStyle = o.farbe; cx.lineWidth = Math.max(4, cv.width / 150); cx.beginPath();
+      o.p.forEach(([x, y], i) => i ? cx.lineTo(x, y) : cx.moveTo(x, y));
+      if (o.p.length === 1) cx.lineTo(o.p[0][0] + .1, o.p[0][1]);
+      cx.stroke();
+    } else {
+      // Text mit dunklem Rand, damit er auf hellen wie dunklen Screenshots lesbar bleibt
+      const g = Math.max(18, cv.width / 20);
+      cx.font = `700 ${g}px Inter,system-ui,sans-serif`; cx.textBaseline = 'middle';
+      cx.lineWidth = g / 5; cx.strokeStyle = 'rgba(11,14,20,.9)'; cx.strokeText(o.text, o.x, o.y);
+      cx.fillStyle = o.farbe; cx.fillText(o.text, o.x, o.y);
+    }
+  }
+  if (ED.textPos){ cx.fillStyle = ED.farbe; cx.beginPath(); cx.arc(ED.textPos[0], ED.textPos[1], Math.max(6, cv.width / 90), 0, 7); cx.fill(); }
+}
+const edPunkt = e => { const r = cv.getBoundingClientRect(); return [Math.round((e.clientX - r.left) * cv.width / r.width), Math.round((e.clientY - r.top) * cv.height / r.height)]; };
+cv.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (ED.werk === 'text'){ ED.textPos = edPunkt(e); edZeichnen(); $('ed-textzeile').classList.add('auf'); $('ed-textfeld').value = ''; $('ed-textfeld').focus(); return; }
+  try { cv.setPointerCapture(e.pointerId); } catch(_){}
+  ED.akt = { t:'s', farbe:ED.farbe, p:[edPunkt(e)] }; ED.ops.push(ED.akt); edZeichnen();
+});
+cv.addEventListener('pointermove', e => { if (!ED.akt) return; ED.akt.p.push(edPunkt(e)); edZeichnen(); });
+const edEnde = () => { ED.akt = null; };
+cv.addEventListener('pointerup', edEnde); cv.addEventListener('pointercancel', edEnde);
+function textSetzen(){
+  const text = $('ed-textfeld').value.trim();
+  if (text && ED.textPos) ED.ops.push({ t:'t', x:ED.textPos[0], y:ED.textPos[1], text, farbe:ED.farbe });
+  ED.textPos = null; $('ed-textzeile').classList.remove('auf'); $('ed-textfeld').blur(); edZeichnen();
+}
+$('ed-text-ok').addEventListener('click', textSetzen);
+$('ed-textfeld').addEventListener('keydown', e => { if (e.key === 'Enter') textSetzen(); });
+$('ed-stift').addEventListener('click', () => werkSetzen('stift'));
+$('ed-text').addEventListener('click', () => werkSetzen('text'));
+document.querySelectorAll('.e-farbe').forEach(b => b.addEventListener('click', () => {
+  ED.farbe = b.dataset.farbe; document.querySelectorAll('.e-farbe').forEach(x => x.classList.toggle('an', x === b)); edZeichnen(); }));
+$('ed-zurueck').addEventListener('click', () => { ED.ops.pop(); edZeichnen(); });
+$('ed-abbruch').addEventListener('click', () => { $('editor').classList.remove('auf'); if (!NEU.bild) NEU.orig = null; });
+$('ed-fertig').addEventListener('click', () => {
+  ED.textPos = null; edZeichnen();
+  $('editor').classList.remove('auf'); ED.cb(cv.toDataURL('image/jpeg', .8), ED.ops);
+});
+
+/* ---------- Toast ---------- */
+let toastT;
+function toast(t){ $('toast').textContent = t; $('toast').classList.add('auf'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('auf'), 2600); }
+
+/* ---------- Benachrichtigungen (Web-Push über den Service Worker in diesem Ordner) ---------- */
+let REG = null, ABO = null;
+const istIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const vomHomescreen = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const b64zuBytes = s => Uint8Array.from(atob((s + '==='.slice((s.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function swStart(){
+  if (!('serviceWorker' in navigator)) return pushLeiste();
+  try {
+    REG = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    ABO = REG.pushManager ? await REG.pushManager.getSubscription() : null;
+    // Bei jedem Start neu melden: Abos wechseln still (Browser-Update), und „wer" kann sich geändert haben
+    if (ABO && S.ich && SCHL) api('abo', { abo:ABO.toJSON() }).catch(() => {});
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'todo-neu') laden(); });
+  } catch(e){ REG = null; }
+  pushLeiste();
+}
+function pushLeiste(){
+  const el = $('push-leiste');
+  if (!S.ich || !SCHL || (ABO && Notification.permission === 'granted')){ el.hidden = true; return; }
+  el.hidden = false;
+  // iPhone: Web-Push gibt es nur in der App vom Home-Bildschirm, nicht im Safari-Tab
+  if (istIOS && !vomHomescreen) el.innerHTML = '<span>Für Benachrichtigungen: unten auf <b>Teilen</b> → <b>Zum Home-Bildschirm</b>, dann die App von dort öffnen.</span>';
+  else if (!REG || !('PushManager' in window) || !('Notification' in window)) el.innerHTML = '<span>Dieser Browser kann keine Benachrichtigungen.</span>';
+  else if (Notification.permission === 'denied') el.innerHTML = '<span>Benachrichtigungen sind für diese Seite blockiert — in den Einstellungen wieder erlauben.</span>';
+  else el.innerHTML = '<span>Sofort Bescheid bekommen, wenn ein To-do für dich kommt.</span><button class="btn" id="push-an">🔔 Einschalten</button>';
+}
+// Eigene Verdrahtung für die Leiste (ihr Inhalt wird neu geschrieben, deshalb am festen Rahmen)
+$('push-leiste').addEventListener('click', async e => {
+  if (!e.target.closest('#push-an')) return;
+  try {
+    if (await Notification.requestPermission() !== 'granted') return pushLeiste();
+    if (!VAPID) await api('liste');
+    ABO = await REG.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:b64zuBytes(VAPID) });
+    await api('abo', { abo:ABO.toJSON() });
+    const j = await api('push_test');
+    toast(j.push && j.push.gesendet ? 'Eingeschaltet — Test-Benachrichtigung kommt' : 'Eingeschaltet');
+  } catch(err){ toast('Einschalten hat nicht geklappt: ' + err.message); }
+  pushLeiste();
+});
+
+zeichnen(); laden(); swStart();
+</script>
+</body>
+</html>
