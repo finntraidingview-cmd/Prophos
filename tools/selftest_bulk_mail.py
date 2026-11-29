@@ -174,6 +174,16 @@ def main():
     check(pw[3] == [("511000010", "Pq#4abcd")], f"(F) echtes Passwort mit # im Abschnitt bleibt: {pw[3]}")
     check([b["id"] for b in rf[0]] == ["511000003", "511000004", "511000005"], f"(F) BU3: mehrere Kennungen in einer Zeile = je ein Konto: {[b['id'] for b in rf[0]]}")
 
+    # (G) GR1 (Finn 29.11.2026, Tradeify CFD 1227795/1227796 als „99k" angelegt): Text zwischen zwei Zugangskarten, der wie eine Größe aussieht
+    #     („… $99" / „K…" über den Zeilenumbruch, „$99K" mitten in einer Zeile), ergibt KEINE Größe mehr — die Schablone gewinnt. Eine echte
+    #     Dashboard-Karte mit eigener Größen-Zeile („$50K") liefert sie weiter.
+    k = lambda login: f"Login\n{login}\nPassword\nAb12cd!x\nServer\nTradeifyVenturesFX-Server\nPlatform\nMT5\n"
+    rg = lauf(neu_src, [("parse", k("1220001") + "Price $99\nK-Plan\n" + k("1220002") + "Balance $99K heute\n" + k("1220003")),
+                        ("parse", "Stellar 2-Step\n$50K\nCHALLENGE P1\nLogin\n15000004\nPassword\nAb12cd!x\nServer\nFundedNext-Server\n")])
+    gr = [[(b["id"], b["groesse"]) for b in blk] for blk in rg]
+    check(gr[0] == [("1220001", None), ("1220002", None), ("1220003", None)], f"(G) GR1: keine Größe aus Text der Vorgänger-Karte: {gr[0]}")
+    check(gr[1] == [("15000004", 50000)], f"(G) GR1: echte Größen-Zeile „$50K“ bleibt: {gr[1]}")
+
     print("\nALLES GRUEN" if not FEHLER else f"\n{len(FEHLER)} FEHLER")
     return 0 if not FEHLER else 1
 

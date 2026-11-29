@@ -53762,7 +53762,11 @@
         let si = -1; zlAlle.forEach((x, j) => { if(/^\$\s*\d+(?:[.,]\d+)?\s*K$/i.test(x)) si = j })
         const zl = si >= 0 ? zlAlle.slice(si) : zlAlle.slice(-6), teil = zl.join('\n')
         const titel = si > 0 ? zlAlle[si - 1] : ''
-        const gm = /\$\s*(\d+(?:[.,]\d+)?)\s*K\b/i.exec(teil)
+        // GR1 (Finn 29.11.2026, Tradeify CFD 1227795/1227796 als „99k“ mit Größe 99.000 angelegt, Schablone „Tradeify CFD 100k Phase 1“ verworfen,
+        // Kaufpreis aus dem Formular statt aus der Schablone): Größe NUR aus einer echten Größen-Zeile („$50K“ allein in der Zeile, si >= 0).
+        // Vorher suchte die Regex ohne Größen-Zeile in den letzten 6 Zeilen vor dem Login — also in der Karte des VORGÄNGER-Kontos — und
+        // \s* lief über Zeilenumbrüche („… $99“ / „K…“ → 99k). Ohne Karte gewinnt wie beim Typ die Schablone bzw. das Formular.
+        const gm = si >= 0 ? /^\$\s*(\d+(?:[.,]\d+)?)\s*K$/i.exec(zl[0]) : null
         // Typ nur aus einer Dashboard-Karte (Größen-Zeile „$50K" gefunden): in einer Zugangs-Mail steht davor nur Begrüßungstext — ein
         // „FundedNext" darin hätte über /FUNDED/ „Funded CFD" ergeben; ohne Karte gewinnt Vorlage/Formular (23.10.2026, Vorlage „… Phase 1")
         const typZeile = si >= 0 ? (/(CHALLENGE|FUNDED)[^\n]*/i.exec(teil) || [''])[0] : ''
@@ -62622,7 +62626,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2363'
+  const OS_TAB_BUILD = '2026-09-22.2364'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
