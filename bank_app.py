@@ -22,6 +22,7 @@ import sys
 
 import kapital_app as K
 import bank_auszug
+import zahlungsmittel_app
 
 A = {}                         # Namensraum von app.py — gefüllt in registrieren()
 
@@ -179,6 +180,7 @@ def _fehler(wo, e):
 def registrieren(app, ns):
     A.update(ns)
     bank_auszug.registrieren(app, ns, sys.modules[__name__])   # BK6: Kontoauszüge + Abgleich (/admin/bank/auszug*)
+    zahlungsmittel_app.registrieren(app, ns, sys.modules[__name__])   # FI2 (30.11.2026): Zahlungsmittel je ID (/admin/zahlungsmittel*)
 
     @app.route("/admin/bank", methods=["GET", "OPTIONS"])
     def admin_bank():

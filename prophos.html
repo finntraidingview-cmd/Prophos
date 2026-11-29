@@ -1723,6 +1723,43 @@
     #dashboard-view #adm-pane-bank .bk-sheet td{padding-left:2px!important;padding-right:2px!important}
     #adm-pane-bank .bk-sheet th:nth-child(1){width:112px!important}
   }
+  /* ZAHLUNGSMITTEL (FI2, 30.11.2026): eine Karte je ID, Zeilen wie die Bankkonto-Liste, Formular inline */
+  #adm-pane-zm .kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  #adm-pane-zm .zm-schalter{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--sub);cursor:pointer}
+  #adm-pane-zm .zm-msgzeile{font-size:12.5px;min-height:0;margin:0 2px 8px;color:var(--danger)} #adm-pane-zm .zm-msgzeile:empty{display:none}
+  #adm-pane-zm .zm-msgzeile.gut{color:var(--good)}
+  #adm-pane-zm .zm-karte{margin-top:14px}
+  #adm-pane-zm .zm-kopf{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  #adm-pane-zm .zm-kopf .panel-title{font-size:15px} #adm-pane-zm .zm-kopf .panel-sub{margin:0}
+  #adm-pane-zm .zm-kopf .zm-neu-auf{margin-left:auto;padding:6px 11px;font-size:12.5px}
+  #adm-pane-zm .zm-zeile{display:grid;grid-template-columns:minmax(0,1.5fr) 60px minmax(0,1.3fr) 140px 50px 150px;gap:12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--border-soft)}
+  #adm-pane-zm .zm-zeile:last-child{border-bottom:0}
+  #adm-pane-zm .zm-zeile.is-archiv{opacity:.55}
+  #adm-pane-zm .zm-name{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #adm-pane-zm .zm-name small{display:block;font-weight:400;font-size:11.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis}
+  #adm-pane-zm .zm-tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;margin-left:6px;vertical-align:1px}
+  #adm-pane-zm .zm-tag.std{color:var(--violet);background:var(--violet-tint)} #adm-pane-zm .zm-tag.arch{color:var(--sub);background:var(--surface-tint)}
+  #adm-pane-zm .zm-w,#adm-pane-zm .zm-q,#adm-pane-zm .zm-n{font-size:12.5px;color:var(--sub)}
+  #adm-pane-zm .zm-q{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #adm-pane-zm .zm-saldo{font-size:13.5px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  #adm-pane-zm .zm-saldo.leer{font-weight:400;color:var(--sub-2)} #adm-pane-zm .zm-saldo.minus{color:var(--danger)}
+  #adm-pane-zm .zm-n{text-align:right;font-variant-numeric:tabular-nums}
+  #adm-pane-zm .zm-akt{display:flex;gap:2px;justify-content:flex-end;white-space:nowrap}
+  #adm-pane-zm .zm-knopf{border:0;background:none;color:var(--sub);cursor:pointer;font:inherit;font-size:12.5px;padding:3px 6px;border-radius:6px}
+  #adm-pane-zm .zm-knopf:hover{color:var(--ink);background:var(--surface-tint)}
+  #adm-pane-zm .zm-knopf.std:hover{color:var(--violet)}
+  #adm-pane-zm .zm-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px;background:var(--surface-tint);border-radius:10px;margin:8px 0 4px}
+  #adm-pane-zm .zm-form input,#adm-pane-zm .zm-form select{flex:1;min-width:0;padding:8px 10px;border:1.5px solid var(--border);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px}
+  #adm-pane-zm .zm-form select{flex:0 0 auto} #adm-pane-zm .zm-form .zm-f-name{flex:2;min-width:150px}
+  #adm-pane-zm .zm-form .btn{padding:7px 13px}
+  #adm-pane-zm .zm-leer-id{font-size:12.5px;color:var(--sub);padding:8px 4px}
+  @media (max-width:820px){
+    #adm-pane-zm .zm-zeile{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name saldo" "q akt";row-gap:4px}
+    #adm-pane-zm .zm-name{grid-area:name} #adm-pane-zm .zm-saldo{grid-area:saldo} #adm-pane-zm .zm-q{grid-area:q} #adm-pane-zm .zm-akt{grid-area:akt}
+    #adm-pane-zm .zm-w,#adm-pane-zm .zm-n{display:none}
+    #adm-pane-zm .zm-name{white-space:normal}   /* Handy: der Standard-Hinweis darf nicht hinter „…“ verschwinden */
+    #adm-pane-zm .zm-form :is(input,select,button){flex:1 1 100%}    /* Handy: Formular untereinander statt abgeschnitten */
+  }
   #dashboard-view .adm-vl-chip.is-off{opacity:.45}
   #dashboard-view .adm-sub{font-size:11.5px;color:var(--sub-2);font-weight:400}
   /* Kapitel „Ohne Hedge" (24.09.2026, Finn: „riesen Umstieg — geh alles durch, jedes Einzelne"):
@@ -15032,6 +15069,7 @@
           <button type="button" role="tab" class="active" data-adm-fin-sicht="uebersicht">Übersicht</button>
           <button type="button" role="tab" data-adm-fin-sicht="wallet">Meta Wallet</button>
           <button type="button" role="tab" data-adm-fin-sicht="bank">Bankkonto</button>
+          <button type="button" role="tab" data-adm-fin-sicht="zm">Zahlungsmittel</button>
         </div>
         <!-- ÜBERSICHT (BK2): Meta Wallet + Bankkonto zusammen, in USD (Bank-EUR über fx_usd_eur wie Kapital/Winning Days). Daten aus den
              beiden Bereichen (wallets/walBal, bkDaten) — kein eigener Server-Weg; fsRender läuft nach jedem Laden beider Seiten. -->
@@ -15434,6 +15472,42 @@
             <p style="font-size:11.5px;color:var(--sub-2);margin:14px 2px 0;line-height:1.6">
               Alles von Hand: Prophos führt die Bankkonten, die alten Sheets „Finanzen &lt;Name&gt;" bleiben unverändert als Archiv.
               IBANs sieht nur, wer Kapital sehen darf. Kartendaten gehören nicht hierher.
+            </p>
+          </div>
+        </div>
+
+        <!-- ZAHLUNGSMITTEL (FI2, 30.11.2026, Stufe 1 aus dem Konstrukt FI1). Finn: „Ich füge einfach ein Finanzmittel hinzu und benenne es,
+             z. B. ‚Revolut-Account‘ — jeder Kunde kann unendlich viele haben. Jedes ist genau gleich aufgebaut, eines ist das Default-Zahlungsmittel.“
+             → je ID eine Karte: Name · Währung · Kennung · Verknüpfung (Bankkonto/Wallet) · Saldo der Verknüpfung · Buchungen; „als Standard“,
+             ✎ Ändern, × Entfernen (ohne Buchungen weg, sonst archiviert), „+ Hinzufügen“. Daten nur über /admin/zahlungsmittel (Gate wie Bankkonto).
+             Stufe 2 (Konto-Kauf bucht auf den Standard) kommt danach in ACCOUNTS/BULK ADD. -->
+        <div id="adm-pane-zm" hidden>
+          <div id="zm-msg" style="font-size:12.5px;color:var(--sub);padding:6px 2px">Lade…</div>
+          <div id="zm-body" hidden>
+            <div class="adm-toolbar">
+              <select id="zm-person" class="adm-f"><option value="">Alle IDs</option></select>
+              <label class="zm-schalter"><input type="checkbox" id="zm-archiv"> Archivierte zeigen</label>
+              <button class="btn btn-ghost" id="zm-refresh" title="Neu laden" style="padding:8px 12px">↻</button>
+              <span id="zm-info" class="fin-info"></span>
+            </div>
+            <div id="zm-l-msg" class="zm-msgzeile"></div>
+            <div class="kpis">
+              <div class="kpi">
+                <div class="kpi-label">Zahlungsmittel</div>
+                <div class="kpi-value" id="zm-k-n">–</div>
+                <div class="kpi-delta delta-neutral" id="zm-k-n-sub">–</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">IDs ohne Standard</div>
+                <div class="kpi-value" id="zm-k-ohne">–</div>
+                <div class="kpi-delta delta-neutral" id="zm-k-ohne-sub">–</div>
+              </div>
+            </div>
+            <div id="zm-ids"></div>
+            <div class="adm-empty" id="zm-leer" hidden>Keine IDs in dieser Gruppe.</div>
+            <p style="font-size:11.5px;color:var(--sub-2);margin:14px 2px 0;line-height:1.6">
+              Jedes Zahlungsmittel ist gleich aufgebaut: Name, Währung, Kennung. Genau eines je ID ist Standard — damit bucht später jeder Konto-Kauf,
+              solange beim Kauf nichts anderes gewählt wird. Entfernen geht nur ohne Buchungen, sonst wird archiviert. Kartendaten und IBANs gehören nicht in die Kennung.
             </p>
           </div>
         </div>
@@ -17937,6 +18011,7 @@
       if(!$('adm-pane-wd')?.hidden) window._wdTabOeffnen?.()
       if(!$('adm-pane-kapital')?.hidden) window._kisGruppeNeu?.()   // Kapital lädt sofort die Gruppe von oben (29.10.2026)
       if(!$('adm-pane-bank')?.hidden || !$('adm-pane-finsum')?.hidden) window._bkGruppeNeu?.()   // Bankkonto (BK1) + Übersicht (BK2) folgen der Gruppe von oben
+      if(!$('adm-pane-zm')?.hidden) window._zmGruppeNeu?.()   // FI2: Zahlungsmittel folgen der Gruppe von oben
       window._admPcsOeffnen?.()   // PC-Tabs neu zeichnen (Filter über _admGruppeOk)
     })
     /* Gerät merken (22.10.2026, Finn: „da mein MacBook … drin ist, nicht jedes Mal das Admin-Passwort
@@ -24960,11 +25035,152 @@
       const vor = admData ? Promise.resolve() : Promise.resolve(admLoad()).catch(() => {})
       vor.then(() => {
         const bankOk = window._admBankErlaubt?.() ?? true
-        const k = document.querySelector('#adm-fin-sicht [data-adm-fin-sicht="bank"]'); if(k) k.hidden = !bankOk
+        document.querySelectorAll('#adm-fin-sicht :is([data-adm-fin-sicht="bank"],[data-adm-fin-sicht="zm"])').forEach(k => { k.hidden = !bankOk })   // FI2: Zahlungsmittel wie Bankkonto
         return bankOk ? bkLaden() : null
       }).then(() => window._fsRender()).catch(() => {})
     }
     $('fs-person')?.addEventListener('change', () => fsRender())
+
+    /* ── ZAHLUNGSMITTEL (FI2, 30.11.2026, Stufe 1 aus dem Konstrukt FI1) ── Finn: „Ich füge einfach ein Finanzmittel hinzu und benenne es,
+     * z. B. ‚Revolut-Account‘ — jeder Kunde kann unendlich viele haben. Jedes ist genau gleich aufgebaut, eines ist das Default-Zahlungsmittel.“
+     * Admin → Finanzen → Zahlungsmittel: je ID eine Karte. Daten nur über /admin/zahlungsmittel (zahlungsmittel_app.py, Gate wie Bankkonto).
+     * Standard-Regeln stehen im Server (erstes = Standard, Nachfolger beim Archivieren/Entfernen) — hier nur Anzeige + Knöpfe.
+     * Eigene Verdrahtung (kein Sammel-Handler): ein Klick-Listener auf #zm-ids mit data-zm-*. */
+    let zmDaten = null, zmLaeuft = false, zmNochmal = false, zmForm = null   // zmForm = { uid, id? } — offenes Formular (Hinzufügen bzw. Ändern)
+    const ZM_WAEHRUNGEN = ['EUR', 'USD', 'USDT', 'USDC', 'AED', 'GBP']
+    const zmEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    const zmNf = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    const zmGeld = (v, w) => zmNf.format(Number(v) || 0) + ({ EUR: ' €', USD: ' $' }[w] || ' ' + (w || ''))
+    function zmGruppe(){
+      const s = window._admGruppeSicht?.()
+      if(!s || s.eingeschraenkt) return ''   // Verwalter: Server nimmt seine Gruppe
+      return s.gruppe || s.ht || ''
+    }
+    async function zmLaden(){
+      if(!$('adm-pane-zm')) return
+      if(zmLaeuft){ zmNochmal = true; return }   // wie bkLaden: ein Laden während eines laufenden genau einmal nachholen
+      zmLaeuft = true
+      const msg = $('zm-msg')
+      if(!zmDaten){ msg.hidden = false; msg.textContent = 'Lade…' }
+      try{
+        const g = zmGruppe()
+        const r = await rgApi('/admin/zahlungsmittel?ansicht=admin' + (g ? '&gruppe=' + encodeURIComponent(g) : ''), { raw: true })
+        const d = await r.json().catch(() => ({}))
+        if(r.status === 401 || r.status === 403){ zmDaten = null; $('zm-body').hidden = true; msg.hidden = false; msg.textContent = 'Kein Zugriff: ' + (d.error || ('HTTP ' + r.status)); return }
+        if(!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status))
+        zmDaten = d; msg.hidden = true; $('zm-body').hidden = false; zmRender()
+      }catch(e){
+        msg.hidden = false; msg.textContent = 'Zahlungsmittel nicht verfügbar: ' + (e.message || e)
+      }finally{ zmLaeuft = false }
+      if(zmNochmal){ zmNochmal = false; await zmLaden() }
+    }
+    window._zmOeffnen = () => zmLaden()
+    window._zmGruppeNeu = () => { zmDaten = null; zmForm = null; $('zm-body').hidden = true; return zmLaden().catch(() => {}) }
+    window._zmStub = d => { zmDaten = d; $('zm-msg').hidden = true; $('zm-body').hidden = false; zmRender() }   // Test-Haken wie _bkStub (ohne Login zeichnen)
+
+    function zmFormHtml(uid, z){
+      const frei = (zmDaten.frei || {})[uid] || []
+      const w = z ? z.waehrung : 'EUR'
+      return `<div class="zm-form" data-zm-form="${zmEsc(uid)}">
+        <input class="zm-f-name" id="zm-f-name" placeholder="Name, z. B. Revolut-Account" maxlength="80" autocomplete="off" value="${zmEsc(z ? z.name : '')}">
+        <select id="zm-f-w" title="Währung">${ZM_WAEHRUNGEN.map(x => `<option${x === w ? ' selected' : ''}>${x}</option>`).join('')}</select>
+        <input id="zm-f-kennung" placeholder="Kennung (optional, keine IBAN/Karte)" maxlength="120" autocomplete="off" value="${zmEsc(z ? z.kennung || '' : '')}">
+        ${!z && frei.length ? `<select id="zm-f-quelle" title="Mit vorhandenem Bankkonto oder Wallet verknüpfen"><option value="">ohne Verknüpfung</option>${frei.map((f, i) => `<option value="${i}">${zmEsc(f.text)}</option>`).join('')}</select>` : ''}
+        <button type="button" class="btn btn-primary" data-zm-ok>${z ? 'Speichern' : 'Hinzufügen'}</button>
+        ${z ? `<button type="button" class="btn btn-ghost" data-zm-aktiv="${z.aktiv === false ? '1' : '0'}">${z.aktiv === false ? 'Wieder aktiv' : 'Archivieren'}</button>` : ''}
+        <button type="button" class="btn btn-ghost" data-zm-abbruch>Abbrechen</button>
+      </div>`
+    }
+    function zmRender(){
+      const d = zmDaten; if(!d) return
+      const pers = d.personen || [], alle = d.zahlungsmittel || [], archiv = $('zm-archiv').checked
+      { const sel = $('zm-person'), alt = sel.value
+        sel.innerHTML = '<option value="">Alle IDs</option>' + pers.map(p => `<option value="${zmEsc(p.user_id)}">${zmEsc(p.name)}</option>`).join('')
+        sel.value = [...sel.options].some(o => o.value === alt) ? alt : '' }
+      const filter = $('zm-person').value
+      const aktiv = alle.filter(z => z.aktiv !== false)
+      const ohne = pers.filter(p => !aktiv.some(z => String(z.user_id) === p.user_id && z.standard))
+      $('zm-k-n').textContent = String(aktiv.length)
+      $('zm-k-n-sub').textContent = `${new Set(aktiv.map(z => String(z.user_id))).size} von ${pers.length} IDs` + (alle.length > aktiv.length ? ` · ${alle.length - aktiv.length} archiviert` : '')
+      $('zm-k-ohne').textContent = String(ohne.length)
+      $('zm-k-ohne-sub').textContent = ohne.length ? ohne.slice(0, 3).map(p => p.name).join(', ') + (ohne.length > 3 ? ' …' : '') : 'jede ID hat einen Standard'
+      $('zm-info').textContent = d.buchungen_lesbar === false ? 'Buchungen gerade nicht lesbar — Entfernen archiviert vorsichtshalber' : ''
+      const box = $('zm-ids'); box.innerHTML = ''
+      const zeigen = pers.filter(p => !filter || p.user_id === filter)
+      $('zm-leer').hidden = !!zeigen.length
+      for(const p of zeigen){
+        const l = alle.filter(z => String(z.user_id) === p.user_id && (archiv || z.aktiv !== false))
+          .sort((a, b) => (b.standard ? 1 : 0) - (a.standard ? 1 : 0) || (a.aktiv === false) - (b.aktiv === false) || String(a.created_at).localeCompare(String(b.created_at)))
+        const nAktiv = alle.filter(z => String(z.user_id) === p.user_id && z.aktiv !== false).length
+        const karte = document.createElement('div'); karte.className = 'panel zm-karte'; karte.dataset.zmUid = p.user_id
+        let h = `<div class="zm-kopf"><div class="panel-title"></div><div class="panel-sub">${nAktiv} ${nAktiv === 1 ? 'Zahlungsmittel' : 'Zahlungsmittel'}</div>` +
+          `<button type="button" class="btn btn-ghost zm-neu-auf" data-zm-neu>+ Hinzufügen</button></div>`
+        if(zmForm && zmForm.uid === p.user_id && !zmForm.id) h += zmFormHtml(p.user_id, null)
+        if(!l.length && !(zmForm && zmForm.uid === p.user_id)) h += `<div class="zm-leer-id">Noch kein Zahlungsmittel — „+ Hinzufügen“.</div>`
+        for(const z of l){
+          if(zmForm && zmForm.id === String(z.id)){ h += zmFormHtml(p.user_id, z); continue }
+          const q = z.quelle, saldo = q && q.saldo != null ? zmGeld(q.saldo, q.waehrung) : '–'
+          h += `<div class="zm-zeile${z.aktiv === false ? ' is-archiv' : ''}" data-zm-id="${zmEsc(z.id)}">
+            <div class="zm-name">${zmEsc(z.name)}${z.standard ? '<span class="zm-tag std">Standard</span>' : ''}${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}${z.kennung ? `<small>${zmEsc(z.kennung)}</small>` : ''}</div>
+            <div class="zm-w">${zmEsc(z.waehrung)}</div>
+            <div class="zm-q" title="${zmEsc(q ? q.text : 'nicht verknüpft')}">${q ? zmEsc(q.text) : 'nicht verknüpft'}</div>
+            <div class="zm-saldo${saldo === '–' ? ' leer' : Number(q.saldo) < 0 ? ' minus' : ''}" title="${q && q.stand ? 'Stand ' + zmEsc(q.stand) : 'Saldo der Verknüpfung'}">${saldo}</div>
+            <div class="zm-n" title="Buchungen">${Number(z.buchungen) || 0}</div>
+            <div class="zm-akt">${z.standard || z.aktiv === false ? '' : '<button type="button" class="zm-knopf std" data-zm-std>als Standard</button>'}<button type="button" class="zm-knopf" data-zm-edit title="Ändern">✎</button><button type="button" class="zm-knopf" data-zm-del title="${z.belegt ? 'Hat Buchungen — wird archiviert' : 'Entfernen'}">×</button></div>
+          </div>`
+        }
+        karte.innerHTML = h
+        karte.querySelector('.panel-title').textContent = p.name
+        box.appendChild(karte)
+      }
+      if(zmForm) setTimeout(() => $('zm-f-name')?.focus(), 0)
+    }
+    async function zmSenden(methode, body, gutText){
+      const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
+      try{
+        const d = await rgApi('/admin/zahlungsmittel/eintrag?ansicht=admin', { method: methode, body: JSON.stringify(body) })
+        zmForm = null
+        await zmLaden()
+        m.className = 'zm-msgzeile gut'; m.textContent = typeof gutText === 'function' ? gutText(d) : (gutText || 'Gespeichert.')
+        return true
+      }catch(e){
+        m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e)
+        return false
+      }
+    }
+    function zmFormSenden(form){
+      const uid = form.dataset.zmForm, name = $('zm-f-name').value.trim()
+      if(!name){ $('zm-f-name').focus(); return }
+      const body = { name, waehrung: $('zm-f-w').value, kennung: $('zm-f-kennung').value.trim() }
+      if(zmForm?.id) return zmSenden('PATCH', Object.assign(body, { id: zmForm.id }), 'Gespeichert.')
+      const qi = $('zm-f-quelle')?.value
+      const q = qi !== undefined && qi !== '' ? ((zmDaten.frei || {})[uid] || [])[Number(qi)] : null
+      if(q?.bank_konto_id) body.bank_konto_id = q.bank_konto_id
+      if(q?.wallet_adresse) body.wallet_adresse = q.wallet_adresse
+      return zmSenden('POST', Object.assign(body, { user_id: uid }), d => d.standard ? `„${name}“ hinzugefügt — Standard dieser ID.` : `„${name}“ hinzugefügt.`)
+    }
+    $('zm-ids')?.addEventListener('click', ev => {
+      const t = ev.target.closest('[data-zm-neu],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-std],[data-zm-edit],[data-zm-del]')
+      if(!t) return
+      const karte = t.closest('[data-zm-uid]'), zeile = t.closest('[data-zm-id]'), zid = zeile?.dataset.zmId
+      const z = zid ? (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zid) : null
+      if('zmNeu' in t.dataset){ zmForm = { uid: karte.dataset.zmUid }; zmRender(); return }
+      if('zmAbbruch' in t.dataset){ zmForm = null; zmRender(); return }
+      if('zmOk' in t.dataset){ zmFormSenden(t.closest('[data-zm-form]')); return }
+      if('zmAktiv' in t.dataset){ const an = t.dataset.zmAktiv === '1'; zmSenden('PATCH', { id: zmForm.id, aktiv: an }, an ? 'Wieder aktiv.' : 'Archiviert.'); return }
+      if('zmEdit' in t.dataset){ zmForm = { uid: karte.dataset.zmUid, id: zid }; zmRender(); return }
+      if(!z) return
+      if('zmStd' in t.dataset){ zmSenden('PATCH', { id: zid, standard: true }, `„${z.name}“ ist jetzt Standard.`); return }
+      if('zmDel' in t.dataset){
+        const frage = z.belegt ? `„${z.name}“ hat Buchungen und wird archiviert (nicht gelöscht). Weiter?` : `„${z.name}“ entfernen?`
+        if(!confirm(frage)) return
+        zmSenden('DELETE', { id: zid }, d => (d.archiviert ? `„${z.name}“ archiviert (hat Buchungen).` : `„${z.name}“ entfernt.`) + (d.neuer_standard ? ' Neuer Standard gesetzt.' : ''))
+      }
+    })
+    $('zm-ids')?.addEventListener('keydown', ev => { if(ev.key === 'Enter' && ev.target.closest('[data-zm-form]') && ev.target.tagName === 'INPUT'){ ev.preventDefault(); zmFormSenden(ev.target.closest('[data-zm-form]')) } })
+    $('zm-person')?.addEventListener('change', () => zmRender())
+    $('zm-archiv')?.addEventListener('change', () => zmRender())
+    $('zm-refresh')?.addEventListener('click', () => zmLaden())
     window._kisGruppeNeu = () => { kisDaten = null; $('kis-body').hidden = true; kisLaden() }
     window._kisStub = d => { kisDaten = d; $('kis-body').hidden = false; const m = $('kis-msg'); if(m) m.style.display = 'none'; kisRender() }   // UNT6: Test-Haken wie _admStub (Kapital ohne Login zeichnen)
     const kisEur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
@@ -25817,7 +26033,7 @@
       const ADM_SUB = { overview: 'Kapitalverteilung über alle Personen', planer: 'Challenge-Planer · alle IDs', fplaner: 'Funded-Planer · alle IDs', fcfd: 'Funded-CFD-Planer · alle IDs', wd: 'Winning-Day-Farmer · alle IDs', stat: 'Statistik · Kapitel · Acc-Käufe', fin: 'Payouts · alle IDs', konten: 'Alle Accounts · alle IDs', kaufplan: 'Kaufplan · Ziele, Mindest-Chance, Freigaben', mail: 'Mail · alle IDs', kontomail: 'Konten aus Mail & TV · alle IDs', wallet: 'Wallets und Bankkonten · alle IDs', kompass: 'Kompass · Pascals Bot', rg: 'Rechnungen', kasse: 'Kasse', auftrag: 'Auftrag', kapitel: 'Kapitel', buys: 'Acc-Käufe' }
       const admSubSetzen = name => { const s = ADM_SUB[name] || ''; const v = document.querySelector('.view[data-view="kasse"] .view-sub'); if(v) v.textContent = s; const t = document.getElementById('topbarSub'); if(t && document.querySelector('.view[data-view="kasse"].active')) t.textContent = s }
       let admMailSicht = 'mails'   // Reiter Mail: 'mails' | 'konten' (29.10.2026), gilt bis zum Neuladen
-      let admFinSicht = 'uebersicht'   // Reiter Finanzen: 'uebersicht' | 'wallet' | 'bank' (BK1 24.11. / BK2 25.11.2026: Start = Übersicht), gilt bis zum Neuladen
+      let admFinSicht = 'uebersicht'   // Reiter Finanzen: 'uebersicht' | 'wallet' | 'bank' | 'zm' (BK1 24.11. / BK2 25.11. / FI2 30.11.2026: Start = Übersicht), gilt bis zum Neuladen
       document.getElementById('adm-fin-sicht')?.addEventListener('click', ev => {
         const c = ev.target.closest('[data-adm-fin-sicht]'); if(!c || c.dataset.admFinSicht === admFinSicht) return
         admFinSicht = c.dataset.admFinSicht
@@ -25858,7 +26074,7 @@
         $('adm-pane-kontomail').hidden = !(name === 'mail' && mailSicht === 'konten')   // Konten aus Mail (29.10.2026), seit dem Zusammenlegen nur über den Umschalter
         $('adm-pane-kasse').hidden    = name !== 'kasse'
         // Finanzen (BK1, 24.11.2026): Umschalter Meta Wallet · Bankkonto, Meta Wallet unverändert in adm-pane-wallet
-        if(admFinSicht === 'bank' && !(window._admBankErlaubt?.() ?? true)) admFinSicht = 'uebersicht'
+        if((admFinSicht === 'bank' || admFinSicht === 'zm') && !(window._admBankErlaubt?.() ?? true)) admFinSicht = 'uebersicht'   // FI2: Zahlungsmittel = dasselbe Recht wie Bankkonto
         // BK2: Umschalter für alle Finanzen-Logins; ohne Kapital-Recht nur ohne den Bankkonto-Knopf
         if($('adm-fin-sicht')){
           const bankOk = window._admBankErlaubt?.() ?? true
@@ -25866,12 +26082,13 @@
           $('adm-fin-sicht').querySelectorAll('[data-adm-fin-sicht]').forEach(c => {
             const on = c.dataset.admFinSicht === admFinSicht
             c.classList.toggle('active', on); c.setAttribute('aria-selected', String(on))
-            if(c.dataset.admFinSicht === 'bank') c.hidden = !bankOk
+            if(c.dataset.admFinSicht === 'bank' || c.dataset.admFinSicht === 'zm') c.hidden = !bankOk
           })
         }
         if($('adm-pane-finsum')) $('adm-pane-finsum').hidden = !(name === 'wallet' && admFinSicht === 'uebersicht')
         $('adm-pane-wallet').hidden   = !(name === 'wallet' && admFinSicht === 'wallet')
         if($('adm-pane-bank')) $('adm-pane-bank').hidden = !(name === 'wallet' && admFinSicht === 'bank')
+        if($('adm-pane-zm')) $('adm-pane-zm').hidden = !(name === 'wallet' && admFinSicht === 'zm')   // FI2 Zahlungsmittel
         $('adm-pane-kapital').hidden  = name !== 'kapital'   // Kapital (29.10.2026)
         $('adm-pane-rg').hidden       = name !== 'rg'
         $('adm-pane-wd').hidden       = name !== 'wd'
@@ -25898,6 +26115,7 @@
         if(name === 'wallet' && admFinSicht === 'wallet') walOpen()
         if(name === 'wallet' && admFinSicht === 'uebersicht') window._fsOeffnen?.()   // BK2: lädt Meta Wallet + Bankkonto im Hintergrund
         if(name === 'wallet' && admFinSicht === 'bank') window._bkOeffnen?.()   // Bankkonto: lädt /admin/bank bei jedem Öffnen
+        if(name === 'wallet' && admFinSicht === 'zm') window._zmOeffnen?.()     // FI2: lädt /admin/zahlungsmittel bei jedem Öffnen
         if(name === 'kapital') kisOeffnen()   // Kapital (29.10.2026): rechnet bei jedem Öffnen neu
         if(name === 'stat') admBuysRender()   // Acc-Käufe unter Statistik (08.10.2026); Daten kommen aus admLoad — hier nur neu zeichnen
         if(name === 'fin')  admFinRender()
@@ -62849,7 +63067,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2367'
+  const OS_TAB_BUILD = '2026-09-22.2368'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

@@ -1,0 +1,322 @@
+"""Zahlungsmittel je ID — Admin → Finanzen → Zahlungsmittel (FI2, Stufe 1 aus dem Konstrukt FI1, 30.11.2026).
+
+Finn 30.11.2026: „Ich füge einfach ein Finanzmittel hinzu und benenne es, z. B. ‚Revolut-Account‘ — jeder Kunde kann unendlich viele
+haben. Jedes ist genau gleich aufgebaut, eines ist das Default-Zahlungsmittel.“
+
+  zahlungsmittel   je ID beliebig viele: Name (frei), Währung, Kennung/Notiz, genau eines Standard; optional verknüpft mit einem
+                   Bankkonto (bank_konten) oder einer Wallet-Adresse (id_wallets) — nur Verweis, IBAN/Adresse wird nicht kopiert.
+  Entfernen        nur ohne Buchungen (transactions.zahlungsmittel_id, dazu die Buchungen eines verknüpften Bankkontos); sonst archivieren.
+  Standard         genau einer je ID unter den aktiven. Das erste Zahlungsmittel einer ID wird Standard; wird der Standard archiviert oder
+                   entfernt, rückt das älteste aktive nach (standard_nachfolger).
+
+Hängt wie bank_auszug.py an bank_app.registrieren (app.py bleibt unberührt). Tabelle mit RLS ohne Policy für Logins → nur Service-Key.
+Gate und Gruppen-Wahl wie /admin/bank (kapital_app._gate: Finn + Pascal alle Gruppen, Verwalter nur seine, sonst 403).
+Fehlerantworten wie bank_app: nur der Fehlertyp, nie Zeilenwerte (Kennung/Adresse).
+"""
+import re
+from datetime import datetime, timedelta, timezone
+
+from flask import request, jsonify
+
+import kapital_app as K
+
+A = {}            # Namensraum von app.py — gefüllt in registrieren()
+B = None          # bank_app (Gruppen-, Mitglieder-, Namens-Helfer)
+
+WAEHRUNGEN = ("EUR", "USD", "USDT", "USDC", "AED", "GBP")   # wie der check in sql/2026-11-30_fi2_zahlungsmittel.sql
+FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at"
+
+
+def _txt(v, n):
+    s = str(v or "").strip()
+    return s[:n] or None
+
+
+def felder(body, neu):
+    """REIN RECHNEND (Selbsttest): Felder für Anlegen/Ändern prüfen → (dict, fehler). neu=True: Name Pflicht, Währung Standard EUR.
+    standard/aktiv/Verknüpfung gehen NICHT hier durch (eigene Wege mit Regeln)."""
+    f = {}
+    if "name" in body or neu:
+        n = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()
+        if not n:
+            return None, "Name fehlt — z. B. „Revolut-Account“"
+        if len(n) > 80:
+            return None, "Name höchstens 80 Zeichen"
+        f["name"] = n
+    if "waehrung" in body or neu:
+        w = str(body.get("waehrung") or "EUR").strip().upper()
+        if w not in WAEHRUNGEN:
+            return None, "Währung: " + ", ".join(WAEHRUNGEN)
+        f["waehrung"] = w
+    if "kennung" in body:
+        f["kennung"] = _txt(body.get("kennung"), 120)
+    if "notiz" in body:
+        f["notiz"] = _txt(body.get("notiz"), 300)
+    return f, None
+
+
+def standard_nachfolger(liste, ohne_id):
+    """REIN RECHNEND (Selbsttest): wer wird Standard, wenn ohne_id wegfällt? Ältestes aktives der übrigen (created_at, dann id) | None."""
+    rest = [z for z in liste if str(z.get("id")) != str(ohne_id) and z.get("aktiv") is not False]
+    rest.sort(key=lambda z: (str(z.get("created_at") or ""), str(z.get("id"))))
+    return str(rest[0]["id"]) if rest else None
+
+
+def belegt(z, bank_anzahl, tx_anzahl):
+    """REIN RECHNEND (Selbsttest): hat das Zahlungsmittel Buchungen? Eigene (transactions) oder die des verknüpften Bankkontos."""
+    return (tx_anzahl.get(str(z.get("id"))) or 0) > 0 or (bool(z.get("bank_konto_id")) and (bank_anzahl.get(str(z["bank_konto_id"])) or 0) > 0)
+
+
+def kennung_kurz(adresse):
+    """Wallet-Adresse nur gekürzt anzeigen (0x12…abcd) — die volle steht in der Meta-Wallet-Ansicht."""
+    a = str(adresse or "")
+    return a if len(a) <= 12 else f"{a[:4]}…{a[-4:]}"
+
+
+def _tx_anzahl(ids):
+    """Buchungen je Zahlungsmittel aus transactions. Fehlt die Spalte noch (SQL nicht eingespielt) → {} und ok=False."""
+    if not ids:
+        return {}, True
+    try:
+        rows = A["_sb_all"]("transactions", {"select": "id,zahlungsmittel_id", "zahlungsmittel_id": K._in(ids), "order": "id.asc"}) or []
+    except Exception as e:
+        print(f"[zm] ⚠️ transactions: {type(e).__name__}", flush=True)
+        return {}, False
+    out = {}
+    for r in rows:
+        k = str(r.get("zahlungsmittel_id"))
+        out[k] = out.get(k, 0) + 1
+    return out, True
+
+
+def _bank_daten(konto_ids):
+    """Bankkonto-Verknüpfungen: {konto_id: {saldo, anzahl, letzte, bank, zweck, waehrung}} — Saldo wie /admin/bank (bank_app.saldo_rechnen)."""
+    if not konto_ids:
+        return {}
+    konten = A["_sb_all"]("bank_konten", {"select": "id,start_saldo,bank,zweck,waehrung", "id": K._in(konto_ids), "order": "id.asc"}) or []
+    buch = A["_sb_all"]("bank_buchungen", {"select": "id,konto_id,datum,betrag", "konto_id": K._in(konto_ids), "order": "id.asc"}) or []
+    s = B.saldo_rechnen(konten, buch)
+    return {str(k["id"]): dict(s.get(str(k["id"])) or {}, bank=k.get("bank"), zweck=k.get("zweck"), waehrung=k.get("waehrung")) for k in konten}
+
+
+def _wallet_saldo(paare):
+    """Wallet-Verknüpfungen: {(uid, adresse): {usdt, stand}} aus dem jüngsten Tages-Schnappschuss je Chain der letzten 14 Tage (wie die
+    Meta-Wallet-Ansicht). Nur Wallets DES Besitzers (Review FI2: dieselbe Adresse auf einer anderen Chain bei einer anderen ID zählte sonst mit)."""
+    if not paare:
+        return {}
+    ws = A["_sb_all"]("id_wallets", {"select": "id,address,person_uid", "person_uid": K._in({u for u, _ in paare}), "order": "id.asc"}) or []
+    zu = {}
+    for w in ws:
+        p = (str(w.get("person_uid")), str(w.get("address") or "").strip().lower())
+        if p in paare:
+            zu[str(w["id"])] = p
+    if not zu:
+        return {}
+    ab = (datetime.now(timezone.utc) - timedelta(days=14)).date().isoformat()
+    snaps = A["_sb_all"]("wallet_snapshots", {"select": "wallet_id,day,usdt", "wallet_id": K._in(zu), "day": f"gte.{ab}",
+                                              "order": "day.asc,wallet_id.asc"}) or []
+    letzte = {}
+    for s in snaps:
+        letzte[str(s["wallet_id"])] = (str(s.get("day") or ""), K._num(s.get("usdt")))
+    out = {}
+    for wid, (tag, usdt) in letzte.items():
+        a = zu[wid]
+        o = out.setdefault(a, {"usdt": 0.0, "stand": ""})
+        o["usdt"] = round(o["usdt"] + usdt, 2)
+        o["stand"] = max(o["stand"], tag)
+    return out
+
+
+def _zm_erlaubt(zid, erlaubt):
+    """→ Zahlungsmittel-Zeile, wenn es einer ID in einer erlaubten Gruppe gehört; sonst None."""
+    rows = K._sb("GET", "zahlungsmittel", {"select": FELDER, "id": f"eq.{zid}"}) or []
+    if not rows:
+        return None
+    return rows[0] if K._darf(erlaubt, B._uid_gruppe(rows[0]["user_id"])) else None
+
+
+def _liste_der_id(uid):
+    return K._sb("GET", "zahlungsmittel", {"select": FELDER, "user_id": f"eq.{uid}", "order": "created_at.asc,id.asc"}) or []
+
+
+def _standard_setzen(uid, zid):
+    """Erst alle anderen der ID ab, dann dieses an — umgekehrt scheiterte es am Index „ein Standard je ID“."""
+    jetzt = datetime.now(timezone.utc).isoformat()
+    K._sb("PATCH", "zahlungsmittel", {"user_id": f"eq.{uid}", "standard": "eq.true", "id": f"neq.{zid}"},
+          body={"standard": False, "updated_at": jetzt}, prefer="return=minimal")
+    if zid:
+        K._sb("PATCH", "zahlungsmittel", {"id": f"eq.{zid}", "aktiv": "eq.true"}, body={"standard": True, "updated_at": jetzt},
+              prefer="return=minimal")
+
+
+def _verknuepfung(body, uid):
+    """bank_konto_id / wallet_adresse aus dem Body prüfen: muss zur selben ID gehören. → (dict, fehler)."""
+    f = {}
+    if body.get("bank_konto_id"):
+        kid = K._uuid(body.get("bank_konto_id"))
+        rows = (K._sb("GET", "bank_konten", {"select": "id,user_id", "id": f"eq.{kid}"}) or []) if kid else []
+        if not rows or str(rows[0]["user_id"]) != str(uid):
+            return None, "Bankkonto gehört nicht zu dieser ID"
+        f["bank_konto_id"] = kid
+    if body.get("wallet_adresse"):
+        a = str(body.get("wallet_adresse") or "").strip().lower()
+        rows = K._sb("GET", "id_wallets", {"select": "id,address", "person_uid": f"eq.{uid}"}) or []
+        if not any(str(w.get("address") or "").strip().lower() == a for w in rows):
+            return None, "Wallet gehört nicht zu dieser ID"
+        f["wallet_adresse"] = a
+    if len(f) > 1:
+        return None, "entweder Bankkonto oder Wallet verknüpfen, nicht beides"
+    return f, None
+
+
+def _fehler(wo, e):
+    print(f"[zm] ⚠️ {wo}: {type(e).__name__}", flush=True)   # nur der Typ — PostgREST-Fehler können Zeilenwerte tragen
+    return jsonify({"ok": False, "error": f"Speichern/Lesen fehlgeschlagen ({type(e).__name__})"}), 502
+
+
+def registrieren(app, ns, bank_app):
+    global B
+    A.update(ns)
+    B = bank_app
+
+    @app.route("/admin/zahlungsmittel", methods=["GET", "OPTIONS"])
+    def admin_zahlungsmittel():
+        """Zahlungsmittel der IDs EINER Gruppe (?gruppe=, sonst HT bzw. die des Verwalters) mit Saldo der Verknüpfung, Buchungen,
+        dazu je ID die noch nicht verknüpften Bankkonten und Wallet-Adressen (Auswahl beim Hinzufügen)."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        try:
+            gruppen = B._gruppen(erlaubt)
+            gid = B._gruppe_waehlen(gruppen, K._uuid(request.args.get("gruppe")))
+            if not gid:
+                return jsonify({"ok": False, "error": "Keine Gruppe freigegeben"}), 403
+            uids = B._mitglieder(gid)
+            zm = A["_sb_all"]("zahlungsmittel", {"select": FELDER, "user_id": K._in(uids), "order": "created_at.asc,id.asc"}) if uids else []
+            konten = A["_sb_all"]("bank_konten", {"select": "id,user_id,bank,zweck,waehrung,aktiv", "user_id": K._in(uids),
+                                                  "order": "created_at.asc,id.asc"}) if uids else []
+            wallets = A["_sb_all"]("id_wallets", {"select": "person_uid,address,label,chain", "person_uid": K._in(uids),
+                                                  "order": "created_at.asc,id.asc"}) if uids else []
+            bank = _bank_daten([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")])
+            wal = _wallet_saldo({(str(z["user_id"]), str(z["wallet_adresse"])) for z in zm if z.get("wallet_adresse")})
+            tx, tx_ok = _tx_anzahl([str(z["id"]) for z in zm])
+            # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
+            # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
+            drin = {}
+            for z in zm:
+                d = drin.setdefault(str(z["user_id"]), (set(), set()))
+                if z.get("bank_konto_id"):
+                    d[0].add(str(z["bank_konto_id"]))
+                if z.get("wallet_adresse"):
+                    d[1].add(str(z["wallet_adresse"]))
+            for z in zm:
+                b = bank.get(str(z.get("bank_konto_id") or ""))
+                w = wal.get((str(z["user_id"]), str(z.get("wallet_adresse") or "")))
+                z["quelle"] = ({"art": "bank", "text": f"Bankkonto {b.get('bank') or ''} · {b.get('zweck') or ''}".replace("  ", " "),
+                                "saldo": b.get("saldo") if (b.get("anzahl") or 0) else None, "waehrung": b.get("waehrung"),
+                                "anzahl": b.get("anzahl") or 0} if b else
+                               {"art": "wallet", "text": "Wallet " + kennung_kurz(z.get("wallet_adresse")),
+                                "saldo": (w or {}).get("usdt"), "waehrung": "USDT", "stand": (w or {}).get("stand")} if z.get("wallet_adresse") else None)
+                z["buchungen"] = (tx.get(str(z["id"])) or 0) + ((b or {}).get("anzahl") or 0)
+                z["belegt"] = belegt(z, {str(z.get("bank_konto_id")): (b or {}).get("anzahl") or 0}, tx)
+                z["wallet"] = bool(z.pop("wallet_adresse", None))   # volle Adresse bleibt in der Meta-Wallet-Ansicht, hier nur gekürzt in quelle.text
+            namen = B._namen()
+            frei = {}
+            for u in uids:
+                drin_b, drin_w = drin.get(u, (set(), set()))
+                fb = [{"bank_konto_id": str(k["id"]), "text": f"Bankkonto {k.get('bank') or ''} · {k.get('zweck') or ''}".replace("  ", " "),
+                       "waehrung": k.get("waehrung") or "EUR"} for k in konten if str(k["user_id"]) == u and str(k["id"]) not in drin_b]
+                fw, gesehen = [], set()
+                for w in wallets:
+                    a = str(w.get("address") or "").strip().lower()
+                    if str(w.get("person_uid")) != u or not a or a in drin_w or a in gesehen:
+                        continue
+                    gesehen.add(a)
+                    fw.append({"wallet_adresse": a, "text": f"Wallet {kennung_kurz(a)}" + (f" · {w['label']}" if w.get("label") else ""),
+                               "waehrung": "USDT"})
+                if fb or fw:
+                    frei[u] = fb + fw
+            personen = sorted(({"user_id": u, "name": namen.get(u) or u[:8]} for u in uids), key=lambda p: p["name"].lower())
+        except Exception as e:
+            return _fehler("GET", e)
+        return jsonify({"ok": True, "gruppe": next(x for x in gruppen if x["id"] == gid), "gruppen": gruppen, "personen": personen,
+                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok})
+
+    @app.route("/admin/zahlungsmittel/eintrag", methods=["POST", "PATCH", "DELETE", "OPTIONS"])
+    def admin_zahlungsmittel_eintrag():
+        """POST {user_id, name, waehrung, kennung?, notiz?, bank_konto_id? | wallet_adresse?} · PATCH {id, name?, waehrung?, kennung?,
+        notiz?, standard: true, aktiv?} · DELETE {id} — ohne Buchungen weg, sonst archiviert (Antwort archiviert: true)."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        try:
+            if request.method == "POST":
+                uid = K._uuid(body.get("user_id"))
+                if not uid or not B._uid_gruppe(uid) or not K._darf(erlaubt, B._uid_gruppe(uid)):
+                    return jsonify({"ok": False, "error": "ID nicht freigegeben"}), 403
+                f, fehler = felder(body, True)
+                if fehler:
+                    return jsonify({"ok": False, "error": fehler}), 400
+                v, fehler = _verknuepfung(body, uid)
+                if fehler:
+                    return jsonify({"ok": False, "error": fehler}), 400
+                vorher = _liste_der_id(uid)
+                erstes = not any(z.get("standard") for z in vorher)                   # erstes (oder keins Standard) → wird Standard
+                neu = A["sb_insert"]("zahlungsmittel", dict(f, **v, user_id=uid, standard=False, angelegt_von=K._admin_uid() or None))
+                if erstes and neu and neu.get("id"):
+                    _standard_setzen(uid, str(neu["id"]))
+                return jsonify({"ok": True, "zahlungsmittel": neu, "standard": erstes})
+            zid = K._uuid(body.get("id"))
+            z = _zm_erlaubt(zid, erlaubt) if zid else None
+            if not z:
+                return jsonify({"ok": False, "error": "Zahlungsmittel nicht gefunden"}), 404
+            uid = str(z["user_id"])
+            if request.method == "DELETE":
+                b = _bank_daten([str(z["bank_konto_id"])]) if z.get("bank_konto_id") else {}
+                tx, tx_ok = _tx_anzahl([zid])
+                if not tx_ok:
+                    return jsonify({"ok": False, "error": "Buchungen nicht lesbar — lieber archivieren (✎ → Archivieren)"}), 409
+                ist_belegt = belegt(z, {str(z.get("bank_konto_id")): (b.get(str(z.get("bank_konto_id"))) or {}).get("anzahl") or 0}, tx)
+                nachf = standard_nachfolger(_liste_der_id(uid), zid) if z.get("standard") else None
+                if ist_belegt:
+                    A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"},
+                                   {"aktiv": False, "standard": False, "updated_at": datetime.now(timezone.utc).isoformat()})
+                else:
+                    K._sb("DELETE", "zahlungsmittel", {"id": f"eq.{zid}"}, prefer="return=minimal")
+                if z.get("standard") and nachf:
+                    _standard_setzen(uid, nachf)
+                return jsonify({"ok": True, "archiviert": ist_belegt, "neuer_standard": nachf if z.get("standard") else None})
+            # PATCH
+            f, fehler = felder(body, False)
+            if fehler:
+                return jsonify({"ok": False, "error": fehler}), 400
+            if "aktiv" in body:
+                f["aktiv"] = bool(body.get("aktiv"))
+                if not f["aktiv"]:
+                    f["standard"] = False
+            if body.get("standard") is True:
+                if f.get("aktiv") is False:            # Review FI2: Standard + Archivieren in einem Aufruf ließe die ID ohne Standard
+                    return jsonify({"ok": False, "error": "Standard und Archivieren gehen nicht zusammen"}), 400
+                if z.get("aktiv") is False and not f.get("aktiv"):
+                    return jsonify({"ok": False, "error": "Archiviertes Zahlungsmittel erst wieder aktivieren"}), 400
+            elif not f:
+                return jsonify({"ok": False, "error": "nichts zu ändern"}), 400
+            if f:
+                A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"}, dict(f, updated_at=datetime.now(timezone.utc).isoformat()))
+            nachf = None
+            if body.get("standard") is True:
+                _standard_setzen(uid, zid)
+            elif f.get("aktiv") is False and z.get("standard"):
+                nachf = standard_nachfolger(_liste_der_id(uid), zid)
+                if nachf:
+                    _standard_setzen(uid, nachf)
+            elif f.get("aktiv") is True and not any(x.get("standard") for x in _liste_der_id(uid)):
+                _standard_setzen(uid, zid)                                             # einziges aktives wieder da → Standard
+            return jsonify({"ok": True, "neuer_standard": nachf})
+        except Exception as e:
+            return _fehler("eintrag " + request.method, e)
