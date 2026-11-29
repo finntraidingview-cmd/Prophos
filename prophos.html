@@ -3272,6 +3272,25 @@
   .bulk-kl-kopf b{color:var(--ink);font-size:13.5px;margin-left:3px} .bulk-kl-kopf .bkk-anz b{color:var(--violet)} .bulk-kl-kopf .bkk-block{margin-left:auto}
   .bulk-kl-kopf .bkk-hinweis{flex-basis:100%;font-size:11.5px;color:var(--sub-2)}
   .bulk-kl-kopf .bkk-hinweis.bkk-warn{color:var(--warn-ink,#b45309);font-weight:600}
+  /* SC3 Stufe 3 (30.11.2026): Screenshots im Bulk-Fenster — Einfüge-Fläche + Warteschlange je Bild */
+  .bulk-bild-zone{display:flex;align-items:center;gap:12px;padding:12px 14px;margin-top:8px;border:1.5px dashed var(--border);border-radius:10px;cursor:pointer;outline:none;
+    transition:border-color .15s,background .15s}
+  .bulk-bild-zone:hover,.bulk-bild-zone:focus-visible,.bulk-bild-zone.zieh{border-color:var(--violet);background:color-mix(in srgb,var(--violet) 7%,transparent)}
+  .bulk-bild-ico{font-size:18px;flex:0 0 auto}
+  .bulk-bild-txt{font-size:12.5px;color:var(--ink-2,var(--ink));line-height:1.45}
+  .bulk-bild-txt small{display:block;color:var(--sub);font-size:11.5px;margin-top:2px}
+  .bulk-bild-txt kbd{font:500 11px var(--mono);background:var(--surface-tint);border:1px solid var(--border);border-radius:5px;padding:0 5px}
+  .bulk-bild-liste{display:flex;flex-direction:column;margin-top:8px;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+  .bulk-bild-liste[hidden]{display:none}
+  .bulk-bild-zeile{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 10px;border-top:1px solid var(--border);font-size:12px}
+  .bulk-bild-zeile:first-child{border-top:0}
+  .bulk-bild-zeile img{width:44px;height:30px;object-fit:cover;border-radius:5px;border:1px solid var(--border);display:block}
+  .bulk-bild-zeile .bb-was{color:var(--sub);min-width:0;font-variant-numeric:tabular-nums}
+  .bulk-bild-zeile .bb-was b{color:var(--ink);font-weight:600}
+  .bulk-bild-zeile .bb-was .bb-warn{color:var(--warn-ink,#b45309)}
+  .bulk-bild-zeile .bb-stand{font-weight:600;white-space:nowrap}
+  .bulk-bild-zeile .bb-stand.liest{color:var(--violet)} .bulk-bild-zeile .bb-stand.ok{color:var(--good-ink,#067647)} .bulk-bild-zeile .bb-stand.fehl{color:var(--danger-ink,#b91c1c)}
+  .bulk-bild-zeile button{border:0;background:none;color:var(--sub-2);cursor:pointer;font-size:14px;padding:2px 4px}
   @media (max-width:820px){
     .kl-z{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"f a" "g a" "p a";row-gap:2px}
     .kl-z.kl-zr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"g p" "a a";row-gap:6px;padding:8px 2px 8px 10px}
@@ -16532,6 +16551,16 @@
           <!-- External IDs = Pflicht + Einfügefeld (F16, 27.09.2026): reine ID-Liste oder ganzer Dashboard-Text (Tradeify, Topstep, FundedNext) -->
           <label>External IDs *</label>
           <textarea class="input" id="bulk-extids" rows="4" placeholder="Alles hier einfügen: eine Kennung je Zeile, den Text aus dem Dashboard der Firma (Tradeify, Topstep, FundedNext) oder die Zugangskarte/Mail (Login / Password / Server, auch mehrere Konten) — Kennungen, Passwort und Server werden herausgepickt" style="font-family:var(--mono);font-size:12.5px;resize:vertical" autocomplete="off"></textarea>
+          <!-- SC3 Stufe 3 (30.11.2026, Finn am Dialog: „Ich will hier direkt … unter External ID so ein Feld, wo ich einfach Strg+V drücken kann oder
+               das Foto normalerweise hochladen kann, wo es automatisch gelesen wird"): Bild-Ablage direkt unter der Textarea — ⌘/Strg+V irgendwo
+               im Dialog, Klick = Datei wählen, Ziehen; mehrere Bilder. Gelesen über /konten/bild-lesen; die Kennungen kommen in die Textarea
+               (eine je Zeile), Passwort/Server in die Zugangsdaten-Zeilen darunter. -->
+          <div class="bulk-bild-zone" id="bulk-bild-zone" tabindex="0" role="button" aria-label="Screenshot einfügen oder Datei wählen">
+            <span class="bulk-bild-ico">🖼</span>
+            <span class="bulk-bild-txt"><b>Screenshot einfügen</b> mit <kbd>⌘</kbd>/<kbd>Strg</kbd> + <kbd>V</kbd> oder <u>Foto hochladen</u> — mehrere nacheinander, auch hierher ziehen<small>Wird automatisch gelesen: Kennungen kommen oben ins Feld, Passwort und Server unten zu den Zugangsdaten.</small></span>
+            <input type="file" id="bulk-bild-datei" accept="image/*" multiple hidden>
+          </div>
+          <div class="bulk-bild-liste" id="bulk-bild-liste" hidden></div>
           <div id="bulk-paste-vorschau" style="display:none;margin-top:8px;border:1px solid var(--border);border-radius:10px;overflow:hidden"></div>
           <div id="bulk-paste-zaehler" style="font-size:12px;color:var(--sub);margin-top:6px"></div>
         </div>
@@ -53408,6 +53437,7 @@
       bEl.count.value    = ''
       bEl.startnum.value = '1'
       bulkPaste.bloecke = []; bulkPaste.an = new Map(); bulkPaste.vorlage = new Map(); bulkPaste.treffer = new Map(); bulkPaste.reset = new Set()   // F16: Kennungs-Zustand leeren
+      if(typeof bbLeeren === 'function') bbLeeren()   // SC3: Screenshot-Warteschlange leeren (alte Lesungen kommen nicht mehr an)
       bEl.template.value = ''
       bEl.extids.value   = ''
       if(bEl.creds) bEl.creds.value = ''
@@ -53468,6 +53498,7 @@
     window._bulkKaufliste = async kl => {
       openBulkModal()
       bulkKl = kl; bulkKlKopf(kl)
+      if(typeof bbHinweis === 'function') bbHinweis()   // SC3: Screenshot-Fläche sagt, dass bei fremder ID keine Passwörter mitgehen
       await loadBulkTemplates()
       const v = kl.vorlageId ? 'z:' + kl.vorlageId : ''
       if(v && [...bEl.tplSelect.options].some(o => o.value === v)){ bEl.tplSelect.value = v; applyTemplate(v); bEl.tplDelete.disabled = !bulkIstAdmin() }
@@ -53990,11 +54021,190 @@
     }
     bpEl.box?.addEventListener('input', () => {
       clearTimeout(bulkPaste.timer)
-      bulkPaste.timer = setTimeout(() => { bulkPaste.bloecke = bulkDashboardParsen(bpEl.box.value); bulkPaste.an = new Map(); bulkPaste.vorlage = new Map(); bulkPaste.reset = new Set(); bulkPasteRender(); bulkPastePruefen() }, 250)
+      bulkPaste.timer = setTimeout(() => { bulkPaste.bloecke = (typeof bbMischen === 'function' ? bbMischen : x => x)(bulkDashboardParsen(bpEl.box.value));   // SC3: + gelesene Screenshots
+      bulkPaste.an = new Map(); bulkPaste.vorlage = new Map(); bulkPaste.reset = new Set(); bulkPasteRender(); bulkPastePruefen() }, 250)
     })
     bEl.firm?.addEventListener('input', () => bulkPasteRender())
     bEl.type?.addEventListener('change', () => bulkPasteRender())
     bEl.cost?.addEventListener('input', () => bulkPasteRender())
+
+    /* KONTO PER SCREENSHOT (SC3 Stufe 3, 30.11.2026, Finn: „Einfach nur Schablone auswählen, Screenshot reinpasten, fertig. Einen Knopf
+     * drücken, der Rest wird alles automatisch gemacht. Dass ich auch mehrere Accounts gleichzeitig machen kann und immer in die
+     * Warteschlange reingepackt.“ — und nach .2366: „beides direkt auf einmal“, also im selben Bulk-Fenster neben dem Text-Einfügen).
+     * Jedes eingefügte Bild = eine Zeile der Warteschlange: verkleinern → POST /konten/bild-lesen (KI wie Mini-Finn, Bild wird dort nicht
+     * gespeichert) → die gelesenen Konten werden als BLÖCKE neben die Blöcke aus dem Textfeld gelegt (bbMischen) — dieselbe Form wie
+     * bulkDashboardParsen sie liefert ({id, firma, plattform, zugang:{password, server}}). Ab da gilt der bestehende Weg unverändert:
+     * Vorlage je Kennung, Dubletten-Prüfung, Zugangsdaten-Zeilen zum Nachbessern, „Echo direkt einrichten“, EIN Knopf „N Accounts anlegen“
+     * (saveBulkAccounts). Keine zweite Anlege-Logik.
+     * Ins Feld „External IDs“ kommen nur die KENNUNGEN (eine je Zeile, Finn: „die gelesenen Kennungen in die Textarea“) — nie Passwort/Server
+     * als Text (Gegenprüfung 30.11.: der Text-Leser hätte Konten verschiedener Bilder vermischt, Server des Vorgängers, Passwörter mit
+     * Leerzeichen gekürzt, und Passwörter stünden im Klartext im Feld). Passwort/Server reisen als Block mit (bbMischen) und erscheinen nur
+     * verdeckt in den Zugangsdaten-Zeilen, in der Warteschlange nur als ✓/fehlt. */
+    const bbEl = { zone: document.getElementById('bulk-bild-zone'), datei: document.getElementById('bulk-bild-datei'), liste: document.getElementById('bulk-bild-liste'),
+                   txt: document.querySelector('#bulk-bild-zone .bulk-bild-txt small') }
+    const bulkBild = { zeilen: [], nr: 0, laeuft: 0, lauf: 0 }
+    const BB_KANTE = 1568, BB_GLEICHZEITIG = 2
+    function bbVerkleinern(datei){   // wie das Support-Panel: lange Seite ≤ 1568 px, JPEG 0,85 — schickt kein Bild größer, als die API liest
+      return new Promise((ok, nein) => {
+        const url = URL.createObjectURL(datei), img = new Image()
+        img.onload = () => {
+          const f = Math.min(1, BB_KANTE / Math.max(img.naturalWidth, img.naturalHeight))
+          const w = Math.max(1, Math.round(img.naturalWidth * f)), h = Math.max(1, Math.round(img.naturalHeight * f))
+          const c = document.createElement('canvas'); c.width = w; c.height = h
+          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h)
+          URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.85))
+        }
+        img.onerror = () => { URL.revokeObjectURL(url); nein(new Error('Bild nicht lesbar — Screenshot neu aufnehmen')) }
+        img.src = url
+      })
+    }
+    // REIN RECHNEND: ein gelesenes Konto → Block wie aus bulkDashboardParsen. Firma nur am Server (wie BU3), sonst gewinnt die Vorlage;
+    // Größe und Typ immer aus der Vorlage (GR1: nie geraten). Werte einzeilig, ohne Steuerzeichen.
+    function bbBlock(k){
+      const eins = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+      const id = eins(k && k.login).replace(/\s+/g, ''); if(!id) return null
+      const pw = eins(k.passwort), srv = eins(k.server)
+      const firma = !srv ? '' : /ftmo/i.test(srv) ? 'FTMO' : /funded\s*next/i.test(srv) ? 'FundedNext' : bulkFirmaAusServer(srv)
+      const plat = /^MT[45]$/i.test(eins(k.plattform)) ? eins(k.plattform).toUpperCase() : (pw || srv) ? 'MT5' : ''
+      const zugang = (pw || srv) ? Object.assign({}, pw ? { password: pw } : {}, srv ? { server: srv } : {}) : null
+      return { id, titel: '', status: '', plattform: plat, firma, groesse: null, typ: '', balance: null, trailing: null, tvUebernehmen: false, zugang, ausBild: true }
+    }
+    window._bbBlock = bbBlock   // Test-Haken
+    // Blöcke aus dem Textfeld + gelesene Blöcke. Gleiche Kennung: der Text-Block bleibt (dort steht sie als Zeile), bekommt aber Zugang,
+    // Plattform und Firma aus dem Bild, wo ihm etwas fehlt — die Kennung allein im Feld trägt kein Passwort.
+    function bbMischen(ausText){
+      const out = (ausText || []).map(b => Object.assign({}, b)), je = new Map(out.map(b => [bulkKey(b.id), b]))
+      for(const r of bulkBild.zeilen) if(r.stand === 'ok') for(const b of (r.bloecke || [])){
+        const k = bulkKey(b.id), t = je.get(k)
+        if(!t){ const n = Object.assign({}, b); je.set(k, n); out.push(n); continue }
+        if(b.zugang && !(t.zugang && (t.zugang.password || t.zugang.server))) t.zugang = Object.assign({}, b.zugang)
+        if(!t.plattform && b.plattform) t.plattform = b.plattform
+        if(!t.firma && b.firma) t.firma = b.firma
+      }
+      return out
+    }
+    // Kennungen eines Bildes als eigene Zeilen ins Feld (nur fehlende) bzw. wieder heraus (nur Zeilen, die genau die Kennung sind und
+    // zu keinem anderen gelesenen Bild gehören). Ohne input-Ereignis — bbNeuMischen liest danach neu und behält die Auswahl.
+    function bbIdsInsFeld(ids){
+      if(!bpEl.box || !ids.length) return
+      const da = new Set(bpEl.box.value.split(/\r?\n/).map(z => bulkKey(z.trim())).filter(Boolean))
+      const neu = ids.filter(id => !da.has(bulkKey(id)))
+      if(neu.length){ const alt = bpEl.box.value.replace(/\s+$/, ''); bpEl.box.value = (alt ? alt + '\n' : '') + neu.join('\n') }
+    }
+    function bbIdsAusFeld(ids){
+      if(!bpEl.box || !ids.length) return
+      const bleibt = new Set(bulkBild.zeilen.filter(r => r.stand === 'ok').flatMap(r => (r.bloecke || []).map(b => bulkKey(b.id))))
+      const weg = new Set(ids.map(bulkKey).filter(k => !bleibt.has(k)))
+      if(weg.size) bpEl.box.value = bpEl.box.value.split(/\r?\n/).filter(z => !weg.has(bulkKey(z.trim()))).join('\n')
+    }
+    // Neu zusammensetzen OHNE die Auswahl je Kennung zu verlieren (Häkchen, Vorlage, „Geresettet“) — nur Einträge weg, deren Kennung fehlt
+    function bbNeuMischen(){
+      clearTimeout(bulkPaste.timer)
+      bulkPaste.bloecke = bbMischen(bulkDashboardParsen(bpEl.box ? bpEl.box.value : ''))
+      const ids = new Set(bulkPaste.bloecke.map(b => String(b.id))), keys = new Set(bulkPaste.bloecke.map(b => bulkKey(b.id)))
+      for(const k of [...bulkPaste.an.keys()]) if(!ids.has(String(k))) bulkPaste.an.delete(k)
+      for(const k of [...bulkPaste.vorlage.keys()]) if(!ids.has(String(k))) bulkPaste.vorlage.delete(k)
+      for(const k of [...bulkPaste.reset]) if(!keys.has(k)) bulkPaste.reset.delete(k)
+      bulkPasteRender(); bulkPastePruefen()
+    }
+    function bbEndung(t){ const s = String(t || ''); return s.length > 4 ? '…' + s.slice(-4) : s }
+    function bbRender(){
+      if(!bbEl.liste) return
+      const z = bulkBild.zeilen
+      bbEl.liste.hidden = !z.length
+      bbEl.liste.innerHTML = z.map(r => {
+        const was = r.stand === 'vor' ? 'wird vorbereitet …' : r.stand === 'wartet' ? 'wartet' : r.stand === 'liest' ? 'wird gelesen …'
+          : r.stand === 'fehl' ? `<span class="bb-warn">${escapeHtml(r.msg || 'nicht gelesen')}</span>`
+          : (r.konten || []).map(k => {
+              const s = k.sicher || {}, w = []
+              if(k.passwort != null) w.push(!k.passwort ? '<span class="bb-warn">Passwort fehlt</span>' : s.passwort === false ? '<span class="bb-warn">Passwort unsicher</span>' : 'Passwort ✓')
+              if(k.server) w.push(s.server === false ? '<span class="bb-warn">Server unsicher</span>' : 'Server ✓')
+              return `<b>${escapeHtml(bbEndung(k.login))}</b>${s.login === false ? ' <span class="bb-warn">Login unsicher</span>' : ''}${w.length ? ' · ' + w.join(' · ') : ''}`
+            }).join('<br>')
+        const stand = r.stand === 'fehl' ? '<span class="bb-stand fehl">✕</span>' : r.stand === 'ok' ? `<span class="bb-stand ok">✓ ${r.konten.length === 1 ? '1 Konto' : r.konten.length + ' Konten'}</span>`
+          : `<span class="bb-stand liest">${r.stand === 'liest' ? '…' : '·'}</span>`
+        const weg = r.stand === 'liest' ? '' : ` <button type="button" data-bb-weg="${r.id}" title="${r.stand === 'ok' ? 'Konten dieses Bildes wieder herausnehmen' : 'Aus der Warteschlange nehmen'}">×</button>`
+        return `<div class="bulk-bild-zeile" data-bb="${r.id}">${r.url ? `<img src="${r.url}" alt="">` : '<span></span>'}<span class="bb-was">${was}</span><span>${stand}${weg}</span></div>`
+      }).join('')
+    }
+    async function bbLesen(r){
+      const lauf = bulkBild.lauf
+      try{
+        // Stub-Test ohne Login (window._bbStubToken, wie _fdpStub) — sonst die echte Sitzung; das Backend prüft den Token selbst
+        const tok = window._bbStubToken || (await supabase.auth.getSession()).data?.session?.access_token
+        if(!tok) throw new Error('Nicht angemeldet — neu einloggen')
+        const v = bulkVorlageAktiv || {}
+        const res = await fetch(`${WATCHER_HOME}/konten/bild-lesen`, { method: 'POST', headers: { 'sb-token': tok, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bild: r.url, firma: v.firm || bEl.firm.value.trim() || '', typ: v.account_type || bEl.type.value || '' }) })
+        const d = await res.json().catch(() => null)
+        if(lauf !== bulkBild.lauf || !bulkBild.zeilen.includes(r)) return   // Fenster inzwischen neu geöffnet / Zeile entfernt
+        if(!res.ok || !d || !d.ok) throw new Error((d && d.msg) || `Lesen fehlgeschlagen (HTTP ${res.status}) — noch einmal einfügen`)
+        r.konten = (Array.isArray(d.konten) ? d.konten : []).filter(k => k && typeof k === 'object')
+        r.bloecke = r.konten.map(bbBlock).filter(Boolean); r.stand = 'ok'
+        bbIdsInsFeld(r.bloecke.map(b => b.id))
+        bbNeuMischen()
+      }catch(e){
+        if(lauf !== bulkBild.lauf) return
+        r.stand = 'fehl'; r.msg = String((e && e.message) || e)
+      }
+    }
+    function bbWeiter(){
+      while(bulkBild.laeuft < BB_GLEICHZEITIG){
+        const r = bulkBild.zeilen.find(x => x.stand === 'wartet'); if(!r) break
+        r.stand = 'liest'; bulkBild.laeuft++
+        const lauf = bulkBild.lauf
+        bbLesen(r).finally(() => { if(lauf === bulkBild.lauf){ bulkBild.laeuft--; bbRender(); bbWeiter() } })
+      }
+      bbRender()
+    }
+    async function bbDazu(dateien){
+      const bilder = [...(dateien || [])].filter(f => f && /^image\//.test(f.type))
+      if(!bilder.length) return false
+      const lauf = bulkBild.lauf
+      const neu = bilder.map(() => ({ id: ++bulkBild.nr, stand: 'vor', url: '', konten: [], bloecke: [], msg: '' }))   // „vor“ = noch nicht abholbar
+      bulkBild.zeilen.push(...neu); bbRender()
+      for(let i = 0; i < bilder.length; i++){
+        const r = neu[i]
+        try{ r.url = await bbVerkleinern(bilder[i]); r.stand = 'wartet' }catch(e){ r.stand = 'fehl'; r.msg = e.message }
+        if(lauf !== bulkBild.lauf) return true
+        bbWeiter()
+      }
+      return true
+    }
+    function bbLeeren(){ bulkBild.lauf++; bulkBild.zeilen = []; bulkBild.laeuft = 0; bbRender(); bbHinweis() }
+    // Kaufliste für eine FREMDE ID: Zugangsdaten gehen dort bewusst nicht mit (admin/konto-anlegen) — die Fläche sagt es, statt still zu verwerfen
+    function bbHinweis(){
+      if(!bbEl.txt) return
+      const fremd = !!(bulkKl && bulkKl.ziel && bulkKl.ziel !== currentUserId)
+      bbEl.txt.textContent = fremd ? 'Kaufliste für eine andere ID: nur die Kennungen werden übernommen — Passwörter nicht (dafür in die ID wechseln).'
+        : 'Wird automatisch gelesen: Kennungen kommen oben ins Feld, Passwort und Server unten zu den Zugangsdaten.'
+    }
+    // Eigene Verdrahtung nur für dieses Fenster (kein Sammel-Handler über alle Modals): solange es offen ist, geht ein Bild aus der
+    // Zwischenablage in die Warteschlange — auch wenn der Fokus gerade nirgends im Fenster liegt. Text bleibt Text: steht Text in der
+    // Zwischenablage und der Cursor in einem Eingabefeld (Excel/Numbers legen neben dem Text ein Bild ab), wird normal eingefügt.
+    document.addEventListener('paste', ev => {
+      if(!bEl.modal || !bEl.modal.classList.contains('open')) return
+      const ziel = ev.target && ev.target.closest ? ev.target : null
+      if(ziel && ziel.closest('.modal-bg') && !bEl.modal.contains(ziel)) return   // ein anderes Fenster darüber
+      const f = [...(ev.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(x => x && /^image\//.test(x.type))
+      if(!f.length) return
+      const text = (ev.clipboardData?.getData('text/plain') || '').trim()
+      if(text && ziel && ziel.closest('input, textarea, [contenteditable="true"]')) return
+      ev.preventDefault(); bbDazu(f)
+    })
+    bbEl.zone?.addEventListener('click', () => bbEl.datei?.click())
+    bbEl.zone?.addEventListener('keydown', ev => { if(ev.key === 'Enter' || ev.key === ' '){ ev.preventDefault(); bbEl.datei?.click() } })
+    bbEl.datei?.addEventListener('change', ev => { bbDazu(ev.target.files); ev.target.value = '' })
+    bbEl.zone?.addEventListener('dragover', ev => { ev.preventDefault(); bbEl.zone.classList.add('zieh') })
+    bbEl.zone?.addEventListener('dragleave', () => bbEl.zone.classList.remove('zieh'))
+    bbEl.zone?.addEventListener('drop', ev => { ev.preventDefault(); bbEl.zone.classList.remove('zieh'); bbDazu(ev.dataTransfer?.files) })
+    bbEl.liste?.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-bb-weg]'); if(!b) return
+      const r = bulkBild.zeilen.find(x => String(x.id) === b.dataset.bbWeg); if(!r || r.stand === 'liest') return
+      bulkBild.zeilen = bulkBild.zeilen.filter(x => x !== r); bbRender()
+      if(r.stand === 'ok'){ bbIdsAusFeld((r.bloecke || []).map(b => b.id)); bbNeuMischen() }   // seine Konten wieder heraus
+    })
+    window._bbDazu = bbDazu   // Test-Haken (Stub ohne Login)
 
     async function saveBulkAccounts(){
       if(!currentUserId){ setBulkMsg('Nicht eingeloggt.', 'err'); return }
@@ -62639,7 +62849,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2366'
+  const OS_TAB_BUILD = '2026-09-22.2367'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
