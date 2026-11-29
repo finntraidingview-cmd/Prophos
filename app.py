@@ -27971,7 +27971,8 @@ def _ap_runden(x, schritt):
 # Abstand + 200). Der Kette-Block trägt dll_puffer; Pläne ohne dll_puffer (vor .1475) rechnen weiter mit der alten Grenze.
 AP_KETTE_STANDARD = {"t1_bis": "11:00", "t1_sl": [1250, 1750], "t1_tp": [1950, 2650], "t2_ab": "11:00", "t2_bis": "19:30", "tagesziel_usd": 4500, "blow_puffer_usd": 200, "daily_usd": 3000, "dll_puffer": [150, 300], "menge": [2, 3], "t2_menge": [3, 4], "puffer": [25, 40], "t2_abstand_min": [5, 20], "t2_streuung_min": [0, 45]}
 AP_KETTE_TXT = "Topstep-Kette"
-AP_KETTE_DD_STANDARD = 4500.0           # Rückfall für den Blow-Vergleich beim Abhaken, wenn der Plan keine verlust_grenze trägt
+AP_KETTE_EIN_GRUND = "Ein-Trade-Tag (Würfel): ein Trade (TP = Tagesziel, SL = Verlustgrenze) — kein Trade 2"   # TS1 30.11.2026, steht als kette.t2_grund am Plan
+AP_KETTE_DD_STANDARD = 4500.0          # Rückfall für den Blow-Vergleich beim Abhaken, wenn der Plan keine verlust_grenze trägt
 # Master 08.10.2026 (Nachbesserung zu cc7a857): an einem ANGEFRESSENEN Tag ist das MLL die einzige Verlustgrenze (das DLL liegt weiter
 # weg) — Ende ≤ MLL + 50 ist dort der Blow (Gebühren/Schlupf, Topstep schließt knapp darüber). Gesunde Tage: Ende ≤ MLL ohne Toleranz
 AP_KETTE_MLL_TOLERANZ = 50.0
@@ -28134,9 +28135,17 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
         verlust = round(float(regel.get("dd_usd") or 0) + float(kette["blow_puffer_usd"]))
     tp = round(_ap_spanne(kette["t1_tp"], u["tp"]))
     sl = round(_ap_spanne(kette["t1_sl"], u["sl"]))
+    # TS1 EIN-TRADE-TAG (Finn 30.11.2026: „Aktuell werden immer zwei Trades gemacht, bitte ändere das zu 75 %: immer nur ein Trade wird gemacht, also +4.500
+    # oder halt − dieses Daily Loss. Zu 25 % wird das Ganze in zwei Trades gemacht, wie es gerade ist.“): u["ein_trade"] kommt fest je Konto × Tag aus dem
+    # Aufrufer (ts1_ein_trade_konto, Anteil je Unternehmen in planer_handel_wuerfel). Nur am GESUNDEN Tag — der Reparatur-Tag ist schon ein Trade und bleibt
+    # unverändert. TP = Tagesziel (am letzten Tag Rest + Puffer wie bisher), SL = Verlustgrenze des Tages (DLL − dll_puffer bzw. ohne DLL DD + blow_puffer) —
+    # genau die Grenze, die heute Trade 1 + Trade 2 zusammen ausschöpfen. Ohne das Feld (alle anderen Aufrufer, Würfel aus) rechnet alles wie vorher.
+    ein_wurf = bool(u.get("ein_trade")) and not reparatur
     if reparatur:
         # REPARATUR-TAG = EIN TRADE (Finn 09.10.2026 ~09:20 Dubai; seit 13.10.2026 bei jedem angefressenen Tag): TP = Tagesziel,
         # SL = Verlustgrenze (Abstand MLL + blow_puffer = Blow) — statt der T1-Spannen und eines Trade 2
+        tp, sl = tagesziel, verlust
+    elif ein_wurf:
         tp, sl = tagesziel, verlust
     if sl > verlust:
         # angefressen (z. B. SL 1.750, Abstand 1.500 → Verlustgrenze 1.700): SL nie hinter der Verlustgrenze — ein T1-Verlust ist dann
@@ -28144,11 +28153,13 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
         sl = verlust
     if reparatur:
         stufe = f"{AP_KETTE_TXT} Reparatur-Tag · 1 Trade (+{de(tagesziel)} $ oder Blow −{de(verlust)} $ am MLL {de(mll)})"
+    elif ein_wurf:
+        stufe = f"{AP_KETTE_TXT} Ein-Trade-Tag · 1 Trade (+{de(tagesziel)} $ oder −{de(verlust)} $)"   # TS1 — neuer Text, die Texte „1/2“ und „Reparatur-Tag“ bleiben
     else:
         stufe = f"{AP_KETTE_TXT} 1/2 (Tagesziel +{tagesziel:,} $)".replace(",", ".")
     if tp >= tagesziel:                       # letzter Tag oder Reparatur mit kleinem Rest: Trade 1 kann das Ziel schon allein holen
         tp = tagesziel
-        if not reparatur:
+        if not reparatur and not ein_wurf:
             stufe = f"{AP_KETTE_TXT} 1/2 (Rest bis Ziel +{tagesziel:,} $)".replace(",", ".")
     # TAG-TYP (09.10.2026, Finn kauft neue Topstep-Konten und will im Trade Plan sehen, was die Kette heute tut — Spalte „Schritt"):
     # reparatur = Weg B zurück auf die Startgröße; final = Rest bis Phasenziel ≤ Tagesziel (Bestehen heute möglich); erster = frisches
@@ -28172,6 +28183,10 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
         if reparatur:
             k1["reparatur"] = True
             k1["ein_trade"] = True               # Reparatur-Tag = ein Trade (09.10.2026) — Anzeige ohne „Trade 2 folgt"
+    if ein_wurf:
+        # TS1: ein_trade = letzter Trade des Tages (ap_kette_letzter_trade, ap_kette_lesen_bis, tt_planer_haken lassen ihn in Ruhe); ein_wurf = der Riegel in
+        # ap_kette_trade2 und der Beleg „gewürfelt, nicht angefressen“. t2_grund: die Spalte „Schritt“ zeigt am ⛓ sofort, warum kein Trade 2 kommt
+        k1.update(ein_trade=True, ein_wurf=True, t2_grund=AP_KETTE_EIN_GRUND)
     return {"groesse": groesse, "ziel": ziel, "rest": round(rest), "menge": menge, "puffer": puffer, "tp": tp, "sl": sl, "risiko": sl,
             "stufe": stufe, "kette": k1}, None
 
@@ -28184,6 +28199,8 @@ def ap_kette_trade2(t1_kette, balance_start, balance_end, regel, kette, u_menge)
     # mit T1-Spannen) — der Riegel hängt deshalb am Block-Flag reparatur, nicht an ein_trade.
     if (t1_kette or {}).get("reparatur"):
         return None, "Reparatur-Tag: ein Trade (TP = Tagesziel, SL = Blow am MLL) — kein Trade 2"
+    if (t1_kette or {}).get("ein_wurf"):   # TS1 (30.11.2026): gewürfelter Ein-Trade-Tag — eigenes Flag, damit kein alter Plan mit ein_trade anders läuft als bisher
+        return None, AP_KETTE_EIN_GRUND
     tagesziel = float((t1_kette or {}).get("tagesziel") or kette["tagesziel_usd"])
     verlust = float((t1_kette or {}).get("verlust_grenze") or (float(regel.get("dd_usd") or 0) + float(kette["blow_puffer_usd"])))
     e1 = round(float(balance_end) - float(balance_start), 2)
@@ -33857,6 +33874,12 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
             # jedes Konto TP, SL, Menge und Puffer selbst innerhalb der Regel-Spanne; Richtung und Richtungsschutz bleiben je Tranche,
             # Rest-/Klein-Trade und Ziel-/Boden-Kappung wirken wie bisher in ap_konto_rechnen.
             u_k = {x: rnd.random() for x in ("tp", "sl", "menge", "puffer")}
+            # TS1 EIN-TRADE-TAG (Finn 30.11.2026, Topstep-Kette): fester Wurf je Konto × Tag (kein rnd-Zug — der Lauf bleibt sonst bitgleich), Anteil je
+            # Unternehmen aus planer_handel_wuerfel (_tw_w/_tw_k dieses Laufs). get: ältere Selftest-Lader ziehen ap_planen ohne den TS1-Block
+            _ts1_ein = bool("ts1_ein_trade_konto" in globals() and k["a"].get("account_type") == "challenge" and ap_kette_regel(k["regel"])
+                            and ts1_ein_trade_konto(k["a"], tag, _tw_w, _tw_k))
+            if _ts1_ein:
+                u_k["ein_trade"] = True
             if peaks_kette is None and (ap_kette_regel(k["regel"]) or {}).get("daily_usd") and k["a"].get("account_type") == "challenge":
                 ausgelassen.append(dict(k["zeile"], grund="MLL nicht prüfbar (Verlauf nicht lesbar) — kein Kettenplan"))
                 continue
@@ -33869,7 +33892,11 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
             for _ in range(20):
                 if grund or not w or w.get("tp") not in tps_tranche or re.search(r"letzter Trade|Rest bis Ziel|Tage sammeln", str(w.get("stufe") or "")):
                     break
+                if isinstance(w.get("kette"), dict) and w["kette"].get("ein_wurf"):
+                    break   # TS1: TP = Tagesziel steht fest — neu ziehen brächte 20 Leerläufe und verschöbe nur den Zufall der folgenden Konten
                 u_k = {x: rnd.random() for x in ("tp", "sl", "menge", "puffer")}
+                if _ts1_ein:
+                    u_k["ein_trade"] = True   # TS1: der Wurf des Tages gilt auch für den neu gezogenen Satz
                 w, grund = ap_konto_rechnen(k["regel"], k["a"]["account_type"], k["bal"], u_k, peak=(peaks_kette or {}).get(str(k["a"].get("id"))),
                                             ppl=ap_cfd_ppl(stand.get("ctx"), k["a"]), tage=k.get("tage"),
                                             mll_belegt=(mlls_kette or {}).get(str(k["a"].get("id"))), rest_planer=bool(k["a"].get("rest_planer_at")))
@@ -42453,7 +42480,13 @@ def ap_kette_abhaken(jetzt=None):
             # mit Toleranz: Ende ≤ MLL + 50 (Master 08.10.2026, Nachbesserung zu cc7a857 — das MLL ist dort die einzige Verlustgrenze,
             # Gebühren/Schlupf bzw. Topstep schließt knapp darüber). Gesunde Tage (Abstand ≥ DLL): Ende ≤ MLL UND Tagesverlust > DLL + 50
             daily_k = float(k.get("daily_usd") or 0)
-            if ap_kette_angefressen(k):
+            _ang = ap_kette_angefressen(k)
+            # TS1 (30.11.2026, Prüfung): der Ein-Trade-Tag hat keinen Trade 2, der die Verlustgrenze aus der ECHTEN Start-Balance nachzieht (verlust_aus_start).
+            # War das Konto beim Start schon näher als das DLL am MLL (Plan mit älterer Balance gerechnet), beendet der MLL den Tag vor unserem SL — dann wie
+            # ein angefressener Tag urteilen (Ende ≤ MLL + Toleranz = blown), sonst bliebe ein liquidiertes Konto als lebend im Planer
+            if not _ang and k.get("ein_wurf") and daily_k and float(bal[0]) - _mll_u < daily_k:
+                _ang = True
+            if _ang:
                 if float(bal[1]) <= _mll_u + AP_KETTE_MLL_TOLERANZ:
                     upd["blown"] = True
             elif float(bal[1]) <= _mll_u and (not daily_k or e_tag < -(daily_k + 50)):
@@ -46875,7 +46908,7 @@ def tw_werte(frisch=False):
             return _tw["werte"]
     try:
         rows = sb_select("planer_handel_wuerfel", {"select": "planer,gruppe,pct"}) or []
-        werte = {(str(r.get("planer")), str(r.get("gruppe") or "")): _wd_num(r.get("pct")) for r in rows if r.get("planer") in TW_EINST}
+        werte = {(str(r.get("planer")), str(r.get("gruppe") or "")): _wd_num(r.get("pct")) for r in rows if r.get("planer") in TW_EINST + (TS1_PLANER,)}   # TS1: eigene Zeile, nie in TW_EINST (Karte/POST unverändert)
         with _tw_lock:
             _tw.update(bis=jetzt + TW_CACHE_S, werte=werte, tabelle=True, gut=werte, gut_at=jetzt, fehler="")
         return werte
@@ -46904,6 +46937,56 @@ def tw_pct(planer, uid, werte=None, ktx=None):
         return TW_STANDARD_PCT
     gid = (k.get("gid_von") or {}).get(str(uid or ""))
     return tw_pct_von(w, planer, gid)
+
+
+# TS1 TOPSTEP EIN-TRADE-TAG (Finn 30.11.2026: „beim Topstep-Planer … zu 75 %: immer nur ein Trade … Zu 25 % wird das Ganze in zwei Trades gemacht, wie es gerade
+# ist“). Anteil je Unternehmen als Zeile planer = TS1_PLANER in planer_handel_wuerfel (sql/2026-11-30_ts1_topstep_ein_trade.sql: HT 75) — dieselbe Tabelle, derselbe
+# 60-s-Cache und derselbe feste Wurf je Konto × Tag wie der Handels-Würfel, aber eigener Schlüssel „ts1|…“ (unabhängig davon, OB das Konto heute handelt) und
+# umgekehrter Rückfall: keine Zeile / Tabelle oder Kontext nicht lesbar → 0 % = zwei Trades wie bisher. Ein Unternehmen ohne eigene Zeile bleibt bei 0 % und erbt
+# den HT-Wert NICHT (wie TW1). Die Rechnung selbst steht in ap_kette_trade1 (u["ein_trade"]), der Riegel gegen Trade 2 in ap_kette_trade2 (kette.ein_wurf).
+TS1_PLANER = "topstep_ein_trade"
+TS1_STANDARD_PCT = 0.0
+
+
+def ts1_wurf(konto_id, tag):
+    """REIN RECHNEND (testbar): fester Wurf in [0, 1) je Konto × Tag für „ein Trade oder zwei“ — gleiches Konto am gleichen Tag → gleicher Wurf, in jedem Lauf."""
+    return fest_wurf(f"ts1|{konto_id}|{str(tag)[:10]}")
+
+
+def ts1_ein_trade(konto_id, tag, pct):
+    """REIN RECHNEND (testbar): ist heute Ein-Trade-Tag? pct None/≤ 0 → nie (zwei Trades wie bisher), ≥ 100 → immer, sonst Wurf × 100 < pct. Ohne Konto-ID → nie."""
+    p = _wd_num(pct)
+    if p is None or p <= 0 or not str(konto_id or ""):
+        return False
+    if p >= 100:
+        return True
+    return ts1_wurf(konto_id, tag) * 100.0 < p
+
+
+def ts1_pct_von(werte, gid):
+    """REIN RECHNEND (testbar): Ein-Trade-Anteil des Unternehmens aus {(planer, gruppe): pct}; gid None/'' = Standard (HT). Fehlt die Zeile → 0 (zwei Trades)."""
+    v = _wd_num((werte or {}).get((TS1_PLANER, str(gid or ""))))
+    return float(v) if v is not None and 0 <= v <= 100 else TS1_STANDARD_PCT
+
+
+def ts1_pct(uid, werte=None, ktx=None):
+    """Ein-Trade-Anteil für das Unternehmen der ID (wie tw_pct, Rückfall aber 0): keine Werte oder Kontext nicht sicher lesbar → 0 für jede ID."""
+    w = tw_werte() if werte is None else werte
+    if not w:
+        return TS1_STANDARD_PCT
+    k = ktx if ktx is not None else ap_unt_kontext()
+    if not (k or {}).get("ok"):
+        return TS1_STANDARD_PCT
+    return ts1_pct_von(w, (k.get("gid_von") or {}).get(str(uid or "")))
+
+
+def ts1_ein_trade_konto(a, tag, werte=None, ktx=None):
+    """Konto-Zeile a (id, user_id) → True, wenn dieses Konto an diesem Tag ein Ein-Trade-Tag ist. Jeder Fehler → False (zwei Trades wie bisher)."""
+    try:
+        return ts1_ein_trade(str((a or {}).get("id") or ""), tag, ts1_pct((a or {}).get("user_id"), werte, ktx))
+    except Exception as e:
+        print(f"[topstep-ein-trade] ⚠️ {str((a or {}).get('id'))[:8]}: {type(e).__name__}: {e} — zwei Trades wie bisher", flush=True)
+        return False
 
 
 def tw_firma_wurf(uid, firma, tag):
