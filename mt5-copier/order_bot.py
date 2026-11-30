@@ -9291,6 +9291,7 @@ def tv_bruecke_auspacken(cmd):
             continue
         rest.append(x)
     cmd["geschwister"] = rest
+    k3_live_setzen(puls_umgebung(cmd) == "live")   # TR1f: Live-Lauf → Live-Kontonummern (nur Ziffern) erkennen
     return cmd
 
 
@@ -25404,7 +25405,10 @@ class _AugenSitzung:
             raise RuntimeError("augen.js wirft beim Laden: " + cdp_fehlertext(r))
 
     def stand(self, opts=None):
-        a = "globalThis.prophosAugen.stand(" + json.dumps(opts or {}) + ")"
+        o = dict(opts or {})
+        if _K3_LIVE["an"]:
+            o["live"] = True   # TR1f: augen.js ≥ 0.9.0 erkennt dann Live-Nummern (nur Ziffern) als Konto
+        a = "globalThis.prophosAugen.stand(" + json.dumps(o) + ")"
         for versuch in (1, 2):
             r = self.ws.rufe("Runtime.evaluate", {"expression": a, "returnByValue": True, "awaitPromise": True}, timeout=10)
             if not r.get("exceptionDetails"):
@@ -26036,10 +26040,11 @@ def cdp_kontonr(text):
     fremdes Konto (cdp_ein_konto_beleg → Abmelden → nach dem eigenen Formular-Login wieder 0× → konto_weg, Konto lebte)."""
     t = re.sub(r"[A-Za-z0-9_-]+\s*(?:…|\.{3})", " ", str(text or ""))
     for w in re.split(r"[^A-Za-z0-9_-]+", t):
-        m = k3_nr_treffer(w.upper(), am_anfang=True)
+        m = k3_nr_treffer(w.upper(), am_anfang=True, live=False)
         if m:
             return m.group(0)
-    return ""
+    m = K3_RX_KONTONR_LIVE.search(t) if _K3_LIVE["an"] else None   # TR1f: Live-Ziffernfolge im ganzen Text (Punkt/Komma = Kurs, nie Konto)
+    return m.group(0) if m else ""
 
 
 def _tv_konten_melden(eintraege, trail=None):
@@ -27138,6 +27143,7 @@ def tv_login_urteil(aktiv, ext):
 
 
 def modus_tvkontenliste(cmd):
+    k3_live_setzen(puls_umgebung(cmd) == "live")   # TR1f (Merker auch bei Lese-Wegen ohne Auspacken, Gegenblick)
     res = {"ok": False, "code": "", "msg": "", "trail": "", "schritt": "start", "konten": [], "liste_n": 0, "login_gewechselt": False,
            "quelle": "cdp"}
     trail = _StempelSpur()
@@ -27569,6 +27575,7 @@ def tvlesen_cdp_mit_wiederholung(cmd, lauf=None):
 def modus_tvlesen_cdp(cmd):
     """tvlesen über das Puls-Chrome (CDP). Konto sicherstellen, dann EIN Stand: Positionen + Zusammenfassung (Today aus dem
     Reiter „Account summary"). Nichts im Order-Ticket."""
+    k3_live_setzen(puls_umgebung(cmd) == "live")   # TR1f (Merker auch bei Lese-Wegen ohne Auspacken, Gegenblick)
     res = {"ok": False, "code": "", "msg": "", "trail": "", "schritt": "start", "konto_aktiv": "",
            "konto_quelle": "cdp", "quelle": "cdp"}
     trail = _StempelSpur()
@@ -29519,15 +29526,52 @@ K3_RX_KONTONR = re.compile(r"[A-Z]{2,}[A-Z0-9_-]*?\d{5,}")
 # 4 Ziffern. Sie läuft immer NACH der alten Regel (k3_nr_treffer) — jede bisher erkannte Nummer bleibt bitgleich. Kontrakte wie
 # „NQZ2026“ haben höchstens 4 Buchstaben davor.
 K3_RX_KONTONR4 = re.compile(r"[A-Z]{10,}\d{4}(?!\d)")
+# TR1f (30.11.2026, 19:35, Orbit-Start „150k 1234503 → Funded · Elite Live“: „Nach dem Login zeigt TradingView kein Konto (40 s)“, obwohl
+# der Umschalter '1234502 -25.88 USD' zeigte und im Dropdown 1234502/03/04 standen): Tradovate-LIVE-Kontonummern bestehen NUR aus Ziffern — die
+# Regeln oben verlangen Buchstaben davor. Dritte Regel, NUR im Live-Lauf (puls_umgebung == 'live', TR1c; k3_live_setzen): eine freistehende
+# Ziffernfolge von 6–9 Stellen (kein Buchstabe/Ziffer/Punkt/Komma davor oder danach — Kurse wie '21,543.25', Beträge, Kontrakte passen nie).
+# Ohne Live-Lauf bleibt jede Erkennung bitgleich. augen.js ≥ 0.9.0 bekommt dazu live:true (stand/konto_scroll).
+K3_RX_KONTONR_LIVE = re.compile(r"(?<![A-Za-z0-9_.,])\d{6,9}(?![A-Za-z0-9_.,])")
+_K3_LIVE = {"an": False}
 
 
-def k3_nr_treffer(text, am_anfang=False):
+def k3_live_setzen(an):
+    """TR1f: diesen Prozess (= einen Lauf) als Live markieren. Nur einschalten — ein Lauf ist entweder Live oder nicht."""
+    if an:
+        _K3_LIVE["an"] = True
+
+
+def k3_scroll_aktion(aktion, live=None):
+    """REIN RECHNEND (testbar), TR1f: Argument für augen.js konto_scroll — im Live-Lauf immer als Objekt mit live:true (augen.js ≥ 0.8.9 nimmt
+    Objekt und Text), sonst unverändert (bitgleich)."""
+    if not (_K3_LIVE["an"] if live is None else live):
+        return aktion
+    return dict(aktion, live=True) if isinstance(aktion, dict) else {"aktion": aktion, "live": True}
+
+
+def k3_nr_treffer(text, am_anfang=False, live=None):
     """REIN RECHNEND (testbar): Kontonummer-Treffer — erst die alte Regel (mindestens 5 Ziffern), nur ohne Treffer die Zusatzregel
-    (mindestens 10 Buchstaben + genau 4 Ziffern). am_anfang = wie re.match (für ein einzelnes Wort), sonst wie re.search."""
+    (mindestens 10 Buchstaben + genau 4 Ziffern), im Live-Lauf zuletzt die reine Ziffernfolge (TR1f; live=None → Lauf-Merker).
+    am_anfang = wie re.match (für ein einzelnes Wort), sonst wie re.search."""
     t = str(text or "")
     if am_anfang:
-        return K3_RX_KONTONR.match(t) or K3_RX_KONTONR4.match(t)
-    return K3_RX_KONTONR.search(t) or K3_RX_KONTONR4.search(t)
+        m = K3_RX_KONTONR.match(t) or K3_RX_KONTONR4.match(t)
+    else:
+        m = K3_RX_KONTONR.search(t) or K3_RX_KONTONR4.search(t)
+    if m or not (_K3_LIVE["an"] if live is None else live):
+        return m
+    return K3_RX_KONTONR_LIVE.match(t) if am_anfang else K3_RX_KONTONR_LIVE.search(t)
+
+
+def k3_nr_im_text(text):
+    """REIN RECHNEND (testbar): Kontonummer-Treffer in einem ganzen Umschalter-/Zeilen-Text. Alte Regeln wie bisher auf dem Text ohne
+    Leerzeichen in Großbuchstaben (bitgleich); die Live-Ziffernfolge (TR1f) nur auf dem ROHEN Text — ohne Leerzeichen klebt der Betrag an
+    der Nummer ('1234503 150,012.40' → '1234503150,012.40'), und Punkt/Komma trennen Kurse ('150000.00' ist nie ein Konto)."""
+    roh = str(text or "")
+    m = k3_nr_treffer(re.sub(r"\s", "", roh).upper(), live=False)
+    if m or not _K3_LIVE["an"]:
+        return m
+    return K3_RX_KONTONR_LIVE.search(roh)
 K3_RX_CLOSE = re.compile(r"\bclose\b|flatten|schlie(ß|ss)en|glattstell", re.I)
 K3_RX_KREUZ = re.compile(r"^[×✕✖]$")
 K3_RX_NICHT_CLOSE = re.compile(r"reverse|umkehr|protect|bracket|schutz|modify|edit|(ä|ae)ndern|setting|einstell|manager", re.I)
@@ -30003,7 +30047,7 @@ def k3_eindeutig(items, rx):
 
 
 def k3_kontonr(e):
-    m = k3_nr_treffer(re.sub(r"\s", "", str((e or {}).get("kontonr") or (e or {}).get("text") or "")).upper())
+    m = k3_nr_im_text((e or {}).get("kontonr") or (e or {}).get("text") or "")
     return m.group(0) if m else ""
 
 
@@ -30935,7 +30979,7 @@ def _cdp_liste_scrollen(s, ext, trail, max_schritte=CDP_SCROLL_SCHRITTE_MAX):
     aus = {"zeilen": [], "schritte": 0, "ende": False, "ende_sichtbar": False, "grund": "", "ziel_n": 0, "dupl": 0, "pos": []}
     def _ruf(aktion):
         try:
-            return s.lese_js("globalThis.prophosAugen.konto_scroll(" + json.dumps(aktion) + ")")
+            return s.lese_js("globalThis.prophosAugen.konto_scroll(" + json.dumps(k3_scroll_aktion(aktion)) + ")")
         except Exception as e_:
             return {"ok": False, "grund": f"{type(e_).__name__}"}
     v0 = _ruf("anfang")
@@ -30981,7 +31025,7 @@ def _cdp_liste_ziel_zeigen(s, ext, trail, max_schritte=CDP_SCROLL_SCHRITTE_MAX):
     (cdp_konto_eintrag aus einem frischen Stand + s.klick mit Hover-Beweis). -> (ok, grund). Wirft nie."""
     def _ruf(aktion):
         try:
-            return s.lese_js("globalThis.prophosAugen.konto_scroll(" + json.dumps(aktion) + ")")
+            return s.lese_js("globalThis.prophosAugen.konto_scroll(" + json.dumps(k3_scroll_aktion(aktion)) + ")")
         except Exception as e_:
             return {"ok": False, "grund": f"{type(e_).__name__}"}
 
@@ -31096,7 +31140,7 @@ def cdp_abmelden_erlaubt(aktiv, beleg):
     (beleg konto_treffer 0 + liste_aktiv), und das aktive Konto ist jetzt lesbar und dasselbe wie beim Beleg.
     grund: 'unlesbar' (nie abmelden, ehrlich abbrechen) | 'ohne_beleg' / 'anders' (nicht abmelden, Konto-Schritt neu) | ''"""
     a = _nur_alnum(aktiv).upper()
-    if not a or not (k3_nr_treffer(a) or cdp_konto_stueck(aktiv)):   # gekürzte Kennung zählt als lesbar (27.10.2026, pc-2zc2we)
+    if not a or not (k3_nr_treffer(a) or cdp_kontonr(aktiv) or cdp_konto_stueck(aktiv)):   # gekürzte Kennung zählt als lesbar (27.10.2026, pc-2zc2we); TR1f: Live-Nummer je Wort
         return False, "unlesbar"
     b = beleg if isinstance(beleg, dict) else {}
     if b.get("konto_treffer") != 0 or not b.get("liste_aktiv"):
@@ -31112,7 +31156,7 @@ def cdp_konto_verbunden(stand):
     aktiv = str(ko.get("aktiv") or "")
     # 27.10.2026 (pc-2zc2we, „Nach dem Login zeigt TradingView kein Konto (40 s)", obwohl 'FNFTFAFINNSAMUELHE… 155,365.92 USD' stand):
     # eine gekürzte Kennung ohne Ziffern ist auch ein Konto — welches, klärt danach der Konto-Schritt
-    return aktiv if cdp_rect(ko.get("schalter")) and (k3_nr_treffer(re.sub(r"\s", "", aktiv).upper()) or cdp_konto_stueck(aktiv)) else ""
+    return aktiv if cdp_rect(ko.get("schalter")) and (k3_nr_im_text(aktiv) or cdp_konto_stueck(aktiv)) else ""
 
 
 def cdp_panel_zu(stand):
@@ -31178,7 +31222,7 @@ def _cdp_verbunden_lesen(s, opts, trail):
 def cdp_abgemeldet(stand):
     """REIN RECHNEND (testbar): nach „Log out" — weder Umschalter noch Kontonummer zu sehen (Bedingung des K3-Laufs 12:27 UTC)."""
     ko = (stand or {}).get("konto") if isinstance(stand, dict) and isinstance(stand.get("konto"), dict) else {}
-    return not ko.get("schalter") and not k3_nr_treffer(re.sub(r"\s", "", str(ko.get("aktiv") or "")).upper())
+    return not ko.get("schalter") and not k3_nr_im_text(ko.get("aktiv"))
 
 
 def cdp_innerste(items):
@@ -31502,6 +31546,7 @@ def _puls_fenster_gross(trail):
 def _cdp_sitzung_holen(cmd, trail):
     """Augen-Sitzung für tvlesen/tvkette. Ist im Puls-Chrome gar keine TradingView-Seite offen (Tab zu, frischer Start), wird eine
     geöffnet — mit tv_username gleich mit ?trade-now, dann steht der Connect-Dialog sofort da."""
+    k3_live_setzen(puls_umgebung(cmd) == "live")   # TR1f (Merker auch bei Lese-Wegen ohne Auspacken, Gegenblick)
     if not _puls_chrome_sicher(trail):
         raise RuntimeError("Puls-Chrome nicht erreichbar (Port 9333)")
     _puls_fenster_gross(trail)                            # vor der ersten Lesung: kein halbes Fenster (08.10.2026)
@@ -32173,6 +32218,7 @@ def _cdp_tradovate_verbinden(sitz, cmd, opts, trail, beleg=None, merk=None):
     beleg = extra des letzten Konto-Schritts (cdp_abmelden_erlaubt). code 'login_unlesbar' = verbunden, Konto nicht lesbar.
     merk (05.10.2026, cdp_konto_weg): bekommt formular=True NUR, wenn die Anmeldung über das Tradovate-Formular mit genau diesem
     Username durchlief — der einzige Beweis, mit welchem Benutzer Tradovate jetzt verbunden ist."""
+    k3_live_setzen(puls_umgebung(cmd) == "live")   # TR1f (Merker auch ohne vorheriges Auspacken)
     benutzer = str(cmd.get("tv_username") or "").strip()
     s = sitz[0]
     _cdp_kachel_weg(s, trail)                             # Werbe-Kachel vor dem Login-Schritt weg (05.10.2026)

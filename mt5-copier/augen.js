@@ -23,7 +23,7 @@
  */
 var PROPHOS_AUGEN = (function () {
   'use strict';
-  var VERSION = '0.8.9';   // 0.8.9 (23.11.2026, PS1): konto_scroll({aktion:'zeige', nr}) holt eine gerenderte Konto-Zeile mittig in den Listen-Container (nur dessen scrollTop, nie Klick), Zeilen tragen im_bild — der Bot wählt so ein Ziel aus einer abgeschnittenen/virtualisierten Liste. 0.8.8 (30.10.2026, Simon pc-pmqd8g: Userscript lief im Puls-Chrome im NORMALEN Modus — Abzeichen „● Reader · 1 Pos", Tab-Kennung „t…" statt „puls-…", der reader-server nahm keinen Stand, Fusion schloss nie übers Script): augen.js läuft NUR per CDP im Puls-Chrome und setzt dort auf tradingview.com die Marke localStorage prophos_puls_chrome = '1'; das Userscript (≥ 0.10.4) schaltet damit den Puls-Chrome-Modus ein, solange der Tampermonkey-Schalter nicht ausdrücklich aus steht. 0.8.7 (28.10.2026, Finn: „alles aus Zufall"): konto_scroll-Schritt 55–90 % der Sichthöhe statt fest 80 %. 0.8.6 (27.10.2026, pc-2zc2we Finn + Pascal, FundedNext-Futures-Login: „kein Konto-Umschalter im Broker-Panel erkannt" bei jedem Lauf): der Umschalter zeigte 'FNFTFAFINNSAMUELHE…  155,365.92 USD' — die Kürzung schnitt ALLE Ziffern ab, RX_KONTO fand nichts, s. RX_KENNUNG_GEKUERZT an kontoSchalter. 0.8.5 (26.10.2026, Routine „Puls-Fehler", UNKLAR-Fälle auf 2 PCs mit kleinem Fenster): toasts.log liest das Meldungsprotokoll (role=log) je Textknoten (texte) statt als geklebten textContent-Block — „Buy 1at 29,289.50" fand RX_D_EN nie; meldungen aus dem Protokoll kommen jetzt an, wenn der Stapel unter dem Fensterrand liegt und „Show more" nicht im Bild ist
+  var VERSION = '0.9.0';   // 0.9.0 (30.11.2026, TR1f, 19:35 Orbit-Start Tradeify Elite Live „Nach dem Login zeigt TradingView kein Konto (40 s)“, obwohl der Umschalter '1234502 -25.88 USD' zeigte): Tradovate-LIVE-Kontonummern bestehen nur aus Ziffern (1234502). Mit stand({live:true}) bzw. konto_scroll({…, live:true}) — NUR wenn der Bot einen Live-Lauf fährt (TR1c) — zählt auch eine freistehende Ziffernfolge von 6–9 Stellen als Kontonummer (Umschalter, Listenzeilen, kontonr). Ohne live bleibt alles bitgleich, Kurse/Kontrakte gelten nie als Konto.   // 0.8.9 (23.11.2026, PS1): konto_scroll({aktion:'zeige', nr}) holt eine gerenderte Konto-Zeile mittig in den Listen-Container (nur dessen scrollTop, nie Klick), Zeilen tragen im_bild — der Bot wählt so ein Ziel aus einer abgeschnittenen/virtualisierten Liste. 0.8.8 (30.10.2026, Simon pc-pmqd8g: Userscript lief im Puls-Chrome im NORMALEN Modus — Abzeichen „● Reader · 1 Pos", Tab-Kennung „t…" statt „puls-…", der reader-server nahm keinen Stand, Fusion schloss nie übers Script): augen.js läuft NUR per CDP im Puls-Chrome und setzt dort auf tradingview.com die Marke localStorage prophos_puls_chrome = '1'; das Userscript (≥ 0.10.4) schaltet damit den Puls-Chrome-Modus ein, solange der Tampermonkey-Schalter nicht ausdrücklich aus steht. 0.8.7 (28.10.2026, Finn: „alles aus Zufall"): konto_scroll-Schritt 55–90 % der Sichthöhe statt fest 80 %. 0.8.6 (27.10.2026, pc-2zc2we Finn + Pascal, FundedNext-Futures-Login: „kein Konto-Umschalter im Broker-Panel erkannt" bei jedem Lauf): der Umschalter zeigte 'FNFTFAFINNSAMUELHE…  155,365.92 USD' — die Kürzung schnitt ALLE Ziffern ab, RX_KONTO fand nichts, s. RX_KENNUNG_GEKUERZT an kontoSchalter. 0.8.5 (26.10.2026, Routine „Puls-Fehler", UNKLAR-Fälle auf 2 PCs mit kleinem Fenster): toasts.log liest das Meldungsprotokoll (role=log) je Textknoten (texte) statt als geklebten textContent-Block — „Buy 1at 29,289.50" fand RX_D_EN nie; meldungen aus dem Protokoll kommen jetzt an, wenn der Stapel unter dem Fensterrand liegt und „Show more" nicht im Bild ist
     // 0.8.4 (19.10.2026, Finn: „Balance nach dem Orbit-Trade wird nicht mehr erkannt"): die Kopfzeile des Account Managers trägt seit dem TradingView-Update kein „Account Balance" mehr — die Balance steht im Umschalter neben der Kennung und kommt als Paar 'USD': '159,011.40' an; konto_summary.balance fällt auf das Währungs-Label zurück (der Bot ergänzt zusätzlich aus dem Umschalter-Text)
     // 0.8.3 (19.10.2026, Finn: TradingView-Update, Konto-Umschalter zeigt jetzt „KENNUNG  153,462.72 USD" in eigenen spans, Puls-Fehlstarts auf 4 PCs „der hat nur APEX6687940000016100" / „aktiv APEX670837000000698,115.70USD"): txtK — Konto-Texte aus den Textknoten MIT Leerzeichen zusammensetzen (textContent klebte Kennung und Balance aneinander, der Bot las die Balance-Ziffern als Teil der Kontonummer); aktiv-Abgleich der Listenzeilen nur noch über die Kontonummer; listeVoll erlaubt Zeilen bis 6 Ebenen unter dem Listen-Container (neues Dropdown „ACCOUNTS" verschachtelt tiefer: „Zeile liegt 5 Ebenen unter dem Vorfahren" → kein Login-Beleg); gekürzte Kennung „FTDFYSLX1507984146…" (title/aria-label mit voller Nummer wird bevorzugt)
     // 0.8.2 (13.10.2026, Routine „Puls-Fehler", „Go ad-free. Everywhere" 34× in 24 h auf 3 PCs): xIn findet das X eines Vollbild-Dialogs an seiner Karte und auch ein namenloses X (nur Symbol) — s. Kommentar an xIn
@@ -193,7 +193,11 @@ var PROPHOS_AUGEN = (function () {
   // kontoNrAus: die alte Regel läuft ZUERST und unverändert — jede bisher erkannte Nummer wird bitgleich erkannt, die neue greift
   // nur, wenn die alte nichts findet.
   var RX_KONTONR = /[A-Z]{2,}[A-Z0-9_-]*?\d{5,}/, RX_KONTONR4 = /[A-Z]{10,}\d{4}(?!\d)/;
-  function kontoNrAus(t) { t = String(t || ''); return t.match(RX_KONTONR) || t.match(RX_KONTONR4); }
+  // 0.9.0 (TR1f): Tradovate-Live-Nummern nur aus Ziffern — gilt NUR im Live-Lauf (LIVE, gesetzt von stand/konto_scroll mit live:true);
+  // freistehend (kein Buchstabe/Ziffer/Punkt/Komma davor oder danach), damit Kurse ('21,543.25'), Beträge und Kontrakte nie passen
+  var RX_KONTONR_LIVE = /(?<![A-Za-z0-9_.,])\d{6,9}(?![A-Za-z0-9_.,])/, LIVE = false;
+  function kontoNrAus(t) { t = String(t || ''); return t.match(RX_KONTONR) || t.match(RX_KONTONR4) || (LIVE ? t.match(RX_KONTONR_LIVE) : null); }
+  function istKonto(t) { return RX_KONTO.test(t) || (LIVE && RX_KONTONR_LIVE.test(String(t || ''))); }
 
   // ── Ticket (Order-Panel des Brokers) ───────────────────────────────────────
   function ticket() {
@@ -516,7 +520,7 @@ var PROPHOS_AUGEN = (function () {
       var r = e.getBoundingClientRect();
       if (sr && Math.abs(r.left - sr.left) > 320) return;           // Liste klappt am Umschalter auf, nicht irgendwo im Chart
       if (r.height < 24 || r.height > 44 || r.width < 150 || r.width > 340) return;
-      var t = entdoppeln(txtK(e)); if (!RX_KONTO.test(t) || t.length > 60) return;
+      var t = entdoppeln(txtK(e)); if (!istKonto(t) || t.length > 60) return;
       if (/[A-Z]\d{4}\d*[.,]\d/.test(t.replace(/\s/g, ''))) return;    // Symbol + Kurs ohne Leerzeichen ('NQZ202630,500.75') ist kein Konto
       kand.push({ el: e, t: t, r: r });
     });
@@ -566,7 +570,7 @@ var PROPHOS_AUGEN = (function () {
     var lr = leiste && sichtbar(leiste) ? leiste.getBoundingClientRect() : null;
     var kand = alle('button,[role="button"]').filter(sichtbar).filter(function (e) {
       var tk = txtK(e);
-      if (!RX_KONTO.test(tk + ' ' + attr(e, 'aria-label')) && !RX_KENNUNG_GEKUERZT.test(entdoppeln(tk))) return false;
+      if (!istKonto(tk + ' ' + attr(e, 'aria-label')) && !RX_KENNUNG_GEKUERZT.test(entdoppeln(tk))) return false;
       if (e.closest('[data-name="order-panel"],table,[role="listbox"],[role="menu"],[data-name="menu-inner"],[data-name="popup-menu-container"]')) return false;
       var r = e.getBoundingClientRect();
       return lr ? (r.top >= lr.top - 4 && r.left <= lr.left + 400) : r.top > window.innerHeight * 0.3;
@@ -1006,6 +1010,7 @@ var PROPHOS_AUGEN = (function () {
   var STAND_MAX = 48000;
   function stand(opts) {
     opts = opts || {};
+    LIVE = opts.live === true;   // 0.9.0 (TR1f): nur der Bot im Live-Lauf setzt das
     var fehler = [];
     var g = geo(); g.lang = document.documentElement.lang || '';
     var o = { v: VERSION, ts: Date.now(), url: location.href, titel: document.title, geo: g,
@@ -1112,6 +1117,7 @@ var PROPHOS_AUGEN = (function () {
    * selbst bewegt sich nie), und klickt nie; nicht genau einmal gerendert → ok false. Jede gelesene Zeile trägt im_bild: ganz im
    * sichtbaren Teil des Containers UND des Fensters (der Bot klickt nur so eine Zeile, über den normalen Konto-Schritt). */
   function kontoScroll(aktion) {
+    if (aktion && typeof aktion === 'object' && 'live' in aktion) LIVE = aktion.live === true;   // 0.9.0 (TR1f)
     try {
       var akt = (aktion && typeof aktion === 'object') ? aktion : { aktion: aktion };
       aktion = akt.aktion;

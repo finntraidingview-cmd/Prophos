@@ -6000,7 +6000,7 @@ def test_cdp_konto_regression_865():
     js = open(_os.path.join(_os.path.dirname(_os.path.abspath(ob.__file__)), "augen.js"), encoding="utf-8").read()
     chk("function kontoSchalter()" in js and "r.top >= lr.top - 4" in js and "var s = kontoSchalter();" in js
         and "(eintraege.length === 1 && !!s.el && !eintraege[0].aktiv)" in js and "panel_lage: lage" in js
-        and "VERSION = '0.8.9'" in js and "localStorage.setItem('prophos_puls_chrome', '1')" in js and "function txtK(el)" in js and "nimm(/^(usd|eur|gbp|chf|aud|cad|jpy)$/i)" in js and "entdoppeln(txtK(s.el))" in js,
+        and "VERSION = '0.9.0'" in js and "localStorage.setItem('prophos_puls_chrome', '1')" in js and "function txtK(el)" in js and "nimm(/^(usd|eur|gbp|chf|aud|cad|jpy)$/i)" in js and "entdoppeln(txtK(s.el))" in js,
         "augen.js 0.7.4+: Umschalter unter der Broker-Leiste (beide Lagen), panel_lage, Liste nur mit Umschalter; 0.8.3 txtK (spans mit Leerzeichen)")
     # augen.js 0.8.5 (26.10.2026, Routine Puls-Fehler, UNKLAR auf 2 PCs mit kleinem Fenster): Meldungsprotokoll (role=log) je Textknoten,
     # meldungenAus läuft über l.texte — Browser-Probe: node tools/selftest_augen_meldungsprotokoll.js
@@ -7566,7 +7566,7 @@ def test_ps1_liste_scrollen_waehlen():
     js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "augen.js"), encoding="utf-8").read()
     ks = js.split("function kontoScroll(aktion)")[1].split("function mausMitschrift")[0]
     chk("aktion === 'zeige'" in ks and "im_bild: imBild(" in ks and ".click(" not in ks and "scrollIntoView" not in ks and "treffer.length !== 1" in ks
-        and "var VERSION = '0.8.9'" in js, "augen.js 0.8.9: 'zeige' nur scrollTop des Containers, nur genau ein Treffer, nie Klick/scrollIntoView, im_bild je Zeile")
+        and "var VERSION = '0.9.0'" in js, "augen.js 0.8.9: 'zeige' nur scrollTop des Containers, nur genau ein Treffer, nie Klick/scrollIntoView, im_bild je Zeile")
     if ok:
         print("✓ PS1 Konto-Liste: Ziel außer Sicht → gescrollt + gewählt; fehlt → Fehlstart mit Grund; doppelt/nicht greifbar → nie geklickt")
     return ok
