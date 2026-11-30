@@ -12034,6 +12034,16 @@
               <label>External ID (neue Nummer, Pflicht)</label>
               <input class="input" id="suc-extid" placeholder="z.B. neue Broker-Account-Nummer">
               <div id="suc-pa1-hinweis" hidden style="font-size:11px;color:var(--sub);margin-top:4px"></div>
+              <!-- NF1 (30.11.2026, Finn: „Wenn ich auf Review drücke und Account-Nachfolger anlegen will, will ich einfach nur einen Screenshot
+                   kurz machen und dann fertig … genau das Gleiche“ wie unter External IDs im Bulk-Fenster): Bild-Ablage — ⌘/Strg+V im Fenster,
+                   Klick = Datei, Ziehen; mehrere Bilder nacheinander. Gelesen über /konten/bild-lesen (SC3); Login → External ID + Login,
+                   Passwort/Server/Plattform → Zugangsdaten. Von Hand Geändertes wird nie überschrieben. Eigene Verdrahtung (sucBild…). -->
+              <div class="bulk-bild-zone" id="suc-bild-zone" tabindex="0" role="button" aria-label="Screenshot einfügen oder Datei wählen">
+                <span class="bulk-bild-ico">🖼</span>
+                <span class="bulk-bild-txt"><b>Screenshot einfügen</b> mit <kbd>⌘</kbd>/<kbd>Strg</kbd> + <kbd>V</kbd> oder <u>Foto hochladen</u> — mehrere nacheinander<small>Login, Passwort und Server werden gelesen und eingetragen — kurz prüfen, dann anlegen.</small></span>
+                <input type="file" id="suc-bild-datei" accept="image/*" multiple hidden>
+              </div>
+              <div class="bulk-bild-liste" id="suc-bild-liste" hidden></div>
             </div>
             <!-- Payout anfragbar ab (P1, Finn 03.11.2026 ~22:55 Dubai; seit PF2 05.11.2026 nur Funded CFD — Futures haben kein „Payout ab"), vorbelegt mit Anlegetag + 14 Tagen
                  (FundedNext erster Zyklus + 22, payoutErsterTermin, FN1) — von Hand geändert bleibt es so. -->
@@ -49866,6 +49876,7 @@
     if(sucPlat) sucPlat.value = (acc.creds?.platform === 'MT5' || istEchoVorgaenger) ? 'MT5' : ''
     const sucHint = document.getElementById('suc-paste-hint')
     if(sucHint) sucHint.style.display = 'none'
+    sucBildLeeren()   // NF1: Bild-Warteschlange + Merker „aus dem Bild“ je Feld zurück (die Plattform-Vorbelegung darf ein Bild ersetzen)
 
     // Name-Vorschlag nach der Namensregel (Finn 12.10.2026): „<Größe> <External ID> → <Phase> · <Zusatz>".
     // Vorfall: Nachfolger hießen weiter „100k 14192655 → Funded", obwohl die Firma dem Funded eine NEUE Nummer gab —
@@ -49899,6 +49910,7 @@
   window._sucOeffnen = openSuccessorWizard   // Test-Haken (Stub)
   function closeSuccessorWizard(){
     document.getElementById('successorModal').classList.remove('open')
+    sucBildLeeren()   // NF1: laufendes Lesen abbrechen, nichts mehr in das geschlossene Fenster schreiben
     _successorParentAccId = null
     _afterSuccessorCallback = null
   }
@@ -49915,14 +49927,14 @@
     const found = []
     const setVal = (fid, val, label) => {
       const el = document.getElementById(fid)
-      if(el && val){ el.value = val; found.push(label) }
+      if(el && val){ el.value = val; delete el.dataset.bildWert; found.push(label) }   // NF1: Mail-Paste zählt wie Hand
     }
     setVal('suc-cred-login', parsed.login, 'Login')
     const extEl = document.getElementById('suc-extid')
-    if(parsed.login && extEl && !extEl.value.trim()){ extEl.value = parsed.login; found.push('External ID'); sucNameVorschlag() }
+    if(parsed.login && extEl && !extEl.value.trim()){ extEl.value = parsed.login; delete extEl.dataset.bildWert; found.push('External ID'); sucNameVorschlag() }
     setVal('suc-cred-password', parsed.password, 'Passwort')
     setVal('suc-cred-server', parsed.server, 'Server')
-    if(parsed.platform){ const p = document.getElementById('suc-cred-platform'); if(p){ p.value = parsed.platform; found.push('Plattform: ' + parsed.platform) } }
+    if(parsed.platform){ const p = document.getElementById('suc-cred-platform'); if(p){ p.value = parsed.platform; delete p.dataset.bildWert; found.push('Plattform: ' + parsed.platform) } }
     const hint = document.getElementById('suc-paste-hint')
     if(hint){
       if(found.length){ hint.style.display = ''; hint.style.color = 'var(--good,#12B76A)'; hint.textContent = '✓ Erkannt: ' + found.join(' · ') + ' — unten prüfen/korrigieren.' }
@@ -49930,6 +49942,158 @@
       else { hint.style.display = 'none' }
     }
   })
+
+  /* NACHFOLGER PER SCREENSHOT (NF1, 30.11.2026, Finn: „einfach nur einen Screenshot kurz machen und dann fertig … genau das Gleiche“ wie
+   * die Bild-Ablage unter External IDs, SC3). Gleicher Lese-Weg: verkleinern (bbVerkleinern) → POST /konten/bild-lesen (KI auf Railway,
+   * Bild wird dort weder gespeichert noch geloggt) → Felder vorbefüllen, Finn prüft und legt an. Eigene Verdrahtung nur für dieses Fenster.
+   * Je Feld gilt: leer oder noch genau der Wert aus einem früheren Bild → das neue Bild darf eintragen; von Hand Getipptes bleibt.
+   * Mehrere Bilder nacheinander (Zugangsdaten + Übersicht) — eins nach dem anderen, jedes füllt, was ihm bekannt ist.
+   * GEHEIMHALTUNG: das Passwort geht nur ins Passwort-Feld (wie der Mail-Paste), nie in Liste, Meldung, Konsole oder Spur — dort nur ✓/fehlt. */
+  const SUC_BILD_FELDER = ['suc-extid', 'suc-cred-login', 'suc-cred-password', 'suc-cred-server', 'suc-cred-platform']
+  const sucBild = { zeilen: [], nr: 0, lauf: 0, laeuft: false }
+  // REIN RECHNEND (Test-Haken): gelesene Konten EINES Bildes + Feldstand {id: {wert, bildWert}} → {setzen: {id: wert}, konto, mehr}
+  function sucBildPlan(konten, stand){
+    const liste = (Array.isArray(konten) ? konten : []).filter(k => k && typeof k === 'object')
+    const eins = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()
+    const mitLogin = liste.filter(k => eins(k.login))
+    const k = mitLogin[0] || liste[0] || null
+    if(!k) return { setzen: {}, konto: null, mehr: 0 }
+    const login = eins(k.login).replace(/\s+/g, ''), pw = eins(k.passwort), srv = eins(k.server)
+    const plat = { mt5: 'MT5', mt4: 'MT4', ctrader: 'cTrader', tradovate: 'Tradovate' }[eins(k.plattform).toLowerCase()] || ''
+    const darf = f => { const s = (stand || {})[f] || {}, w = String(s.wert == null ? '' : s.wert); return !w.trim() || (s.bildWert != null && w === s.bildWert) }
+    const vor = { 'suc-extid': login, 'suc-cred-login': login, 'suc-cred-password': pw, 'suc-cred-server': srv, 'suc-cred-platform': plat }
+    const mehr = Math.max(0, mitLogin.length - 1)
+    // anderes Konto als ein früheres Bild (Gegenblick NF1): nichts übernehmen — sonst Login B mit Passwort A
+    const frueher = ((stand || {})['suc-cred-login'] || {}).bildWert
+    if(login && frueher && login !== frueher) return { setzen: {}, konto: k, mehr, anderer: true }
+    const setzen = {}
+    for(const f of SUC_BILD_FELDER) if(vor[f] && darf(f)) setzen[f] = vor[f]
+    return { setzen, konto: k, mehr }
+  }
+  window._sucBildPlan = sucBildPlan
+  function sucBildStand(){
+    const st = {}
+    for(const f of SUC_BILD_FELDER){ const el = document.getElementById(f); if(el) st[f] = { wert: el.value, bildWert: el.dataset.bildWert != null ? el.dataset.bildWert : null } }
+    return st
+  }
+  function sucBildLeeren(){
+    sucBild.lauf++; sucBild.zeilen = []; sucBild.laeuft = false
+    for(const f of SUC_BILD_FELDER){ const el = document.getElementById(f); if(el) delete el.dataset.bildWert }
+    const plat = document.getElementById('suc-cred-platform'); if(plat && plat.value) plat.dataset.bildWert = plat.value   // Vorbelegung, nicht Hand
+    sucBildRender()
+  }
+  function sucBildRender(){
+    const liste = document.getElementById('suc-bild-liste'); if(!liste) return
+    const z = sucBild.zeilen, endung = t => { const s = String(t || ''); return s.length > 4 ? '…' + s.slice(-4) : s }
+    liste.hidden = !z.length
+    liste.innerHTML = z.map(r => {
+      let was = r.stand === 'vor' ? 'wird vorbereitet …' : r.stand === 'wartet' ? 'wartet' : r.stand === 'liest' ? 'wird gelesen …'
+        : r.stand === 'fehl' ? `<span class="bb-warn">${escapeHtml(r.msg || 'nicht gelesen')}</span>` : ''
+      if(r.stand === 'ok'){
+        const k = r.konto
+        if(!k) was = '<span class="bb-warn">Kein Konto im Bild erkannt</span>'
+        else if(r.anderer) was = `<b>${escapeHtml(endung(k.login))}</b> · <span class="bb-warn">anderer Login als im ersten Bild — nicht übernommen</span>`
+        else {
+          const s = k.sicher || {}, w = []
+          if(k.login) w.push(`<b>${escapeHtml(endung(k.login))}</b>${s.login === false ? ' <span class="bb-warn">Login unsicher</span>' : ''}`)
+          w.push(!k.passwort ? (k.login ? '<span class="bb-warn">Passwort fehlt</span>' : '') : s.passwort === false ? '<span class="bb-warn">Passwort unsicher</span>' : 'Passwort ✓')
+          if(k.server) w.push(s.server === false ? '<span class="bb-warn">Server unsicher</span>' : 'Server ✓')
+          if(k.groesse) w.push('Größe ' + escapeHtml(String(Math.round(Number(k.groesse) / 1000))) + 'k')
+          if(r.mehr) w.push(`<span class="bb-warn">${r.mehr + 1} Konten im Bild — das erste übernommen</span>`)
+          if(r.gesetzt === 0) w.push('<span class="bb-warn">nichts geändert (Felder von Hand gefüllt)</span>')
+          was = w.filter(Boolean).join(' · ')
+        }
+      }
+      const stand = (r.stand === 'fehl' || (r.stand === 'ok' && r.anderer)) ? '<span class="bb-stand fehl">✕</span>' : r.stand === 'ok' ? '<span class="bb-stand ok">✓</span>'
+        : `<span class="bb-stand liest">${r.stand === 'liest' ? '…' : '·'}</span>`
+      const weg = r.stand === 'liest' ? '' : ` <button type="button" data-suc-bild-weg="${r.id}" title="Aus der Liste nehmen (eingetragene Felder bleiben)">×</button>`
+      return `<div class="bulk-bild-zeile">${r.url ? `<img src="${r.url}" alt="">` : '<span></span>'}<span class="bb-was">${was}</span><span>${stand}${weg}</span></div>`
+    }).join('')
+  }
+  function sucBildEintragen(r){
+    const plan = sucBildPlan(r.konten, sucBildStand())
+    r.konto = plan.konto; r.mehr = plan.mehr; r.anderer = !!plan.anderer; r.gesetzt = Object.keys(plan.setzen).length
+    for(const [f, v] of Object.entries(plan.setzen)){ const el = document.getElementById(f); if(el){ el.value = v; el.dataset.bildWert = el.value } }
+    if(plan.setzen['suc-extid']) sucNameVorschlag()
+    // Irgendein Zugangsdaten-Feld gefüllt, der Block war aber zu (Vorgänger ohne Echo) → zeigen: nie etwas unsichtbar speichern (Gegenblick STOPP)
+    if(Object.keys(plan.setzen).some(f => f.startsWith('suc-cred-'))){ const b = document.getElementById('suc-creds-block'); if(b) b.style.display = '' }
+  }
+  async function sucBildLesen(r){
+    const lauf = sucBild.lauf
+    try{
+      const tok = window._bbStubToken || (await supabase.auth.getSession()).data?.session?.access_token
+      if(!tok) throw new Error('Nicht angemeldet — neu einloggen')
+      const res = await fetch(`${WATCHER_HOME}/konten/bild-lesen`, { method: 'POST', headers: { 'sb-token': tok, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bild: r.url, firma: (document.getElementById('suc-firm')?.value || '').trim(), typ: document.getElementById('suc-type')?.value || '' }) })
+      const d = await res.json().catch(() => null)
+      if(lauf !== sucBild.lauf || !sucBild.zeilen.includes(r)) return   // Fenster neu geöffnet / Zeile entfernt
+      if(!res.ok || !d || !d.ok) throw new Error((d && d.msg) || `Lesen fehlgeschlagen (HTTP ${res.status}) — noch einmal einfügen`)
+      r.konten = (Array.isArray(d.konten) ? d.konten : []).filter(k => k && typeof k === 'object'); r.stand = 'ok'
+      sucBildEintragen(r)
+    }catch(e){
+      if(lauf !== sucBild.lauf) return
+      r.stand = 'fehl'; r.msg = String((e && e.message) || e)
+    }
+  }
+  async function sucBildWeiter(){   // eins nach dem anderen — jedes Bild sieht, was das vorige eingetragen hat
+    if(sucBild.laeuft) return
+    const lauf = sucBild.lauf
+    sucBild.laeuft = true
+    try{
+      for(let r; (r = sucBild.zeilen.find(x => x.stand === 'wartet')); ){
+        r.stand = 'liest'; sucBildRender()
+        await sucBildLesen(r)
+        if(lauf !== sucBild.lauf) return
+      }
+    } finally { if(lauf === sucBild.lauf){ sucBild.laeuft = false; sucBildRender() } }
+  }
+  async function sucBildDazu(dateien){
+    const bilder = [...(dateien || [])].filter(f => f && /^image\//.test(f.type))
+    if(!bilder.length) return false
+    const lauf = sucBild.lauf
+    const neu = bilder.map(() => ({ id: ++sucBild.nr, stand: 'vor', url: '', konten: [], konto: null, msg: '' }))
+    sucBild.zeilen.push(...neu); sucBildRender()
+    for(let i = 0; i < bilder.length; i++){
+      const r = neu[i]
+      try{
+        if(typeof window._bbVerkleinern !== 'function') throw new Error('Bild-Lesen nicht geladen — Seite neu laden')
+        r.url = await window._bbVerkleinern(bilder[i]); r.stand = 'wartet'
+      }catch(e){ r.stand = 'fehl'; r.msg = String((e && e.message) || e) }
+      if(lauf !== sucBild.lauf) return true
+    }
+    sucBildWeiter()
+    return true
+  }
+  window._sucBildDazu = sucBildDazu   // Test-Haken (Stub ohne Login)
+  {
+    const modal = document.getElementById('successorModal'), zone = document.getElementById('suc-bild-zone'), datei = document.getElementById('suc-bild-datei')
+    // Bild aus der Zwischenablage, solange DIESES Fenster offen ist — Text bleibt Text (wie im Bulk-Fenster)
+    document.addEventListener('paste', ev => {
+      if(ev.defaultPrevented || !modal || !modal.classList.contains('open')) return   // schon von einem anderen Weg genommen (Lotse, Bulk)
+      const ziel = ev.target && ev.target.closest ? ev.target : null
+      if(ziel && ziel.closest('.modal-bg') && !modal.contains(ziel)) return   // ein anderes Fenster darüber
+      const f = [...(ev.clipboardData?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(x => x && /^image\//.test(x.type))
+      if(!f.length) return
+      const text = (ev.clipboardData?.getData('text/plain') || '').trim()
+      if(text && ziel && ziel.closest('input, textarea, [contenteditable="true"]')) return
+      ev.preventDefault(); sucBildDazu(f)
+    })
+    zone?.addEventListener('click', () => datei?.click())
+    zone?.addEventListener('keydown', ev => { if(ev.key === 'Enter' || ev.key === ' '){ ev.preventDefault(); datei?.click() } })
+    datei?.addEventListener('change', ev => { sucBildDazu(ev.target.files); ev.target.value = '' })
+    // Plattform von Hand gewählt (auch derselbe Wert wie vorbelegt) → gilt als Hand, kein Bild ersetzt sie mehr (Gegenblick NF1)
+    document.getElementById('suc-cred-platform')?.addEventListener('change', ev => { if(ev.isTrusted) delete ev.target.dataset.bildWert })
+    zone?.addEventListener('dragover', ev => { ev.preventDefault(); zone.classList.add('zieh') })
+    zone?.addEventListener('dragleave', () => zone.classList.remove('zieh'))
+    zone?.addEventListener('drop', ev => { ev.preventDefault(); ev.stopPropagation(); zone.classList.remove('zieh'); sucBildDazu(ev.dataTransfer?.files) })
+    modal?.addEventListener('dragover', ev => { if([...(ev.dataTransfer?.types || [])].includes('Files')) ev.preventDefault() })
+    modal?.addEventListener('drop', ev => { if(!(ev.dataTransfer?.files || []).length) return; ev.preventDefault(); sucBildDazu(ev.dataTransfer.files) })
+    document.getElementById('suc-bild-liste')?.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-suc-bild-weg]'); if(!b) return
+      const r = sucBild.zeilen.find(x => String(x.id) === b.dataset.sucBildWeg); if(!r || r.stand === 'liest') return
+      sucBild.zeilen = sucBild.zeilen.filter(x => x !== r); sucBildRender()
+    })
+  }
 
   document.getElementById('successorCancel')?.addEventListener('click', closeSuccessorWizard)
   /* Übergang Funded ⇄ Winning Days (25.09.2026): sichtbar nur bei Funded- (Hinweg) und Winning-Days-Konten (Rückweg).
@@ -55793,6 +55957,7 @@
       return { id, titel: '', status: '', plattform: plat, firma, groesse: null, typ: '', balance: null, trailing: null, tvUebernehmen: false, zugang, ausBild: true }
     }
     window._bbBlock = bbBlock   // Test-Haken
+    window._bbVerkleinern = bbVerkleinern   // NF1: dasselbe Verkleinern für die Bild-Ablage im Nachfolger-Fenster
     // Blöcke aus dem Textfeld + gelesene Blöcke. Gleiche Kennung: der Text-Block bleibt (dort steht sie als Zeile), bekommt aber Zugang,
     // Plattform und Firma aus dem Bild, wo ihm etwas fehlt — die Kennung allein im Feld trägt kein Passwort.
     function bbMischen(ausText){
@@ -64579,7 +64744,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2391'
+  const OS_TAB_BUILD = '2026-09-22.2392'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
