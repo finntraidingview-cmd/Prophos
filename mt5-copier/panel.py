@@ -5333,6 +5333,70 @@ def cdp_prophos_ziele(liste, url_merk=""):
     return (pro[0] if pro else None), (tv[0] if tv else None)
 
 
+# ══ PF2 PULS-CHROME FRISCH (Finn 30.11.2026 zum stummen TopstepX-Fenster bei Marc pc-7ftp5l: „Einfach schließen und neu starten. Das löst fast alle Prozent
+# der Fehler.“). Scheitert ein Puls-Lauf an einem Chrome-Problem und fehlt die Zeit für den Neustart, legt der Bot puls_neustart_merker.json ab (PF1). Der
+# Prophos-Tab dieses PCs fragt GET /api/puls-merker; ist ein frischer Merker da und auf der ID nichts offen und nichts in Kürze (Tab: tvnPlanSperre, Puls/Polar/
+# Signale frei, DB-Freigabe /alarm/userscript-frei), ruft er POST /api/puls-chrome-frisch: unter TV_ORDER_LOCK, nie bei offenem TV-Trade mit Hedge
+# (scharf_konto_fest), nie während einer MT5-Order/Polar — Bot-Modus chromefrisch beendet das Puls-Chrome GANZ und startet es frisch; lag der Prophos-Tab
+# im Puls-Chrome, öffnet das Panel ihn danach wieder (_tab_oeffnen, eigenes Fenster, dieselbe Adresse). Keine Order, kein Klick. ══
+PULS_MERKER_PFAD = os.path.join(HERE, "puls_neustart_merker.json")
+PULS_MERKER_MAX_S = 45 * 60
+
+
+def puls_merker_lage(m, jetzt):
+    """REIN RECHNEND (testbar): gelesener Merker → {ok, da, frisch, weg, alter_s, grund} für GET /api/puls-merker."""
+    if not isinstance(m, dict):
+        return {"ok": True, "da": False, "frisch": False}
+    try:
+        alter = float(jetzt) - float(m.get("at"))
+    except (TypeError, ValueError):
+        return {"ok": True, "da": True, "frisch": False, "grund": "Merker ohne Zeit"}
+    return {"ok": True, "da": True, "frisch": 0.0 <= alter <= PULS_MERKER_MAX_S, "weg": str(m.get("weg") or ""), "alter_s": int(alter),
+            "grund": str(m.get("grund") or "")[:160]}
+
+
+def _puls_chrome_frisch():
+    """POST /api/puls-chrome-frisch → (http_status, dict). Riegel: frischer Merker, kein offener TV-Trade mit Hedge, Lock frei, MT5/Polar frei."""
+    lage = puls_merker_lage(read_json(PULS_MERKER_PFAD, None), time.time())
+    if not lage.get("frisch"):
+        return 200, {"ok": False, "code": "kein_merker", "msg": "kein frischer Neustart-Merker — nichts zu heilen"}
+    if scharf_konto_fest():
+        return 409, {"ok": False, "code": "kein_neustart", "retry_ok": True, "msg": "offener TradingView-Trade mit Fusion-Hedge auf diesem PC — kein Neustart"}
+    if not TV_ORDER_LOCK.acquire(blocking=False):
+        return 409, {"ok": False, "code": "puls_beschaeftigt", "retry_ok": True, "msg": "Es läuft schon ein Browser-Lauf — später erneut."}
+    try:
+        if not _browser_und_mt5_frei(tv_eigen=True):
+            return 409, {"ok": False, "code": "puls_beschaeftigt", "retry_ok": True, "msg": "MT5-Order/Polar läuft gerade — später erneut."}
+        try:
+            liste = _cdp_get("/json/list")
+        except Exception:
+            liste = []
+        pro, _tv = cdp_prophos_ziele(liste if isinstance(liste, list) else [], _TAB_OEFFNEN.get("url") or "")
+        pro_url = str((pro or {}).get("url") or "")
+        bot = os.path.join(HERE, "order_bot.py")
+        if not os.path.exists(bot):
+            ensure_bot_source()
+        if not os.path.exists(bot):
+            return 200, {"ok": False, "code": "bot_fehlt", "msg": "order_bot.py fehlt auf diesem PC."}
+        try:
+            p = subprocess.run([*bot_argv(bot), "chromefrisch", json.dumps({})], capture_output=True, text=True, errors="replace", timeout=120,
+                               env=dict(os.environ, PULS_BOT_STAND=f"{BOT_STAND.get('version') or '?'} {str(BOT_STAND.get('sha') or '')[:7]}"))
+            zeilen = (p.stdout or "").strip().splitlines()
+            res = json.loads(zeilen[-1]) if zeilen else {"ok": False, "code": "bot_stumm", "msg": (p.stderr or "").strip()[-200:] or "keine Antwort"}
+        except subprocess.TimeoutExpired:
+            res = {"ok": False, "code": "timeout", "msg": "Puls-Chrome frisch: Timeout (120 s)"}
+        if res.get("ok") and pro:
+            ok2, msg2 = _tab_oeffnen(pro_url or TAB_URL, lock_gehalten=True)
+            res["prophos_tab"] = ("wieder geöffnet: " if ok2 else "NICHT wieder geöffnet: ") + str(msg2)[:160]
+            if ok2:
+                _TAB_OEFFNEN["geoeffnet"].append(datetime.now().isoformat(timespec="seconds"))
+                _TAB_OEFFNEN["geoeffnet_at"] = time.time()
+        print(f"[puls-chrome-frisch] {'ok' if res.get('ok') else res.get('code')} · {str(res.get('msg') or '')[:100]} · {res.get('prophos_tab') or 'kein Prophos-Tab im Puls-Chrome'}", flush=True)
+        return 200, res
+    finally:
+        TV_ORDER_LOCK.release()
+
+
 def _cdp_get(pfad, timeout=2.0):
     import urllib.request
     with urllib.request.urlopen(TAB_WECK_CDP + pfad, timeout=timeout) as r:
@@ -7742,6 +7806,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(tab_zustand_ausgabe(time.time(), _TAB_OEFFNEN, TAB_HEIL, TAB_HEIL_SOFORT,
                                                                   {"ergebnis": TAB_NL.get("ergebnis"), "ergebnis_at": TAB_NL.get("ergebnis_at")},
                                                                   _TAB_OEFFNEN.get("klick_at")), ensure_ascii=False, default=str))
+        if path == "/api/puls-merker":
+            # PF2 (30.11.2026): liegt ein frischer Neustart-Merker? — nur lesen
+            return self._send(200, json.dumps(puls_merker_lage(read_json(PULS_MERKER_PFAD, None), time.time()), ensure_ascii=False))
         if path == "/api/tsx-stand":
             # TopstepX-Auge (27.10.2026, s. tsx_stand_merken): jüngster Stand des Userscripts im Puls-Chrome — nur lesen
             return self._send(200, json.dumps(tsx_stand_ausgabe(), ensure_ascii=False, default=str))
@@ -8264,6 +8331,16 @@ class Handler(BaseHTTPRequestHandler):
                   f"{'ok' if res.get('ok') else res.get('code')} [{res.get('schritt')}] · {str(res.get('msg') or '')[:120]} "
                   f"{res.get('trail') or ''}", flush=True)
             return self._send(200, json.dumps(res, ensure_ascii=False))
+        if u.path == "/api/puls-chrome-frisch":
+            # PF2 (30.11.2026): Leerlauf-Heilung, Riegel in _puls_chrome_frisch
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n:
+                    self.rfile.read(min(n, 4096))
+            except Exception:
+                pass
+            st, res = _puls_chrome_frisch()
+            return self._send(st, json.dumps(res, ensure_ascii=False))
         if u.path in ("/api/tsx-lesen", "/api/tsx-inventar"):
             # Puls für Topstep, Etappe 1 (27.09.2026, Auftrag Koordination B16): TopstepX-Web-App per UIA — NUR LESEN,
             # keine Order. tsx-lesen = Konto wählen + BAL/MLL/RP&L/UP&L + „No Active Position" (Vertrag wie tv-lesen:

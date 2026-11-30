@@ -32950,6 +32950,11 @@ def _puls_chrome_neustart(trail, url):
     if prophos:
         trail.append(f"Neustart: Prophos-Tab lebt im Puls-Chrome ({len(prophos)}) — nur die Tabs des Wegs neu, kein Browser.close")
         return _puls_chrome_sanft_neu(trail, url, alte)
+    return _puls_chrome_hart_neu(trail, url)
+
+
+def _puls_chrome_hart_neu(trail, url):
+    """Puls-Chrome ganz beenden und frisch mit url starten (harter Zweig von _puls_chrome_neustart, PF2 auch für modus_chromefrisch). -> True/False"""
     ok, text = _puls_chrome_beenden(trail)
     trail.append(text)
     if not ok:
@@ -33317,6 +33322,36 @@ def _tsx_order_cdp_mit_neustart(befehl, cmd):
                               None, TSX_URL, verboten=kein_neustart_grund(cmd),
                               foto=lambda r: _fehlerfoto_sofort_begrenzt("tsxorder", "tsx", (r or {}).get("code") or (r or {}).get("schritt")),
                               ablage=lambda r: _puls_neustart_ablegen(cmd, r), merker=PULS_NEUSTART_MERKER_DATEI)
+
+
+def chromefrisch_entscheid(merker, jetzt, cmd):
+    """REIN RECHNEND (testbar, PF2): darf modus_chromefrisch das Puls-Chrome hart neu starten? -> (url | None, grund)
+    Nur mit frischem Merker (neustart_vorab_faellig) und ohne kein_neustart (offener TV-Trade mit Hedge, Panel). url nach dem Weg des Merkers."""
+    if not neustart_vorab_faellig(merker, jetzt):
+        return None, "kein frischer Neustart-Merker — nichts zu heilen"
+    v = kein_neustart_grund(cmd)
+    if v:
+        return None, v
+    return (TSX_URL if str(merker.get("weg") or "") == "tsv2" else AUGEN_TV_URL), f"Merker {merker.get('weg')}: {str(merker.get('grund') or '-')[:100]}"
+
+
+def modus_chromefrisch(cmd):
+    """PF2 PULS-CHROME FRISCH (Finn 30.11.2026 zum stummen TopstepX-Fenster: „Einfach schließen und neu starten. Das löst fast alle Prozent der Fehler.“).
+    Leerlauf-Heilung, nie in einem Order-Lauf: das Panel ruft diesen Modus unter TV_ORDER_LOCK nur, wenn der Prophos-Tab dieses PCs „nichts offen,
+    nichts startet“ festgestellt hat (Panel /api/puls-chrome-frisch). Beendet das Puls-Chrome GANZ (auch einen Prophos-Tab darin — den öffnet das
+    Panel danach wieder) und startet es frisch mit der Seite des Wegs aus dem Merker. Merker wird nur nach Erfolg gelöscht. Keine Order, kein Klick."""
+    trail = _StempelSpur()
+    c = cmd if isinstance(cmd, dict) else {}
+    m = _neustart_merker_lesen(PULS_NEUSTART_MERKER_DATEI)
+    url, grund = chromefrisch_entscheid(m, time.time(), c)
+    if not url:
+        return _puls_antwort_drucken({"ok": False, "code": "kein_merker" if "Merker" in grund else "kein_neustart", "msg": grund, "trail": grund})
+    trail.append(f"Puls-Chrome frisch — {grund}")
+    if not _puls_chrome_hart_neu(trail, url):
+        return _puls_antwort_drucken({"ok": False, "code": "neustart_fehlgeschlagen", "msg": "Puls-Chrome ließ sich nicht sauber beenden oder starten",
+                                      "trail": " > ".join(trail)})
+    _neustart_merker_loeschen(PULS_NEUSTART_MERKER_DATEI)
+    return _puls_antwort_drucken({"ok": True, "msg": "Puls-Chrome frisch gestartet", "url": url, "trail": " > ".join(trail)})
 
 
 def loginok_lage(prozesse, pfad):
@@ -33824,6 +33859,17 @@ def main():
         except Exception as e:
             print(json.dumps({"ok": False, "code": "absturz", "schritt": "absturz", "retry_ok": False,
                               "msg": f"TopstepX-Order abgebrochen: {type(e).__name__}: {e} @ {_absturz_ort(e)} — erst in TopstepX nachsehen."}))
+        return 0
+    if len(sys.argv) >= 2 and sys.argv[1] == "chromefrisch":
+        # PF2 (30.11.2026): Leerlauf-Heilung über das Panel (/api/puls-chrome-frisch) — keine Order
+        try:
+            cmd = json.loads(sys.argv[2]) if len(sys.argv) >= 3 else {}
+        except ValueError:
+            cmd = {}
+        try:
+            modus_chromefrisch(cmd if isinstance(cmd, dict) else {})
+        except Exception as e:
+            print(json.dumps({"ok": False, "code": "absturz", "msg": f"Puls-Chrome frisch abgebrochen: {type(e).__name__}: {e}"}))
         return 0
     if len(sys.argv) >= 2 and sys.argv[1] in ("tsxinventar", "tsxlesen"):
         # Puls für Topstep, Etappe 1 (27.09.2026, B16): nur lesen, keine Order

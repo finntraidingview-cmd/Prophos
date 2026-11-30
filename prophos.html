@@ -33364,6 +33364,55 @@
     TVN_TAKT_MIN_MS + Math.random() * (TVN_TAKT_MAX_MS - TVN_TAKT_MIN_MS)) })()
   window._tvNeuladen = { frei: tvNeuladenFrei, tmFrei: tvTmFrei, tmNoetig: tvTmNoetig, tick: tvNeuladenTick, letzter: () => _tvnLetzter, planSperre: tvnPlanSperre,
     blickTv: tvnBlickTv, blickTsx: tvnBlickTsx, dbFrei: tvnDbFrei, skipMelden: tvTmSkipMelden }   // Test-Haken
+  /* ══ PF2 PULS-CHROME FRISCH (Finn 30.11.2026 zum stummen TopstepX-Fenster bei Marc: „Einfach schließen und neu starten. Das löst fast alle Prozent der
+   * Fehler.“). Scheitert ein Puls-Lauf an einem Chrome-Problem und reicht die Zeit für den Neustart nicht, legt der Bot einen Merker ab (PF1, order_bot.py).
+   * Dieser Takt (1–2 min) fragt das Panel (GET /api/puls-merker); ist ein frischer Merker da UND auf der ID nichts offen und nichts in Kürze — dieselben Riegel
+   * wie das TV-Neuladen (pcfRuhe = tvnRuhe ohne dessen 30-min-Abstand: offener Plan außer Echo, Start < 5 min, Puls/Polar/Signal/Heimweg/Big Trade/
+   * Hedge-Wächter/Brücken-Riegel) und frisch danach die DB-Freigabe (tvnDbFrei: Pläne, Hedges, Starts, Fremd-Positionen) —, stößt er POST
+   * /api/puls-chrome-frisch an: das Panel schließt das Puls-Chrome ganz und startet es frisch, ein Prophos-Tab darin (meist dieser hier) wird danach neu
+   * geöffnet. Höchstens 1× je 30 min (localStorage, überlebt den Neustart). Keine Order, kein Klick. ══ */
+  const PCF_TAKT_MIN_MS = 60000, PCF_TAKT_MAX_MS = 120000, PCF_KEY = 'prophos_puls_chrome_frisch_at', PCF_ABSTAND_MS = 30 * 60000
+  let _pcfLetzter = null
+  // REIN-ish (Test-Haken): '' = frei, sonst Grund — wie tvnRuhe, ohne den Abstand des TV-Neuladens, ohne Positions-Blick (die DB-Freigabe folgt)
+  function pcfRuhe(){
+    try{
+      const jetzt = Date.now(), ps = tvnPlanSperre(tradePlans || [], jetzt, false); if(ps) return ps
+      const u = hedgePulsUnterwegs(); if(u) return u
+      if(typeof polarLaeuft === 'function' && polarLaeuft()) return 'Polar läuft'
+      if(typeof polarStartSperre === 'function' && polarStartSperre()) return 'Polar bereitet vor'
+      if(_osBusy || _osActive || _rsAktiv) return 'Signal/Fern-Lauf aktiv'
+      if(_hwWiederTimer || (_hwEndHalt && _hwEndHalt.bis > jetzt)) return 'Heimweg/Endlesung'
+      if(bigTradePlan()) return 'Big Trade/Winning Day läuft'
+      if(typeof _tsxSchnellBusy !== 'undefined' && _tsxSchnellBusy) return 'TopstepX-Hedge-Wächter liest'
+      if(window._tvNeuLaeuft) return 'TV-Neuladen läuft'
+      const bw = (typeof window._bwGrund === 'function') ? window._bwGrund(0) : 'Zustand nicht lesbar'; if(bw) return bw
+      return ''
+    }catch(e){ return 'Zustand nicht lesbar' }   // fail-closed
+  }
+  async function pcfTick(){
+    if(!MT5_LOCAL || typeof window.mtcApi !== 'function' || window._tvNeuLaeuft) return
+    let m = null; try{ m = await window.mtcApi('puls-merker', { timeoutMs: 3000 }) }catch(_){ return }
+    if(!(m && m.ok && m.da && m.frisch)) return
+    let letzt = 0; try{ letzt = Number(localStorage.getItem(PCF_KEY)) || 0 }catch(_){ return }
+    if(Date.now() - letzt < PCF_ABSTAND_MS) return
+    const g1 = pcfRuhe(); if(g1){ _pcfLetzter = { at: new Date().toISOString(), ok: false, code: 'wartet', msg: g1 }; return }
+    const g2 = await tvnDbFrei(false); if(g2){ _pcfLetzter = { at: new Date().toISOString(), ok: false, code: 'wartet', msg: 'DB: ' + g2 }; return }
+    const g3 = pcfRuhe(); if(g3) return   // nach dem Warten auf Railway erneut (Start/Signal könnte inzwischen da sein)
+    try{ localStorage.setItem(PCF_KEY, String(Date.now())) }catch(_){ return }
+    console.info(`[puls-chrome-frisch] Merker ${m.weg || '?'} (${Math.round((m.alter_s || 0) / 60)} min): ${m.grund || ''} — Puls-Chrome wird geschlossen und frisch gestartet, dieser Tab öffnet sich danach neu`)
+    window._tvNeuLaeuft = true
+    let r = null
+    try{ r = await window.mtcApi('puls-chrome-frisch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', timeoutMs: 170000 }) }
+    catch(e){ r = { ok: false, code: 'verbindung', msg: String((e && e.message) || e) } }
+    finally{ window._tvNeuLaeuft = false }
+    _pcfLetzter = { at: new Date().toISOString(), ok: !!(r && r.ok), code: (r && r.code) || '', msg: String((r && r.msg) || '').slice(0, 200), tab: (r && r.prophos_tab) || '' }
+    // belegt (409) → Abstand zurücknehmen, gleich wieder versuchen; alles andere zählt (nie hämmern)
+    if(r && (r.code === 'puls_beschaeftigt' || r.code === 'kein_neustart')){ try{ localStorage.removeItem(PCF_KEY) }catch(_){} }
+    console.info('[puls-chrome-frisch]', _pcfLetzter)
+  }
+  ;(function pcfLoop(){ setTimeout(async () => { try{ await pcfTick() }catch(e){ console.warn('[puls-chrome-frisch]', (e && e.message) || e) } pcfLoop() },
+    PCF_TAKT_MIN_MS + Math.random() * (PCF_TAKT_MAX_MS - PCF_TAKT_MIN_MS)) })()
+  window._pulsChromeFrisch = { ruhe: pcfRuhe, tick: pcfTick, letzter: () => _pcfLetzter }   // Test-Haken
   /* ══ TOPSTEPX-HAND-POSITIONEN FÜR DEN RICHTUNGSSCHUTZ (29.10.2026, Lücke D aus dem Richtungsschutz-Audit, Finn: „auf gar keinen Fall
    * interner Hedge"). Hand-Positionen in TopstepX ohne Plan waren für fremd_positionen unsichtbar (fp_tick las nur mt5_live/echoplus_live).
    * Das TopstepX-Auge (Panel /api/tsx-stand) sieht Konto + Positionen live → dieser PC schreibt sie wie die TV-Brücke nach echoplus_live in
