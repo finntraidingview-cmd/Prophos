@@ -64744,7 +64744,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2392'
+  const OS_TAB_BUILD = '2026-09-22.2393'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -94807,14 +94807,40 @@
    * (localStorage), damit ein Fehler kein Dauerfeuer wird. */
   const MTC_NACHZ_KEY = 'prophos_echo_nachzuegler'
   let _mtcNachzLaeuft = false
+  /* MP1 (30.11.2026, Finn legt am MacBook über Review → Nachfolger [NF1] bei Marco ein FundedNext-Konto an: „Ich glaube, es hat nicht
+   * funktioniert, dass es auch am PC hinzugefügt wurde“): der Nachzügler oben sah nur die Kontenliste IM SPEICHER — und die lädt der PC-Tab
+   * nur beim Start (wie Vorfall 30.10.2026 „keine External ID“). Ein vom Mac, von pages.dev oder für eine fremde ID angelegtes Konto kam
+   * erst nach dem nächsten Neuladen (Push) in Echo. Jetzt fragt der Tab höchstens alle 3 min schlank nach (nur id, MT5, letzte 7 Tage, nur
+   * die eigene ID über RLS); fehlt eins davon in der Liste, wird sie einmal neu geladen. Gilt für jeden Anlege-Weg. */
+  let _mtcNachzDbAt = 0
+  async function mtcNachzueglerListeFrisch(seit){
+    if(Date.now() - _mtcNachzDbAt < 180000) return
+    _mtcNachzDbAt = Date.now()
+    const uid = typeof currentUserId !== 'undefined' ? String(currentUserId || '') : ''
+    if(!uid || typeof loadAccountsFromSupabase !== 'function') return
+    const { data, error } = await supabase.from('accounts').select('id').eq('user_id', uid).ilike('cred_platform', 'mt5')
+      .gte('created_at', new Date(seit).toISOString()).limit(200)
+    if(error || !Array.isArray(data) || !data.length) return
+    const da = new Set(((typeof accounts !== 'undefined' && accounts) || []).map(a => String(a && a.id)))
+    const fehlt = data.map(r => String(r.id)).filter(id => !da.has(id) && !_mtcNachzVergeblich.has(id))
+    if(fehlt.length){
+      console.info('[mtc] Nachzügler: neues MT5-Konto in der DB, Kontenliste neu laden')
+      await loadAccountsFromSupabase()
+      // fehlt eins danach immer noch (rowToAccount verwirft es), nicht alle 3 min erneut die ganze Liste laden
+      const nun = new Set(((typeof accounts !== 'undefined' && accounts) || []).map(a => String(a && a.id)))
+      for(const id of fehlt) if(!nun.has(id)) _mtcNachzVergeblich.add(id)
+    }
+  }
+  const _mtcNachzVergeblich = new Set()
   async function mtcNachzueglerEinrichten(){
     if(window._tabNebenSofort) return   // HAUPT-TAB (30.10.2026): ein zweiter Tab beginnt nichts Neues
     if(typeof MT5_LOCAL === 'undefined' || !MT5_LOCAL || _mtcNachzLaeuft) return
     if(typeof mt5CreateAccountInCopier !== 'function') return
     _mtcNachzLaeuft = true
     try{
-      const accs = (typeof accounts !== 'undefined' && accounts) || []
       const seit = Date.now() - 7 * 24 * 3600 * 1000
+      try{ await mtcNachzueglerListeFrisch(seit) }catch(_){}   // MP1: vom Mac/für fremde ID angelegt → Liste nachladen
+      const accs = (typeof accounts !== 'undefined' && accounts) || []
       const kand = accs.filter(a => a && a.creds && a.creds.login && a.creds.password && a.creds.server
         && String(a.creds.platform || '').toLowerCase() === 'mt5'
         && a.type !== 'live'
