@@ -3111,6 +3111,12 @@
   :is(#tpl-view,#adm-pane-planer) .tpl-bd-cd [data-tpl-cd]{font-variant-numeric:tabular-nums;color:var(--ink-2)}
   :is(#tpl-view,#adm-pane-planer) .tpl-bd-np{padding:3px 10px;font-size:11.5px;min-height:0;height:auto}
   :is(#tpl-view,#adm-pane-planer) .tpl-bd-gel{font-size:12.5px;color:#15803d;margin:0 0 8px}
+  /* BD1: Wartet auf Lesung — ruhig, grau, eingeklappt, nicht im Zähler */
+  details.tpl-bd-ruhig{margin:0 0 12px;border:1px solid var(--border);border-radius:12px;padding:6px 12px;opacity:.85}
+  details.tpl-bd-ruhig>summary{cursor:pointer;list-style:none;font-size:12.5px;color:var(--sub);display:flex;gap:10px;align-items:baseline;padding:2px 0}
+  details.tpl-bd-ruhig>summary::-webkit-details-marker{display:none}
+  details.tpl-bd-ruhig>summary::before{content:'▸';font-size:11px} details.tpl-bd-ruhig[open]>summary::before{content:'▾'}
+  details.tpl-bd-ruhig>summary span{font-size:11.5px;opacity:.8} details.tpl-bd-ruhig[open]>summary{margin-bottom:6px}
   :is(#tpl-view,#adm-pane-planer) .tpl-bd .ap-id-karte{margin:2px 0 12px} :is(#tpl-view,#adm-pane-planer) .tpl-bd .ap-id-karte:last-child{margin-bottom:0}
   :is(#tpl-view,#adm-pane-planer) .tpl-bd .ap-id-karte > .ap-adm-grp{position:static;padding:6px 0 2px} :is(#tpl-view,#adm-pane-planer) .tpl-bd .ap-id-karte > .ap-adm-grp .ap-adm-id{font-size:14px}
   :is(#tpl-view,#adm-pane-planer) .tpl-bd-z{display:grid;grid-template-columns:minmax(220px,1.1fr) 104px minmax(0,2fr) 216px;grid-template-areas:"k l t a";gap:4px 12px;align-items:center;padding:6px 0;font-size:12.5px;min-width:0;border-top:1px solid var(--border-soft)}
@@ -5453,6 +5459,12 @@
   #wd-uebersicht .ap-adm-scroll{overflow-x:auto} #wd-uebersicht .wd-tab{width:100%;min-width:520px}
   #wd-uebersicht .wd-tab td.zahl,#wd-uebersicht .wd-tab th.zahl{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   #wd-uebersicht .wd-ue-leer{color:var(--sub);font-size:12.5px;padding:2px 0 6px}
+  /* BD1: „Wartet auf Lesung · Abhaken“ — ruhig, grau, eingeklappt */
+  #wd-uebersicht details.wd-ue-ruhig{margin:0 0 12px;opacity:.85}
+  #wd-uebersicht details.wd-ue-ruhig>summary{cursor:pointer;list-style:none;font-size:12.5px;color:var(--sub);padding:6px 2px;display:flex;gap:10px;align-items:baseline}
+  #wd-uebersicht details.wd-ue-ruhig>summary::-webkit-details-marker{display:none}
+  #wd-uebersicht details.wd-ue-ruhig>summary::before{content:'▸';font-size:11px} #wd-uebersicht details.wd-ue-ruhig[open]>summary::before{content:'▾'}
+  #wd-uebersicht details.wd-ue-ruhig>summary span{font-size:11.5px;opacity:.8}
   #wd-uebersicht .wd-ue-grund{color:var(--sub);font-size:12px;white-space:normal;text-align:right}
   /* WD-ANSICHT (30.10.2026): TP/SL tragen „+71 $ ↔ −36 €“ (pzPaarZelle) → wie im Funded CFD beide Spalten breiter */
   @media (min-width:1361px){ #adm-pane-wd #wd-uebersicht .pz-tab.pz-radar{grid-template-columns:60px minmax(120px,1fr) 96px minmax(110px,1fr) 70px 124px 124px 170px;column-gap:12px} #adm-pane-wd #wd-uebersicht .pz-radar .pz-z > .pz-art{display:flex} }
@@ -64380,7 +64392,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2384'
+  const OS_TAB_BUILD = '2026-09-22.2385'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -74400,6 +74412,16 @@
     if(!Array.isArray(ba.konten)) return ''   // älterer Backend-Stand ohne Kandidatenliste — lieber nichts versprechen
     return ' Der Bot hat für dieses Konto gerade keinen Lesegrund (kein offener Plan, kein Auslasser des Laufs) → ↻ Balance lesen.'
   }
+  // BD1: liest der Bot diese Balance gerade von selbst (Kandidat im Takt oder heute schon gelesen, Deckel nicht voll, nicht übersprungen/ausgeschlossen)?
+  // Dieselben Quellen wie tplBalAutoText — true nur, wo dort „Der Bot liest von selbst“ ohne „übersprungen“ steht. REIN RECHNEND auf _ap.info.
+  function tplBalBotLiest(kid){
+    const ba = _ap.info && _ap.info.balance_auto; if(!ba || !kid) return false
+    kid = String(kid)
+    if((ba.uebersprungen || []).some(z => String(z.konto_id) === kid) || (ba.nicht && ba.nicht[kid]) || ba.aktiv === false) return false
+    const v = (ba.versuche || {})[kid] || [], max = ba.max_tag || 3
+    if(v.length >= max) return false
+    return !!(ba.kandidaten && ba.kandidaten[kid]) || v.length > 0
+  }
   function tplBalTun(a, b, fremd, wer){
     if(fremd) return `Am PC von ${wer || 'der ID'}: Prophos → Accounts → ↻ Balance.`
     if(b && b.src === 'MT5-Konto') return 'Am PC das MT5-Terminal dieses Kontos öffnen und einloggen, dann ↻ Balance lesen.'
@@ -74891,6 +74913,11 @@
         aboTage: Number(f.tage), aboAm: f.verlaengert_am, text: `Abo kündigen — verlängert sich am ${fk1Datum(f.verlaengert_am)}`,
         tun: 'FTMO verlängert geblowte Futures-Challenges alle 30 Tage automatisch — im FTMO-Dashboard kündigen, dann ✓ gekündigt drücken' })
     }
+    // BD1 (Finn 30.11.2026: „Accounts, die auf eine Lesung warten oder aufs Abhaken warten, sollen nicht unter ‚Braucht dich‘ kommen“): Balance-Zeilen, die
+    // der Bot gerade von selbst liest (tplBalBotLiest), sind Warten, kein Fehler → z.wartet: eingeklappt unter „Wartet auf Lesung“, nicht im Zähler.
+    // Nicht: „Balance nach dem Echo-Trade nicht gelesen“ (15 min gescheitert), übersprungen, „liest nicht von selbst“, alle Versuche verbraucht.
+    for(const o of je.values()) for(const z of o.zeilen)
+      if(z.art === 'balance' && !/nach dem Echo-Trade/.test(String(z.text || '')) && tplBalBotLiest(z.bal || z.balf)) z.wartet = true
     const liste = [...je.values()]
     liste.gelesen = gelesenN
     return liste
@@ -74947,9 +74974,10 @@
     phase_ohne_ziel: 'Kernwerte fehlen', ext_fehlt: 'External ID', balance_fehlt: 'keine Balance', typ_ohne_wert: 'Kontotyp', ziel_erreicht: 'Ziel erreicht',
     groesse: 'Größe passt nicht', unbekannt: 'kein Kontowert' }
   const TPL_BD_LEISE = new Set(['retry', 'neu'])
+  const tplBdZaehlt = z => !!z && !TPL_BD_LEISE.has(z.art) && !z.wartet   // BD1: wartet = Lesung läuft von selbst, kein Fall
   // „n Fälle" je ID nur für Eingreif-Fälle; nur leise Zeilen → „versucht erneut" (21.10.2026)
   function tplBdFaelle(zeilen){
-    const n = (zeilen || []).filter(z => !TPL_BD_LEISE.has(z.art)).length
+    const n = (zeilen || []).filter(tplBdZaehlt).length
     return n ? `${n} ${n === 1 ? 'Fall' : 'Fälle'}` : 'heilt sich selbst'
   }
   function tplBdLabel(z){
@@ -75046,21 +75074,28 @@
     const gel = Number(liste.gelesen) || 0
     if(!liste.length && !gel) return ''
     // Zähler nur für Eingreif-Fälle (21.10.2026): „versucht erneut"/„neu geplant" heilen sich selbst
-    const n = liste.reduce((a, o) => a + o.zeilen.filter(z => !TPL_BD_LEISE.has(z.art)).length, 0)
-    const bloecke = liste.map(o => {
-      const zeilen = o.zeilen.map(z => ({ z, l: tplBdLabel(z) })).sort((a, b) => a.l.r - b.l.r || String(a.z.firma || '').localeCompare(String(b.z.firma || ''), 'de'))
-      return `<div class="ap-id-karte tpl-bd-id" style="--id:${idFarbe(o.uid)}" data-wer="${escapeHtml(o.name || '')}"><div class="ap-adm-grp"><span class="ap-adm-id"><i style="background:${idFarbe(o.uid)}"></i>${escapeHtml(o.name || '—')}</span><span class="n">${tplBdFaelle(o.zeilen)}</span></div>`
+    const n = liste.reduce((a, o) => a + o.zeilen.filter(tplBdZaehlt).length, 0)
+    // BD1: je ID zwei Teile — Fälle (oben, wie bisher) und „Wartet auf Lesung“ (z.wartet, unten eingeklappt, grau, ohne Zähler)
+    const idKarten = nurWartet => liste.map(o => {
+      const zl = o.zeilen.filter(z => !!z.wartet === nurWartet); if(!zl.length) return ''
+      const zeilen = zl.map(z => ({ z, l: tplBdLabel(z) })).sort((a, b) => a.l.r - b.l.r || String(a.z.firma || '').localeCompare(String(b.z.firma || ''), 'de'))
+      return `<div class="ap-id-karte tpl-bd-id" style="--id:${idFarbe(o.uid)}" data-wer="${escapeHtml(o.name || '')}"><div class="ap-adm-grp"><span class="ap-adm-id"><i style="background:${idFarbe(o.uid)}"></i>${escapeHtml(o.name || '—')}</span><span class="n">${nurWartet ? `${zl.length} wartet` : tplBdFaelle(zl)}</span></div>`
         + zeilen.map(({ z, l }) => {
           const grau = tplBdGrau(z, l, o.name)
-          return `<div class="tpl-bd-z ${z.art}">${tplBdKonto(z)}<span class="l ${l.ton}" title="${escapeHtml(apBlowText(z.text || ''))}">${escapeHtml(l.w)}</span>`
+          return `<div class="tpl-bd-z ${z.art}">${tplBdKonto(z)}<span class="l ${nurWartet ? 'grau' : l.ton}" title="${escapeHtml(apBlowText(z.text || ''))}">${escapeHtml(nurWartet ? 'liest von selbst' : l.w)}</span>`
             + `<span class="t" title="${escapeHtml(apBlowText([z.text, z.tun].filter(Boolean).join(' — ')))}">${escapeHtml(grau)}</span><span class="a">${tplBdAktion(z)}</span></div>`
         }).join('') + `</div>`
     }).join('')
+    const bloecke = idKarten(false)
+    const nW = liste.reduce((a, o) => a + o.zeilen.filter(z => z.wartet).length, 0)
+    const warAuf = !!document.querySelector('details.tpl-bd-ruhig[open]')
+    const ruhig = nW ? `<details class="tpl-bd-ruhig"${warAuf ? ' open' : ''}><summary>Wartet auf Lesung · ${nW}<span>der Bot liest die Balance von selbst — nichts zu tun, ein Klick holt sie sofort</span></summary>${idKarten(true)}</details>` : ''
+    if(!bloecke && !gel) return ruhig   // nur Wartende: keine leere „Braucht dich 0“-Karte
     const cd = tplCdText(_ap.info)
     const knopf = _ap.admin === true ? `<button type="button" class="btn btn-ghost tpl-bd-np" data-tpl-nachplan="1"${_tpl.nachplanLaeuft ? ' disabled' : ''} title="Nachplanen jetzt anstoßen — dieselbe Rechnung wie der 5-min-Takt, für den Tag des letzten Nachtlaufs; bestehende Pläne bleiben">${_tpl.nachplanLaeuft ? 'läuft …' : escapeHtml(_tpl.nachplanFehler || 'Jetzt neu berechnen')}</button>` : ''
     const kopfR = (cd || knopf) ? `<span class="tpl-bd-cd">${cd ? `${_ap.aktiv === false ? '' : 'Nachplanen '}<span data-tpl-cd>${escapeHtml(cd)}</span>` : ''}${knopf}</span>` : ''
     const gelZ = gel ? `<div class="tpl-bd-gel">✓ ${gel} ${gel === 1 ? 'Konto' : 'Konten'} gelesen · ${gel === 1 ? 'wird' : 'werden'} beim nächsten Nachplanen eingeplant${cd ? ` (<span data-tpl-cd>${escapeHtml(cd)}</span>)` : ''}</div>` : ''
-    return `<div class="tpl-karte tpl-bd"><div class="tpl-h">Braucht dich <b>${n}</b>${kopfR}</div>${gelZ}${bloecke}</div>`
+    return `<div class="tpl-karte tpl-bd"><div class="tpl-h">Braucht dich <b>${n}</b>${kopfR}</div>${gelZ}${bloecke}</div>` + ruhig
   }
   /* LISTE „GEPLANT" (TPL-UEBERSICHT-2, Finn: „so Infos finde ich clean"): Zeilen im Stil der Radar-Zeile (Markup/Klassen wdl-z*,
    * wdl-sp* wiederverwendet) — ID · Typ-Chip · Konto · letzte Balance mit Alter (eigene Konten) · BUY/SELL · Menge × Symbol · Spanne
@@ -82932,10 +82967,20 @@
    * Block „Hedge-Freigabe" (window._ahfWdZeilen, dieselbe Zeile + derselbe ✓ → POST /admin/auto-plan/hedge-freigabe). WD-Pläne selbst
    * brauchen kein ✓. Karten-Optik wie im Planer (ap-adm-karte/-kopf/-grp). */
   const WD_UE_UEBERFAELLIG_MS = 10 * 60000
+  const WD_UE_BRAUCHT_UNTER = 'nur technische Fehler: überfällig, Endlesung aufgegeben, Hinweis am Konto'   // BD1
   // Lesung da? (Befund 30.10.2026: alle 8 Trades unter „wartet auf Nachlesung" waren längst nachgelesen, standen nur bis zum Abhaken in review)
   const wdEndlesungDa = p => { const f = p && p.anz_final; return !!f && typeof f === 'object' && (f.balance_end != null || ['puls', 'reader_leer', 'plattform'].includes(String(f.quelle || ''))) }
+  /* BD1 (Finn 30.11.2026, Funded Planer .2384 „Braucht dich · 4“: Mike Topstep …1691 „zu Ende — wartet auf Nachlesung“, Simon Topstep …6316/…2392 ohne
+   * Grund — „Accounts, die auf eine Lesung warten oder aufs Abhaken warten, sollen nicht unter ‚Braucht dich‘ kommen. Hier nur Accounts, die einen technischen
+   * Error haben“). Befund: alle vier Pläne standen in review mit Endlesung von Puls (quelle puls, balance_end da) — review hieß hier bisher immer „Braucht dich“,
+   * mit Lesung sogar ohne Grund (Simon). Jetzt: review → wartet (ruhiger, eingeklappter Block „Wartet auf Lesung · Abhaken“), nur eine AUFGEGEBENE Endlesung
+   * (anz_final.puls_aufgegeben) bleibt „Braucht dich“. Konstrukt Zustand → Block:
+   *   open → Läuft · planned, Start in der Zukunft/≤ 10 min vorbei → Wartet auf Start · planned, Start > 10 min vorbei, nie gestartet → Braucht dich
+   *   review, Endlesung fehlt (Puls liest noch) → Wartet auf Lesung · review, Endlesung da (wartet aufs Abhaken) → Wartet auf Lesung
+   *   review, Endlesung aufgegeben → Braucht dich · kein Plan + Hinweis am aktiven Konto → Braucht dich
+   * Nur Anzeige: Selbstheiler, Neuladen, Alarme lesen diese Listen nicht. */
   function wdUebersichtDaten(rows){
-    const jetzt = Date.now(), out = { laeuft: [], braucht: [], warten: [] }
+    const jetzt = Date.now(), out = { laeuft: [], braucht: [], warten: [], wartet: [] }
     for(const x of (rows || [])){
       if(!wdSichtOk(x.user_id)) continue
       for(const k of (x.konten || [])){
@@ -82943,7 +82988,11 @@
         if(!p){ if(wdAktiv(k) && k.hinweis) out.braucht.push({ ...e, grund: String(k.hinweis) }); continue }
         const st = String(p.status || ''), su = Date.parse(p.start_um || '') || null
         if(st === 'open') out.laeuft.push(e)
-        else if(st === 'review') out.braucht.push({ ...e, grund: wdEndlesungDa(p) ? '' : 'zu Ende — wartet auf Nachlesung' })   // „zu Ende — abhaken“ weg (Finn 02.11.2026), war reine Anzeige; andere Gründe bleiben
+        else if(st === 'review'){   // BD1: Warten auf Lesung/Abhaken ist kein Fehler — nur eine aufgegebene Endlesung braucht Finn
+          const f = p.anz_final && typeof p.anz_final === 'object' ? p.anz_final : null
+          if(f && f.puls_aufgegeben) out.braucht.push({ ...e, grund: 'Endlesung aufgegeben — ' + String(f.puls_fehler || 'ohne Grund').slice(0, 120) })
+          else out.wartet.push({ ...e, grund: wdEndlesungDa(p) ? 'zu Ende — wartet aufs Abhaken' : 'zu Ende — wartet auf Nachlesung' })
+        }
         else if(st === 'planned' && !p.start_um_gestartet_at && su && su < jetzt - WD_UE_UEBERFAELLIG_MS) out.braucht.push({ ...e, grund: `Start ${wdHhmm(p.start_um)} überfällig — nicht gestartet` })
         else if(st === 'planned') out.warten.push(e)
       }
@@ -82969,7 +83018,7 @@
     const konto = `${escapeHtml(String(k.firm || ''))} · ${escapeHtml(String(k.name || (p && p.master_name) || '').slice(0, 34))}`
     return `<tr><td class="zahl">${escapeHtml(wann)}</td><td title="${escapeHtml(String((p && p.master_name) || k.name || ''))}">${konto}${wdKontoDrehHtml(x, k)}${(p ? window._planRecovererChipHtml?.({ ...p, winning_day: true, master_firm: k.firm }) : '') || ''}${(p ? window._planWdSlChipHtml?.(p) : '') || ''}</td><td>${pfeil}</td>
       <td class="zahl">${escapeHtml(String(kt))}</td><td class="zahl">${tp != null ? Math.round(tp).toLocaleString('de-DE') + ' $' : '–'}</td>
-      ${art === 'braucht' ? `<td class="wd-ue-grund">${escapeHtml(e.grund || '')}</td>` : ''}</tr>`
+      ${art === 'braucht' || art === 'wartet' ? `<td class="wd-ue-grund">${escapeHtml(e.grund || '')}</td>` : ''}</tr>`
   }
   function wdUebersichtBlock(art, titel, unter, liste, extraKopf){
     const wdFirmen = (typeof window._ahfWdFirmen === 'function') ? window._ahfWdFirmen() : []   // APEX-WD BESTÄTIGEN (02.11.2026): Gate-Firmen aus wd_farmer_regeln
@@ -82979,7 +83028,7 @@
     const je = new Map()
     for(const e of liste){ const uid = String(art === 'offen' ? e.user_id : e.x.user_id); if(!je.has(uid)) je.set(uid, { uid, name: art === 'offen' ? (e.user || uid.slice(0, 8)) : (e.x.name || uid.slice(0, 8)), l: [] }); je.get(uid).l.push(e) }
     const kopfZeile = art === 'offen' ? '<th class="zahl">Start</th><th>Konto</th><th>Weg</th><th>Richtung</th><th class="zahl">Kontrakte</th><th class="zahl">Hedge</th><th class="zahl">TP Master ↔ Fusion SL</th><th class="zahl">Daily Loss Master ↔ Fusion TP</th><th></th>'
-      : `<th class="zahl">${art === 'laeuft' ? 'Seit' : 'Start'}</th><th>Konto</th><th>Richtung</th><th class="zahl">Kontrakte</th><th class="zahl">TP</th>${art === 'braucht' ? '<th>Was</th>' : ''}`
+      : `<th class="zahl">${art === 'laeuft' ? 'Seit' : 'Start'}</th><th>Konto</th><th>Richtung</th><th class="zahl">Kontrakte</th><th class="zahl">TP</th>${art === 'braucht' || art === 'wartet' ? '<th>Was</th>' : ''}`
     const farbe = uid => (typeof window.idFarbe === 'function') ? window.idFarbe(uid) : 'var(--sub)'
     const gruppen = [...je.values()].map(g => `<div class="ap-adm-grp"><span class="ap-adm-id"><i style="background:${farbe(g.uid)}"></i>${escapeHtml(g.name)}</span><span class="n">${g.l.length} Trade${g.l.length === 1 ? '' : 's'}</span></div>
       <div class="ap-adm-scroll"><table class="wd-tab"><thead><tr>${kopfZeile}</tr></thead><tbody>${g.l.map(e => art === 'offen' ? (typeof window._ahfZeileHtml === 'function' ? window._ahfZeileHtml(e, { paare: true }) : '') : wdUebersichtZeile(e, art)).join('')}</tbody></table></div>`).join('')
@@ -83136,6 +83185,7 @@
     const offenIds = new Set(offen.map(z => String(z.id)))
     d.warten = d.warten.filter(e => !(e.p && offenIds.has(String(e.p.id))))
     d.braucht = d.braucht.filter(e => !(e.p && offenIds.has(String(e.p.id))))
+    d.wartet = d.wartet.filter(e => !(e.p && offenIds.has(String(e.p.id))))
     const alleKnopf = offen.length > 1 ? `<button type="button" class="ap-adm-ok" data-wd-ue-alle="1">✓ Alle ${offen.length} bestätigen</button>` : ''
     // WD-ANSICHT (Finn 30.10.2026 15:0x, Screenshot .1941: „Läuft und Braucht dich so hässlich … TP/SL Master, TP/SL Fusion wie unter Funded CFD"): alle drei Blöcke
     // sind jetzt dieselben Karten wie Wartet auf Start (window._apWdBloecke → apIdsBlockHtml). Die schlichte Tabelle bleibt nur, wenn der Aufbau wirft oder der Block leer ist.
@@ -83143,10 +83193,14 @@
     const mitFusion = l => l.map(e => { const kd = wdKontoDaten(e.k && e.k.id); return { ...e, fusion: wdPlanFusion(e.p, e.p && e.p.master_contracts), balance: kd ? kd.live_balance ?? null : null, ext: (kd && kd.ext) || e.k.ext || '', richtung: wdKontoRichtung(e.k, e.x.richtung) } })
     let pb = null; try{ if(typeof window._apWdBloecke === 'function') pb = window._apWdBloecke({ laeuft: mitFusion(d.laeuft), warten: mitFusion(d.warten), braucht: mitFusion(d.braucht) }, {
       laeuft: `<div class="ap-adm-kopf"><b>Läuft · ${d.laeuft.length}</b><span>live</span></div>`, warten: `<div class="ap-adm-kopf"><b>Wartet auf Start · ${d.warten.length}</b><span>geplant · Zeiten Dubai</span></div>`,
-      braucht: `<div class="ap-adm-kopf"><b>Braucht dich · ${d.braucht.length}</b><span>Abhaken, Nachlesung, überfällig, Hinweis am Konto</span></div>` }) }catch(e){ console.warn('[wd] Karten', e); pb = null }
+      braucht: `<div class="ap-adm-kopf"><b>Braucht dich · ${d.braucht.length}</b><span>${WD_UE_BRAUCHT_UNTER}</span></div>` }) }catch(e){ console.warn('[wd] Karten', e); pb = null }
     const laeuftHtml = pb && d.laeuft.length ? pb.laeuft : wdUebersichtBlock('laeuft', 'Läuft', 'live', d.laeuft)
     const wartenHtml = pb && d.warten.length ? pb.warten : wdUebersichtBlock('warten', 'Wartet auf Start', 'geplant · Zeiten Dubai', d.warten)
-    const brauchtHtml = pb && d.braucht.length ? pb.braucht : wdUebersichtBlock('braucht', 'Braucht dich', 'Abhaken, Nachlesung, überfällig, Hinweis am Konto', d.braucht)
+    const brauchtHtml = pb && d.braucht.length ? pb.braucht : wdUebersichtBlock('braucht', 'Braucht dich', WD_UE_BRAUCHT_UNTER, d.braucht)
+    // BD1: ruhig, grau, eingeklappt — nur wenn etwas wartet; Zustand (auf/zu) bleibt beim Neuzeichnen
+    const warAuf = !!box.querySelector('details.wd-ue-ruhig[open]')
+    const wartetHtml = d.wartet.length ? `<details class="wd-ue-ruhig"${warAuf ? ' open' : ''}><summary>Wartet auf Lesung · Abhaken · ${d.wartet.length}<span>zu Ende — Puls liest nach bzw. wartet aufs Abhaken, nichts zu tun</span></summary>`
+      + wdUebersichtBlock('wartet', 'Wartet auf Lesung · Abhaken', 'zu Ende · Zeiten Dubai', d.wartet) + '</details>' : ''
     // NIE STILL 0 (Finn 03.11.2026 05:49, Jacobs Ausgleich 1f30fe17 im Login „Jacob“ unsichtbar): ohne Bestätigungsrecht (GET 403) die eigenen wartenden Trades nennen
     let ohneRecht = ''
     try{
@@ -83161,6 +83215,7 @@
       + laeuftHtml
       + brauchtHtml
       + wartenHtml
+      + wartetHtml
     const b = box.querySelector('[data-wd-ue-alle]')
     if(b) b.addEventListener('click', () => { if(confirm(`Alle ${offen.length} Apex-Winning-Days bestätigen? Sie starten dann zur Startzeit.`)){ b.disabled = true; window._ahfFreigebenIds?.(offen.map(z => String(z.id))) } })
   }
@@ -95847,7 +95902,7 @@
       const firmenChips = tplFirmenChipsHtml(fs, D.trades.length)
       let braucht = '', brauchtN = 0
       try{ if(typeof tplBraucht === 'function' && typeof tplBrauchtHtml === 'function'){ const bl = tplBraucht(D, u ? new Set([u]) : null); braucht = tplBrauchtHtml(bl)
-        brauchtN = (bl || []).reduce((a, o) => a + ((o && o.zeilen) || []).filter(z => !TPL_BD_LEISE.has(z.art)).length, 0) } }catch(e){ console.warn('[ap-ids] Braucht dich', e) }   // Ausgelassene je ID mit Grund + Knöpfen (08.10.2026)
+        brauchtN = (bl || []).reduce((a, o) => a + ((o && o.zeilen) || []).filter(tplBdZaehlt).length, 0) } }catch(e){ console.warn('[ap-ids] Braucht dich', e) }   // Ausgelassene je ID mit Grund + Knöpfen (08.10.2026)
       // Heute beendet (Finn 08.10.2026) unter den Charts — nur bei „Alle"; mit gewählter ID steht dieselbe Liste im ID-Detail oben
       let heuteKonten = ''   // Heute je ID (12.10.2026) wie auf der Planer-Seite, mit gewählter ID nur ihre Zeile
       try{ if(typeof tplHeuteKontenHtml === 'function' && typeof tplAbdeckung === 'function'){ const ab = tplAbdeckung(D); heuteKonten = tplHeuteKontenHtml(u ? ab.filter(o => o.uid === String(u)) : ab) } }catch(e){ console.warn('[apIds] Heute je ID', e) }
