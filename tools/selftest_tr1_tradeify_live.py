@@ -129,6 +129,7 @@ LIVE = konto(9, name="150k 0000009 → Funded · Elite Live", external_id="00000
 NORMAL = konto(1)
 TL_ZEILE = {"tradeify": None, "aktiv": True}
 VERLAUF_FEHLER = False
+VERLAUF = []   # _liq_verlauf_laden-Zeilen (master_account_id, started_at, bal_start, bal_end)
 PLAENE = []   # trade_plans der Konten (fdp_planen-Abfrage mit bal_start)
 
 
@@ -162,7 +163,7 @@ def stubs(app, konten, tl_tabelle=True):
     def verlauf(ids, streng=False):
         if streng and VERLAUF_FEHLER:
             raise RuntimeError("trade_plans nicht lesbar")
-        return []
+        return [dict(x) for x in VERLAUF if str(x.get("master_account_id")) in {str(i) for i in ids}]
     app._liq_verlauf_laden = verlauf
     app._liq_regeln_laden = lambda: []
     app.admin_gruppen_daten = lambda: {"gruppen": [], "mitglieder": []}
@@ -223,14 +224,48 @@ PLAENE[:] = [{"id": "p1", "user_id": U1, "master_account_id": LIVE["id"], "statu
               "ended_at": "2026-12-01T15:00:00+00:00", "completed_at": "2026-12-01T15:05:00+00:00", "bal_start": 0.0, "bal_rel": None,
               "master_pl": voll["tv_balance"], "funded_plan": {"tp_art": "tl_pump", "tradeify_live": {"phase": "pump"}}, "route": "tvv2", "orbit_v3": True}]
 e = lauf(NEU, [NORMAL, voll])
-PLAENE[:] = []
 gp, aus = je_konto(e)
 if os.environ.get("TL1_DEBUG"):
     print("   DEBUG", aus.get(voll["id"]), [z.get("konto_id") for z in e.get("ziel") or []])
-check(voll["id"] not in gp and "Monatsziel" in (aus.get(voll["id"]) or "") and not any(z.get("konto_id") == voll["id"] for z in e.get("ziel") or []),
-      "Monatsziel erreicht → aus, nie in ziel[] (keine Umstellung auf Winning Days)")
+g = gp.get(voll["id"]) or {}
+check(g.get("tp_art") == "tl_wd" and g.get("tl", {}).get("phase") == "wd" and 260 <= (g.get("tp") or 0) <= 320 and g.get("kontrakte") == 1
+      and abs((g.get("verhaeltnis") or 0) - 0.8) < 1e-3,
+      f"Monatsziel erreicht → Stufe (b) WD-Trade: TP 260–320, 1 NQ, Hedge 0,8 € je $ ({g.get('tp')}/{g.get('sl')}/{aus.get(voll['id'])})")
+check(not any(z.get("konto_id") == voll["id"] for z in e.get("ziel") or []), "nie in ziel[] (keine Umstellung auf den normalen Winning-Days-Weg)")
+fertig = dict(LIVE, tv_balance=max(TL.tl_ziel(cfg, LIVE["id"], "2026-12"), 4600) + 300)
+VERLAUF[:] = [{"master_account_id": LIVE["id"], "started_at": f"2026-11-{d:02d}T15:00:00+00:00", "bal_start": 0.0, "bal_end": 0.0} for d in (2,)] + \
+             [{"master_account_id": LIVE["id"], "started_at": "2026-12-01T15:00:00+00:00", "bal_start": 0.0, "bal_end": fertig["tv_balance"] - 1200}] + \
+             [{"master_account_id": LIVE["id"], "started_at": f"2026-12-0{d}T15:00:00+00:00", "bal_start": fertig["tv_balance"] - 1200 + 300 * (i),
+               "bal_end": fertig["tv_balance"] - 1200 + 300 * (i + 1)} for i, d in enumerate((2, 3, 4, 7))]
+JETZT_ALT, JETZT = JETZT, datetime(2026, 12, 7, 21, 0, tzinfo=timezone.utc)
+e = lauf(NEU, [NORMAL, fertig])
+JETZT = JETZT_ALT
+VERLAUF[:] = []
+gp, aus = je_konto(e)
+check(fertig["id"] not in gp and "Monat fertig" in (aus.get(fertig["id"]) or "") and not any(z.get("konto_id") == fertig["id"] for z in e.get("ziel") or []),
+      f"5 Tage ≥ 250 $ + Profit ≥ soll → halten, kein Trade ({aus.get(fertig['id'])})")
+PLAENE[:] = []
 gp, aus = je_konto(lauf(NEU, [NORMAL, dict(LIVE, auto_planer=False)]))
 check(LIVE["id"] not in gp and "Auto-Planer" in (aus.get(LIVE["id"]) or ""), "Haken „Auto-Planer“ aus → wie jedes Konto ausgelassen")
+
+# Gegenblick (b): Pump-Trade ohne bal_end, danach WD-Verlust mit bal_end → bleibt WD (nie zurück zum Pump)
+zz = TL.tl_ziel(cfg, KID, "2026-12")
+ve2 = [{"master_account_id": KID, "started_at": "2026-12-01T15:00:00+00:00", "bal_start": 0.0, "bal_end": None},
+       {"master_account_id": KID, "started_at": "2026-12-02T15:00:00+00:00", "bal_start": zz + 20, "bal_end": zz - 780}]
+pl2 = [{"started_at": "2026-12-01T15:00:00+00:00", "bal_start": 0.0}, {"started_at": "2026-12-02T15:00:00+00:00", "bal_start": zz + 20}]
+r = NEU.tl_konto_rechnen(cfg, K, zz - 780, 150000, pl2, ve2, "2026-12-03", random.Random(8))
+check(r["tl"]["phase"] == "wd", "Pump-Ende ohne bal_end + WD-Verlust: bleibt WD (Hoch aus bal_start des nächsten Trades)")
+pl3 = [dict(pl2[0]), {"started_at": "2026-12-02T15:00:00+00:00", "bal_start": None, "funded_plan": {"tradeify_live": {"phase": "wd"}}}]
+r = NEU.tl_konto_rechnen(cfg, K, zz - 780, 150000, pl3, [], "2026-12-03", random.Random(8))
+check(r["tl"]["phase"] == "wd", "ohne jede Lesung: ein WD-Plan im Monat hält die WD-Phase")
+r = NEU.tl_konto_rechnen(cfg, K, zz - 780, 150000, pl3, [], "2027-01-04", random.Random(8))
+check(r["tl"]["phase"] == "pump", "WD-Plan aus dem Vormonat zählt nicht")
+ve4 = [{"master_account_id": KID, "started_at": "2026-12-01T10:00:00+00:00", "bal_start": 0.0, "bal_end": 200.0},
+       {"master_account_id": KID, "started_at": "2026-12-01T14:00:00+00:00", "bal_start": 200.0, "bal_end": 300.0},
+       {"master_account_id": KID, "started_at": "2026-11-30T23:30:00+00:00", "bal_start": 300.0, "bal_end": 600.0},
+       {"master_account_id": KID, "started_at": "2026-11-30T21:00:00+00:00", "bal_start": -500.0, "bal_end": 0.0}]
+t4, _ = NEU.tl_monat_tage(ve4, KID, "2026-12", 0, 150000)
+check(t4 == {"2026-12-01": 600.0} and TL.tl_wd_tage(t4, cfg) == 1, f"WD-Tage: 2 Pläne + 23:30 UTC am 30.11. = ein CME-Tag 01.12., Vormonat zählt nicht ({t4})")
 
 print("4) BITGLEICH ohne Live-Konto")
 if ALT is None:
@@ -242,30 +277,62 @@ else:
         ka, kn = [json.dumps({k: v for k, v in x.items() if k != "at"}, sort_keys=True, default=str) for x in (a, n)]
         check(ka == kn, f"fdp_planen vorher = nachher ({name})")
 
-print("5) Kettensimulation Pump über einen Monat (Verlusttage)")
+print("5) Kettensimulation Pump → WD über einen Monat (Verlusttage, Monatswechsel) — echte tl_konto_rechnen")
+from datetime import date  # noqa: E402
+TAGE_DEZ = [date(2026, 12, d).isoformat() for d in range(1, 32) if date(2026, 12, d).weekday() < 5]
+stat = {"fertig": 0, "wd_tage_ende": [], "verluste": 0}
 for seed in range(40):
     rnd, markt = random.Random(seed), random.Random(1000 + seed)
-    kid, netto, hoch, tage, verlust, ok = f"sim{seed}", 0.0, 0.0, 0, 0, True
-    z = TL.tl_ziel(cfg, kid, "2027-01")
-    for tag in range(21):
-        boden = TL.tl_boden(cfg, hoch)
-        t = TL.tl_pump(cfg, z, netto, netto, boden, rnd)
-        if t["aktion"] == "ziel":
-            break
-        if t["aktion"] != "planen":
+    kid = f"c{seed:07d}-0000-4000-a000-000000000000"
+    KS = dict(K, id=kid)
+    ver, pl, netto, fehler, phasen, ende = [], [], 0.0, [], [], None
+    z = TL.tl_ziel(cfg, kid, "2026-12")
+    for tag in TAGE_DEZ:
+        r = NEU.tl_konto_rechnen(cfg, KS, netto, 150000, pl, ver, tag, rnd, sppl=0.85)
+        s_ = r.get("tl") or {}
+        if s_.get("z") is not None and s_["z"] != z:
+            fehler.append(f"{tag}: Ziel {s_['z']} ≠ {z}")
+        ph = s_.get("phase")
+        if phasen and phasen[-1] == "wd" and ph == "pump":
+            fehler.append(f"{tag}: nach WD zurück zum Pump")
+        phasen.append(ph)
+        if r["aktion"] == "ziel":
+            ende = r
+            if not ("Monat fertig" in r.get("grund", "") and s_.get("wd_tage", 0) >= 5 and netto >= max(r["ziel"], 4600) - 0.01):
+                fehler.append(f"{tag}: halten ohne 5 WD/Profit ({r.get('grund')})")
             continue
-        tage += 1
-        if t["z"] != z or netto - t["sl"] < boden + 49.99:
-            ok = False
-        if markt.random() < 0.45:
-            netto, verlust = round(netto - t["sl"], 2), verlust + 1
+        if r["aktion"] != "planen":
+            continue
+        sl, tp = r["sl"], r["tp"]
+        if netto - sl < r["liq"] + 49.99:
+            fehler.append(f"{tag}: SL {sl} hinter dem Boden {r['liq']}")
+        if ph == "wd" and netto >= 4620 and netto - sl < 4519.99:
+            fehler.append(f"{tag}: WD-SL drückt den Profit unter 4.500 ({netto} − {sl})")
+        if ph == "wd" and not (260 <= tp <= 320 and abs(r["verhaeltnis"] - 0.8) < 1e-3):
+            fehler.append(f"{tag}: WD-TP/Hedge falsch ({tp}/{r['verhaeltnis']})")
+        if ph == "pump" and not (2000 <= sl <= 2500 or sl <= r["tl"]["luft"] - 50):
+            fehler.append(f"{tag}: Pump-SL {sl}")
+        vorher = netto
+        if markt.random() < 0.4:
+            netto, stat["verluste"] = round(netto - sl, 2), stat["verluste"] + 1
         else:
-            netto = round(netto + t["tp"], 2)
-        hoch = max(hoch, netto)
-    check(ok and (netto >= z or tage == 21 or netto <= TL.tl_boden(cfg, hoch) + 100), f"Kette {seed:02d}: Ziel {z:.0f} fest, SL nie hinter den Boden, Ende {netto:.0f} $ nach {tage} Trades ({verlust} Verluste)") if seed < 5 or not ok else None
-    if not ok:
+            netto = round(netto + tp, 2)
+        ver.append({"master_account_id": kid, "started_at": f"{tag}T15:00:00+00:00", "bal_start": vorher, "bal_end": netto})
+        pl.append({"started_at": f"{tag}T15:00:00+00:00", "bal_start": vorher})
+    if ende:
+        stat["fertig"] += 1
+        stat["wd_tage_ende"].append(ende["tl"]["wd_tage"])
+    # Monatswechsel: neues Ziel, Zähler zurück, wieder Pump
+    r = NEU.tl_konto_rechnen(cfg, KS, netto, 150000, pl, ver, "2027-01-04", rnd, sppl=0.85)
+    if netto > TL.tl_boden(cfg, max([0.0] + [v["bal_end"] for v in ver])) + 150 and not (r["tl"]["phase"] == "pump" and r["tl"]["wd_tage"] == 0
+                                                                                          and r["tl"]["z"] == TL.tl_ziel(cfg, kid, "2027-01") and r["start"] == netto):
+        fehler.append(f"Januar: kein frischer Pump ({r['tl']})")
+    if seed < 4 or fehler:
+        check(not fehler, f"Kette {seed:02d}: Ziel {z:.0f}, Phasen {''.join('P' if p == 'pump' else 'W' if p == 'wd' else '-' for p in phasen)}, Ende {netto:.0f} $"
+              + (f" — {fehler[:2]}" if fehler else ""))
+    if fehler:
         break
-check(all(True for _ in range(1)), "40 Ketten gerechnet")
+check(stat["fertig"] >= 10 and stat["verluste"] > 20, f"Ketten mit Verlusttagen gerechnet: {stat['fertig']}/40 Monate fertig (5 WD + Profit), {stat['verluste']} Verlusttrades")
 
 print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} FEHLER")
 sys.exit(1 if FEHLER else 0)

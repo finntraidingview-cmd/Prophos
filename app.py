@@ -52753,6 +52753,26 @@ def tl_hoch_eod(verlauf, konto_id, netto, start, groesse):
     return max(werte)
 
 
+def tl_monat_tage(verlauf, konto_id, monat, start, groesse):
+    """REIN (testbar): Profit je CME-Tag im Monat aus den eigenen Plänen (bal_end − bal_start, beide belegt) und der höchste belegte Stand im Monat
+    (für „Pump fertig“) → ({tag: $}, hoch | None). Hand-Trades ohne Plan zählen nicht (lieber ein WD-Tag zu wenig gezählt als einer zu viel)."""
+    tage, hoch = {}, None
+    for z in verlauf or ():
+        if str(z.get("master_account_id")) != str(konto_id) or not z.get("started_at"):
+            continue
+        tag = str(_cme_handelstag(z.get("started_at")) or "")
+        if tag[:7] != monat:
+            continue
+        s = tl_mod.tl_netto(z.get("bal_start"), start, groesse)
+        e = tl_mod.tl_netto(z.get("bal_end"), start, groesse)
+        if s is not None and e is not None:
+            tage[tag] = round(tage.get(tag, 0.0) + e - s, 2)
+        for v in (s, e):   # Gegenblick (b): auch bal_start — fehlt das bal_end des Pump-Trades, belegt der Start des nächsten Trades den Stand
+            if v is not None:
+                hoch = v if hoch is None else max(hoch, v)
+    return tage, hoch
+
+
 def tl_konto_rechnen(cfg, a, balance, groesse, pl, verlauf, cme_tag, rnd, sppl=None):
     """Tradeify-Live-Trade des Tages → dict wie fdp_konto_rechnen (aktion planen | ziel | aus, tp, sl, kontrakte, Hedge-Felder, liq, ziel, start, tp_art)
     + tl {…} für die Plan-Kennung. Alles in Profit-$ (0-basiert): balance/liq/ziel/start im Ergebnis sind Profit."""
@@ -52767,23 +52787,42 @@ def tl_konto_rechnen(cfg, a, balance, groesse, pl, verlauf, cme_tag, rnd, sppl=N
     z = tl_mod.tl_ziel(cfg, a.get("id"), monat)
     hoch = tl_hoch_eod(verlauf, a.get("id"), netto, sb, groesse)
     boden = tl_mod.tl_boden(cfg, hoch)
-    t = tl_mod.tl_pump(cfg, z, round(netto - m0, 2), netto, boden, rnd)
-    basis_r = {"ziel": round(m0 + z, 2), "start": m0, "liq": boden, "stufe": None, "dll": None, "minis": None, "balance": netto, "grund": t.get("grund", ""),
-               "tl": {"phase": "pump", "monat": monat, "z": z, "monat_start": m0, "monat_profit": t.get("monat_profit"), "rest": t.get("rest"),
-                      "hoch_eod": hoch, "boden": boden, "luft": t.get("luft")}}
+    tage, m_hoch = tl_monat_tage(verlauf, a.get("id"), monat, sb, groesse)
+    wd_tage = tl_mod.tl_wd_tage(tage, cfg)
+    ziel_abs = round(m0 + z, 2)
+    tp_min = _wd_num(cfg.get("tp_min")) or 0.0
+    # Stufe (b): Pump fertig, sobald der Stand im Monat das Ziel einmal erreicht hat (auch wenn ein WD-Verlust ihn danach senkt — nie zurück zum Pump)
+    pump_fertig = max(netto, m_hoch if m_hoch is not None else netto) >= ziel_abs - tp_min or any(
+        ((p.get("funded_plan") or {}).get("tradeify_live") or {}).get("phase") == "wd" for p in pl or ()
+        if isinstance(p.get("funded_plan"), dict) and p.get("started_at") and str(_cme_handelstag(p.get("started_at")) or "")[:7] == monat)
+    t = tl_mod.tl_wd(cfg, netto, boden, ziel_abs, wd_tage, rnd) if pump_fertig else tl_mod.tl_pump(cfg, z, round(netto - m0, 2), netto, boden, rnd)
+    phase = "wd" if pump_fertig else "pump"
+    basis_r = {"ziel": ziel_abs, "start": m0, "liq": boden, "stufe": None, "dll": None, "minis": None, "balance": netto, "grund": t.get("grund", ""),
+               "tl": {"phase": phase, "monat": monat, "z": z, "monat_start": m0, "monat_profit": round(netto - m0, 2),
+                      "rest": round(ziel_abs - netto, 2), "hoch_eod": hoch, "boden": boden, "luft": round(netto - boden, 2),
+                      "wd_tage": wd_tage, "soll": t.get("soll")}}
     if t["aktion"] != "planen":
         return dict(basis_r, aktion=t["aktion"])
-    offen = tl_mod.tl_hedge_basis(cfg, t["luft"])
-    h = fdp_hedge(offen, netto, boden, t["tp"], t["sl"], t["kontrakte"], ppl=FDP_NQ_PPL, sppl=sppl or FDP_SLAVE_PPL) if offen else None
+    if phase == "wd":
+        offen = tl_mod.tl_wd_hedge_basis(cfg, t["sl"])
+        liq_h = round(netto - t["sl"], 2)   # Hedge je Trade-Risiko (200 € je 250 $ SL): Abstand = SL, nicht der Boden
+    else:
+        offen, liq_h = tl_mod.tl_hedge_basis(cfg, t["luft"]), boden
+    h = fdp_hedge(offen, netto, liq_h, t["tp"], t["sl"], t["kontrakte"], ppl=FDP_NQ_PPL, sppl=sppl or FDP_SLAVE_PPL) if offen else None
     if not h:
-        return dict(basis_r, aktion="aus", grund="Tradeify Live: Hedge nicht rechenbar (Abstand zum Boden)")
-    return dict(basis_r, **h, aktion="planen", tp=t["tp"], sl=t["sl"], kontrakte=t["kontrakte"], instr="nq", offen_eur=offen, tp_art="tl_pump")
+        return dict(basis_r, aktion="aus", grund="Tradeify Live: Hedge nicht rechenbar")
+    return dict(basis_r, **h, aktion="planen", tp=t["tp"], sl=t["sl"], kontrakte=t["kontrakte"], instr="nq", offen_eur=offen,
+                tp_art="tl_wd" if phase == "wd" else "tl_pump")
 
 
 def tl_notiz(r, auto_k):
     """Plan-Notiz eines Tradeify-Live-Trades (Anzeige), Werte 0-basiert wie in TradingView."""
     s = r.get("tl") or {}
-    return (f"Tradeify Live{'' if auto_k else ' · Vorschlag'} · Pump · Monatsziel +{_liq_de(s.get('z'))} $ ({s.get('monat')}, ab {_liq_de(s.get('monat_start'))} $) · "
+    if s.get("phase") == "wd":
+        return (f"Tradeify Live{'' if auto_k else ' · Vorschlag'} · Winning Day {min(int(s.get('wd_tage') or 0) + 1, 5)} ·TP {_liq_de(r.get('tp'))} $ · "
+                f"SL {_liq_de(r.get('sl'))} $ · {r.get('kontrakte')} NQ · Profit {_liq_de(r.get('balance'))} $ (soll ≥ {_liq_de(s.get('soll'))} $, {s.get('monat')}) · "
+                f"Boden {_liq_de(s.get('boden'))} $ · Hedge {_liq_de(r.get('offen_eur'))} € ({_ap_de(r.get('verhaeltnis'), 3)} € je $)")
+    return (f"Tradeify Live{'' if auto_k else ' · Vorschlag'} · Pump ·Monatsziel +{_liq_de(s.get('z'))} $ ({s.get('monat')}, ab {_liq_de(s.get('monat_start'))} $) · "
             f"Rest {_liq_de(s.get('rest'))} $ · SL {_liq_de(r.get('sl'))} $ · {r.get('kontrakte')} NQ · Boden {_liq_de(s.get('boden'))} $ (Hoch {_liq_de(s.get('hoch_eod'))} $) · "
             f"Hedge {_liq_de(r.get('offen_eur'))} € ({_ap_de(r.get('verhaeltnis'), 3)} € je $ Abstand)")
 
