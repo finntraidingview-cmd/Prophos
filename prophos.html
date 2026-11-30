@@ -1790,6 +1790,11 @@
   #adm-pane-zm .zm-auf td.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} #adm-pane-zm .zm-auf td.g{color:var(--sub);white-space:nowrap}
   #adm-pane-zm .zm-auf .zm-auf-fuss{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   #adm-pane-zm .zm-auf .zm-auf-leer{color:var(--sub);padding:4px 0}
+  #adm-pane-zm .zm-payouts-kopf{font-size:12px;font-weight:600;color:var(--ink-2);margin:16px 4px 4px;padding-top:12px;border-top:1px solid var(--border-soft)} #adm-pane-zm .zm-payouts-kopf span{font-weight:400;color:var(--sub)}
+  #adm-pane-zm .zm-payout{display:grid;grid-template-columns:minmax(0,1.2fr) 120px minmax(0,1.6fr) auto;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--border-soft)}
+  #adm-pane-zm .zm-payout:last-child{border-bottom:0}
+  #adm-pane-zm .zm-psel{border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:12.5px;padding:4px 6px;max-width:170px}
+  @media (max-width:820px){ #adm-pane-zm .zm-payout{grid-template-columns:minmax(0,1fr) auto} #adm-pane-zm .zm-payout .zm-q,#adm-pane-zm .zm-payout .zm-akt{grid-column:1 / -1;justify-content:flex-start} }
   #adm-pane-zm .zm-auf .zm-auf-titel{font-size:11.5px;color:var(--sub);margin:12px 0 4px;font-weight:600}   /* FI4: Käufe je Zahlungsmittel */
   #adm-pane-zm .zm-wahl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px;background:var(--surface-tint);border-radius:10px;margin:8px 0 4px;font-size:13px;color:var(--sub)}
   #adm-pane-zm .plus{color:var(--good)} #adm-pane-zm .minus{color:var(--danger)}
@@ -15202,6 +15207,7 @@
               </div>
               <div id="zm-form-box"></div>
               <div id="zm-ids"></div>
+              <div id="zm-payouts"></div>
             </div>
             <p style="font-size:11.5px;color:var(--sub-2);margin:14px 2px 0;line-height:1.6">
               Zwei Arten, ein Begriff: <b>Wallet</b> = On-Chain-Adresse wie bisher in Meta Wallet (Bestände live von der Chain, Transfers mit Zweck),
@@ -25051,8 +25057,8 @@
       for(const p of [...(bank?.personen || []), ...zmP]) if(p?.user_id) neu(String(p.user_id), idName.get(String(p.user_id)) || p.name || String(p.user_id).slice(0, 8))
       // FI4: Prophos-Käufe nach dem letzten Kontoauszug sind noch nicht in den Bank-Buchungen — wie im ID-Detail als „vorgemerkt“ abziehen (EUR)
       if(bank){ let zmV = []; try{ zmV = zmDaten?.zahlungsmittel || [] }catch(_){}
-        for(const z of zmV){ const v = Number(z?.kaeufe?.vorgemerkt) || 0, k = (bank.konten || []).find(x => String(x.id) === String(z.bank_konto_id))
-          if(v > 0 && z.aktiv !== false && k && (k.waehrung || 'EUR') === 'EUR' && map.has(String(z.user_id))){ const g = map.get(String(z.user_id)); g.bankEur -= v; g.bankDa = true } } }
+        for(const z of zmV){ const v = (Number(z?.kaeufe?.vorgemerkt) || 0) - (Number(z?.eingaenge?.vorgemerkt) || 0), k = (bank.konten || []).find(x => String(x.id) === String(z.bank_konto_id))   // FI6: Payout-Eingänge gegenrechnen
+          if(v !== 0 && z.aktiv !== false && k && (k.waehrung || 'EUR') === 'EUR' && map.has(String(z.user_id))){ const g = map.get(String(z.user_id)); g.bankEur -= v; g.bankDa = true } } }
       if(ohne.nWal){ ohne.name = `ohne ID (${ohne.nWal} ${ohne.nWal === 1 ? 'Wallet' : 'Wallets'})`; map.set('ohne', ohne) }
       for(const g of map.values()){ g.bank = g.bankUsd + g.bankEur / fx; g.total = g.meta + g.bank }
       return [...map.values()]
@@ -25239,10 +25245,12 @@
       // FI4: Prophos-Käufe nach dem letzten Kontoauszug bzw. der letzten Bank-Buchung sind noch nicht in den Bank-Buchungen → als „vorgemerkt“
       // abziehen (nur EUR-Konten; die Bank-Buchungen bleiben die Wahrheit, es wird nichts doppelt gebucht)
       const vor = z.aktiv !== false ? Number(z.kaeufe?.vorgemerkt) || 0 : 0, vorEur = vor > 0 && (k?.waehrung || z.waehrung) === 'EUR'   // archivierte wie in der Übersicht nicht
+      // FI6: angekommene Bank-Payouts nach dem Stichtag kommen als vorgemerkter Eingang dazu
+      const ein = z.aktiv !== false ? Number(z.eingaenge?.vorgemerkt) || 0 : 0, einEur = ein > 0 && (k?.waehrung || z.waehrung) === 'EUR'
       if(k){
-        const basis = bkHatSaldo(k) ? Number(k.saldo) || 0 : (vorEur ? 0 : null)
-        return { wert: basis == null ? null : basis - (vorEur ? vor : 0), w: k.waehrung || z.waehrung,
-                 text: `${Number(k.anzahl) || 0} Buchungen` + (vorEur ? ` · −${zmGeld(vor, 'EUR')} vorgemerkt` : '') }
+        const basis = bkHatSaldo(k) ? Number(k.saldo) || 0 : ((vorEur || einEur) ? 0 : null)
+        return { wert: basis == null ? null : basis - (vorEur ? vor : 0) + (einEur ? ein : 0), w: k.waehrung || z.waehrung,
+                 text: `${Number(k.anzahl) || 0} Buchungen` + (vorEur ? ` · −${zmGeld(vor, 'EUR')} vorgemerkt` : '') + (einEur ? ` · +${zmGeld(ein, 'EUR')} Payout vorgemerkt` : '') }
       }
       if(z.quelle && z.quelle.saldo != null) return { wert: z.quelle.saldo, w: z.quelle.waehrung || z.waehrung, text: `${Number(z.quelle.anzahl) || 0} Buchungen` }
       return { wert: null, w: z.waehrung, text: z.bank_konto_id ? 'noch keine Buchung' : '' }
@@ -25280,7 +25288,36 @@
         <table>${l.map(t => `<tr><td class="g">${zmTag(t.datum)}</td><td class="g">${zmEsc(t.firma)}</td><td>${zmEsc(t.konto)}</td>
           <td class="r minus">${zmEsc(zmGeld(t.betrag, t.waehrung))}</td></tr>`).join('')}</table>`
     }
-    function zmAufHtml(z){ return zmAufInnen(z) + zmKaeufeHtml(z) }
+    function zmAufHtml(z){ return zmAufInnen(z) + zmKaeufeHtml(z) + zmEingaengeHtml(z) }
+    // FI6: Bank-Payouts, die auf diesem Zahlungsmittel angekommen sind (letzte 30 Tage)
+    function zmEingaengeHtml(z){
+      const e = z.eingaenge || {}, l = Array.isArray(e.letzte) ? e.letzte : []
+      if(!l.length) return ''
+      return `<div class="zm-auf-titel">Payouts angekommen · ${Number(e.n) || 0} · +${zmEsc(zmGeld(e.summe, 'EUR'))}${Number(e.vorgemerkt) > 0 ? ` · davon +${zmEsc(zmGeld(e.vorgemerkt, 'EUR'))} noch nicht im Kontoauszug` : ''}</div>
+        <table>${l.map(t => `<tr><td class="g">${zmTag(t.datum)}</td><td class="g">${zmEsc(t.firma)}</td><td>${zmEsc(t.konto)}</td>
+          <td class="r plus">+${zmEsc(zmGeld(Math.abs(t.betrag), t.waehrung))}</td></tr>`).join('')}</table>`
+    }
+    /* FI6 PAYOUT „AUF DER BANK“ (Finn: „wenn ich einen Payout abhake bei Apex … dass ich einzeln sehe ‚es kam jetzt auf die Bank‘“; nur Firmen mit
+     * Auszahlungsweg Bank — Tabelle payout_wege, heute Apex + Topstep). Erhaltene Payouts der ID: unterwegs → Konto wählen (Standard-Konto vorausgewählt)
+     * + „Auf der Bank ✓“; angekommen → Tag + Konto, „zurück“. Daten aus /admin/zahlungsmittel (payouts), Klick PATCH …/payout-bank. */
+    const zmHeute = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+    function zmPayoutsHtml(uid){
+      const l = (zmDaten?.payouts || []).filter(p => String(p.user_id) === uid)
+      if(!l.length) return ''
+      const konten = (zmDaten?.zahlungsmittel || []).filter(z => String(z.user_id) === uid && z.aktiv !== false && z.art !== 'wallet')
+      const vor = (konten.find(z => z.standard) || konten[0])?.id
+      const name = id => (zmDaten?.zahlungsmittel || []).find(z => String(z.id) === String(id))?.name || 'Konto'
+      return `<div class="zm-payouts-kopf">Payouts aufs Bankkonto <span>· nur Firmen mit Auszahlungsweg Bank (Apex, Topstep)</span></div>` + l.map(p => `
+        <div class="zm-payout" data-zm-pid="${zmEsc(p.id)}">
+          <div class="zm-name">${zmEsc(p.firma)}<small>${zmEsc(p.konto)}</small></div>
+          <div class="zm-saldo plus">+${zmEsc(zmGeld(p.betrag, p.waehrung))}</div>
+          <div class="zm-q">erhalten ${zmTag(p.erhalten_am)}${p.status === 'da' ? ` · <b class="plus">✓ auf der Bank ${zmTag(p.angekommen_am)}</b> · ${zmEsc(name(p.zahlungsmittel_id))}` : ' · unterwegs'}</div>
+          <div class="zm-akt">${p.status === 'da' ? '<button type="button" class="zm-knopf" data-zm-pzurueck>zurück</button>'
+            : (konten.length ? `<select class="zm-psel">${konten.map(z => `<option value="${zmEsc(z.id)}"${z.id === vor ? ' selected' : ''}>${zmEsc(z.name)}</option>`).join('')}</select>
+               <input type="date" class="zm-psel zm-pdat" value="${zmEsc(zmHeute())}" max="${zmEsc(zmHeute())}" title="Tag, an dem das Geld auf dem Konto stand (für den Abgleich mit dem Kontoauszug)">
+               <button type="button" class="btn btn-primary" data-zm-pbank style="padding:5px 11px">Auf der Bank ✓</button>` : '<span class="zm-q">erst ein Konto hinzufügen</span>')}</div>
+        </div>`).join('')
+    }
     function zmAufInnen(z){
       if(z.art === 'wallet'){
         const ws = zmWallets(z)
@@ -25333,6 +25370,7 @@
         + kp('davon Wallets', zmEsc(fsEur.format(eurW)), `${nW} ${nW === 1 ? 'Wallet' : 'Wallets'}`, 'fs-meta')
         + kp('davon Konten', zmEsc(fsEur.format(eurK)), `${nK} ${nK === 1 ? 'Konto' : 'Konten'}`, 'fs-bank')
         + kp('Standard', std ? '★' : '–', std ? zmEsc(std.name) : 'noch keins — ☆ in der Liste setzen')
+      if($('zm-payouts')) $('zm-payouts').innerHTML = zmPayoutsHtml(uid)   // FI6
       const box = $('zm-ids'); box.innerHTML = ''
       if(zmDaten && !l.length) box.innerHTML = '<div class="zm-leer-id">Noch kein Zahlungsmittel — „+ Zahlungsmittel“ (Wallet oder Konto).</div>'
       for(const { z, sd, eur } of zeilen){
@@ -25445,6 +25483,21 @@
     $('zm-archiv')?.addEventListener('change', () => zmRender())
     $('zm-form-box')?.addEventListener('click', ev => zmKlick(ev))
     $('zm-ids')?.addEventListener('click', ev => zmKlick(ev))
+    // FI6: eigene Verdrahtung der Payout-Zeilen
+    $('zm-payouts')?.addEventListener('click', async ev => {
+      const t = ev.target.closest('[data-zm-pbank],[data-zm-pzurueck]'); if(!t) return
+      const zeile = t.closest('[data-zm-pid]'), pid = zeile?.dataset.zmPid; if(!pid) return
+      const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
+      t.disabled = true
+      try{
+        const zur = 'zmPzurueck' in t.dataset
+        // Review FI6: Eingangstag mitschicken (Standard heute) — sonst gälte immer der Klick-Tag und ein schon im Auszug stehender Eingang doppelt
+        const body = zur ? { pending_id: pid, zurueck: true } : { pending_id: pid, zahlungsmittel_id: zeile.querySelector('select.zm-psel')?.value, am: zeile.querySelector('.zm-pdat')?.value || undefined }
+        const d = await rgApi('/admin/zahlungsmittel/payout-bank?ansicht=admin', { method: 'PATCH', body: JSON.stringify(body) })
+        await zmLaden()
+        m.className = 'zm-msgzeile gut'; m.textContent = (zur ? 'Eingang zurückgenommen.' : 'Payout als „auf der Bank“ eingetragen.') + (d.hinweis ? ' ' + d.hinweis : '')
+      }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); t.disabled = false }
+    })
     function zmKlick(ev){
       const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-tx]')
       if(!t) return
@@ -63462,7 +63515,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2372'
+  const OS_TAB_BUILD = '2026-09-22.2373'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

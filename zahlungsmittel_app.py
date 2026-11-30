@@ -168,6 +168,64 @@ def _stichtage(konto_ids, bank=None):
     return out
 
 
+PAYOUT_UNTERWEGS_TAGE = 21   # FI6 (Standard): erhaltene Bank-Payouts der letzten 21 Tage ohne Eingang gelten als „unterwegs“ — ältere als längst da
+PAYOUT_DA_ZEIGEN_TAGE = 30   # angekommene Payouts so lange in der Liste zeigen
+
+
+def payout_liste(rows, wege, heute):
+    """REIN RECHNEND (Selbsttest), FI6: Payouts für das ID-Detail → [{id, user_id, firma, konto, betrag, waehrung, erhalten_am, angekommen_am,
+    zahlungsmittel_id, status: unterwegs|da}]. Nur Firmen mit Auszahlungsweg 'bank' (wege = {firma: weg}), nur erhaltene (status received);
+    unterwegs = ohne Eingang und höchstens PAYOUT_UNTERWEGS_TAGE alt, da = Eingang in den letzten PAYOUT_DA_ZEIGEN_TAGE."""
+    from datetime import date
+    h = date.fromisoformat(str(heute)[:10])
+    out = []
+    for p in rows or []:
+        if (wege or {}).get(str(p.get("account_firm") or "").strip()) != "bank" or p.get("status") != "received":
+            continue
+        erh, da = str(p.get("received_at") or "")[:10], str(p.get("bank_angekommen_at") or "")[:10]
+        try:
+            alt_erh = (h - date.fromisoformat(erh)).days if erh else 999
+            alt_da = (h - date.fromisoformat(da)).days if da else None
+        except ValueError:
+            continue
+        if da and alt_da is not None and alt_da <= PAYOUT_DA_ZEIGEN_TAGE:
+            st = "da"
+        elif not da and alt_erh <= PAYOUT_UNTERWEGS_TAGE:
+            st = "unterwegs"
+        else:
+            continue
+        out.append({"id": str(p.get("id")), "user_id": str(p.get("user_id")), "firma": p.get("account_firm") or "", "konto": p.get("account_name") or "",
+                    "betrag": abs(K._num(p.get("amount"))), "waehrung": p.get("currency") or "EUR", "erhalten_am": erh or None,
+                    "angekommen_am": da or None, "zahlungsmittel_id": str(p.get("bank_zahlungsmittel_id") or "") or None, "status": st})
+    out.sort(key=lambda x: x["angekommen_am"] or x["erhalten_am"] or "", reverse=True)   # neueste zuerst …
+    out.sort(key=lambda x: x["status"] != "unterwegs")                                   # … und unterwegs oben (stabil)
+    return out
+
+
+def _payout_wege():
+    """{firma: weg} aus payout_wege; Tabelle fehlt (SQL FI6 nicht eingespielt) → {} (dann gibt es den Schritt nicht)."""
+    try:
+        return {str(r.get("firma") or "").strip(): r.get("weg") for r in (K._sb("GET", "payout_wege", {"select": "firma,weg"}) or [])}
+    except Exception:
+        return {}
+
+
+def _payouts_der_ids(uids, wege):
+    """Erhaltene Payouts der Bank-Firmen dieser IDs (pending_payouts) — Fehler/Spalten fehlen → []."""
+    bank_firmen = [f for f, w in (wege or {}).items() if w == "bank"]
+    if not uids or not bank_firmen:
+        return []
+    try:
+        return A["_sb_all"]("pending_payouts", {"select": "id,user_id,account_firm,account_name,amount,currency,status,received_at,received_tx_id,"
+                                                          "bank_angekommen_at,bank_zahlungsmittel_id",
+                                                "user_id": K._in(uids), "status": "eq.received",
+                                                "account_firm": "in.(" + ",".join('"' + f.replace('"', '') + '"' for f in bank_firmen) + ")",
+                                                "order": "id.asc"}) or []
+    except Exception as e:
+        print(f"[zm] ⚠️ Payouts: {type(e).__name__}", flush=True)
+        return []
+
+
 def _tx_anzahl(ids):
     """Buchungen je Zahlungsmittel aus transactions. Fehlt die Spalte noch (SQL nicht eingespielt) → {} und ok=False."""
     if not ids:
@@ -307,6 +365,13 @@ def registrieren(app, ns, bank_app):
             wal = _wallet_saldo({(str(z["user_id"]), str(z["wallet_adresse"])) for z in zm if z.get("wallet_adresse")})
             tx, tx_ok = _tx_anzahl([str(z["id"]) for z in zm])
             kaeufe = _kauf_zeilen([str(z["id"]) for z in zm])                         # FI4: Konto-Käufe je Zahlungsmittel
+            heute = datetime.now(timezone.utc).date().isoformat()
+            wege = _payout_wege()
+            p_roh = _payouts_der_ids(uids, wege)
+            payouts = payout_liste(p_roh, wege, heute)   # FI6: Bank-Payouts (Apex/Topstep …) — Liste mit Anzeige-Fenster
+            # Review FI6: der Saldo rechnet mit ALLEN angekommenen Payouts (nicht nur den 30 Tagen der Liste), sonst fiele ein Eingang ohne neuen
+            # Kontoauszug still aus dem Vorgemerkten heraus — wie die Käufe, die auch ohne Zeitgrenze zählen
+            da_alle = [p for p in p_roh if p.get("bank_angekommen_at") and p.get("bank_zahlungsmittel_id")]
             stich = _stichtage([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")], bank)
             # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
             # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
@@ -330,6 +395,13 @@ def registrieren(app, ns, bank_app):
                 z["art"] = art_von(z)
                 z["kaeufe"] = kaeufe_rechnen(kaeufe.get(str(z["id"])) or [],
                                              stich.get(str(z.get("bank_konto_id") or "")) if z["art"] == "konto" else None)
+                # FI6: angekommene Bank-Payouts auf diesem Zahlungsmittel — dieselbe Rechnung (Eingang nach dem Stichtag = vorgemerkt)
+                # nur Payouts DERSELBEN ID (Review FI6: pending_payouts ist für den Besitzer schreibbar — ein fremdes Zahlungsmittel dort zählt nie)
+                z["eingaenge"] = kaeufe_rechnen([{"id": p["id"], "amount": p.get("amount"), "currency": p.get("currency") or "EUR",
+                                                  "occurred_at": str(p.get("bank_angekommen_at"))[:10], "account_name": p.get("account_name"),
+                                                  "account_firm": p.get("account_firm")}
+                                                 for p in da_alle if str(p.get("bank_zahlungsmittel_id")) == str(z["id"]) and str(p.get("user_id")) == str(z["user_id"])],
+                                                stich.get(str(z.get("bank_konto_id") or "")) if z["art"] == "konto" else None)
                 # FI3: die Adresse bleibt in der Antwort — das ID-Detail ordnet darüber die Wallet-Zeilen (id_wallets, live Bestände) zu;
                 # dieselben Admins sehen sie in der Meta-Wallet-Ansicht ohnehin voll
                 z["wallet"] = z["art"] == "wallet"
@@ -353,7 +425,63 @@ def registrieren(app, ns, bank_app):
         except Exception as e:
             return _fehler("GET", e)
         return jsonify({"ok": True, "gruppe": next(x for x in gruppen if x["id"] == gid), "gruppen": gruppen, "personen": personen,
-                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok})
+                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts})
+
+    @app.route("/admin/zahlungsmittel/payout-bank", methods=["PATCH", "OPTIONS"])
+    def admin_zahlungsmittel_payout_bank():
+        """FI6: erhaltenen Payout einer Bank-Firma (payout_wege) als „auf der Bank angekommen“ markieren bzw. zurücknehmen.
+        PATCH {pending_id, zahlungsmittel_id, am?: JJJJ-MM-TT (Standard heute)} | {pending_id, zurueck: true}. Setzt pending_payouts.bank_angekommen_at/
+        bank_zahlungsmittel_id und das Zahlungsmittel an der Payout-Buchung (received_tx_id). Gate wie /admin/zahlungsmittel (Gruppe des Besitzers)."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        pid = K._uuid(body.get("pending_id"))
+        if not pid:
+            return jsonify({"ok": False, "error": "pending_id fehlt"}), 400
+        try:
+            rows = K._sb("GET", "pending_payouts", {"select": "id,user_id,account_firm,status,received_tx_id,bank_angekommen_at", "id": f"eq.{pid}"}) or []
+            if not rows:
+                return jsonify({"ok": False, "error": "Payout nicht gefunden"}), 404
+            p = rows[0]
+            uid = str(p.get("user_id") or "")
+            if not B._uid_gruppe(uid) or not K._darf(erlaubt, B._uid_gruppe(uid)):
+                return jsonify({"ok": False, "error": "ID nicht freigegeben"}), 403
+            if p.get("status") != "received":
+                return jsonify({"ok": False, "error": "Payout ist noch nicht erhalten — erst abhaken"}), 409
+            if _payout_wege().get(str(p.get("account_firm") or "").strip()) != "bank":
+                return jsonify({"ok": False, "error": f"{p.get('account_firm') or 'Diese Firma'} zahlt nicht aufs Bankkonto aus (Auszahlungsweg)"}), 400
+            jetzt = datetime.now(timezone.utc).isoformat()
+            if body.get("zurueck") is True:
+                A["sb_update"]("pending_payouts", {"id": f"eq.{pid}"}, {"bank_angekommen_at": None, "bank_zahlungsmittel_id": None, "updated_at": jetzt})
+                hinweis = ""
+                if p.get("received_tx_id"):
+                    try:
+                        A["sb_update"]("transactions", {"id": f"eq.{p['received_tx_id']}", "kind": "eq.payout"}, {"zahlungsmittel_id": None})
+                    except Exception as e:
+                        hinweis = f"Payout-Buchung behält ihr Zahlungsmittel ({type(e).__name__})"   # wie beim Setzen: der Eingang ist trotzdem weg
+                return jsonify({"ok": True, "zurueck": True, "hinweis": hinweis})
+            zid = K._uuid(body.get("zahlungsmittel_id"))
+            z = (K._sb("GET", "zahlungsmittel", {"select": _felder_sel(), "id": f"eq.{zid}"}) or []) if zid else []
+            if not z or str(z[0].get("user_id")) != uid or z[0].get("aktiv") is False:
+                return jsonify({"ok": False, "error": "Zahlungsmittel gehört nicht zu dieser ID"}), 400
+            if art_von(z[0]) != "konto":
+                return jsonify({"ok": False, "error": "Bank-Payouts kommen auf ein Konto, nicht auf eine Wallet"}), 400
+            am = K._datum(body.get("am"))
+            if not am:
+                return jsonify({"ok": False, "error": "Datum JJJJ-MM-TT"}), 400
+            A["sb_update"]("pending_payouts", {"id": f"eq.{pid}"}, {"bank_angekommen_at": am, "bank_zahlungsmittel_id": zid, "updated_at": jetzt})
+            hinweis = ""
+            if p.get("received_tx_id"):
+                try:
+                    A["sb_update"]("transactions", {"id": f"eq.{p['received_tx_id']}", "kind": "eq.payout"}, {"zahlungsmittel_id": zid})
+                except Exception as e:
+                    hinweis = f"Payout-Buchung ohne Zahlungsmittel ({type(e).__name__})"   # Eingang steht trotzdem am Payout
+            return jsonify({"ok": True, "angekommen_am": am, "hinweis": hinweis})
+        except Exception as e:
+            return _fehler("payout-bank", e)
 
     @app.route("/zahlungsmittel/auswahl", methods=["GET", "OPTIONS"])
     def zahlungsmittel_auswahl():
