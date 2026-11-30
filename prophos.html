@@ -9530,6 +9530,30 @@
   .hw-karte .hw-msg, .rw-karte .hw-msg{font-size:11.5px}
   .hw-karte .hw-msg.ok, .rw-karte .hw-msg.ok{color:var(--good-ink, var(--good))}
   .hw-karte .hw-msg.fehler, .rw-karte .hw-msg.fehler{color:var(--danger-ink, var(--danger))}
+  /* FI13 (Finn 30.11.2026: Firmen-Standard in die Zeile, „führt nicht noch eine extra Zeile“): die Zeile ist ein Raster Punkt · Name · Firmen · Stand ·
+     Wert · ★⋯; der Haupt-Knopf löst sich per display:contents in seine Zellen auf, damit Chips + Dropdown (eigene Knöpfe, nicht im Knopf) zwischen
+     Name und Stand sitzen. Klick auf Punkt/Name/Stand/Wert bleibt Klick auf den Haupt-Knopf. */
+  #adm-pane-zm .zm-zeile.zm-zeile{grid-template-columns:auto minmax(0,1fr) auto auto minmax(110px,auto) auto;grid-template-areas:none;column-gap:10px;row-gap:0;padding:6px 0 6px 6px;min-height:var(--m-row,44px);border-radius:10px}
+  #adm-pane-zm .zm-zeile .zm-zeile-haupt{display:contents}
+  #adm-pane-zm .zm-zeile .zm-zeile-haupt > *{cursor:pointer}
+  #adm-pane-zm .zm-zeile:has(> .zm-zeile-haupt:hover),#adm-pane-zm .zm-zeile:has(> .zm-zeile-haupt.is-on){background:var(--surface-tint)}
+  #adm-pane-zm .zm-zeile > .zm-zeile-haupt > .fs-punkt{grid-column:1;grid-row:1}
+  #adm-pane-zm .zm-zeile .zm-zname{grid-column:2;grid-row:1}
+  #adm-pane-zm .zm-zeile .zm-zfirmen{grid-column:3;grid-row:1;display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:flex-end}
+  #adm-pane-zm .zm-zeile .zm-zstand{grid-column:4;grid-row:1}
+  #adm-pane-zm .zm-zeile .zm-zwert{grid-column:5;grid-row:1}
+  #adm-pane-zm .zm-zeile > .zm-akt{grid-area:1 / 6}
+  #adm-pane-zm .zm-zname.zm-umb{display:flex;align-items:center;gap:8px;overflow:visible} #adm-pane-zm .zm-umb input{font:inherit;font-weight:500;border:1px solid var(--accent,var(--violet));border-radius:8px;padding:4px 8px;min-width:0;width:100%;max-width:260px;background:var(--surface);color:var(--ink)} #adm-pane-zm .zm-umb .zm-q{font-size:11px;color:var(--sub);white-space:nowrap}
+  #adm-pane-zm .zm-zfirmen .zm-chip{font-size:11px;padding:1px 2px 1px 8px}
+  #adm-pane-zm .zm-zfirmen .zm-psel{font-size:11.5px;padding:2px 4px;max-width:96px;color:var(--sub);border-color:var(--border-soft)}
+  @media (max-width:720px){
+    #adm-pane-zm .zm-zeile.zm-zeile{grid-template-columns:auto minmax(0,1fr) auto auto}
+    #adm-pane-zm .zm-zeile .zm-zstand{grid-column:2;grid-row:2}
+    #adm-pane-zm .zm-zeile .zm-zfirmen{grid-column:2 / -1;grid-row:3;justify-content:flex-start;padding-top:4px}
+    #adm-pane-zm .zm-zeile .zm-zwert{grid-column:3;grid-row:1 / span 2}
+    #adm-pane-zm .zm-zeile > .zm-akt{grid-area:1 / 4 / span 2 / 5}
+    #adm-pane-zm .zm-zeile .zm-zfirmen:empty{display:none}
+  }
 </style>
 </head>
 <body>
@@ -25571,6 +25595,8 @@
     }
     // FI12: Hilfen der kompakten Zeile
     let zmMenue = ''   // Zahlungsmittel-ID mit offenem ⋯-Menü
+    let zmUmb = ''     // FI13: Zahlungsmittel-ID, deren Name gerade in der Zeile umbenannt wird
+    let zmUmbLaeuft = false   // Speichern unterwegs — auch ein neu gezeichnetes Feld bleibt gesperrt (kein zweiter PATCH)
     const zmWChip = w => w === 'EUR+USD' ? 'EUR + USD' : (w || '')
     const zmEurNf = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const zmEurUsd = eur => { const { fx } = fsKurs(); return `${zmEsc(zmEurNf.format(eur))} €<span class="zm-usd">≈ ${zmEsc(zmEurNf.format(eur / fx))} $</span>` }
@@ -25586,8 +25612,9 @@
       const k = z.art === 'konto'
       return `<div class="zm-menue">${zmStandNoetig(z, sd) ? '<button type="button" data-zm-stand>Stand setzen</button>' : ''}
         ${k && z.bank_konto_id ? '<button type="button" data-zm-mab>Monats-Abgleich</button><button type="button" data-zm-bank>Alle Buchungen · Kontoauszug →</button>' : ''}
+        <button type="button" data-zm-umb>Umbenennen</button>
         <button type="button" data-zm-edit>Ändern</button>
-        <button type="button" data-zm-del>${z.belegt ? 'Archivieren' : 'Entfernen'}</button></div>`
+        <button type="button" data-zm-del>${z.belegt ? 'Archivieren' : 'Löschen'}</button></div>`
     }
     function zmFormHtml(z){
       const frei = ((zmDaten?.frei || {})[zmDetail] || [])
@@ -25802,23 +25829,21 @@
     /* FI7 STANDARD JE FIRMA (Finn: „… für jede einzelne Propfirma eine Standardzahlungsmethode, weil manche brauchen es halt eh — und die gruppieren“):
      * je aktives Zahlungsmittel eine Zeile mit den Firmen-Chips, die es als Standard nutzen (× entfernt), „+ Firma“ wählt aus den Firmen der ID
      * (eine schon anders belegte Firma zieht um). Beim Kauf gilt: gewählt > Firmen-Standard > ★ Standard (Trigger, sql/…_fi7_…). PATCH /admin/zahlungsmittel/firma. */
-    function zmFirmenHtml(uid){
-      if(!zmDaten?.firmen_std_da) return ''
-      const zms = (zmDaten.zahlungsmittel || []).filter(z => String(z.user_id) === uid && z.aktiv !== false)
-      if(!zms.length) return ''
+    // FI13 (Finn 30.11.2026: „Pack die ‚Standard je Firma‘, dieses Dropdown, quasi in die Zahlungsmittel-Liste rein. Das führt nicht noch eine extra
+    // Zeile“): kein eigener Block mehr — jede Zahlungsmittel-Zeile trägt ihre Firmen-Chips (× entfernt) und ein kleines „+ Firma“ zwischen Name
+    // und Stand. Logik wie FI7: eine Firma gehört genau einem Zahlungsmittel; das Dropdown zeigt freie Firmen und die bei einem anderen (umhängen).
+    function zmZeileFirmenHtml(z, uid){
+      if(!zmDaten?.firmen_std_da || z.aktiv === false) return '<span class="zm-zfirmen"></span>'
+      const zms = (zmDaten.zahlungsmittel || []).filter(x => String(x.user_id) === uid && x.aktiv !== false)
       const std = (zmDaten.firmen_std || {})[uid] || [], firmen = (zmDaten.firmen || {})[uid] || []
       const norm = f => String(f || '').trim().toLowerCase()
       const belegt = new Map(std.map(r => [norm(r.firma), r]))
-      const allg = zms.find(z => z.standard)
-      return `<div class="zm-payouts-kopf">Standard je Firma <span class="zm-info" tabindex="0" data-tipp="Sonst gilt ★ ${zmEsc(allg ? allg.name : 'der allgemeine Standard')}. Beim Kauf von Hand umwählbar.">i</span></div>` + zms.map(z => {
-        const chips = std.filter(r => String(r.zahlungsmittel_id) === String(z.id)).sort((a, b) => String(a.firma).localeCompare(String(b.firma), 'de'))
-        const opts = firmen.filter(f => String(belegt.get(norm(f))?.zahlungsmittel_id || '') !== String(z.id))
-        return `<div class="zm-firma-zeile" data-zm-fz="${zmEsc(z.id)}">
-          <div class="zm-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}</div>
-          <div class="zm-chips">${chips.length ? chips.map(r => `<span class="zm-chip">${zmEsc(r.firma)}<button type="button" data-zm-fweg="${zmEsc(r.firma)}" title="${zmEsc(r.firma)} wieder über den allgemeinen Standard">×</button></span>`).join('') : '<span class="zm-q">–</span>'}</div>
-          <div class="zm-akt">${`<select class="zm-psel" data-zm-fneu><option value="">+ Firma</option>${opts.map(f => { const b = belegt.get(norm(f)); const bei = b ? zms.find(x => String(x.id) === String(b.zahlungsmittel_id)) : null
-            return `<option value="${zmEsc(f)}">${zmEsc(f)}${bei ? ' (jetzt ' + zmEsc(bei.name) + ')' : ''}</option>` }).join('')}<option value="__andere">Andere Firma …</option></select>`}</div>
-        </div>` }).join('')
+      const chips = std.filter(r => String(r.zahlungsmittel_id) === String(z.id)).sort((a, b) => String(a.firma).localeCompare(String(b.firma), 'de'))
+      const opts = firmen.filter(f => String(belegt.get(norm(f))?.zahlungsmittel_id || '') !== String(z.id))
+      const chipHtml = chips.map(r => `<span class="zm-chip" title="Standard für ${zmEsc(r.firma)}">${zmEsc(r.firma)}${zmFinRo ? '' : `<button type="button" data-zm-fweg="${zmEsc(r.firma)}" title="${zmEsc(r.firma)} wieder über den allgemeinen Standard">×</button>`}</span>`).join('')
+      const sel = zmFinRo ? '' : `<select class="zm-psel" data-zm-fneu title="Standard für eine Prop-Firma"><option value="">+ Firma</option>${opts.map(f => { const b = belegt.get(norm(f)); const bei = b ? zms.find(x => String(x.id) === String(b.zahlungsmittel_id)) : null
+        return `<option value="${zmEsc(f)}">${zmEsc(f)}${bei ? ' (jetzt ' + zmEsc(bei.name) + ')' : ''}</option>` }).join('')}<option value="__andere">Andere Firma …</option></select>`
+      return `<span class="zm-zfirmen" data-zm-fz="${zmEsc(z.id)}">${chipHtml}${sel}</span>`
     }
     const zmHeute = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
     // FI12 (Finn: „‚Payouts aufs Bankkonto‘: Da erkennt man gar nichts, cleaner machen“): Tabelle Firma · Konto …1234 · Betrag (€ ≈ $) · Status-Chip ·
@@ -25869,6 +25894,8 @@
     // Detail einer ID — aufgerufen aus fsRender, wenn zmDetail gesetzt ist
     function zmRender(){
       const uid = zmDetail; if(!uid) return
+      // FI13: ein offenes Umbenennen-Feld übersteht das Neuzeichnen (Live-Bestände der Wallets zeichnen die Liste laufend neu)
+      const umFeld = document.querySelector('#zm-ids [data-zm-uname]'), umId = umFeld?.closest('[data-zm-id]')?.dataset.zmId, umWert = umFeld?.value, umFokus = !!umFeld && document.activeElement === umFeld
       const g = fsPersonen().find(x => x.key === uid)
       const pName = (zmDaten?.personen || []).find(p => p.user_id === uid)?.name
       const name = (zmFinAn ? pName : '') || g?.name || pName || uid.slice(0, 8)   // FI11: auf der Finanzen-Seite der Name aus den eigenen Daten
@@ -25903,7 +25930,7 @@
         + kp('davon Konten', zmEsc(fsEur.format(eurK)), `≈ ${zmEsc(fsUsd.format(eurK / fx))} · ${nK} ${nK === 1 ? 'Konto' : 'Konten'}${nOhne ? ` · ${nOhne} ohne Stand` : ''}`, 'fs-bank')
         + kp('Standard', std ? '★' : '–', std ? zmEsc(std.name) : 'noch keins — ☆ in der Liste setzen')
       if($('zm-payouts')) $('zm-payouts').innerHTML = zmPayoutsHtml(uid)   // FI6
-      if($('zm-firmen')) $('zm-firmen').innerHTML = zmFirmenHtml(uid)      // FI7
+      if($('zm-firmen')) $('zm-firmen').innerHTML = ''                       // FI13: Firmen-Standard steht jetzt in der Zeile
       zmMabRender()                                                         // FI10
       const box = $('zm-ids'); box.innerHTML = ''
       if(zmDaten && !l.length) box.innerHTML = '<div class="zm-leer-id">Noch kein Zahlungsmittel — „+ Zahlungsmittel“ (Wallet oder Konto).</div>'
@@ -25917,18 +25944,26 @@
         const ohne = zmStandDa() && z.art !== 'wallet' && !z.stand_saldo
         const wert = z.aktiv === false || ohne ? null : eur
         const detail = z.art === 'konto' && !zmFinRo && !!z.bank_konto_id
+        // FI13: beim Umbenennen steht der Name als Feld AUSSERHALB des Haupt-Knopfs (ein Eingabefeld im Knopf nähme keine Klicks/Tasten an)
+        const umb = zmUmb === String(z.id) && !zmFinRo
+        const nameHtml = umb ? `<span class="zm-zname zm-umb"><input type="text" data-zm-uname maxlength="80" value="${zmEsc(z.name)}" aria-label="Neuer Name"><span class="zm-q">Enter speichert · Esc bricht ab</span></span>`
+          : `<span class="zm-zname">${zmEsc(z.name)}<span class="zm-wchip">${zmEsc(zmWChip(z.waehrung))}</span>${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}</span>`
         box.insertAdjacentHTML('beforeend', `<div class="zm-zeile${z.aktiv === false ? ' is-archiv' : ''}" data-zm-id="${zmEsc(z.id)}">
           <button type="button" class="zm-zeile-haupt${auf ? ' is-on' : ''}" data-zm-auf title="${detail ? 'Alle Transaktionen' : auf ? 'Zuklappen' : 'Aufklappen'}">
             <span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>
-            <span class="zm-zname">${zmEsc(z.name)}<span class="zm-wchip">${zmEsc(zmWChip(z.waehrung))}</span>${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}</span>
+            ${umb ? '' : nameHtml}
             <span class="zm-zstand">${zmStandChip(z, sd)}</span>
             <span class="zm-zwert${wert != null && wert < 0 ? ' bk-minus' : ''}">${wert == null ? '<span class="zm-strich">–</span>' : zmEurUsd(wert)}</span>
           </button>
+          ${umb ? nameHtml : ''}${zmZeileFirmenHtml(z, uid)}
           <div class="zm-akt">${stern}${zmFinRo ? '' : '<button type="button" class="zm-knopf" data-zm-menue title="Mehr">⋯</button>'}</div>
           ${menue ? zmMenueHtml(z, sd) : ''}
         </div>` + (zmStandForm === String(z.id) ? zmStandFormHtml(z) : '') + (auf && !detail ? `<div class="zm-auf" data-zm-auf-von="${zmEsc(z.id)}">${zmAufHtml(z)}</div>` : ''))
       }
       zmTxFuellen()
+      const umNeu = zmUmb && document.querySelector('#zm-ids [data-zm-uname]')
+      if(umNeu && umWert != null && umId === zmUmb){ umNeu.value = umWert; if(umFokus) umNeu.focus() }   // Gegenblick: nur in DIESELBE Zeile zurück
+      if(umNeu) umNeu.disabled = zmUmbLaeuft
     }
     /* FI5: Transfers einer aufgeklappten Wallet direkt unter der Zeile — dieselbe Abfrage + derselbe 60-s-Speicher wie Meta Wallet (walTxFetch,
      * walTxCache), je Kette die letzten 10. Nur lesen; Zweck/Kommentar setzt weiter Meta Wallet („Zweck setzen →“). */
@@ -26239,10 +26274,40 @@
       setTimeout(() => { if(walTxSel !== w.id) walTxOpen(w); $('wal-tx-panel')?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, 50)
     }
     $('zm-neu')?.addEventListener('click', () => { zmForm = null; $('zm-l-msg').textContent = ''; zmNeuAuf() })   // FI12: eigenes Popup statt Inline-Leiste
-    document.addEventListener('click', ev => { if(zmMenue && !ev.target.closest('#zm-ids')){ zmMenue = ''; zmRender() } })
+    // FI13 (Finn 30.11.2026: „ich kann nix löschen geht irgendwie nicht“): zmKlick zeichnet #zm-ids beim ⋯ neu — der geklickte Knopf hängt danach
+    // nicht mehr im DOM, ev.target.closest('#zm-ids') war null und dieser Handler schloss das Menü sofort wieder (Menü ging nie auf).
+    // composedPath() hält den Pfad vom Klick-Zeitpunkt, auch wenn das Ziel inzwischen ersetzt ist.
+    document.addEventListener('click', ev => { if(zmMenue && !ev.composedPath().some(el => el && el.id === 'zm-ids')){ zmMenue = ''; zmRender() } })
     $('zm-archiv')?.addEventListener('change', () => zmRender())
     $('zm-form-box')?.addEventListener('click', ev => zmKlick(ev))
     $('zm-ids')?.addEventListener('click', ev => zmKlick(ev))
+    // FI13 (Finn 30.11.2026: „und umbenennen kann ich auch nix“): Name direkt in der Zeile — Enter speichert (PATCH name), Esc bricht ab,
+    // Fehler als Toast mit Grund; gilt für Wallets und Konten (bei Konten bleibt der Bankkonto-Name, wie beim ✎-Formular)
+    async function zmUmbSpeichern(f){
+      const zid = zmUmb, z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zid), name = String(f.value || '').replace(/\s+/g, ' ').trim()
+      if(!z){ zmUmb = ''; zmRender(); return }
+      if(!name){ atToast('Name fehlt — z. B. „Revolut-Account“', 'warn'); f.focus(); return }
+      if(name === z.name){ zmUmb = ''; zmRender(); return }
+      if(zmUmbLaeuft) return
+      zmUmbLaeuft = true; f.disabled = true
+      try{
+        await rgApi('/admin/zahlungsmittel/eintrag?ansicht=admin', { method: 'PATCH', body: JSON.stringify({ id: zid, name }) })
+        zmUmb = ''
+        await zmLaden()
+        atToast(`„${z.name}“ heißt jetzt „${name}“.`, 'ok')
+      }catch(e){
+        atToast(`„${z.name}“ nicht umbenannt — ${e.message || e}`, 'warn')
+      }finally{
+        zmUmbLaeuft = false
+        const fNeu = document.querySelector('#zm-ids [data-zm-uname]')   // die Liste kann inzwischen neu gezeichnet sein
+        if(fNeu){ fNeu.disabled = false; fNeu.focus() }
+      }
+    }
+    $('zm-ids')?.addEventListener('keydown', ev => {
+      const f = ev.target.closest?.('[data-zm-uname]'); if(!f) return
+      if(ev.key === 'Enter'){ ev.preventDefault(); zmUmbSpeichern(f) }
+      else if(ev.key === 'Escape'){ ev.preventDefault(); zmUmb = ''; zmRender() }
+    })
     // FI7: eigene Verdrahtung „Standard je Firma“
     async function zmFirmaSetzen(firma, zid){
       const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
@@ -26252,7 +26317,7 @@
         m.className = 'zm-msgzeile gut'; m.textContent = zid ? `${firma}: Standard gesetzt.` : `${firma}: wieder über den allgemeinen Standard.`
       }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); try{ await zmLaden() }catch(_){ zmRender() } }   // Stand aus der DB zeigen
     }
-    $('zm-firmen')?.addEventListener('change', ev => {
+    $('zm-ids')?.addEventListener('change', ev => {   // FI13: Firmen-Dropdown sitzt jetzt in der Zahlungsmittel-Zeile
       const sel = ev.target.closest('[data-zm-fneu]'); if(!sel || !sel.value) return
       const zid = sel.closest('[data-zm-fz]')?.dataset.zmFz
       // Gegenblick FI7: auch eine Firma, bei der die ID noch kein Konto hat (erster Kauf steht bevor) — Name wie im Feld „Firma“ beim Kauf
@@ -26261,7 +26326,7 @@
       sel.disabled = true
       zmFirmaSetzen(firma, zid)
     })
-    $('zm-firmen')?.addEventListener('click', ev => {
+    $('zm-ids')?.addEventListener('click', ev => {
       const b = ev.target.closest('[data-zm-fweg]'); if(!b) return
       b.disabled = true; zmFirmaSetzen(b.dataset.zmFweg, null)
     })
@@ -26282,7 +26347,7 @@
       }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); t.disabled = false }
     })
     function zmKlick(ev){
-      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx],[data-zm-stand],[data-zm-stand-ok],[data-zm-stand-ab],[data-zm-stand-del],[data-zm-mab],[data-zm-menue]')
+      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-umb],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx],[data-zm-stand],[data-zm-stand-ok],[data-zm-stand-ab],[data-zm-stand-del],[data-zm-mab],[data-zm-menue]')
       if(!t) return
       // FI12: ⋯-Menü auf/zu; jede andere Aktion schließt es
       if('zmMenue' in t.dataset){ const id = t.closest('[data-zm-id]')?.dataset.zmId || ''; zmMenue = zmMenue === id ? '' : id; zmRender(); return }
@@ -26317,12 +26382,22 @@
       // FI8: Auszug direkt aus Finanzen → Person → Konto: Dateiwahl jetzt (noch im Klick, sonst blockt der Browser), danach zeigt das Konto den Abgleich
       if('zmMab' in t.dataset){ zmMabOeffnen(zid); return }   // FI10
       if('zmAz' in t.dataset){ zmFinZuAdmin(); zmZuBank(z); $('bk-az-datei')?.click(); return }
+      if('zmUmb' in t.dataset){ zmUmb = zid; zmRender(); const f = document.querySelector('#zm-ids [data-zm-uname]'); f?.focus(); f?.select(); return }
       if('zmEdit' in t.dataset){ zmForm = { id: zid }; zmRender(); setTimeout(() => $('zm-f-name')?.focus(), 0); return }
       if('zmStd' in t.dataset){ if(z.standard || z.aktiv === false) return; zmSenden('PATCH', { id: zid, standard: true }, `„${z.name}“ ist jetzt Standard.`); return }
       if('zmDel' in t.dataset){
-        const frage = z.belegt ? `„${z.name}“ hat Buchungen und wird archiviert (nicht gelöscht). Weiter?` : `„${z.name}“ entfernen?${z.art === 'wallet' ? ' (Die Wallet selbst bleibt in Meta Wallet.)' : ''}`
-        if(!confirm(frage)) return
-        zmSenden('DELETE', { id: zid }, d => (d.archiviert ? `„${z.name}“ archiviert (hat Buchungen).` : `„${z.name}“ entfernt.`) + (d.neuer_standard ? ' Neuer Standard gesetzt.' : ''))
+        // FI13: klares „Löschen“ mit Rückfrage; belegt → archivieren mit Anzahl; Ergebnis und Fehler immer als Toast mit Grund
+        const nb = Number(z.buchungen) || 0
+        const frage = z.belegt ? `„${z.name}“ hat ${nb || 'eigene'} Buchung${nb === 1 ? '' : 'en'} → wird archiviert (nicht gelöscht). Weiter?`
+          : `„${z.name}“ löschen? Kontostände und Firmen-Standards dieses Zahlungsmittels gehen mit.${z.art === 'wallet' ? ' Die Wallet-Adresse selbst bleibt in Meta Wallet.' : ''}`
+        if(!confirm(frage)){ zmRender(); return }   // Menü sichtbar schließen
+        zmSenden('DELETE', { id: zid }, d => {
+          const nachf = d.neuer_standard ? (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === String(d.neuer_standard)) : null
+          const txt = (d.archiviert ? (d.grund === 'Payout verknüpft' ? `„${z.name}“ ist mit einem Payout verknüpft → archiviert.` : `„${z.name}“ hat ${d.grund || 'Buchungen'} → archiviert.`) : `„${z.name}“ gelöscht.`)
+            + (d.neuer_standard ? ` Neuer Standard: ${nachf?.name || 'nächstes Zahlungsmittel'}.` : '')
+          atToast(txt, d.archiviert ? 'warn' : 'ok')
+          return txt
+        }).then(ok => { if(!ok) atToast(`„${z.name}“ nicht gelöscht — ${($('zm-l-msg')?.textContent || 'unbekannter Fehler').replace(/^Fehler: /, '')}`, 'warn') })
       }
     }
     $('adm-pane-zm')?.addEventListener('keydown', ev => { if(ev.key === 'Enter' && ev.target.closest('[data-zm-form]') && ev.target.tagName === 'INPUT'){ ev.preventDefault(); zmFormSenden() } })
@@ -64392,7 +64467,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2388'
+  const OS_TAB_BUILD = '2026-09-22.2389'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

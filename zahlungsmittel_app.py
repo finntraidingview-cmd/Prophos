@@ -1198,6 +1198,9 @@ def registrieren(app, ns, bank_app):
                     return jsonify({"ok": False, "error": "Buchungen nicht lesbar — lieber archivieren (✎ → Archivieren)"}), 409
                 ist_belegt = belegt(z, {str(z.get("bank_konto_id")): (b.get(str(z.get("bank_konto_id"))) or {}).get("anzahl") or 0}, tx)
                 nachf = standard_nachfolger(_liste_der_id(uid), zid) if z.get("standard") else None
+                # FI13 (Finn 30.11.2026: „ich kann nix löschen“): Anzahl Buchungen mit zurück, damit die Meldung „hat N Buchungen → archiviert“ sagt
+                n_buch = (tx.get(zid) or 0) + ((b.get(str(z.get("bank_konto_id") or "")) or {}).get("anzahl") or 0)
+                grund = (f"{n_buch} Buchung" + ("" if n_buch == 1 else "en")) if ist_belegt else None
                 if not ist_belegt:
                     # Prüfer FI6: andere Verweise (z. B. pending_payouts.bank_zahlungsmittel_id) zählt _tx_anzahl nicht — scheitert das Löschen
                     # am Fremdschlüssel, wird archiviert statt mit 502 abzubrechen
@@ -1205,6 +1208,7 @@ def registrieren(app, ns, bank_app):
                         K._sb("DELETE", "zahlungsmittel", {"id": f"eq.{zid}"}, prefer="return=minimal")
                     except Exception:
                         ist_belegt = True
+                        grund = "Payout verknüpft"   # FI13: Grund für die Meldung „→ wird archiviert“
                 if ist_belegt:
                     A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"},
                                    {"aktiv": False, "standard": False, "updated_at": datetime.now(timezone.utc).isoformat()})
@@ -1216,7 +1220,8 @@ def registrieren(app, ns, bank_app):
                         K._sb("DELETE", "bank_konten", {"id": f"eq.{z['bank_konto_id']}", "angelegt_von": f"eq.{KONTO_MARKE}"}, prefer="return=minimal")
                 if z.get("standard") and nachf:
                     _standard_setzen(uid, nachf)
-                return jsonify({"ok": True, "archiviert": ist_belegt, "neuer_standard": nachf if z.get("standard") else None})
+                return jsonify({"ok": True, "archiviert": ist_belegt, "buchungen": n_buch, "grund": grund if ist_belegt else None,
+                                "neuer_standard": nachf if z.get("standard") else None})
             # PATCH
             f, fehler = felder(body, False)
             if fehler:
