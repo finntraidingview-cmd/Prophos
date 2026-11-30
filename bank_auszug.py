@@ -97,6 +97,49 @@ _SP = {
 }
 
 
+# ── FI10b (30.11.2026): Originalbetrag einer Fremdwährungs-Kartenzahlung + EUR/USD in EINER Datei ─────────────────────────────────
+# Revolut schreibt unter eine Kartenzahlung den Kurs und den Betrag in der Kartenwährung („Revolut Kurs: 1,00€ = 1,14$ … 221,40$“). Ist er da,
+# trifft die Zeile einen USD-Kauf genau statt nur „ca.“ über den Finanzen-Kurs.
+_SYM = {"$": "USD", "€": "EUR", "usd": "USD", "eur": "EUR"}
+_KURS_RE = re.compile(r"\d+(?:[.,]\d+)?\s*[€$]\s*=\s*\d+(?:[.,]\d+)?\s*[€$]"                # „1,00€ = 1,14$“ (erst ganz weg …)
+                      r"|[€$]\s*\d+(?:[.,]\d+)?\s*=\s*[€$]\s*\d+(?:[.,]\d+)?", re.I)             # „€1.00 = $1.1405“ (englisches PDF)
+_KURS2_RE = re.compile(r"(?:kurs|rate)\s*:?\s*\d+(?:[.,]\d+)?(?![\d.,]*\s*[€$])", re.I)                          # … dann „Kurs: 1,14“ ohne Symbol
+# Gegenblick FI10b: nur Beträge MIT Nachkommastellen (Kartennummern, Bestellnummern, IBAN-Ziffern fallen weg), Tausender nur „.“/„,“
+_ZAHL = r"(?:\d{1,3}(?:\.\d{3})+,\d{2}|\d{1,3}(?:,\d{3})+\.\d{2}|\d+[.,]\d{2})"
+_BETRAG_RE = re.compile(r"(?<![\d.,])(" + _ZAHL + r")(?![\d])\s*(\$|€|usd\b|eur\b)|(\$|€|\busd|\beur)\s*(" + _ZAHL + r")(?![\d.,]*\d)", re.I)
+
+
+def original_aus_text(text, zeilen_waehrung):
+    """Fremdwährungs-Originalbetrag aus dem Buchungstext → (betrag ≥ 0, währung) oder None. Der Kurs („1,00€ = 1,14$“) zählt nie als Betrag;
+    nur ein Betrag in einer ANDEREN Währung als die Zeile; mehrere → der letzte."""
+    t = _KURS2_RE.sub(" ", _KURS_RE.sub(" ", str(text or "")))
+    treffer = []
+    for m in _BETRAG_RE.finditer(t):
+        zahl_txt, sym = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        w = _SYM.get(sym.lower())
+        b = zahl(zahl_txt)
+        if w and b and abs(b) < 10_000_000 and w != str(zeilen_waehrung or "").upper():
+            treffer.append((abs(round(b, 2)), w))
+    return treffer[-1] if treffer else None
+
+
+def teile_rechnen(zeilen, endsalden=None, von=None, bis=None):
+    """Zeilen mit eigener Währung → je Währung {waehrung, von, bis, endsaldo, n}. endsalden = {währung: saldo} aus der Datei (CSV-Saldo-Spalte
+    bzw. KI). Eine Währung allein → [] (dann gilt wie bisher waehrung/endsaldo des Auszugs)."""
+    je = {}
+    for z in zeilen:
+        w = str(z.get("waehrung") or "").upper()
+        if not w:
+            continue
+        o = je.setdefault(w, {"waehrung": w, "von": z["datum"], "bis": z["datum"], "endsaldo": (endsalden or {}).get(w), "n": 0})
+        o["von"], o["bis"], o["n"] = min(o["von"], z["datum"]), max(o["bis"], z["datum"]), o["n"] + 1
+    for o in je.values():   # Gegenblick: Zeitraum des Auszugs (Endsaldo gilt am Ende des Zeitraums, nicht am Tag der letzten Zeile)
+        o["von"], o["bis"] = von or o["von"], bis or o["bis"]
+    for w, e in (endsalden or {}).items():
+        je.setdefault(str(w).upper(), {"waehrung": str(w).upper(), "von": von, "bis": bis, "endsaldo": e, "n": 0})
+    return sorted(je.values(), key=lambda x: x["waehrung"]) if len(je) > 1 else []
+
+
 def csv_lesen(text):
     """CSV-Auszug (Revolut u. a.) → {zeilen, von, bis, endsaldo, waehrung}. Ohne KI. Nicht abgeschlossene Revolut-Zeilen fallen weg."""
     text = text.lstrip("﻿")
@@ -128,24 +171,38 @@ def csv_lesen(text):
         b -= abs(zahl(get("gebuehr")) or 0.0)            # Revolut: Amount ohne Fee
         if round(b, 2) == 0:
             continue
-        zeilen.append({"datum": d, "betrag": round(b, 2), "text": get("text").strip()[:200], "gegenseite": ""})
+        zl = {"datum": d, "betrag": round(b, 2), "text": get("text").strip()[:200], "gegenseite": ""}
+        zw = get("waehrung").strip().upper()[:3] if "waehrung" in sp else ""
+        if zw:
+            zl["waehrung"] = zw   # FI10b: Revolut-Export mit EUR + USD in einer Datei
+        o = original_aus_text(zl["text"], zw)
+        if o:
+            zl["original"] = {"betrag": o[0], "waehrung": o[1]}
+        zeilen.append(zl)
         s = zahl(get("saldo"))
         if s is not None:
-            saldo_je.append((d, len(zeilen), s))
+            saldo_je.append((d, len(zeilen), s, zw))
     if not zeilen:
         raise ValueError("CSV: keine gebuchten Zeilen")
     tage = sorted(z["datum"] for z in zeilen)
-    endsaldo = None
-    if saldo_je:
+    absteigend = zeilen[0]["datum"] > zeilen[-1]["datum"]
+
+    def _end(liste):
         # Review BK6: viele Banken exportieren die neueste Zeile OBEN → am jüngsten Tag dann die erste Zeile, sonst die letzte
-        absteigend = zeilen[0]["datum"] > zeilen[-1]["datum"]
-        juengst = [x for x in saldo_je if x[0] == max(x[0] for x in saldo_je)]
-        endsaldo = (min(juengst, key=lambda x: x[1]) if absteigend else max(juengst, key=lambda x: x[1]))[2]
+        if not liste:
+            return None
+        juengst = [x for x in liste if x[0] == max(y[0] for y in liste)]
+        return (min(juengst, key=lambda x: x[1]) if absteigend else max(juengst, key=lambda x: x[1]))[2]
     wae = ""
     if "waehrung" in sp:
         werte = {r[sp["waehrung"]].strip().upper() for r in rows[1:] if sp["waehrung"] < len(r) and r[sp["waehrung"]].strip()}
         wae = werte.pop() if len(werte) == 1 else ""
-    return {"zeilen": zeilen, "von": tage[0], "bis": tage[-1], "endsaldo": endsaldo, "waehrung": wae or None, "uebersprungen": uebersprungen}
+    wset = {x[3] for x in saldo_je if x[3]}
+    endsalden = {w: _end([x for x in saldo_je if x[3] == w]) for w in wset}
+    teile = teile_rechnen(zeilen, endsalden, tage[0], tage[-1]) if len(wset) > 1 or len({z.get("waehrung") for z in zeilen if z.get("waehrung")}) > 1 else []
+    endsaldo = _end(saldo_je) if not teile else None
+    return {"zeilen": zeilen, "von": tage[0], "bis": tage[-1], "endsaldo": endsaldo, "waehrung": wae or None, "uebersprungen": uebersprungen,
+            "teile": teile}
 
 
 def ki_antwort_lesen(txt):
@@ -158,8 +215,21 @@ def ki_antwort_lesen(txt):
     for z in (d.get("zeilen") or [])[:3000]:
         dt, b = datum(z.get("datum")), zahl(z.get("betrag"))
         if dt and b is not None and round(b, 2) != 0:
-            zeilen.append({"datum": dt, "betrag": round(b, 2), "text": str(z.get("text") or "").strip()[:200],
-                           "gegenseite": str(z.get("gegenseite") or "").strip()[:120]})
+            zl = {"datum": dt, "betrag": round(b, 2), "text": str(z.get("text") or "").strip()[:200],
+                  "gegenseite": str(z.get("gegenseite") or "").strip()[:120]}
+            zw = re.sub(r"[^A-Z]", "", str(z.get("waehrung") or "").upper())[:3]
+            if zw:
+                zl["waehrung"] = zw
+            og = z.get("original") if isinstance(z.get("original"), dict) else None
+            ob, ow = (zahl(og.get("betrag")), re.sub(r"[^A-Z]", "", str(og.get("waehrung") or "").upper())[:3]) if og else (None, "")
+            w_top = str(d.get("waehrung") or "").upper()[:3]
+            if ob and ow and (ow != zw or (w_top and ow != w_top)):   # Gegenblick: KI taggt die Kartenzahlung selbst mit USD
+                zl["original"] = {"betrag": abs(round(ob, 2)), "waehrung": ow}
+            else:
+                o = original_aus_text(zl["text"] + " " + zl["gegenseite"], zw or d.get("waehrung"))
+                if o:
+                    zl["original"] = {"betrag": o[0], "waehrung": o[1]}
+            zeilen.append(zl)
     if not zeilen:
         raise ValueError("KI: keine Buchungszeilen erkannt")
     tage = sorted(z["datum"] for z in zeilen)
@@ -168,9 +238,33 @@ def ki_antwort_lesen(txt):
     if vorschlag.get("iban") is not None:
         vorschlag["iban"] = (B.iban_normal(vorschlag["iban"]) or None) if B else vorschlag["iban"]   # ungültige Prüfziffer → kein Vorschlag
     es = zahl(d.get("endsaldo"))
+    # FI10b: Datei mit mehreren Konto-Teilen (Revolut: EUR-Auszug + USD-Auszug in einem PDF) → Endsaldo/Zeitraum je Währung
+    endsalden, k_w = {}, []
+    for k in (d.get("konten") or [])[:6]:
+        if isinstance(k, dict):
+            kw, ks = re.sub(r"[^A-Z]", "", str(k.get("waehrung") or "").upper())[:3], zahl(k.get("endsaldo"))
+            if kw and kw not in k_w:
+                k_w.append(kw)
+            if kw and ks is not None:
+                endsalden[kw] = round(ks, 2)
+    w0 = (str(d.get("waehrung") or "").upper()[:3] or None)
+    # Gegenblick FI10b (Stopp): nur wenn die KI ≥ 2 Konto-Teile nennt, ist die Datei gemischt — eine einzelne USD-Kartenzahlung in einem
+    # EUR-Auszug (Zeile mit waehrung USD + Original) macht KEINEN zweiten Teil; Zeilen ohne Währung gehören dann zum Hauptteil
+    if len(k_w) >= 2:
+        if w0 and w0 not in endsalden and es is not None:
+            endsalden[w0] = round(es, 2)
+        for z in zeilen:
+            if not z.get("waehrung") or z["waehrung"] not in k_w:
+                z["waehrung"] = w0 if w0 in k_w else k_w[0]
+        teile = teile_rechnen(zeilen, endsalden, datum(d.get("von")), datum(d.get("bis")))
+    else:
+        for z in zeilen:
+            z.pop("waehrung", None)
+        teile = []
     return {"zeilen": zeilen, "von": datum(d.get("von")) or tage[0], "bis": datum(d.get("bis")) or tage[-1],
-            "endsaldo": round(es, 2) if es is not None else None, "waehrung": (str(d.get("waehrung") or "").upper()[:3] or None),
-            "vorschlag": vorschlag if any(vorschlag.values()) else None}
+            "endsaldo": (round(es, 2) if es is not None else None) if not teile else None,
+            "waehrung": (str(d.get("waehrung") or "").upper()[:3] or None) if not teile else None,
+            "vorschlag": vorschlag if any(vorschlag.values()) else None, "teile": teile}
 
 
 def art_vorschlag(betrag, text):
@@ -186,7 +280,8 @@ def _tag(s):
     return date.fromisoformat(str(s)[:10])
 
 
-def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=None, tol=TOLERANZ_TAGE, auszug_id=None, prophos=None, stand=None):
+def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=None, tol=TOLERANZ_TAGE, auszug_id=None, prophos=None, stand=None,
+             nur_waehrung=None):
     """Auszug ↔ Buchungen eines Kontos. passt = gleicher Betrag (auf Cent) und Datum ±tol Tage, je Buchung höchstens einmal (nächstes
     Datum gewinnt). fehlt = Auszug-Zeilen ohne Partner (mit Art-Vorschlag), nur = Buchungen im Zeitraum von..bis ohne Partner,
     differenz = Endsaldo − Saldo Prophos am Tag „bis". → dict"""
@@ -194,6 +289,8 @@ def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=No
     von = von or (tage[0] if tage else None)
     bis = bis or (tage[-1] if tage else None)
     frei = [b for b in buchungen if b.get("datum")]
+    # FI10b: Datei mit EUR- + USD-Teil — Zeilen der anderen Währung gehören zum anderen Unterkonto (weder passt noch fehlt hier)
+    skip = {i for i, z in enumerate(zeilen) if nur_waehrung and z.get("waehrung") and str(z["waehrung"]).upper() != str(nur_waehrung).upper()}
     # 1) aus GENAU diesem Auszug übernommene Buchungen gehören fest zu ihrer Zeile (Review BK6: sonst nach Vorzeichen-/Datumsänderung
     #    wieder „fehlt" → Doppelbuchung)
     fest = {}
@@ -204,7 +301,7 @@ def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=No
     benutzt = set(fest.values())
     kand = {}
     for i, z in enumerate(zeilen):
-        if i in fest:
+        if i in fest or i in skip:
             continue
         zt, zb = _tag(z["datum"]), round(float(z["betrag"]), 2)
         c = [((abs((_tag(b["datum"]) - zt).days), str(b["datum"])), b["id"]) for b in frei
@@ -228,6 +325,8 @@ def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=No
     benutzt |= set(partner)
     passt, fehlt = [], []
     for i, z in enumerate(zeilen):
+        if i in skip:
+            continue
         if i in zu:
             passt.append({"i": i, "buchung_id": zu[i]})
         else:
@@ -383,6 +482,10 @@ def grob_zuordnen(zeilen, posten, fx_usd_eur=0.85, tol=GROB_TOL, tage=GROB_TAGE)
             if d > p.get("tol_tage", tage):
                 continue
             genau = str(z.get("waehrung") or "EUR").upper() == str(p.get("waehrung") or "EUR").upper() and abs(float(z["betrag"]) - float(p["betrag"])) < 0.005
+            og = z.get("original") if isinstance(z.get("original"), dict) else None
+            if not genau and og and str(og.get("waehrung") or "").upper() == str(p.get("waehrung") or "EUR").upper() \
+                    and abs(abs(float(og.get("betrag") or 0)) - abs(float(p["betrag"]))) < 0.005:
+                genau = True   # FI10b: Kartenzahlung in Fremdwährung — der Originalbetrag aus dem Auszug trifft den Kauf auf den Cent
             rel = abs(ze - pe) / abs(pe) if pe else 1
             if not genau and rel > tol:
                 continue
@@ -427,8 +530,13 @@ def _pdf_lesen(roh):
         "Das ist ein Kontoauszug. Gib NUR JSON zurück, ohne Text davor oder danach:\n"
         '{"von":"JJJJ-MM-TT","bis":"JJJJ-MM-TT","endsaldo":Zahl,"waehrung":"EUR",'
         '"vorschlag":{"bank":"…","inhaber":"…","iban":"…"},'
-        '"zeilen":[{"datum":"JJJJ-MM-TT","betrag":Zahl,"text":"…","gegenseite":"…"}]}\n'
+        '"konten":[{"waehrung":"EUR","endsaldo":Zahl}],'
+        '"zeilen":[{"datum":"JJJJ-MM-TT","betrag":Zahl,"waehrung":"EUR","text":"…","gegenseite":"…","original":{"betrag":Zahl,"waehrung":"USD"}}]}\n'
         "Regeln: jede gebuchte Umsatzzeile genau einmal; betrag mit Vorzeichen (Eingang +, Ausgang −) inklusive Gebühren dieser Zeile; "
+        "waehrung = Währung des Kontos, in dem die Zeile steht (enthält die Datei mehrere Konto-Teile, z. B. einen EUR- und einen USD-"
+        "Kontoauszug, je Teil einen Eintrag in konten mit seinem Endsaldo); original nur, wenn unter der Zeile ein Betrag in einer anderen "
+        "Währung steht (Kartenzahlung, z. B. „Revolut Kurs: 1,00€ = 1,14$“ und darunter „221,40$“ → original 221.40 USD; der Kurs selbst ist nie "
+        "der Betrag), sonst weglassen; "
         "ausstehende/stornierte Zeilen weglassen; endsaldo = Kontostand am Ende des Zeitraums; vorschlag = Bank, Inhaber und IBAN DIESES "
         "Kontos aus dem Kopf (falls lesbar). Nie Kartennummern, nie IBANs der Gegenseite (gegenseite nur der Name).")
     # Streaming (Review BK6): lange Auszüge brauchen viele Ausgabe-Tokens; ohne Stream bricht das SDK bei großem max_tokens ab
@@ -458,11 +566,17 @@ def _lesen(auszug_id, roh, typ):
             erg = csv_lesen(text)
         else:
             erg = _pdf_lesen(roh)
-        A["sb_update"]("bank_auszuege", {"id": f"eq.{auszug_id}"}, {
-            "status": "gelesen", "fehler": None, "zeilen": erg["zeilen"], "von": erg["von"], "bis": erg["bis"],
-            "endsaldo": erg["endsaldo"], "waehrung": erg.get("waehrung"), "vorschlag": erg.get("vorschlag"),
-            "uebersprungen": int(erg.get("uebersprungen") or 0),
-            "gelesen_at": datetime.now(timezone.utc).isoformat()})
+        zeile = {"status": "gelesen", "fehler": None, "zeilen": erg["zeilen"], "von": erg["von"], "bis": erg["bis"],
+                 "endsaldo": erg["endsaldo"], "waehrung": erg.get("waehrung"), "vorschlag": erg.get("vorschlag"),
+                 "uebersprungen": int(erg.get("uebersprungen") or 0), "gelesen_at": datetime.now(timezone.utc).isoformat()}
+        try:
+            A["sb_update"]("bank_auszuege", {"id": f"eq.{auszug_id}"}, dict(zeile, teile=erg.get("teile") or None))   # FI10b
+        except Exception as e:
+            if "teile" not in str(getattr(getattr(e, "response", None), "text", "") or e):
+                raise                # Gegenblick: nur die fehlende Spalte auffangen, Netzfehler nicht als „ohne Teile“ speichern
+            if erg.get("teile"):   # Spalte teile fehlt (SQL FI10b) — Endsaldo des ersten Teils, damit Einzel-Konten weiter gehen
+                zeile["endsaldo"], zeile["waehrung"] = erg["teile"][0].get("endsaldo"), erg["teile"][0]["waehrung"]
+            A["sb_update"]("bank_auszuege", {"id": f"eq.{auszug_id}"}, zeile)
     except Exception as e:
         # nur eigene, feste Texte; JSON-Fehler tragen Auszugsinhalt in der Meldung → nur der Typ
         eigen = isinstance(e, (ValueError, RuntimeError)) and not isinstance(e, json.JSONDecodeError)
@@ -650,19 +764,34 @@ def _posten_fuer(konto_id, buch, waehrung, user_id=None):
     return posten, andere, stichtag, stand
 
 
-def _abgleich_fuer(a):
-    konto = (K._sb("GET", "bank_konten", {"select": "id,user_id,start_saldo,waehrung", "id": f"eq.{a['konto_id']}"}) or [{}])[0]
-    buch = A["_sb_all"]("bank_buchungen", {"select": "id,datum,betrag,text,art,quelle,auszug_id,auszug_zeile", "konto_id": f"eq.{a['konto_id']}",
+def auszug_waehrungen(a):
+    """FI10b: Währungen eines Auszugs — Teile (EUR + USD in einer Datei), sonst die eine Währung (leer = unbekannt)."""
+    t = [str(x.get("waehrung") or "").upper() for x in (a.get("teile") or []) if isinstance(x, dict) and x.get("waehrung")]
+    return t or ([str(a.get("waehrung")).upper()] if a.get("waehrung") else [])
+
+
+def _abgleich_fuer(a, konto_id=None):
+    """Abgleich eines Auszugs gegen EIN Konto — konto_id (FI10b) für den zweiten Währungsteil derselben Datei, sonst das Konto des Auszugs."""
+    kid = konto_id or a["konto_id"]
+    konto = (K._sb("GET", "bank_konten", {"select": "id,user_id,start_saldo,waehrung", "id": f"eq.{kid}"}) or [{}])[0]
+    buch = A["_sb_all"]("bank_buchungen", {"select": "id,datum,betrag,text,art,quelle,auszug_id,auszug_zeile", "konto_id": f"eq.{kid}",
                                            "order": "datum.asc,created_at.asc,id.asc"}) or []
     if a.get("status") != "gelesen":
         return None, buch
-    posten, andere, stichtag, stand = _posten_fuer(a["konto_id"], buch, konto.get("waehrung") or "EUR", konto.get("user_id"))
-    erg = abgleich(a.get("zeilen") or [], buch, K._num(konto.get("start_saldo")), a.get("von"), a.get("bis"),
-                   K._num(a["endsaldo"]) if a.get("endsaldo") is not None else None, auszug_id=a.get("id"), prophos=posten, stand=stand)
+    w_konto = str(konto.get("waehrung") or "EUR").upper()
+    teil = next((x for x in (a.get("teile") or []) if isinstance(x, dict) and str(x.get("waehrung") or "").upper() == w_konto), None)
+    von, bis = (teil or a).get("von") or a.get("von"), (teil or a).get("bis") or a.get("bis")
+    end = teil.get("endsaldo") if teil else a.get("endsaldo")
+    posten, andere, stichtag, stand = _posten_fuer(kid, buch, w_konto, konto.get("user_id"))
+    gemischt = any(z.get("waehrung") for z in (a.get("zeilen") or []))
+    erg = abgleich(a.get("zeilen") or [], buch, K._num(konto.get("start_saldo")), von, bis,
+                   K._num(end) if end is not None else None, auszug_id=a.get("id"), prophos=posten, stand=stand,
+                   nur_waehrung=w_konto if gemischt else None)
     erg["stichtag"], erg["posten_andere_waehrung"] = stichtag, andere
-    w_konto, w_auszug = str(konto.get("waehrung") or "EUR").upper(), str(a.get("waehrung") or "").upper()
-    erg["waehrung_passt"] = not w_auszug or w_auszug == w_konto
-    erg["waehrung_auszug"] = w_auszug or None
+    ws = auszug_waehrungen(a)
+    erg["waehrung_passt"] = not ws or w_konto in ws
+    erg["waehrung_auszug"] = "/".join(ws) or None
+    erg["endsaldo"] = K._num(end) if end is not None else None
     return erg, buch
 
 
@@ -777,7 +906,18 @@ def registrieren(app, ns, bank_app):
             a = _auszug_erlaubt(K._uuid(body.get("auszug_id")), erlaubt)
             if not a:
                 return jsonify({"ok": False, "error": "Auszug nicht gefunden"}), 404
-            erg, _ = _abgleich_fuer(a)
+            # FI10b: Zeilen des USD-Teils einer EUR+USD-Datei gehören aufs USD-Konto derselben ID (konto_id) — sonst das Konto des Auszugs
+            ziel = K._uuid(body.get("konto_id")) or str(a["konto_id"])
+            if ziel != str(a["konto_id"]):
+                k_ziel, k_quelle = B._konto_erlaubt(ziel, erlaubt), B._konto_erlaubt(a["konto_id"], erlaubt)
+                if not k_ziel or not k_quelle or str(k_ziel["user_id"]) != str(k_quelle["user_id"]):
+                    return jsonify({"ok": False, "error": "Konto nicht gefunden"}), 404
+                # Gegenblick: nur ein Konto in der Währung eines ANDEREN Teils dieser Datei (nie EUR-Zeilen auf ein beliebiges anderes EUR-Konto)
+                kw = {str(x["id"]): str(x.get("waehrung") or "EUR").upper() for x in (K._sb("GET", "bank_konten", {"select": "id,waehrung",
+                      "id": f"in.({ziel},{a['konto_id']})"}) or [])}
+                if kw.get(ziel) == kw.get(str(a["konto_id"])) or kw.get(ziel) not in auszug_waehrungen(a):
+                    return jsonify({"ok": False, "error": "Dieses Konto passt zu keinem anderen Währungsteil der Datei"}), 409
+            erg, _ = _abgleich_fuer(a, ziel)
             if not erg:
                 return jsonify({"ok": False, "error": "Auszug noch nicht gelesen"}), 409
             if not erg.get("waehrung_passt", True):
@@ -807,7 +947,7 @@ def registrieren(app, ns, bank_app):
                         payout_tag[str(p["id"]).split(":", 1)[-1]] = z["datum"]
                     else:
                         datum_b = str(p["datum"])[:10]
-                neue.append({"konto_id": a["konto_id"], "datum": datum_b, "betrag": abs(round(float(z["betrag"]), 2)) * B.VORZEICHEN[art],
+                neue.append({"konto_id": ziel, "datum": datum_b, "betrag": abs(round(float(z["betrag"]), 2)) * B.VORZEICHEN[art],
                              "text": text, "art": art, "quelle": "auszug", "auszug_id": a["id"], "auszug_zeile": i,
                              "angelegt_von": K._admin_uid() or None})
                 fehlt.discard(i)

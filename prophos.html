@@ -25008,7 +25008,7 @@
         (g.fehlt.length > fehltEcht ? kach('in Prophos vorgemerkt', g.fehlt.length - fehltEcht) : '') +
         kach('Betrag weicht ab', abw.length, abw.length ? 'bk-minus' : '') +
         kach('nur in Prophos', nNur, nNur ? 'bk-minus' : '') +
-        kach('Saldo Auszug', a.endsaldo == null ? '–' : bkGeld(a.endsaldo, k.waehrung)) +
+        kach('Saldo Auszug', (g.endsaldo ?? a.endsaldo) == null ? '–' : bkGeld(g.endsaldo ?? a.endsaldo, k.waehrung)) +   // FI10b: Endsaldo des Währungsteils dieses Kontos
         kach(g.stand ? `Saldo Prophos (ab Stand ${bkTag(g.stand.stichtag)})` : 'Saldo Prophos', g.saldo_prophos == null ? (g.stand ? 'Auszug vor dem Stand' : '–') : bkGeld(g.saldo_prophos, k.waehrung)) +   // FI9
         kach('Differenz', g.differenz == null ? '–' : (g.differenz > 0 ? '+' : '') + bkGeld(g.differenz, k.waehrung), g.differenz ? 'bk-minus' : 'bk-plus')
       $('bk-az-kpis').title = g.vorgemerkt ? `Saldo Prophos = Bank-Buchungen ${bkGeld(g.saldo_bank, k.waehrung)} ${g.vorgemerkt < 0 ? '−' : '+'} vorgemerkt ${bkGeld(Math.abs(g.vorgemerkt), k.waehrung)} (Käufe/Payouts nach ${bkTag(g.stichtag)})` : ''
@@ -25569,7 +25569,7 @@
       if(zmMab.fehler) h += `<div class="zm-msgzeile">Fehler: ${zmEsc(zmMab.fehler)}</div>`
       if(!d){ box.innerHTML = h + '<div class="zm-auf-leer">Lade …</div>'; return }
       if(d.gruppe_da && !d.gruppe) h += `<div class="zm-mab-tipp">Euro- und Dollar-Konto bei derselben Bank? Beim Zahlungsmittel (✎) dieselbe „Konto-Gruppe“ eintragen — dann nimmt der Abgleich beide zusammen.</div>`
-      h += `<div class="zm-mab-uk">${uk.map(u => `<span class="zm-mab-chip"><b>${zmEsc(u.waehrung)}</b> ${zmEsc(u.name)} · ${u.auszug ? `Auszug ${tag(u.auszug.von)}–${tag(u.auszug.bis)}` : 'noch kein Auszug'}${u.liest ? ' · wird gelesen …' : ''}${u.fehler ? ' · ' + zmEsc(u.fehler) : ''}${u.falsche_waehrung ? ` · <b class="zm-mab-warn">Auszug ist in ${zmEsc(u.falsche_waehrung)} — falsches Unterkonto? nicht mitgerechnet</b>` : ''}</span>`).join('')}</div>`
+      h += `<div class="zm-mab-uk">${uk.map(u => `<span class="zm-mab-chip"><b>${zmEsc(u.waehrung)}</b> ${zmEsc(u.name)} · ${u.auszug ? `Auszug ${tag(u.auszug.von)}–${tag(u.auszug.bis)}${u.auszug.aus_datei_von ? ' (Teil der Datei bei „' + zmEsc(u.auszug.aus_datei_von) + '“)' : ''}` : 'noch kein Auszug'}${u.liest ? ' · wird gelesen …' : ''}${u.fehler ? ' · ' + zmEsc(u.fehler) : ''}${u.falsche_waehrung ? ` · <b class="zm-mab-warn">Auszug ist in ${zmEsc(u.falsche_waehrung)} — falsches Unterkonto? nicht mitgerechnet</b>` : ''}</span>`).join('')}</div>`
         + (d.zeitraum_ungleich ? '<div class="zm-mab-tipp">Die Auszüge decken verschiedene Zeiträume ab — Gesamt € addiert Endsalden verschiedener Tage.</div>' : '')
       // Hochladen: mehrere Dateien, je Datei das Unterkonto
       h += `<div class="zm-mab-hoch"><label class="btn btn-ghost" style="padding:6px 11px">Auszüge wählen (PDF/CSV, mehrere)<input type="file" data-mab-datei multiple accept=".pdf,.csv,application/pdf,text/csv" hidden></label>`
@@ -25598,9 +25598,9 @@
       h += `<div class="table-wrap"><table class="zm-mab-tab"><thead><tr><th>Datum</th><th>Konto</th><th>Auszug</th><th class="r">Betrag</th><th>Prophos</th><th>Bank</th></tr></thead><tbody>` +
         zeilen.map(x => {
           const arten = ['Zahlung von HT', 'Zahlung an HT', 'Payout', 'Account-Kauf'].filter(a => (a === 'Zahlung von HT' || a === 'Payout') === (Number(x.betrag) > 0))
-          const ueb = x.bank === 'fehlt' ? `<select data-mab-art>${arten.map(a => `<option${a === x.art ? ' selected' : ''}>${a}</option>`).join('')}</select><button type="button" class="zm-knopf zm-mab-ueb" data-mab-ueb="${zmEsc(x.auszug_id)}" data-mab-i="${x.i}" title="Als Bank-Buchung übernehmen">übernehmen</button>` : ''
+          const ueb = x.bank === 'fehlt' ? `<select data-mab-art>${arten.map(a => `<option${a === x.art ? ' selected' : ''}>${a}</option>`).join('')}</select><button type="button" class="zm-knopf zm-mab-ueb" data-mab-ueb="${zmEsc(x.auszug_id)}" data-mab-i="${x.i}" data-mab-konto="${zmEsc(x.bank_konto_id || '')}" title="Als Bank-Buchung übernehmen">übernehmen</button>` : ''
           return `<tr><td class="g">${tag(x.datum)}</td><td class="g">${zmEsc(x.waehrung)}</td><td>${zmEsc(x.text || '–')}</td>` +
-            `<td class="r ${Number(x.betrag) < 0 ? 'minus' : 'plus'}">${Number(x.betrag) > 0 ? '+' : ''}${zmEsc(zmGeld(x.betrag, x.waehrung))}</td>` +
+            `<td class="r ${Number(x.betrag) < 0 ? 'minus' : 'plus'}">${Number(x.betrag) > 0 ? '+' : ''}${zmEsc(zmGeld(x.betrag, x.waehrung))}${x.original ? `<div class="g" title="Originalbetrag der Kartenzahlung laut Auszug">${zmEsc(zmGeld(x.original.betrag, x.original.waehrung))}</div>` : ''}</td>` +
             `<td>${x.prophos ? pTxt(x.prophos) + ' ' + pTag(x.prophos) + (x.prophos.text_passt ? ' <span class="g" title="Händlertext nennt Firma bzw. Zahlungsdienst">· Händler ✓</span>' : '') + (x.prophos.ohne_zm ? ' <span class="g">· ohne Zahlungsmittel</span>' : '') : '<span class="g">—</span>'}</td>` +
             `<td>${bTag(x)}${ueb}</td></tr>`
         }).join('') +
@@ -25645,7 +25645,8 @@
         const art = t.parentElement.querySelector('[data-mab-art]')?.value
         t.disabled = true
         try{
-          const d = await rgApi('/admin/bank/auszug/uebernehmen?ansicht=admin', { method: 'POST', body: JSON.stringify({ auszug_id: t.dataset.mabUeb, zeilen: [{ i: Number(t.dataset.mabI), art }] }) })
+          // FI10b: konto_id = Unterkonto der Zeile (USD-Teil einer EUR+USD-Datei wird aufs USD-Konto gebucht)
+          const d = await rgApi('/admin/bank/auszug/uebernehmen?ansicht=admin', { method: 'POST', body: JSON.stringify({ auszug_id: t.dataset.mabUeb, konto_id: t.dataset.mabKonto || undefined, zeilen: [{ i: Number(t.dataset.mabI), art }] }) })
           m.className = 'zm-msgzeile gut'; m.textContent = `${d.anzahl || 1} Buchung übernommen.`
           await zmMabLaden(); zmLaden().catch(() => {}); if(window._admBankErlaubt?.() ?? true) bkLaden().catch(() => {})
         }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); t.disabled = false }
@@ -63961,7 +63962,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2379'
+  const OS_TAB_BUILD = '2026-09-22.2380'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

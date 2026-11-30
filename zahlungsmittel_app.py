@@ -686,32 +686,61 @@ def registrieren(app, ns, bank_app):
             konten = {str(k["id"]): k for k in (A["_sb_all"]("bank_konten", {"select": "id,waehrung,bank,zweck", "id": K._in([str(x["bank_konto_id"]) for x in mitglieder]),
                                                                               "order": "id.asc"}) or [])}
             aus, zeilen_alle, von_min, bis_max = [], [], None, None
+            # FI10b: Auszüge ALLER Unterkonten — eine Datei kann mehrere Währungsteile tragen (Revolut: EUR- + USD-Kontoauszug in einem PDF);
+            # jedes Unterkonto nimmt den jüngsten gelesenen Auszug, der seine Währung trägt (eigener oder der Teil einer Datei beim anderen)
+            sel = "id,konto_id,status,fehler,von,bis,endsaldo,waehrung,datei_name,created_at"
+            alle_a = []
+            for x in mitglieder:
+                q = {"konto_id": f"eq.{x['bank_konto_id']}", "order": "created_at.desc", "limit": "6"}
+                try:
+                    alle_a += K._sb("GET", "bank_auszuege", dict(q, select=sel + ",teile")) or []
+                except Exception:
+                    alle_a += K._sb("GET", "bank_auszuege", dict(q, select=sel)) or []   # Spalte teile (SQL FI10b) fehlt
+            alle_a.sort(key=lambda a: str(a.get("created_at") or ""), reverse=True)
+            namen_je = {str(x["bank_konto_id"]): x.get("name") or "" for x in mitglieder}
+            w_je = {str(x["bank_konto_id"]): str((konten.get(str(x["bank_konto_id"])) or {}).get("waehrung") or x.get("waehrung") or "EUR").upper() for x in mitglieder}
+            n_je_w = {}
+            for w_ in w_je.values():
+                n_je_w[w_] = n_je_w.get(w_, 0) + 1
             for x in mitglieder:
                 kid = str(x["bank_konto_id"])
                 w = str((konten.get(kid) or {}).get("waehrung") or x.get("waehrung") or "EUR").upper()
-                liste = K._sb("GET", "bank_auszuege", {"select": "id,status,fehler,von,bis,endsaldo,waehrung,datei_name,created_at",
-                                                       "konto_id": f"eq.{kid}", "order": "created_at.desc", "limit": "6"}) or []
-                offen = [a for a in liste if a.get("status") in ("hochgeladen", "liest") and not bank_auszug._haengt(a)]   # hängende nicht ewig „liest“
-                gelesen = next((a for a in liste if a.get("status") == "gelesen"), None)
+                eigene = [a for a in alle_a if str(a.get("konto_id")) == kid]
+                offen = [a for a in eigene if a.get("status") in ("hochgeladen", "liest") and not bank_auszug._haengt(a)]   # hängende nicht ewig „liest“
                 m = {"zm_id": str(x["id"]), "name": x.get("name") or "", "waehrung": w, "bank_konto_id": kid, "liest": len(offen),
-                     "fehler": next((a.get("fehler") for a in liste[:1] if a.get("status") == "fehler"), None), "auszug": None, "abgleich": None}
+                     "fehler": next((a.get("fehler") for a in eigene[:1] if a.get("status") == "fehler"), None), "auszug": None, "abgleich": None}
+
+                def traegt(a):
+                    ws = bank_auszug.auszug_waehrungen(a)
+                    # fremde Datei nur, wenn ihr Konto eine ANDERE Währung hat und genau ein Unterkonto diese Währung trägt (Gegenblick: zweites
+                    # EUR-Konto in der Gruppe nähme sonst die EUR-Zeilen einer Revolut-Mischdatei doppelt)
+                    eigen = str(a.get("konto_id")) == kid
+                    return (eigen and (not ws or w in ws)) or (not eigen and len(ws) > 1 and w in ws
+                                                               and w_je.get(str(a.get("konto_id"))) != w and n_je_w.get(w) == 1)
+                gelesen = next((a for a in alle_a if a.get("status") == "gelesen" and traegt(a)), None)
+                # Gegenblick FI10 (Stopp): eigene Datei in einer anderen Währung (falsch zugeordnet) → melden, nicht mitrechnen
+                eig = next((a for a in eigene if a.get("status") == "gelesen"), None)
+                if eig and not traegt(eig) and (not gelesen or str(eig.get("created_at")) > str(gelesen.get("created_at"))):
+                    m["falsche_waehrung"] = "/".join(bank_auszug.auszug_waehrungen(eig))
                 if gelesen:
                     a = (K._sb("GET", "bank_auszuege", {"select": "*", "id": f"eq.{gelesen['id']}"}) or [None])[0]
-                    erg, _ = bank_auszug._abgleich_fuer(a) if a else (None, None)
-                    m["auszug"] = {k: a.get(k) for k in ("id", "von", "bis", "endsaldo", "waehrung", "datei_name", "created_at")}
-                    m["abgleich"] = erg
-                    # Gegenblick FI10 (Stopp): Auszug in anderer Währung als das Unterkonto (falsch zugeordnete Datei) → nicht mitrechnen, sagen
-                    wa = str(a.get("waehrung") or "").upper()
-                    if wa and wa != w:
-                        m["falsche_waehrung"], m["abgleich"] = wa, None
-                        aus.append(m)
-                        continue
-                    for i, zl in enumerate(a.get("zeilen") or []):
-                        zeilen_alle.append({"key": f"{a['id']}:{i}", "auszug_id": a["id"], "i": i, "zm_id": str(x["id"]), "waehrung": w,
-                                            "datum": zl["datum"], "betrag": zl["betrag"],
-                                            "text": " · ".join(v for v in (zl.get("text"), zl.get("gegenseite")) if v)[:300]})
-                    von_min = min(filter(None, [von_min, a.get("von")])) if a.get("von") else von_min
-                    bis_max = max(filter(None, [bis_max, a.get("bis")])) if a.get("bis") else bis_max
+                    erg, _ = bank_auszug._abgleich_fuer(a, kid) if a else (None, None)
+                    if a and erg:
+                        m["auszug"] = {k: a.get(k) for k in ("id", "von", "bis", "waehrung", "datei_name", "created_at")}
+                        m["auszug"].update(endsaldo=erg.get("endsaldo"), von=erg.get("von") or a.get("von"), bis=erg.get("bis") or a.get("bis"))
+                        if str(a.get("konto_id")) != kid:
+                            m["auszug"]["aus_datei_von"] = namen_je.get(str(a.get("konto_id"))) or "anderes Unterkonto"
+                        m["abgleich"] = erg
+                        gemischt = any(zl.get("waehrung") for zl in (a.get("zeilen") or []))
+                        for i, zl in enumerate(a.get("zeilen") or []):
+                            if gemischt and str(zl.get("waehrung") or "").upper() != w:
+                                continue
+                            zeilen_alle.append({"key": f"{a['id']}:{i}", "auszug_id": a["id"], "i": i, "zm_id": str(x["id"]), "waehrung": w,
+                                                "bank_konto_id": kid, "datum": zl["datum"], "betrag": zl["betrag"], "original": zl.get("original"),
+                                                "text": " · ".join(v for v in (zl.get("text"), zl.get("gegenseite")) if v)[:300]})
+                        v0, b0 = m["auszug"].get("von"), m["auszug"].get("bis")
+                        von_min = min(filter(None, [von_min, v0])) if v0 else von_min
+                        bis_max = max(filter(None, [bis_max, b0])) if b0 else bis_max
                 aus.append(m)
             # Prophos-Posten im Zeitraum (±5 Tage): Käufe + Hand-Transaktionen dieser Zahlungsmittel und Käufe der ID ohne Zahlungsmittel, Payouts
             posten = []
