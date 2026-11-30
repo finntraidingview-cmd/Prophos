@@ -39,8 +39,14 @@ check(ob.k3_nr_treffer("1234502") is None and ob.k3_nr_treffer(UMS) is None and 
 check(ob.cdp_konto_verbunden(STAND) == "", "Demo: Umschalter '1234502 -25.88 USD' zählt nicht (wie bisher)")
 check(ob.cdp_kontonr("PAAPEX0000000000008USD") == "PAAPEX0000000000008" and ob.cdp_kontonr("TDFYSL150300000000 USD") == "TDFYSL150300000000"
       and ob.cdp_kontonr("NQZ2026") == "", "Demo: alte Regeln unverändert")
-check(ob.k3_scroll_aktion("anfang") == "anfang" and ob.k3_scroll_aktion({"aktion": "zeige", "nr": "x"}) == {"aktion": "zeige", "nr": "x"},
-      "Demo: konto_scroll-Argument unverändert")
+check(ob.k3_scroll_aktion("anfang") == {"aktion": "anfang", "live": False} and ob.k3_scroll_aktion({"aktion": "zeige", "nr": "x"}) == {"aktion": "zeige", "nr": "x", "live": False},
+      "Demo: konto_scroll bekommt ausdrücklich live:false (TR1g, kein geerbtes LIVE in augen.js)")
+import json as _json  # noqa: E402
+_q = open(os.path.join(WURZEL, "mt5-copier", "order_bot.py"), encoding="utf-8").read()
+check(_json.dumps(ob.k3_scroll_aktion("lies")) == '{"aktion": "lies", "live": false}'
+      and _q.count('"globalThis.prophosAugen.konto_scroll(" + json.dumps(k3_scroll_aktion(aktion)) + ")"') == 2
+      and "globalThis.prophosAugen.konto_scroll(\" + json.dumps(aktion)" not in _q,
+      "Demo: jeder konto_scroll-Ruf geht über k3_scroll_aktion → augen.js setzt LIVE=false (TR1g)")
 
 # ── 2 Live-Lauf ──
 check(ob.k3_nr_treffer("1234502", am_anfang=True, live=True).group(0) == "1234502", "live=True: Wort '1234502' ist eine Nummer")

@@ -7336,6 +7336,8 @@ def test_cdp_konto_weg_gleicher_login():
                 import json
                 akt = json.loads(a.split("konto_scroll(", 1)[1].rsplit(")", 1)[0])
                 self.rufe.append(akt if isinstance(akt, str) else akt.get("aktion"))
+                if isinstance(akt, dict) and akt.get("aktion") != "zeige":   # TR1g: konto_scroll kommt immer als Objekt mit live
+                    akt = akt.get("aktion")
                 if not self.scroll_ok:
                     return {"ok": False, "zeilen": [], "scroll": None, "grund": "kein Scroll-Container"}
                 hoehe = 32 * len(self.alle)
@@ -7437,6 +7439,8 @@ def test_ps1_liste_scrollen_waehlen():
             if "konto_scroll(" in a:
                 akt = _js.loads(a.split("konto_scroll(", 1)[1].rsplit(")", 1)[0])
                 self.rufe.append(akt if isinstance(akt, str) else akt.get("aktion"))
+                if isinstance(akt, dict) and akt.get("aktion") != "zeige":   # TR1g: konto_scroll kommt immer als Objekt mit live
+                    akt = akt.get("aktion")
                 if not self.scroll_ok:
                     return {"ok": False, "zeilen": [], "scroll": None, "grund": "kein Scroll-Container"}
                 hoehe, sicht = 32 * len(self.alle), 32 * SICHT

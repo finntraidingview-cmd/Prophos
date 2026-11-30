@@ -29542,11 +29542,11 @@ def k3_live_setzen(an):
 
 
 def k3_scroll_aktion(aktion, live=None):
-    """REIN RECHNEND (testbar), TR1f: Argument für augen.js konto_scroll — im Live-Lauf immer als Objekt mit live:true (augen.js ≥ 0.8.9 nimmt
-    Objekt und Text), sonst unverändert (bitgleich)."""
-    if not (_K3_LIVE["an"] if live is None else live):
-        return aktion
-    return dict(aktion, live=True) if isinstance(aktion, dict) else {"aktion": aktion, "live": True}
+    """REIN RECHNEND (testbar), TR1f: Argument für augen.js konto_scroll — immer als Objekt mit live:true|false (augen.js ≥ 0.8.9 nimmt
+    Objekt und Text). TR1g (Prüfer 30.11.2026): auch im Demo-Lauf ausdrücklich live:false — sonst erbt augen.js im selben Puls-Chrome ein
+    LIVE=true aus einem früheren Live-Lauf, wenn konto_scroll vor dem ersten stand() läuft."""
+    an = bool(_K3_LIVE["an"] if live is None else live)
+    return dict(aktion, live=an) if isinstance(aktion, dict) else {"aktion": aktion, "live": an}
 
 
 def k3_nr_treffer(text, am_anfang=False, live=None):
