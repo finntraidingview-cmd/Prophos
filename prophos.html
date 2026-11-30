@@ -47125,11 +47125,44 @@
   }
 
   // Hinterlegter MT-Server einer Firma (aus firm_specs) — für Auto-Prefill beim Account-Add.
-  function serverForFirm(firmName){
-    if(!firmName) return ''
-    const p = FIRM_PRESETS[firmToPreset(firmName)]
-    return (p && p.server) ? String(p.server).trim() : ''
+  /* SERVER JE FIRMA AUS DER DB (SV1, Finn 30.11.2026: „Bei FundedNext ist es immer FundedNext-Server 2 … dass automatisch der Server schon
+   * ausgewählt ist … da muss ein Leerzeichen zwischen Server und 2 … als generelle Regel, dass man das Leerzeichen vergisst“ — das Dashboard
+   * zeigt „FundedNext-Server2“). Bekannte Server = cred_server der geladenen Konten dieser Firma (aktiv und archiviert), gezählt je
+   * Schreibweise; dazu der Server aus den Firmen-Einstellungen (FIRM_PRESETS, Rückfall). Kein fest eingetragener Wert.
+   *  - serverForFirm: der häufigste bekannte Server (Vorauswahl, bleibt änderbar), sonst der aus den Firmen-Einstellungen.
+   *  - serverNormFirma: eine Schreibweise, die schon an einem Konto der Firma steht, bleibt IMMER wörtlich (Gegenblick SV1: die Mehrheit darf
+   *    nie die vom Terminal bewiesene Form überstimmen — mt5ServerHeilen schreibt „FTMO-Server4“, alte Konten tragen „FTMO-Server 4“; sonst
+   *    Chris-Fall 08.10. bzw. Pingpong beim Ändern). Nur eine UNBEKANNTE Schreibweise, die ohne Leerzeichen/Groß-Klein einem bekannten Server
+   *    gleicht, wird dessen häufigste Form. Unbekanntes ohne Treffer bleibt; FTMO-Server2 ≠ FTMO-Server3. Nur reines ASCII zählt (EM2). */
+  const _srvFirmaKey = f => String(f || '').toLowerCase().replace(/[\s_-]+/g, '')
+  const _srvKey = s => String(s || '').replace(/\s+/g, '').toLowerCase()
+  function serverBekannt(firmName, konten){
+    const fk = _srvFirmaKey(firmName); if(!fk) return []
+    const n = new Map()
+    for(const a of (konten || (typeof accounts !== 'undefined' ? accounts : []) || [])){
+      if(!a || _srvFirmaKey(a.firm) !== fk) continue
+      const s = String((a.creds && a.creds.server) || '').trim()
+      if(s && /^[\x20-\x7E]+$/.test(s)) n.set(s, (n.get(s) || 0) + 1)
+    }
+    const p = (typeof FIRM_PRESETS !== 'undefined' && typeof firmToPreset === 'function') ? FIRM_PRESETS[firmToPreset(firmName)] : null
+    const ps = (p && p.server) ? String(p.server).trim() : ''
+    if(ps && !n.has(ps)) n.set(ps, 0)
+    return [...n.entries()].map(([name, zahl]) => ({ name, zahl })).sort((x, y) => y.zahl - x.zahl || x.name.localeCompare(y.name))
   }
+  function serverForFirm(firmName, konten){
+    if(!firmName) return ''
+    const b = serverBekannt(firmName, konten)
+    return b.length ? b[0].name : ''
+  }
+  function serverNormFirma(firmName, server, konten){
+    const roh = String(server == null ? '' : server).trim()
+    if(!roh || !firmName) return roh
+    const bekannt = serverBekannt(firmName, konten)
+    if(bekannt.some(x => x.name === roh)) return roh   // schon so an einem Konto → nie umschreiben
+    const k = _srvKey(roh), treffer = bekannt.find(x => _srvKey(x.name) === k)
+    return treffer ? treffer.name : roh
+  }
+  window._sv1 = { serverBekannt, serverForFirm, serverNormFirma }   // Test-Haken
 
   /* ── Master-Futures-Symbol je nach MNQ/NQ-Toggle in Micro/Mini umwandeln ──
    * NUR für Futures/ProjectX-Firmen (die den MNQ/NQ-Umschalter zeigen). CFD-Symbole
@@ -49876,6 +49909,9 @@
     if(sucPlat) sucPlat.value = (acc.creds?.platform === 'MT5' || istEchoVorgaenger) ? 'MT5' : ''
     const sucHint = document.getElementById('suc-paste-hint')
     if(sucHint) sucHint.style.display = 'none'
+    // SV1: Server der Firma vorauswählen (häufigster aus der DB), bleibt änderbar; ein Bild darf ihn ersetzen (sucBildLeeren merkt ihn als Vorbelegung)
+    // nur bei offenem Zugangsdaten-Block (Echo-/MT5-Vorgänger) — sonst würde ein unsichtbarer Server als Zugangsdaten gespeichert (Futures)
+    { const sv = document.getElementById('suc-cred-server'); if(sv && !sv.value.trim() && istEchoVorgaenger) sv.value = serverForFirm(acc.firm) || '' }
     sucBildLeeren()   // NF1: Bild-Warteschlange + Merker „aus dem Bild“ je Feld zurück (die Plattform-Vorbelegung darf ein Bild ersetzen)
 
     // Name-Vorschlag nach der Namensregel (Finn 12.10.2026): „<Größe> <External ID> → <Phase> · <Zusatz>".
@@ -49920,6 +49956,9 @@
   // die EINE Quelle fürs Erkennen, hier nur die Verdrahtung auf die suc-Felder.
   // External ID = Broker-Kontonummer = Login → mitfüllen, aber nur wenn leer
   // (eine manuell abweichend eingetragene ID wird nie überschrieben).
+  // SV1: Server im Nachfolger beim Verlassen des Feldes in die bekannte Schreibweise der Firma
+  document.getElementById('suc-cred-server')?.addEventListener('change', ev => {
+    const n = serverNormFirma((document.getElementById('suc-firm')?.value || '').trim(), ev.target.value); if(n && n !== ev.target.value) ev.target.value = n })
   const sucPasteBlob = document.getElementById('suc-paste-blob')
   if(sucPasteBlob) sucPasteBlob.addEventListener('input', () => {
     if(typeof acParseCredBlob !== 'function') return
@@ -49980,6 +50019,7 @@
     sucBild.lauf++; sucBild.zeilen = []; sucBild.laeuft = false
     for(const f of SUC_BILD_FELDER){ const el = document.getElementById(f); if(el) delete el.dataset.bildWert }
     const plat = document.getElementById('suc-cred-platform'); if(plat && plat.value) plat.dataset.bildWert = plat.value   // Vorbelegung, nicht Hand
+    const srv = document.getElementById('suc-cred-server'); if(srv && srv.value) srv.dataset.bildWert = srv.value         // SV1: Server-Vorauswahl ebenso
     sucBildRender()
   }
   function sucBildRender(){
@@ -50011,7 +50051,9 @@
     }).join('')
   }
   function sucBildEintragen(r){
-    const plan = sucBildPlan(r.konten, sucBildStand())
+    // SV1: gelesener Server in der bekannten Schreibweise der Firma („FundedNext-Server2“ → „FundedNext-Server 2“)
+    const firma = (document.getElementById('suc-firm')?.value || '').trim()
+    const plan = sucBildPlan((r.konten || []).map(k => Object.assign({}, k, { server: serverNormFirma(firma, k.server) })), sucBildStand())
     r.konto = plan.konto; r.mehr = plan.mehr; r.anderer = !!plan.anderer; r.gesetzt = Object.keys(plan.setzen).length
     for(const [f, v] of Object.entries(plan.setzen)){ const el = document.getElementById(f); if(el){ el.value = v; el.dataset.bildWert = el.value } }
     if(plan.setzen['suc-extid']) sucNameVorschlag()
@@ -50523,7 +50565,7 @@
     if(a.creds){
       row.cred_login    = a.creds.login    || null
       row.cred_password = a.creds.password || null
-      row.cred_server   = a.creds.server   || null
+      row.cred_server   = serverNormFirma(a.firm, a.creds.server) || null   // SV1: bekannte Schreibweise der Firma
       row.cred_platform = a.creds.platform || null
       row.cred_notes    = a.creds.notes    || null
     }
@@ -54156,7 +54198,7 @@
           // Zugangsdaten immer mit-updaten (auch Leeren möglich)
           cred_login:    acc.creds?.login    || null,
           cred_password: acc.creds?.password || null,
-          cred_server:   acc.creds?.server   || null,
+          cred_server:   serverNormFirma(acc.firm, acc.creds?.server) || null,   // SV1
           cred_platform: acc.creds?.platform || null,
           cred_notes:    acc.creds?.notes    || null
         }
@@ -54434,6 +54476,9 @@
    * Der Firm→Server-Wert kommt aus den firm_specs (Settings → Prop Firms → MT-Server). */
   let _acServerManual = false
   if(accEls.credServer) accEls.credServer.addEventListener('input', () => { _acServerManual = true })
+  // SV1: „FundedNext-Server2“ → „FundedNext-Server 2“ (bekannte Schreibweise der Firma), sichtbar beim Verlassen des Feldes
+  if(accEls.credServer) accEls.credServer.addEventListener('change', () => {
+    const n = serverNormFirma(accEls.firm?.value.trim(), accEls.credServer.value); if(n && n !== accEls.credServer.value) accEls.credServer.value = n })
   function acMaybeFillServer(){
     if(_acServerManual) return
     const srv = (typeof serverForFirm === 'function') ? serverForFirm(accEls.firm?.value.trim()) : ''
@@ -55442,8 +55487,9 @@
       box.innerHTML = ids.map((id, k) => {
         const a = alt[id] || {}, t = ausText(id, k)
         // Passwort/Server aus dem eingefügten Text (FundedNext-Zugangskarte, 14.10.2026) vorfüllen — eigene Eingabe geht vor
-        const zg = ((typeof bulkPaste !== 'undefined' && bulkPaste.bloecke) || []).find(x => String(x.id) === id)?.zugang || {}
-        const pw = a.pw || zg.password || t.password || '', srv = a.srv || zg.server || t.server || std
+        const bl = ((typeof bulkPaste !== 'undefined' && bulkPaste.bloecke) || []).find(x => String(x.id) === id), zg = bl?.zugang || {}
+        // SV1: gelesener Server in der bekannten Schreibweise der Firma (Block-Firma, sonst Formular) — Getipptes (a.srv) bleibt wörtlich
+        const pw = a.pw || zg.password || t.password || '', srv = a.srv || serverNormFirma(bl?.firma || bEl.firm?.value.trim(), zg.server || t.server) || std
         return `<div data-bcr="${escapeHtml(id)}" style="display:grid;grid-template-columns:110px 1fr 1fr;gap:6px;align-items:center">`
           + `<span class="mono" style="font-size:12.5px;color:var(--ink)">${escapeHtml(id)}</span>`
           // Passwort verdeckt (23.10.2026, Finn: „das Passwort nie im Klartext") — sichtbar nur, solange das Feld zum Bearbeiten den Fokus hat;
@@ -55453,6 +55499,10 @@
           + `</div>`
       }).join('')
       box.querySelectorAll('[data-bcr-pw],[data-bcr-srv]').forEach(i => i.addEventListener('input', () => { i.dataset.hand = '1' }))
+      // SV1: getippter Server beim Verlassen des Feldes in die bekannte Schreibweise der Firma
+      box.querySelectorAll('[data-bcr-srv]').forEach(i => i.addEventListener('change', () => {
+        const id = i.closest('[data-bcr]')?.getAttribute('data-bcr'), bl = (bulkPaste.bloecke || []).find(x => String(x.id) === id)
+        const n = serverNormFirma(bl?.firma || bEl.firm?.value.trim(), i.value); if(n && n !== i.value) i.value = n }))
       box.querySelectorAll('[data-bcr-pw],[data-bcr-srv]').forEach(i => i.addEventListener('paste', e => {   // BU1b: ganze Zugangskarte → ins Feld „External IDs"
         const t = (e.clipboardData && e.clipboardData.getData('text')) || ''
         if(bulkIstKarte(t)){ e.preventDefault(); bulkInsEineFeld(t); return }
@@ -56159,7 +56209,7 @@
         // Balance aus dem Dashboard = Live-Stand (tv_balance), NICHT die manuelle Balance; Quelle 'dashboard' (Spalte kann fehlen)
         if(x.tvUebernehmen !== false && x.balance != null && isFinite(x.balance) && (x.balance > 1000 || kontoIstTopstepExpress({ firm, ext: x.id, name, type: row.account_type }))) Object.assign(row, { tv_balance: x.balance, tv_balance_at: jetzt }, ohneQuelle ? {} : { tv_balance_quelle: 'dashboard' })
         if(cred && (cred.login || cred.password || cred.server)){
-          row.cred_login = cred.login || null; row.cred_password = cred.password || null; row.cred_server = cred.server || null; row.cred_platform = cred.platform || 'MT5'
+          row.cred_login = cred.login || null; row.cred_password = cred.password || null; row.cred_server = serverNormFirma(firm, cred.server) || null; row.cred_platform = cred.platform || 'MT5'
         }
         // Consistency (25.10.2026): Formular-Wahl, sonst der Wert der Vorlage dieses Kontos (Block-Vorlage, sonst die gewählte
         // Vorlage bei gleicher Firma) — so bekommen auch FTMO Futures / FundedNext Futures ihre Consistency aus der Schablone
@@ -64744,7 +64794,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2393'
+  const OS_TAB_BUILD = '2026-09-22.2394'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
