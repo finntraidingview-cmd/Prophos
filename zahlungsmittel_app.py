@@ -9,6 +9,15 @@ haben. Jedes ist genau gleich aufgebaut, eines ist das Default-Zahlungsmittel.�
   Standard         genau einer je ID unter den aktiven. Das erste Zahlungsmittel einer ID wird Standard; wird der Standard archiviert oder
                    entfernt, rückt das älteste aktive nach (standard_nachfolger).
 
+FI3 (30.11.2026, Finn: „Meta Wallet ist auch ein Zahlungsmittel … Es soll EINMAL Zahlungsmittel geben, darin einmal die Meta-Wallet-Struktur,
+wie sie schon besteht, und einmal die neue Struktur — sowas wie ein Bankkonto oder ein OKX-Account“): Spalte art 'wallet' | 'konto'.
+  wallet   On-Chain-Wallet aus id_wallets — die Zeilen legt das Frontend wie bisher an (walInsert, Meta-Wallet-Logik unverändert), hier nur
+           der Verweis über die Adresse (muss zur selben ID gehören).
+  konto    alles mit Saldo aus Buchungen; gespeichert als bank_konten-Zeile (Buchungen, Kontoauszüge wie Bankkonto). Ein neues Konto ohne
+           vorhandenes Bankkonto legt die bank_konten-Zeile hier mit an (angelegt_von 'zahlungsmittel', Zweck Sonstiges, EUR/USD) und
+           entfernt sie beim Entfernen wieder, solange sie keine Buchung und keinen Kontoauszug hat (sonst bleibt sie unter „Alle Konten“).
+Ohne die Spalte art (sql/2026-11-30_fi3_zahlungsmittel_art.sql nicht eingespielt) wird art aus der Verknüpfung abgeleitet.
+
 Hängt wie bank_auszug.py an bank_app.registrieren (app.py bleibt unberührt). Tabelle mit RLS ohne Policy für Logins → nur Service-Key.
 Gate und Gruppen-Wahl wie /admin/bank (kapital_app._gate: Finn + Pascal alle Gruppen, Verwalter nur seine, sonst 403).
 Fehlerantworten wie bank_app: nur der Fehlertyp, nie Zeilenwerte (Kennung/Adresse).
@@ -25,6 +34,10 @@ B = None          # bank_app (Gruppen-, Mitglieder-, Namens-Helfer)
 
 WAEHRUNGEN = ("EUR", "USD", "USDT", "USDC", "AED", "GBP")   # wie der check in sql/2026-11-30_fi2_zahlungsmittel.sql
 FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at"
+ARTEN = ("wallet", "konto")
+KONTO_WAEHRUNGEN = ("EUR", "USD")   # wie bank_konten.waehrung (BK1)
+KONTO_MARKE = "zahlungsmittel"     # bank_konten.angelegt_von eines hier angelegten Kontos
+_ART_DA = {"ja": None}             # Spalte art vorhanden? (einmal geprüft, nur positiv gemerkt)
 
 
 def _txt(v, n):
@@ -73,6 +86,41 @@ def kennung_kurz(adresse):
     return a if len(a) <= 12 else f"{a[:4]}…{a[-4:]}"
 
 
+def art_von(z):
+    """REIN RECHNEND (Selbsttest): Art eines Zahlungsmittels — Spalte art, sonst aus der Verknüpfung (Adresse → wallet, sonst konto)."""
+    a = str((z or {}).get("art") or "").strip().lower()
+    return a if a in ARTEN else ("wallet" if (z or {}).get("wallet_adresse") else "konto")
+
+
+def art_pruefen(body):
+    """REIN RECHNEND (Selbsttest): Art und Verknüpfung beim Anlegen → (art, fehler). Wallet nur mit Adresse; Konto nie mit Adresse.
+    Ohne art (alter Tab) gilt die Verknüpfung."""
+    a = str(body.get("art") or "").strip().lower() or ("wallet" if body.get("wallet_adresse") else "konto")
+    if a not in ARTEN:
+        return None, "Art: Wallet oder Konto"
+    if a == "wallet" and not body.get("wallet_adresse"):
+        return None, "Wallet braucht eine Adresse — erst die Wallet eintragen"
+    if a == "konto" and body.get("wallet_adresse"):
+        return None, "Ein Konto hat keine Wallet-Adresse"
+    return a, None
+
+
+def _art_da():
+    """Gibt es die Spalte zahlungsmittel.art schon? Nur ein Ja wird gemerkt (nach dem Einspielen ohne Neustart erkannt)."""
+    if _ART_DA["ja"]:
+        return True
+    try:
+        K._sb("GET", "zahlungsmittel", {"select": "art", "limit": "1"})
+        _ART_DA["ja"] = True
+    except Exception:
+        return False
+    return True
+
+
+def _felder_sel():
+    return FELDER + (",art" if _art_da() else "")
+
+
 def _tx_anzahl(ids):
     """Buchungen je Zahlungsmittel aus transactions. Fehlt die Spalte noch (SQL nicht eingespielt) → {} und ok=False."""
     if not ids:
@@ -93,10 +141,11 @@ def _bank_daten(konto_ids):
     """Bankkonto-Verknüpfungen: {konto_id: {saldo, anzahl, letzte, bank, zweck, waehrung}} — Saldo wie /admin/bank (bank_app.saldo_rechnen)."""
     if not konto_ids:
         return {}
-    konten = A["_sb_all"]("bank_konten", {"select": "id,start_saldo,bank,zweck,waehrung", "id": K._in(konto_ids), "order": "id.asc"}) or []
+    konten = A["_sb_all"]("bank_konten", {"select": "id,start_saldo,bank,zweck,waehrung,angelegt_von", "id": K._in(konto_ids), "order": "id.asc"}) or []
     buch = A["_sb_all"]("bank_buchungen", {"select": "id,konto_id,datum,betrag", "konto_id": K._in(konto_ids), "order": "id.asc"}) or []
     s = B.saldo_rechnen(konten, buch)
-    return {str(k["id"]): dict(s.get(str(k["id"])) or {}, bank=k.get("bank"), zweck=k.get("zweck"), waehrung=k.get("waehrung")) for k in konten}
+    return {str(k["id"]): dict(s.get(str(k["id"])) or {}, bank=k.get("bank"), zweck=k.get("zweck"), waehrung=k.get("waehrung"),
+                                 von_zm=k.get("angelegt_von") == KONTO_MARKE) for k in konten}
 
 
 def _wallet_saldo(paare):
@@ -129,14 +178,14 @@ def _wallet_saldo(paare):
 
 def _zm_erlaubt(zid, erlaubt):
     """→ Zahlungsmittel-Zeile, wenn es einer ID in einer erlaubten Gruppe gehört; sonst None."""
-    rows = K._sb("GET", "zahlungsmittel", {"select": FELDER, "id": f"eq.{zid}"}) or []
+    rows = K._sb("GET", "zahlungsmittel", {"select": _felder_sel(), "id": f"eq.{zid}"}) or []
     if not rows:
         return None
     return rows[0] if K._darf(erlaubt, B._uid_gruppe(rows[0]["user_id"])) else None
 
 
 def _liste_der_id(uid):
-    return K._sb("GET", "zahlungsmittel", {"select": FELDER, "user_id": f"eq.{uid}", "order": "created_at.asc,id.asc"}) or []
+    return K._sb("GET", "zahlungsmittel", {"select": _felder_sel(), "user_id": f"eq.{uid}", "order": "created_at.asc,id.asc"}) or []
 
 
 def _standard_setzen(uid, zid):
@@ -194,7 +243,7 @@ def registrieren(app, ns, bank_app):
             if not gid:
                 return jsonify({"ok": False, "error": "Keine Gruppe freigegeben"}), 403
             uids = B._mitglieder(gid)
-            zm = A["_sb_all"]("zahlungsmittel", {"select": FELDER, "user_id": K._in(uids), "order": "created_at.asc,id.asc"}) if uids else []
+            zm = A["_sb_all"]("zahlungsmittel", {"select": _felder_sel(), "user_id": K._in(uids), "order": "created_at.asc,id.asc"}) if uids else []
             konten = A["_sb_all"]("bank_konten", {"select": "id,user_id,bank,zweck,waehrung,aktiv", "user_id": K._in(uids),
                                                   "order": "created_at.asc,id.asc"}) if uids else []
             wallets = A["_sb_all"]("id_wallets", {"select": "person_uid,address,label,chain", "person_uid": K._in(uids),
@@ -221,7 +270,10 @@ def registrieren(app, ns, bank_app):
                                 "saldo": (w or {}).get("usdt"), "waehrung": "USDT", "stand": (w or {}).get("stand")} if z.get("wallet_adresse") else None)
                 z["buchungen"] = (tx.get(str(z["id"])) or 0) + ((b or {}).get("anzahl") or 0)
                 z["belegt"] = belegt(z, {str(z.get("bank_konto_id")): (b or {}).get("anzahl") or 0}, tx)
-                z["wallet"] = bool(z.pop("wallet_adresse", None))   # volle Adresse bleibt in der Meta-Wallet-Ansicht, hier nur gekürzt in quelle.text
+                z["art"] = art_von(z)
+                # FI3: die Adresse bleibt in der Antwort — das ID-Detail ordnet darüber die Wallet-Zeilen (id_wallets, live Bestände) zu;
+                # dieselben Admins sehen sie in der Meta-Wallet-Ansicht ohnehin voll
+                z["wallet"] = z["art"] == "wallet"
             namen = B._namen()
             frei = {}
             for u in uids:
@@ -246,7 +298,8 @@ def registrieren(app, ns, bank_app):
 
     @app.route("/admin/zahlungsmittel/eintrag", methods=["POST", "PATCH", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_eintrag():
-        """POST {user_id, name, waehrung, kennung?, notiz?, bank_konto_id? | wallet_adresse?} · PATCH {id, name?, waehrung?, kennung?,
+        """POST {user_id, art: wallet|konto, name, waehrung, kennung?, notiz?, bank_konto_id? | wallet_adresse?, start_saldo?} — Konto ohne
+        bank_konto_id legt das Bankkonto mit an (FI3) · PATCH {id, name?, waehrung?, kennung?,
         notiz?, standard: true, aktiv?} · DELETE {id} — ohne Buchungen weg, sonst archiviert (Antwort archiviert: true)."""
         if request.method == "OPTIONS":
             return "", 200
@@ -262,12 +315,42 @@ def registrieren(app, ns, bank_app):
                 f, fehler = felder(body, True)
                 if fehler:
                     return jsonify({"ok": False, "error": fehler}), 400
+                art, fehler = art_pruefen(body)
+                if fehler:
+                    return jsonify({"ok": False, "error": fehler}), 400
                 v, fehler = _verknuepfung(body, uid)
                 if fehler:
                     return jsonify({"ok": False, "error": fehler}), 400
+                if art == "wallet":
+                    f["waehrung"] = f.get("waehrung") if f.get("waehrung") in ("USDT", "USDC", "USD") else "USDT"   # Bestände kommen in USDT
+                elif f["waehrung"] not in KONTO_WAEHRUNGEN:
+                    return jsonify({"ok": False, "error": "Konto: Währung EUR oder USD"}), 400
+                neues_konto = None
+                if art == "konto" and not v.get("bank_konto_id"):
+                    # FI3: Konto = bank_konten-Zeile (Saldo aus Buchungen, Auszüge wie Bankkonto) — Name als „Bank“, Zweck Sonstiges
+                    neues_konto = A["sb_insert"]("bank_konten", {"user_id": uid, "zweck": "Sonstiges", "bank": f["name"][:80],
+                                                                 "waehrung": f["waehrung"], "start_saldo": round(K._num(body.get("start_saldo")), 2),
+                                                                 "angelegt_von": KONTO_MARKE})
+                    if not neues_konto or not neues_konto.get("id"):
+                        return jsonify({"ok": False, "error": "Konto nicht anlegbar"}), 502
+                    v["bank_konto_id"] = str(neues_konto["id"])
                 vorher = _liste_der_id(uid)
                 erstes = not any(z.get("standard") for z in vorher)                   # erstes (oder keins Standard) → wird Standard
-                neu = A["sb_insert"]("zahlungsmittel", dict(f, **v, user_id=uid, standard=False, angelegt_von=K._admin_uid() or None))
+                zeile = dict(f, **v, user_id=uid, standard=False, angelegt_von=K._admin_uid() or None, art=art)
+                try:
+                    try:
+                        neu = A["sb_insert"]("zahlungsmittel", zeile)
+                    except Exception:
+                        # Review FI3: art nur weglassen, wenn die Spalte wirklich fehlt (SQL noch nicht eingespielt) — ein kurzer Netzfehler bei der
+                        # Prüfung ließ sonst eine Wallet ohne art speichern, nach dem SQL stünde sie als 'konto' da
+                        if _art_da():
+                            raise
+                        zeile.pop("art", None)
+                        neu = A["sb_insert"]("zahlungsmittel", zeile)
+                except Exception:
+                    if neues_konto:                                                     # kein leeres Bankkonto zurücklassen
+                        K._sb("DELETE", "bank_konten", {"id": f"eq.{neues_konto['id']}", "angelegt_von": f"eq.{KONTO_MARKE}"}, prefer="return=minimal")
+                    raise
                 if erstes and neu and neu.get("id"):
                     _standard_setzen(uid, str(neu["id"]))
                 return jsonify({"ok": True, "zahlungsmittel": neu, "standard": erstes})
@@ -288,6 +371,11 @@ def registrieren(app, ns, bank_app):
                                    {"aktiv": False, "standard": False, "updated_at": datetime.now(timezone.utc).isoformat()})
                 else:
                     K._sb("DELETE", "zahlungsmittel", {"id": f"eq.{zid}"}, prefer="return=minimal")
+                    # FI3: ein hier angelegtes, leeres Bankkonto geht mit (keine Buchung — sonst wäre es belegt —, Auszüge zuerst wie bank_app)
+                    bk = b.get(str(z.get("bank_konto_id") or "")) or {}
+                    auszuege = (K._sb("GET", "bank_auszuege", {"select": "id", "konto_id": f"eq.{z['bank_konto_id']}", "limit": "1"}) or []) if bk.get("von_zm") else [1]
+                    if bk.get("von_zm") and not bk.get("anzahl") and not auszuege:   # Review FI3: hochgeladene Auszüge nie still mitlöschen
+                        K._sb("DELETE", "bank_konten", {"id": f"eq.{z['bank_konto_id']}", "angelegt_von": f"eq.{KONTO_MARKE}"}, prefer="return=minimal")
                 if z.get("standard") and nachf:
                     _standard_setzen(uid, nachf)
                 return jsonify({"ok": True, "archiviert": ist_belegt, "neuer_standard": nachf if z.get("standard") else None})
@@ -306,6 +394,16 @@ def registrieren(app, ns, bank_app):
                     return jsonify({"ok": False, "error": "Archiviertes Zahlungsmittel erst wieder aktivieren"}), 400
             elif not f:
                 return jsonify({"ok": False, "error": "nichts zu ändern"}), 400
+            if "waehrung" in f and art_von(z) == "konto":
+                # FI3: Konto-Währung = Währung des Bankkontos (Saldo rechnet dort) — nur EUR/USD, und beide gleich halten
+                if f["waehrung"] not in KONTO_WAEHRUNGEN:
+                    return jsonify({"ok": False, "error": "Konto: Währung EUR oder USD"}), 400
+                if z.get("bank_konto_id"):
+                    # Review FI3: das ✎-Formular schickt die Währung immer mit — nur bei echter Abweichung ins Bankkonto schreiben (sonst setzte ein
+                    # Umbenennen eine auf der Bankkonto-Seite geänderte Währung still zurück)
+                    alt = K._sb("GET", "bank_konten", {"select": "waehrung", "id": f"eq.{z['bank_konto_id']}"}) or []
+                    if alt and alt[0].get("waehrung") != f["waehrung"]:
+                        A["sb_update"]("bank_konten", {"id": f"eq.{z['bank_konto_id']}"}, {"waehrung": f["waehrung"]})
             if f:
                 A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"}, dict(f, updated_at=datetime.now(timezone.utc).isoformat()))
             nachf = None
