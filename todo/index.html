@@ -188,6 +188,27 @@
   .hinweis[hidden]{display:none}
   .wer .btn.haupt{max-width:300px;height:50px;background:var(--violet);color:#fff;font-size:15px}
   .demo-fuss{text-align:center;font-size:11px;color:var(--sub-2);margin-top:26px}
+  [hidden]{display:none!important}
+
+  /* Sprachnachrichten (TA1, 30.11.2026): Mikro-Knopf, Aufnahme-Leiste, kleiner Player */
+  .mikro{width:40px;height:40px;border-radius:50%;background:var(--surface-tint);color:var(--sub);flex:none;display:grid;place-items:center;
+    touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:background .2s,color .2s}
+  .mikro.an{background:var(--danger);color:#fff}
+  .aufn{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:40px}
+  .aufn .punkt{width:10px;height:10px;border-radius:50%;background:var(--danger);flex:none;animation:puls 1s infinite}
+  @keyframes puls{50%{opacity:.25}}
+  .aufn .zeit{font-weight:600;font-size:14px;font-variant-numeric:tabular-nums}
+  .aufn .rest{flex:1;min-width:0;font-size:12px;color:var(--sub);white-space:nowrap}
+  .aufn .btn{height:36px;font-size:13px}
+  .c-zeile.ton-an .feld,.c-zeile.ton-an .c-frage{display:none}
+  .ton{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px 0 5px;border-radius:999px;background:var(--surface-tint);
+    font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+  .ton i{width:24px;height:24px;border-radius:50%;background:var(--violet);color:#fff;display:grid;place-items:center;font-style:normal}
+  .ton i svg{width:11px;height:11px}
+  .blase .ton{background:rgba(16,24,40,.06);margin:2px 0}
+  .blase.ich .ton{background:rgba(255,255,255,.2);color:#fff} .blase.ich .ton i{background:#fff;color:var(--violet)}
+  .mikro-btn.an{background:var(--danger);color:#fff}
+  .neu-ton{display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border-radius:var(--m-r-ctl);background:var(--surface-tint)}
   .demo-fuss button{text-decoration:underline;font-size:11px;color:var(--sub-2)}
 </style>
 </head>
@@ -216,7 +237,9 @@
     <textarea class="feld" id="neu-text" rows="2" placeholder="z. B. Mach das KYC für Julian"></textarea>
     <div class="reihe" style="margin-top:10px" id="neu-foto-reihe">
       <button class="btn" id="neu-foto"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>Foto / Screenshot</button>
+      <button class="btn mikro-btn" id="neu-mikro" title="Tippen = Aufnahme starten/stoppen · gedrückt halten = sprechen, loslassen = fertig"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Sprachnachricht</button>
     </div>
+    <div class="neu-ton" id="neu-ton" hidden></div>
     <div class="tipp" id="neu-tipp">Am Rechner: Screenshot kopieren und mit Strg+V / ⌘V einfügen — geht überall in der App.</div>
     <input type="file" id="neu-datei" accept="image/*" hidden>
     <div class="vorschau" id="neu-vorschau" hidden>
@@ -236,6 +259,8 @@
   <div class="c-zeile">
     <button class="c-frage" id="det-frage" title="Nachricht als Rückfrage markieren">? Rückfrage</button>
     <textarea class="feld" id="det-eingabe" rows="1" placeholder="Nachricht …"></textarea>
+    <div class="aufn" id="det-aufn" hidden></div>
+    <button class="mikro" id="det-mikro" aria-label="Sprachnachricht aufnehmen" title="Tippen = Aufnahme starten/stoppen · gedrückt halten = sprechen, loslassen = fertig"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     <button class="c-senden" id="det-senden" aria-label="Senden"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   </div>
 </div>
@@ -323,10 +348,12 @@ schluesselMerken();
 function speichern(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
 
 // Die Foto-Links sind befristet und bei jeder Antwort neu signiert. Ohne diesen Merker lüde jedes Bild alle 15 s neu (Flackern).
-let BILD = {}, BILD_SEIT = Date.now(), SIG = '';
+// Dasselbe für Sprachnachrichten: je festem Schlüssel ak (Pfad) der erste Link
+let BILD = {}, TON = {}, BILD_SEIT = Date.now(), SIG = '';
 function uebernehmen(todos){
-  if (Date.now() - BILD_SEIT > 12 * STD){ BILD = {}; BILD_SEIT = Date.now(); SIG = ''; }
-  todos.forEach(t => { if (t.bild) t.bild = BILD[t.id] = BILD[t.id] || t.bild; });
+  if (Date.now() - BILD_SEIT > 12 * STD){ BILD = {}; TON = {}; BILD_SEIT = Date.now(); SIG = ''; }
+  const ton = x => { if (x.audio && x.ak) x.audio = TON[x.ak] = TON[x.ak] || x.audio; };
+  todos.forEach(t => { if (t.bild) t.bild = BILD[t.id] = BILD[t.id] || t.bild; ton(t); (t.chat || []).forEach(ton); });
   S.todos = todos; speichern();
   // Nur neu zeichnen, wenn sich wirklich etwas geändert hat — sonst springt die Liste unter dem Finger
   const sig = JSON.stringify(todos);
@@ -410,6 +437,7 @@ function zeichnen(){
         <div class="k-meta"><span>von ${t.von === S.ich ? 'mir' : esc(t.von)}</span>
           ${t.erledigt_am ? `<span>erledigt ${seit(t.erledigt_am)}</span>` : `<span class="${alt ? 'alt' : ''}">${alt ? 'offen seit ' + seit(t.erstellt).replace('vor ', '') : seit(t.erstellt)}</span>`}
           ${f && !t.erledigt_am ? `<span class="pille frage">? Rückfrage von ${esc(f)}</span>` : ''}
+          ${t.audio ? `<span class="pille chat">🎤 ${dauerText(t.dauer)}</span>` : ''}
           ${neu && !t.erledigt_am ? `<span class="pille neu">${neu} neu</span>` : n ? `<span class="pille chat">${n} Nachr.</span>` : ''}
         </div></div>
       ${t.bild ? `<img class="k-bild" src="${esc(t.bild)}" alt="">` : ''}
@@ -454,19 +482,27 @@ function abhaken(id){
 
 /* ---------- Neues To-do ---------- */
 // orig = unmarkiertes Bild, ops = Striche/Texte — so bleibt „Markieren" nach dem Schließen weiter bearbeitbar
-let NEU = { fuer:null, orig:null, ops:[], bild:null };
+let NEU = { fuer:null, orig:null, ops:[], bild:null, ton:null };
 function neuAuf(){
-  NEU = { fuer: S.tab !== S.ich ? S.tab : anderer(S.ich), orig:null, ops:[], bild:null };
+  if (REC.ziel === 'neu') aufnahmeStopp(true);
+  tonFrei(NEU.ton);
+  NEU = { fuer: S.tab !== S.ich ? S.tab : anderer(S.ich), orig:null, ops:[], bild:null, ton:null };
   $('neu-text').value = ''; neuZeichnen();
   $('neu-bg').classList.add('auf'); $('neu-sheet').classList.add('auf');
   setTimeout(() => $('neu-text').focus(), 350);
 }
-function neuZu(){ $('neu-bg').classList.remove('auf'); $('neu-sheet').classList.remove('auf'); $('neu-text').blur(); }
+function neuZu(){ if (REC.ziel === 'neu') aufnahmeStopp(true); spielerStopp(); $('neu-bg').classList.remove('auf'); $('neu-sheet').classList.remove('auf'); $('neu-text').blur(); }
 function neuZeichnen(){
   $('neu-fuer').innerHTML = LEUTE.map(w => `<button data-fuer="${esc(w)}" class="${NEU.fuer === w ? 'an' : ''}">${ava(w, 'kl')}${w === S.ich ? 'Mich' : esc(w)}</button>`).join('');
-  $('neu-vorschau').hidden = !NEU.bild; $('neu-foto-reihe').hidden = $('neu-tipp').hidden = !!NEU.bild;
+  $('neu-vorschau').hidden = !NEU.bild; $('neu-foto').hidden = $('neu-tipp').hidden = !!NEU.bild;
   if (NEU.bild) $('neu-bild').src = NEU.bild;
-  $('neu-ok').disabled = !$('neu-text').value.trim() && !NEU.bild;
+  // Sprachnachricht: während der Aufnahme die Leiste, danach Player + Entfernen; der Mikro-Knopf nur ohne fertige Aufnahme
+  const nimmt = REC.ziel === 'neu';
+  $('neu-mikro').hidden = !!NEU.ton && !nimmt; $('neu-mikro').classList.toggle('an', nimmt);
+  $('neu-ton').hidden = !nimmt && !NEU.ton;
+  if (nimmt) $('neu-ton').innerHTML = aufnLeiste();
+  else if (NEU.ton) $('neu-ton').innerHTML = tonKnopf(NEU.ton.url, NEU.ton.dauer) + '<span style="flex:1"></span><button class="btn still" data-neu-ton-weg>Entfernen</button>';
+  $('neu-ok').disabled = (!$('neu-text').value.trim() && !NEU.bild && !NEU.ton) || nimmt;
 }
 $('fab').addEventListener('click', neuAuf);
 $('neu-bg').addEventListener('click', neuZu);
@@ -493,10 +529,12 @@ $('neu-markieren').addEventListener('click', () => editorAuf(NEU.orig, NEU.ops, 
 $('neu-bild-weg').addEventListener('click', () => { NEU.orig = NEU.bild = null; NEU.ops = []; neuZeichnen(); });
 $('neu-ok').addEventListener('click', async () => {
   const knopf = $('neu-ok'); knopf.disabled = true; knopf.textContent = 'Wird gespeichert …';
-  const j = await tun('neu', { fuer:NEU.fuer, text:$('neu-text').value.trim(), bild:NEU.bild || undefined });
+  const ton = NEU.ton ? await tonAlsDaten(NEU.ton) : null;
+  if (NEU.ton && !ton){ knopf.textContent = 'To-do hinzufügen'; knopf.disabled = false; return toast('Aufnahme nicht lesbar — noch einmal aufnehmen'); }
+  const j = await tun('neu', { fuer:NEU.fuer, text:$('neu-text').value.trim(), bild:NEU.bild || undefined, ...(ton ? { audio:ton, dauer:NEU.ton.dauer } : {}) });
   knopf.textContent = 'To-do hinzufügen'; knopf.disabled = false;
   if (!j) return;                      // Fehler: Sheet bleibt offen, nichts geht verloren
-  S.tab = NEU.fuer; speichern(); neuZu(); zeichnen();
+  S.tab = NEU.fuer; speichern(); neuZu(); tonFrei(NEU.ton); NEU.ton = null; zeichnen();
 });
 
 /* ---------- Detail + Chat ---------- */
@@ -508,7 +546,7 @@ function detailAuf(id){
   detailZeichnen(true); $('det-bg').classList.add('auf'); $('det-sheet').classList.add('auf');
   api('gelesen', { id }).catch(() => {});
 }
-function detailZu(){ DET = null; $('det-bg').classList.remove('auf'); $('det-sheet').classList.remove('auf'); $('det-eingabe').blur(); }
+function detailZu(){ if (REC.ziel === 'chat') aufnahmeStopp(true); chatTonWeg(); spielerStopp(); DET = null; $('det-bg').classList.remove('auf'); $('det-sheet').classList.remove('auf'); $('det-eingabe').blur(); }
 function detailZeichnen(nachUnten){
   const t = S.todos.find(x => x.id === DET); if (!t) return detailZu();
   $('det-titel').textContent = `Für ${t.fuer === S.ich ? 'mich' : t.fuer}`;   // textContent → kein esc nötig
@@ -521,6 +559,7 @@ function detailZeichnen(nachUnten){
       ${t.erledigt_am ? `<span>erledigt von ${esc(t.erledigt_von)} · ${uhr(t.erledigt_am)}</span>` : alt ? `<span class="alt">offen seit ${seit(t.erstellt).replace('vor ', '')}</span>` : ''}
       ${t.erinnert_am ? `<span>zuletzt erinnert ${seit(t.erinnert_am)}</span>` : ''}</div>
     ${t.bild ? `<a href="${esc(t.bild)}" target="_blank" rel="noopener"><img class="d-bild" src="${esc(t.bild)}" alt=""></a>` : ''}
+    ${t.audio ? `<div style="margin-top:10px">${tonKnopf(t.audio, t.dauer)}</div>` : ''}
     <div class="d-akt">
       <button class="btn ${t.erledigt_am ? '' : 'gut'}" data-akt="haken">${t.erledigt_am ? 'Wieder öffnen' : '✓ Abhaken'}</button>
       ${!t.erledigt_am && t.fuer !== S.ich ? `<button class="btn" data-akt="erinnern">🔔 Erinnern</button>` : `<button class="btn still" data-akt="loeschen">Löschen</button>`}
@@ -529,7 +568,7 @@ function detailZeichnen(nachUnten){
     <div class="label">Chat</div>
     <div class="chat">${t.chat.length ? t.chat.map(m => m.system
       ? `<div class="sys">${esc(m.von)} ${esc(m.text)} · ${uhr(m.ts)}</div>`
-      : `<div class="blase ${m.von === S.ich ? 'ich' : ''} ${m.frage ? 'frage' : ''}">${m.frage ? '<span class="f-marke">Rückfrage</span>' : ''}${esc(m.text)}<small>${m.von === S.ich ? '' : esc(m.von) + ' · '}${uhr(m.ts)}</small></div>`).join('')
+      : `<div class="blase ${m.von === S.ich ? 'ich' : ''} ${m.frage ? 'frage' : ''}">${m.frage ? '<span class="f-marke">Rückfrage</span>' : ''}${m.audio ? tonKnopf(m.audio, m.dauer) : ''}${m.text ? (m.audio ? '<br>' : '') + esc(m.text) : ''}<small>${m.von === S.ich ? '' : esc(m.von) + ' · '}${uhr(m.ts)}</small></div>`).join('')
       : `<div class="sys">Noch keine Nachrichten — unten schreiben oder „? Rückfrage“ antippen.</div>`}</div>`;
   // Nur nach unten springen, wenn man dort schon war (oder gerade geöffnet/gesendet hat) — sonst reißt es einen beim Lesen weg
   if (nachUnten === true || warUnten) l.scrollTop = l.scrollHeight;
@@ -537,6 +576,7 @@ function detailZeichnen(nachUnten){
 $('det-bg').addEventListener('click', detailZu);
 $('det-zu').addEventListener('click', detailZu);
 $('det-leib').addEventListener('click', e => {
+  const tk = e.target.closest('[data-ton]'); if (tk) return spielen(tk);
   const b = e.target.closest('[data-akt]'); if (!b) return;
   const id = DET;
   if (b.dataset.akt === 'haken') abhaken(id);
@@ -547,6 +587,8 @@ $('det-leib').addEventListener('click', e => {
 });
 $('det-frage').addEventListener('click', () => { FRAGE = !FRAGE; $('det-frage').classList.toggle('an', FRAGE); $('det-eingabe').placeholder = FRAGE ? 'Rückfrage …' : 'Nachricht …'; $('det-eingabe').focus(); });
 function senden(){
+  if (REC.ziel === 'chat') return aufnahmeStopp();          // Senden während der Aufnahme = erst stoppen, dann Vorschau
+  if (CHAT_TON) return tonSenden();
   const text = $('det-eingabe').value.trim(); if (!text) return;
   const t = S.todos.find(x => x.id === DET); if (!t) return;
   const frage = FRAGE;
@@ -558,6 +600,154 @@ function senden(){
 }
 $('det-senden').addEventListener('click', senden);
 $('det-eingabe').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); senden(); } });
+
+/* ---------- Sprachnachrichten (TA1, Finn 30.11.2026: „kannst du in die To-do-App auch Audios mit einbauen") ----------
+   Mikro-Knopf im Chat und beim Anlegen: TIPPEN = Aufnahme starten, noch einmal tippen = stoppen; GEDRÜCKT HALTEN = sprechen,
+   loslassen = fertig. Max. 2 min. Danach Vorschau: abspielen, verwerfen, senden. Aufgenommen wird mit dem, was das Gerät kann
+   (Chrome/Firefox webm/opus, iPhone-Safari mp4/aac) — gespeichert über die Function wie die Fotos (eigener privater Bucket). */
+const TON_MAX = 120, HALTEN_AB = 450;
+const REC = { mr:null, strom:null, teile:[], start:0, timer:null, ziel:null, verwerfen:false, lauf:0 };
+let CHAT_TON = null;                                           // fertige Aufnahme im Chat: { blob, url, dauer }
+const dauerText = d => { d = Math.max(0, Math.round(d || 0)); return Math.floor(d / 60) + ':' + String(d % 60).padStart(2, '0'); };
+const PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>', PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+const tonKnopf = (url, dauer) => `<button type="button" class="ton" data-ton="${esc(url)}" data-dauer="${Math.round(dauer || 0)}"><i>${SPIELER.src === url && !SPIELER.paused ? PAUSE : PLAY}</i><span>${dauerText(dauer)}</span></button>`;
+function tonArt(){
+  // mp4/aac zuerst: spielt überall, auch auf älteren iPhones (webm/opus nicht); Chrome ≥ 126 nimmt mp4 ebenfalls auf
+  if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
+  return ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+}
+const tonFrei = t => { if (t && t.url) URL.revokeObjectURL(t.url); };
+const tonAlsDaten = t => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ok(null); r.readAsDataURL(t.blob); });
+const aufnSek = () => REC.start ? (Date.now() - REC.start) / 1000 : 0;
+function aufnLeiste(){
+  // Gestoppt wird über den (jetzt roten) Mikro-Knopf — loslassen bzw. noch einmal tippen — oder Senden; hier nur Verwerfen
+  return `<span class="punkt"></span><span class="zeit aufn-zeit">${dauerText(aufnSek())}</span><span class="rest">/ 2:00</span>`
+    + `<button type="button" class="btn still" data-aufn="weg">Verwerfen</button>`;
+}
+async function aufnahmeStart(ziel){
+  if (REC.mr || REC.ziel) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder)
+    return toast(istIOS && !window.MediaRecorder ? 'Aufnahme braucht iOS 14.3 oder neuer' : 'Dieser Browser kann hier nicht aufnehmen');
+  const lauf = ++REC.lauf;                                    // jeder Start eigene Nummer — ein späterer Start/Stopp macht diesen ungültig
+  REC.ziel = ziel; tonZeichnen();                            // sofort sichtbar, auch während das Handy nach dem Mikrofon fragt
+  let strom;
+  try { strom = await navigator.mediaDevices.getUserMedia({ audio:true }); }
+  catch(e){
+    if (lauf !== REC.lauf) return;
+    REC.ziel = null; tonZeichnen();
+    return toast(e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'Mikrofon nicht erlaubt — in den Einstellungen für diese App freigeben'
+      : e.name === 'NotFoundError' ? 'Kein Mikrofon gefunden' : 'Mikrofon geht nicht: ' + (e.message || e.name));
+  }
+  if (lauf !== REC.lauf || REC.ziel !== ziel){ strom.getTracks().forEach(t => t.stop()); return; }   // inzwischen gestoppt/abgebrochen
+  REC.strom = strom;
+  const art = tonArt();
+  const aus = msg => { strom.getTracks().forEach(t => t.stop()); Object.assign(REC, { mr:null, strom:null, ziel:null }); tonZeichnen(); toast(msg); };
+  try { REC.mr = new MediaRecorder(strom, art ? { mimeType:art } : undefined); }
+  catch(e){ return aus('Aufnahme geht hier nicht'); }
+  REC.teile = []; REC.verwerfen = false;
+  REC.mr.ondataavailable = e => { if (e.data && e.data.size) REC.teile.push(e.data); };
+  REC.mr.onstop = () => {
+    const dauer = Math.min(TON_MAX, Math.round(aufnSek())), z = REC.ziel;
+    const blob = new Blob(REC.teile, { type:(REC.mr && REC.mr.mimeType) || art || 'audio/mp4' });
+    if (REC.strom) REC.strom.getTracks().forEach(t => t.stop());   // Mikro-Anzeige des Handys sofort aus
+    clearInterval(REC.timer); Object.assign(REC, { mr:null, strom:null, teile:[], start:0, timer:null, ziel:null });
+    if (!REC.verwerfen){
+      if (dauer < 1 || !blob.size) toast('Zu kurz — gedrückt halten oder zum Stoppen noch einmal tippen');
+      else {
+        const t = { blob, url:URL.createObjectURL(blob), dauer };
+        if (z === 'neu'){ tonFrei(NEU.ton); NEU.ton = t; } else if (z === 'chat' && DET){ tonFrei(CHAT_TON); CHAT_TON = t; } else tonFrei(t);
+      }
+    }
+    tonZeichnen();
+  };
+  try { REC.mr.start(1000); } catch(e){ return aus('Aufnahme geht hier nicht'); }
+  REC.start = Date.now();
+  // Im Takt nur die Zeit umschreiben — die Knöpfe neu zu bauen schluckte am Mac Klicks (Gegenblick TA1)
+  REC.timer = setInterval(() => {
+    if (aufnSek() >= TON_MAX) return aufnahmeStopp();
+    document.querySelectorAll('.aufn-zeit').forEach(z => { z.textContent = dauerText(aufnSek()); });
+  }, 250);
+  tonZeichnen();
+}
+function aufnahmeStopp(verwerfen){
+  if (!REC.ziel) return;
+  REC.verwerfen = !!verwerfen;
+  if (REC.mr && REC.mr.state !== 'inactive') REC.mr.stop();
+  else { REC.lauf++; REC.ziel = null; tonZeichnen(); }      // noch beim Fragen nach dem Mikrofon → diesen Start ungültig machen
+}
+function chatTonWeg(){ tonFrei(CHAT_TON); CHAT_TON = null; tonZeichnen(); }
+function tonZeichnen(){
+  // Chat-Zeile: Aufnahme-Leiste bzw. Vorschau statt Textfeld
+  const chatAn = REC.ziel === 'chat' || !!CHAT_TON;
+  $('det-aufn').hidden = !chatAn; $('det-aufn').closest('.c-zeile').classList.toggle('ton-an', chatAn);
+  $('det-mikro').classList.toggle('an', REC.ziel === 'chat'); $('det-mikro').hidden = !!CHAT_TON && REC.ziel !== 'chat';
+  if (REC.ziel === 'chat') $('det-aufn').innerHTML = aufnLeiste();
+  else if (CHAT_TON) $('det-aufn').innerHTML = tonKnopf(CHAT_TON.url, CHAT_TON.dauer) + '<span style="flex:1"></span><button type="button" class="btn still" data-aufn="weg">Verwerfen</button>';
+  if ($('neu-sheet').classList.contains('auf') || REC.ziel === 'neu' || NEU.ton) neuZeichnen();
+}
+async function tonSenden(){
+  const t = S.todos.find(x => x.id === DET), ton = CHAT_TON; if (!t || !ton) return;
+  const daten = await tonAlsDaten(ton); if (!daten) return toast('Aufnahme nicht lesbar — noch einmal aufnehmen');
+  const frage = FRAGE;
+  // Sofort als Blase (mit der Aufnahme vom Gerät), der Server-Stand ersetzt sie gleich danach
+  t.chat.push({ von:S.ich, text:'', ts:Date.now(), frage:frage || undefined, audio:ton.url, dauer:ton.dauer }); (t.seen = t.seen || {})[S.ich] = Date.now();
+  CHAT_TON = null; FRAGE = false; $('det-eingabe').placeholder = 'Nachricht …';
+  SIG = ''; tonZeichnen(); detailZeichnen(true); zeichnen();
+  const j = await tun('nachricht', { id:t.id, text:'', frage, audio:daten, dauer:ton.dauer });
+  if (!j){ CHAT_TON = ton; tonZeichnen(); return; }          // Fehler: Aufnahme bleibt zum erneuten Senden
+  setTimeout(() => tonFrei(ton), 60e3);                      // die lokale Blase kann noch kurz spielen
+}
+// Mikro-Knopf: Tippen oder Halten. Fragt das Handy erst nach dem Mikrofon, kommt das Loslassen vor dem Start → dann gilt Tippen.
+function mikroVerdrahten(knopf, ziel){
+  let druck = 0, startetHier = false;
+  knopf.addEventListener('pointerdown', e => {
+    e.preventDefault(); druck = Date.now();
+    if (REC.ziel === ziel){ startetHier = false; return; }   // zweiter Tipp → stoppt beim Loslassen
+    startetHier = true; aufnahmeStart(ziel);
+  });
+  knopf.addEventListener('pointerup', () => {
+    if (REC.ziel !== ziel) return;
+    if (!startetHier) return aufnahmeStopp();                // zweiter Tipp
+    if (REC.mr && Date.now() - druck >= HALTEN_AB && REC.start && REC.start < druck + HALTEN_AB) aufnahmeStopp();   // gehalten
+  });
+  knopf.addEventListener('contextmenu', e => e.preventDefault());   // langes Drücken: kein Menü
+}
+mikroVerdrahten($('det-mikro'), 'chat');
+mikroVerdrahten($('neu-mikro'), 'neu');
+$('det-aufn').addEventListener('click', e => {
+  const tk = e.target.closest('[data-ton]'); if (tk) return spielen(tk);
+  const b = e.target.closest('[data-aufn]'); if (!b) return;
+  if (b.dataset.aufn === 'stopp') aufnahmeStopp();
+  else if (REC.ziel === 'chat') aufnahmeStopp(true); else { spielerStopp(); chatTonWeg(); }
+});
+$('neu-ton').addEventListener('click', e => {
+  const tk = e.target.closest('[data-ton]'); if (tk) return spielen(tk);
+  const b = e.target.closest('[data-aufn]');
+  if (b) return b.dataset.aufn === 'stopp' ? aufnahmeStopp() : aufnahmeStopp(true);
+  if (e.target.closest('[data-neu-ton-weg]')){ spielerStopp(); tonFrei(NEU.ton); NEU.ton = null; neuZeichnen(); }
+});
+// Ein Player für alle Knöpfe: Tipp = spielen/pausieren, die Zeit läuft im Knopf mit
+const SPIELER = new Audio(); SPIELER.preload = 'none';
+let SPIEL_KNOPF = null;
+function knopfStand(k, an){
+  if (!k) return; k.querySelector('i').innerHTML = an ? PAUSE : PLAY;
+  k.querySelector('span').textContent = dauerText(an ? Math.max(0, (Number(k.dataset.dauer) || SPIELER.duration || 0) - SPIELER.currentTime) : k.dataset.dauer);
+}
+function spielen(k){
+  const url = k.dataset.ton;
+  if (SPIELER.src === url && !SPIELER.paused){ SPIELER.pause(); return knopfStand(k, false); }
+  if (SPIEL_KNOPF && SPIEL_KNOPF !== k) knopfStand(SPIEL_KNOPF, false);
+  SPIEL_KNOPF = k;
+  if (SPIELER.src !== url) SPIELER.src = url;
+  SPIELER.play().then(() => knopfStand(k, true)).catch(() => toast('Lässt sich hier nicht abspielen'));
+}
+function spielerStopp(){ SPIELER.pause(); if (SPIEL_KNOPF) knopfStand(SPIEL_KNOPF, false); SPIEL_KNOPF = null; }
+SPIELER.addEventListener('timeupdate', () => {
+  // Die Liste wird alle 15 s neu gezeichnet → den Knopf zur laufenden Aufnahme dann neu suchen
+  if (SPIEL_KNOPF && !SPIEL_KNOPF.isConnected) SPIEL_KNOPF = [...document.querySelectorAll('[data-ton]')].find(k => k.dataset.ton === SPIELER.src) || null;
+  if (SPIEL_KNOPF) knopfStand(SPIEL_KNOPF, !SPIELER.paused);
+});
+SPIELER.addEventListener('ended', () => { if (SPIEL_KNOPF) knopfStand(SPIEL_KNOPF, false); SPIELER.currentTime = 0; });
 
 /* ---------- Mark-Editor: Stift + Text auf dem Bild ---------- */
 const ED = { img:null, ops:[], werk:'stift', farbe:'#F04438', akt:null, textPos:null, cb:null };

@@ -11,6 +11,26 @@ import webpush from "npm:web-push@3.6.7";
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const APP_URL = "https://prophos.pages.dev/todo/";
 const BUCKET = "todo-fotos";
+// Sprachnachrichten (TA1, 30.11.2026, Finn: „auch Audios mit einbauen"): eigener privater Bucket, sonst genau wie die Fotos —
+// nur diese Function lädt hoch, die App bekommt befristete Links. SQL: sql/2026-11-30_todo_audio.sql (vor dem Deploy einspielen).
+const AUDIO = "todo-audio";
+const AUDIO_MAX = 4_500_000;                     // Bytes — 2 min iPhone-aac ≈ 2 MB, Puffer bis zum Bucket-Deckel (5 MB)
+const AUDIO_ARTEN: Record<string, string> = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac", "audio/ogg": "ogg", "audio/mpeg": "mp3" };
+// data:audio/…;base64 → im Bucket ablegen. -> Pfad | Fehlertext (string mit „!" vorn) | null (kein Audio mitgeschickt)
+async function audioAblegen(daten: unknown, basis: string): Promise<string | null> {
+  if (typeof daten !== "string" || !daten.startsWith("data:audio/")) return null;
+  const art = daten.slice(5, daten.indexOf(",")).split(";")[0].toLowerCase();   // „data:audio/webm;codecs=opus;base64,…" → audio/webm
+  const endung = AUDIO_ARTEN[art];
+  if (!endung) return "!Audio-Format " + art + " geht nicht";
+  const b64 = daten.slice(daten.indexOf(",") + 1);
+  if (b64.length * 0.75 > AUDIO_MAX) return "!Sprachnachricht zu groß (max. 2 Minuten)";   // vor dem Dekodieren — spart CPU
+  const bin = atob(b64), roh = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) roh[i] = bin.charCodeAt(i);
+  const pfad = basis + "-" + crypto.randomUUID().slice(0, 8) + "." + endung;
+  const up = await sb.storage.from(AUDIO).upload(pfad, roh, { contentType: art });
+  return up.error ? "!Audio: " + up.error.message : pfad;
+}
+const dauerZahl = (d: unknown) => Math.max(0, Math.min(600, Math.round(Number(d) || 0))) || null;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "content-type, x-todo-key, authorization, apikey",
@@ -68,26 +88,44 @@ async function push(R: Raum, an: string, titel: string, text: string, tag: strin
   return { an, geraete: (data || []).length, gesendet, fehler };
 }
 
+// Spalten audio_pfad/audio_dauer gibt es erst mit sql/2026-11-30_todo_audio.sql — fehlen sie (Function vor dem SQL deployt),
+// läuft die Liste ohne Audio weiter statt ganz auszufallen
+let OHNE_AUDIO = false, OHNE_AUDIO_SEIT = 0;
 async function liste(R: Raum) {
-  const feld = "id, fuer, von, text, bild_pfad, erstellt_at, erledigt_at, erledigt_von, erinnert_at";
-  const [offen, zu] = await Promise.all([
+  const basis = "id, fuer, von, text, bild_pfad, erstellt_at, erledigt_at, erledigt_von, erinnert_at";
+  const lesen = (feld: string) => Promise.all([
     sb.from("todo_eintraege").select(feld).eq("raum", R.raum).is("erledigt_at", null).order("erstellt_at", { ascending: false }),
     sb.from("todo_eintraege").select(feld).eq("raum", R.raum).not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(30),
   ]);
-  const zeilen = [...(offen.data || []), ...(zu.data || [])];
+  // nach 5 min neu versuchen — wird das SQL nach dem Deploy eingespielt, zeigt eine warme Instanz Audio sonst nie (Gegenblick TA1)
+  if (OHNE_AUDIO && Date.now() - OHNE_AUDIO_SEIT > 300_000) OHNE_AUDIO = false;
+  let [offen, zu] = await lesen(OHNE_AUDIO ? basis : basis + ", audio_pfad, audio_dauer");
+  if (!OHNE_AUDIO && (offen.error || zu.error) && /audio_/.test(String((offen.error || zu.error)!.message))) {
+    OHNE_AUDIO = true; OHNE_AUDIO_SEIT = Date.now(); [offen, zu] = await lesen(basis);
+  }
+  // deno-lint-ignore no-explicit-any
+  const zeilen = [...(offen.data || []), ...(zu.data || [])] as any[];
   const ids = zeilen.map((z) => z.id);
   const pfade = zeilen.map((z) => z.bild_pfad).filter(Boolean) as string[];
+  const nFeld = "todo_id, von, text, frage, system, erstellt_at" + (OHNE_AUDIO ? "" : ", audio_pfad, audio_dauer");
   const [nachr, gel, urls] = await Promise.all([
-    ids.length ? sb.from("todo_nachrichten").select("todo_id, von, text, frage, system, erstellt_at").in("todo_id", ids).order("id") : { data: [] },
+    ids.length ? sb.from("todo_nachrichten").select(nFeld).in("todo_id", ids).order("id") : { data: [] },
     ids.length ? sb.from("todo_gelesen").select("todo_id, wer, gelesen_at").in("todo_id", ids) : { data: [] },
     pfade.length ? sb.storage.from(BUCKET).createSignedUrls(pfade, 86400) : { data: [] },
   ]);
-  const url: Record<string, string> = {};
+  // deno-lint-ignore no-explicit-any
+  const nz = (nachr.data || []) as any[];
+  const tonPfade = [...zeilen.map((z) => z.audio_pfad), ...nz.map((n) => n.audio_pfad)].filter(Boolean) as string[];
+  const tonUrls = tonPfade.length ? await sb.storage.from(AUDIO).createSignedUrls(tonPfade, 86400) : { data: [] };
+  const url: Record<string, string> = {}, ton: Record<string, string> = {};
   for (const u of (urls.data || []) as { path: string; signedUrl: string }[]) if (u.signedUrl) url[u.path] = u.signedUrl;
+  for (const u of (tonUrls.data || []) as { path: string; signedUrl: string }[]) if (u.signedUrl) ton[u.path] = u.signedUrl;
+  // audio = befristeter Link, ak = fester Schlüssel (Pfad) — die App merkt sich den Link je ak, sonst zeichnet sie alle 15 s neu
+  const tonFeld = (pfad: string | null, dauer: number | null) => pfad && ton[pfad] ? { audio: ton[pfad], ak: pfad, dauer: dauer || undefined } : {};
   return zeilen.map((z) => ({
-    id: z.id, fuer: z.fuer, von: z.von, text: z.text, bild: z.bild_pfad ? url[z.bild_pfad] : undefined,
+    id: z.id, fuer: z.fuer, von: z.von, text: z.text, bild: z.bild_pfad ? url[z.bild_pfad] : undefined, ...tonFeld(z.audio_pfad, z.audio_dauer),
     erstellt: ms(z.erstellt_at), erledigt_am: ms(z.erledigt_at), erledigt_von: z.erledigt_von || undefined, erinnert_am: ms(z.erinnert_at),
-    chat: (nachr.data || []).filter((n) => n.todo_id === z.id).map((n) => ({ von: n.von, text: n.text, ts: ms(n.erstellt_at), frage: n.frage || undefined, system: n.system || undefined })),
+    chat: nz.filter((n) => n.todo_id === z.id).map((n) => ({ von: n.von, text: n.text, ts: ms(n.erstellt_at), frage: n.frage || undefined, system: n.system || undefined, ...tonFeld(n.audio_pfad, n.audio_dauer) })),
     seen: Object.fromEntries((gel.data || []).filter((g) => g.todo_id === z.id).map((g) => [g.wer, ms(g.gelesen_at)])),
   }));
 }
@@ -118,20 +156,30 @@ Deno.serve(async (req) => {
     const system = (text: string) => sb.from("todo_nachrichten").insert({ todo_id: b.id, von: wer, text, system: true });
 
     if (b.a === "neu") {
-      const text = String(b.text || "").trim().slice(0, 500) || "Siehe Bild";
+      const getippt = String(b.text || "").trim().slice(0, 500);
       if (!R.leute.includes(b.fuer)) return antwort({ fehler: "fuer fehlt" }, 400);
       const id = crypto.randomUUID();
+      const audio_pfad = await audioAblegen(b.audio, id);
+      if (audio_pfad?.startsWith("!")) return antwort({ fehler: audio_pfad.slice(1) }, 400);
+      const text = getippt || (audio_pfad ? "🎤 Sprachnachricht" : "Siehe Bild");
       let bild_pfad: string | null = null;
       if (typeof b.bild === "string" && b.bild.startsWith("data:image/")) {
         const roh = Uint8Array.from(atob(b.bild.slice(b.bild.indexOf(",") + 1)), (ch) => ch.charCodeAt(0));
         bild_pfad = id + ".jpg";
         const up = await sb.storage.from(BUCKET).upload(bild_pfad, roh, { contentType: "image/jpeg" });
-        if (up.error) return antwort({ fehler: "Bild: " + up.error.message }, 500);
+        if (up.error) {
+          if (audio_pfad) await sb.storage.from(AUDIO).remove([audio_pfad]);   // keine verwaiste Sprachnachricht
+          return antwort({ fehler: "Bild: " + up.error.message }, 500);
+        }
       }
-      const ins = await sb.from("todo_eintraege").insert({ id, raum: R.raum, fuer: b.fuer, von: wer, text, bild_pfad });
-      if (ins.error) return antwort({ fehler: ins.error.message }, 500);
+      const ins = await sb.from("todo_eintraege").insert({ id, raum: R.raum, fuer: b.fuer, von: wer, text, bild_pfad,
+        ...(audio_pfad ? { audio_pfad, audio_dauer: dauerZahl(b.dauer) } : {}) });
+      if (ins.error) {
+        if (audio_pfad) await sb.storage.from(AUDIO).remove([audio_pfad]);
+        return antwort({ fehler: ins.error.message }, 500);
+      }
       await gelesen(id, wer);
-      if (b.fuer !== wer) p = await push(R, b.fuer, `Neues To-do von ${wer}`, text, id);
+      if (b.fuer !== wer) p = await push(R, b.fuer, `Neues To-do von ${wer}`, text, id);   // ohne Text: „🎤 Sprachnachricht"
     } else if (b.a === "haken") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       if (b.zu) {
@@ -144,10 +192,18 @@ Deno.serve(async (req) => {
       }
     } else if (b.a === "nachricht") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
-      const text = String(b.text || "").trim().slice(0, 2000); if (!text) return antwort({ fehler: "leer" }, 400);
-      await sb.from("todo_nachrichten").insert({ todo_id: t.id, von: wer, text, frage: !!b.frage });
+      const text = String(b.text || "").trim().slice(0, 2000);
+      const audio_pfad = await audioAblegen(b.audio, t.id);
+      if (audio_pfad?.startsWith("!")) return antwort({ fehler: audio_pfad.slice(1) }, 400);
+      if (!text && !audio_pfad) return antwort({ fehler: "leer" }, 400);
+      const ins = await sb.from("todo_nachrichten").insert({ todo_id: t.id, von: wer, text, frage: !!b.frage,
+        ...(audio_pfad ? { audio_pfad, audio_dauer: dauerZahl(b.dauer) } : {}) });
+      if (ins.error) {
+        if (audio_pfad) await sb.storage.from(AUDIO).remove([audio_pfad]);
+        return antwort({ fehler: ins.error.message }, 500);
+      }
       await gelesen(t.id, wer);
-      p = await push(R, anderer, b.frage ? `Rückfrage von ${wer}` : `${wer} schreibt`, text, t.id);
+      p = await push(R, anderer, b.frage ? `Rückfrage von ${wer}` : `${wer} schreibt`, text || "🎤 Sprachnachricht", t.id);
     } else if (b.a === "erinnern") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       await sb.from("todo_eintraege").update({ erinnert_at: new Date().toISOString() }).eq("id", t.id);
@@ -159,6 +215,10 @@ Deno.serve(async (req) => {
       const t = await todo();
       if (t) {
         if (t.bild_pfad) await sb.storage.from(BUCKET).remove([t.bild_pfad]);
+        // Sprachnachrichten des To-dos und seines Chats mit weg (die Zeilen gehen per cascade, die Dateien nicht)
+        const { data: tn } = OHNE_AUDIO ? { data: [] } : await sb.from("todo_nachrichten").select("audio_pfad").eq("todo_id", t.id).not("audio_pfad", "is", null);
+        const toene = [t.audio_pfad, ...((tn || []) as { audio_pfad: string }[]).map((n) => n.audio_pfad)].filter(Boolean);
+        if (toene.length) await sb.storage.from(AUDIO).remove(toene);
         await sb.from("todo_eintraege").delete().eq("id", t.id);
       }
     } else if (b.a === "abo") {
