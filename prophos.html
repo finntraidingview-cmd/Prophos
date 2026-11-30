@@ -31401,10 +31401,16 @@
       const inaktiv = gleiche.filter(istArch).sort((a, b) => String(arch[b.id].at || '').localeCompare(String(arch[a.id].at || ''))).slice(0, 10)
       const geschwister = [...gleiche.filter(a => !istArch(a)), ...inaktiv].map(a => String(a.externalId).trim()).filter(Boolean).slice(0, 55)
       const kb = tvKontenBalBruecke(acc, [...gleiche.filter(a => !istArch(a)), ...inaktiv])   // .1779: Balances für gekürzte Kennungen (vorn)
-      return { firma, tv_username: (spec && spec.tvUsername) ? String(spec.tvUsername).trim() : '', geschwister: [...kb, ...geschwister] }
+      return { firma, tv_username: (spec && spec.tvUsername) ? String(spec.tvUsername).trim() : '', geschwister: [...tvUmgebungMarke(acc), ...kb, ...geschwister] }
     }catch(_){ return {} }
   }
   window._tvV2KontoKontext = tvV2KontoKontext
+  /* LIVE-ADD-ON (TR1c, Finn 30.11.2026: „Weil es Live-Accounts sind bei Jacob … wenn er das Add-on hat, dann muss er bei TradingView → Trading →
+   * ‚Verbinden‘ auf ‚Live‘ klicken und nicht auf ‚Demo‘“): Konto mit Live-Add-on = accounts.echtgeld (Tradeify Elite Live, TL1 19.11.2026) →
+   * Marke '@umgebung=live' VORN in der geschwister-Brücke (das Panel reicht sie durch und kappt erst bei 60); Puls wählt dann im Tradovate-Dialog
+   * „Live“ (order_bot puls_umgebung). Jedes andere Konto: keine Marke = Demo wie bisher. -> [] | ['@umgebung=live'] */
+  function tvUmgebungMarke(acc){ return (acc && acc.echtgeld === true) ? ['@umgebung=live'] : [] }
+  window._tvUmgebungMarke = tvUmgebungMarke
   /* LETZTE BALANCE JE KONTO FÜR PULS (.1779, 27.10.2026, Finn nach pc-2zc2we: Umschalter „FNFTFAFINNSAMUELHE… 155,365.92 USD" ohne ⌄ —
    * „den sichtbaren Namensanfang gegen die Kennung prüfen UND die angezeigte Balance gegen die letzte bekannte Balance des Kontos auf den
    * Cent"): je Konto EIN Brücken-Eintrag '@kb=EXT:123.45' (leer = Balance unbekannt) für das Ziel und die Konten mit denselben ersten
@@ -63605,7 +63611,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2375'
+  const OS_TAB_BUILD = '2026-09-22.2376'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -64475,6 +64481,10 @@
     try{   // .1779: letzte Balance je Konto vorn (Puls prüft gekürzte Kennungen centgenau, window._tvKontenBalBruecke)
       const _kb = typeof window._tvKontenBalBruecke === 'function' ? window._tvKontenBalBruecke((accounts || []).find(a => String(a.id) === String(plan.masterAccountId)), [..._gleicheFirma.filter(a => !_istArch(a)), ..._inaktiv]) : []
       if(_kb.length) geschwister = [..._kb, ...geschwister]
+    }catch(_){}
+    try{   // TR1c (30.11.2026): Live-Add-on → Puls wählt im Tradovate-Dialog „Live“ (window._tvUmgebungMarke, accounts.echtgeld)
+      const _umg = typeof window._tvUmgebungMarke === 'function' ? window._tvUmgebungMarke((accounts || []).find(a => String(a.id) === String(plan.masterAccountId))) : []
+      if(_umg.length) geschwister = [..._umg, ...geschwister]
     }catch(_){}
     // Slave-Vorprüfung auch für Hand-Start und Fern-Signal (29.09.2026) — VOR dem Riegel _tpOrbitLaeuft, sonst bliebe er hängen
     if(vorcheckNoetig(plan) && MT5_LOCAL){

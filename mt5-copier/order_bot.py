@@ -6979,6 +6979,11 @@ def modus_tvkonto(cmd):
             nonlocal start, zustand, aktiv, bf, uia_el
             # Prop-Konten leben auf Tradovates DEMO-Umgebung (Vault 28.08.2026) —
             # ohne bewiesenen Demo-Schalter wird nicht verbunden.
+            if puls_umgebung(cmd) == "live":
+                # TR1c (30.11.2026): der alte UIA-Weg kennt nur den Demo-Schalter — ein Konto mit Live-Add-on verbindet hier NIE (nie Demo statt Live);
+                # es läuft nur über das Puls-Chrome (CDP, _cdp_dialog_verbinden mit umgebung='live')
+                esc()
+                return ab(TV_UIA_LIVE_GRUND, "login")
             _warte(0.4, 0.8)          # B13: kurze Jitter-Pause (0,4–1,2 s), dann direkt Demo → Connect
             ok, f = _tv_uia_klick(el, "Demo", trail)
             if not ok:
@@ -7382,7 +7387,11 @@ def modus_tvkonto(cmd):
                 trail.append("Broker verbunden, Zielkonto nicht im Panel")
                 if runde == 1 and dropdown_pruefen(broker[0]) == "fertig":
                     return
+                if puls_umgebung(cmd) == "live":
+                    return ab(TV_UIA_LIVE_GRUND, "login")     # TR1c-Prüfer: vor dem Abmelden, nichts getrennt
                 abmelden(broker[0])          # 'nicht' ist kein Abbruch — weiter mit Tab zu + neu
+            if puls_umgebung(cmd) == "live":
+                return ab(TV_UIA_LIVE_GRUND, "login")         # TR1c-Prüfer: kein neuer Tab / Connect-Dialog für ein Live-Konto im UIA-Weg
             if neu_mit_link() == "fertig":
                 return
             art, el_demo = dialog_oder_verbunden(40.0)
@@ -9253,7 +9262,8 @@ def tv_order_schritt(w, cmd, trail, erg=None):
 
 TV_BRUECKE_FELDER = ("symbol", "richtung", "volumen", "tp_usd", "sl_usd", "probe", "scharf",
                      "plan_id",        # 29.09.2026: Plan-ID für puls_ergebnis (Ergebnis überlebt einen neu geladenen Prophos-Tab)
-                     "tab_wache")      # 30.10.2026: Orbit mit Fusion-Hedge — vor dem Senden muss der Prophos-Tab antworten (tab_wache_warten)
+                     "tab_wache",      # 30.10.2026: Orbit mit Fusion-Hedge — vor dem Senden muss der Prophos-Tab antworten (tab_wache_warten)
+                     "umgebung")       # 30.11.2026 TR1c: Live-Add-on → '@umgebung=live' (puls_umgebung); ohne Feld fiele die Marke beim Auspacken weg
 
 
 def tv_bruecke_auspacken(cmd):
@@ -30749,6 +30759,28 @@ def modus_k3(cmd):
 # Diagnose: Spur in puls_diagnose (vor dem Connect-Klick und am Ende), volle Kopie lokal login_<zeit>.json.
 # ═══════════════════════════════════════════════════════════════════════════
 CDP_RX_DEMO = re.compile(r"^\s*demo\s*$", re.I)
+# LIVE-ADD-ON (TR1c, Finn 30.11.2026: „Weil es Live-Accounts sind bei Jacob … wenn er das Add-on hat, dann muss er bei TradingView → Trading →
+# ‚Verbinden‘ auf ‚Live‘ klicken und nicht auf ‚Demo‘“): Konten mit Live-Add-on (accounts.echtgeld, Tradeify Elite Live) leben auf Tradovates
+# LIVE-Umgebung. Der PC-Tab schickt dann die Marke '@umgebung=live' in der geschwister-Brücke (bzw. das Feld umgebung); ohne sie bleibt alles Demo,
+# bitgleich wie vorher. Für Live gilt derselbe Riegel wie für Demo: genau EIN Schalter „Live“ im Dialog, sonst wird nicht verbunden.
+CDP_RX_LIVE = re.compile(r"^\s*live\s*$", re.I)
+PULS_UMGEBUNGEN = ("demo", "live")
+TV_UIA_LIVE_GRUND = ("Konto mit Live-Add-on: der UIA-Weg wählt nur Demo — nichts abgemeldet, nicht verbunden. Den PC in puls_augen_cdp eintragen "
+                     "(Puls-Chrome), dort wird Live gewählt.")
+
+
+def puls_umgebung(cmd):
+    """REIN RECHNEND (testbar, TR1c): Tradovate-Umgebung für diesen Lauf → 'live' NUR bei Feld umgebung == 'live' oder Marke '@umgebung=live' in
+    geschwister (vom PC-Tab für Konten mit Live-Add-on), sonst 'demo' — jeder unbekannte/kaputte Wert ist Demo wie bisher."""
+    c = cmd if isinstance(cmd, dict) else {}
+    if str(c.get("umgebung") or "").strip().lower() == "live":
+        return "live"
+    for x in c.get("geschwister") or []:
+        if str(x).strip().lower() == "@umgebung=live":
+            return "live"
+    return "demo"
+
+
 CDP_RX_TV_SEITE = re.compile(r"https://([a-z]+\.)?tradingview\.com/")
 CDP_RX_TRADOVATE_SEITE = re.compile(r"https://([a-z0-9-]+\.)*tradovate\.com/")
 CDP_LOGIN_ZWEITER_BIS_S = 120.0       # zweiter Durchgang nur, wenn der erste früh genug fertig war (Panel-Deckel 260 s)
@@ -31159,10 +31191,13 @@ def cdp_innerste(items):
     return list(einzeln.values())
 
 
-def cdp_connect_dialog(bl):
+def cdp_connect_dialog(bl, umgebung="demo"):
     """REIN RECHNEND (testbar): TradingViews Tradovate-Dialog (nach ?trade-now) im Login-Blick — GENAU EIN Dialog mit GENAU EINEM
     Knopf „Connect" (TV_RX_CONNECT, nie „Sign in" — das wäre TradingViews eigene Anmeldung), kein Login-Formular darin.
+    umgebung (TR1c): 'live' sucht den Schalter „Live“ statt „Demo“; der Treffer steht dann unter demo (= Schalter der gewünschten Umgebung,
+    Schlüssel bleibt für alle Aufrufer gleich) — jeder andere Wert sucht „Demo“ wie bisher.
     -> {dialog, connect, demo: [...], nicht_merken, netzfehler} | None"""
+    rx_umg = CDP_RX_LIVE if umgebung == "live" else CDP_RX_DEMO
     if not isinstance(bl, dict):
         return None
     lg = bl.get("login") if isinstance(bl.get("login"), dict) else {}
@@ -31180,7 +31215,7 @@ def cdp_connect_dialog(bl):
     d, c = kand[0]
     box = d.get("rect")
     demo = cdp_innerste([x for x in list(d.get("knoepfe") or []) + list(bl.get("umgebung") or [])
-                         if isinstance(x, dict) and CDP_RX_DEMO.match(str(x.get("text") or ""))
+                         if isinstance(x, dict) and rx_umg.match(str(x.get("text") or ""))
                          and (not box or _k3_rect_in(x.get("rect") or [], box))])
     nm = d.get("nicht_merken") if isinstance(d.get("nicht_merken"), dict) else None
     return {"dialog": d, "connect": c, "demo": demo, "nicht_merken": nm, "netzfehler": bool(d.get("netzfehler"))}
@@ -31641,39 +31676,56 @@ def _cdp_nach_link(s, opts, trail, warten_s=40.0):
         _warte(0.7, 0.4)
 
 
-def _cdp_dialog_verbinden(s, merken, trail):
-    """[4] Connect-Dialog: Demo (Pflicht) → „Don't remember me" → Connect. -> (code, text, Tab-IDs vor dem Connect-Klick)"""
+def _cdp_dialog_verbinden(s, merken, trail, umgebung="demo"):
+    """[4] Connect-Dialog: Demo (Pflicht) → „Don't remember me" → Connect. -> (code, text, Tab-IDs vor dem Connect-Klick)
+    TR1c: umgebung 'live' (Live-Add-on, puls_umgebung) wählt „Live“ statt „Demo“ — gleicher Riegel (genau ein Schalter, Klick mit Hover-Beweis);
+    für Demo sind Ablauf, Spur und Meldungen bitgleich wie vorher."""
+    live = umgebung == "live"
+    U = "Live" if live else "Demo"
     ort = _K3Ort("TradingView-Seite", s.ws, s, "")
     # 06.10.2026 (Endlesung 23:16 Dubai: „Connect: Maus steht @…, Ziel NICHT unter dem Zeiger — kein Druck"): der Dialog steht in einem
     # FRISCH geladenen Tab (?trade-now) — die Werbe-Kachel unten links wurde bis hier nur im alten Tab vor dem Abmelden geschlossen
     _cdp_kachel_weg(s, trail)
-    d = cdp_connect_dialog(ort.blick())
+    d = cdp_connect_dialog(ort.blick(), umgebung)
     if not d:
         return "dialog", "Connect-Dialog nicht (mehr) eindeutig zu sehen.", None
     dl = d["dialog"]
     trail.append(f"[Login] Connect-Dialog '{str(dl.get('titel') or '')[:40]}': {[k3_label(k) for k in dl.get('knoepfe') or []][:10]}")
     if len(d["demo"]) != 1:
+        if live:
+            return "demo", (f"Live-Schalter im Tradovate-Dialog nicht eindeutig ({len(d['demo'])}) — Konto mit Live-Add-on lebt auf Live, ohne ihn "
+                            "wird nicht verbunden (nie Demo statt Live)."), None
         return "demo", (f"Demo-Schalter im Tradovate-Dialog nicht eindeutig ({len(d['demo'])}) — Prop-Konten leben auf Demo, ohne ihn "
                         "wird nicht verbunden."), None
     if d["demo"][0].get("an"):
-        trail.append("[Login] Demo ist schon gewählt")
+        trail.append(f"[Login] {U} ist schon gewählt")
     else:
-        if not s.klick(cdp_rect(d["demo"][0]), "Demo"):
-            return "demo", "Demo ließ sich nicht klicken (Maus nicht bewiesen über dem Schalter) — nicht verbunden.", None
+        # TR1c-Prüfer: seit es Live-Konten gibt, kann TradingView „Live“ als letzte Wahl vorbelegen — steht beim Demo-Konto Live sichtbar AN,
+        # muss auch Demo nach dem Klick nachweislich AN sein (vorher gab es diesen Zustand nie, der alte Demo-Weg bleibt dort bitgleich)
+        live_vorbelegt = (not live) and any(x.get("an") is True for x in (cdp_connect_dialog(ort.blick(), "live") or {}).get("demo") or [])
+        if not s.klick(cdp_rect(d["demo"][0]), U):
+            return "demo", f"{U} ließ sich nicht klicken (Maus nicht bewiesen über dem Schalter) — nicht verbunden.", None
         _warte(0.5, 0.3)
-        d = cdp_connect_dialog(ort.blick()) or d
+        d = cdp_connect_dialog(ort.blick(), umgebung) or d
+        if live and not (len(d["demo"]) == 1 and d["demo"][0].get("an") is True):
+            # Live = echtes Geld: der Schalter muss nach dem Klick nachweislich AN stehen, sonst kein Connect (bei Demo bleibt der alte Weg)
+            return "demo", "Live nach dem Klick nicht nachweislich gewählt — nicht verbunden (nie Demo statt Live).", None
+        if live_vorbelegt and not (len(d["demo"]) == 1 and d["demo"][0].get("an") is True):
+            return "demo", "Demo nach dem Klick nicht nachweislich gewählt (Live war vorbelegt) — nicht verbunden.", None
+    if live:
+        trail.append("[Login] Umgebung Live (Live-Add-on)")
     plan, txt = cdp_nicht_merken_plan(d.get("nicht_merken"), merken)
     if plan == "klick":
         vorher_an = d["nicht_merken"].get("an")
         s.klick(cdp_rect(d["nicht_merken"]), "Don't remember me")
         _warte(0.4, 0.3)
-        d = cdp_connect_dialog(ort.blick()) or d
+        d = cdp_connect_dialog(ort.blick(), umgebung) or d
         an2 = (d.get("nicht_merken") or {}).get("an")
         if vorher_an is None and an2 is False and not merken:
             # vorher unlesbar, jetzt lesbar AUS: der Klick hat einen gesetzten Haken entfernt → einmal zurück (alter Puls, 22.09.2026)
             s.klick(cdp_rect(d.get("nicht_merken")), "Don't remember me (zurück)")
             _warte(0.4, 0.3)
-            d = cdp_connect_dialog(ort.blick()) or d
+            d = cdp_connect_dialog(ort.blick(), umgebung) or d
             an2 = (d.get("nicht_merken") or {}).get("an")
         trail.append(f"[Login] {txt} → jetzt {'AN' if an2 else ('AUS' if an2 is False else 'unlesbar')}")
     else:
@@ -31688,7 +31740,7 @@ def _cdp_dialog_verbinden(s, merken, trail):
         # Rechteck. Scheitert auch der, steht in der Spur, was am Punkt liegt (Befund für den nächsten Fall — bisher nur „NICHT unter dem Zeiger").
         _cdp_kachel_weg(s, trail)
         _warte(0.8, 0.5)
-        d2 = cdp_connect_dialog(ort.blick())
+        d2 = cdp_connect_dialog(ort.blick(), umgebung)
         r2 = cdp_rect((d2 or {}).get("connect"))
         demo_an = bool(d2 and len(d2["demo"]) == 1 and d2["demo"][0].get("an") is True)
         fremd = klick_vorn_fremd(getattr(s, "_klick_grund", ""))   # 02.11.2026: fremdes Fenster vorn → das steht in der Meldung (s. klick_vorn_fremd)
@@ -31715,7 +31767,7 @@ def _cdp_dialog_verbinden(s, merken, trail):
     return "", "", vorher
 
 
-def _cdp_login_ort(s, vorher, benutzer, opts, trail, warten_s=25.0):
+def _cdp_login_ort(s, vorher, benutzer, opts, trail, warten_s=25.0, umgebung="demo"):
     """[5] Wo steht das Tradovate-Formular — eigener Tab (neu seit dem Connect-Klick) oder in der TradingView-Seite? Verbindet sich
     TradingView ohne Formular (Tradovate noch angemeldet), ist der Schritt erledigt. „Network error occurred" → Connect erneut
     (höchstens TV_CONNECT_NETZ_MAX×, wie beim alten Puls). -> (ort | 'verbunden' | None, text)
@@ -31764,7 +31816,10 @@ def _cdp_login_ort(s, vorher, benutzer, opts, trail, warten_s=25.0):
             trail.append(f"[Login] ohne Anmeldeseite verbunden ('{aktiv[:40]}') — Tradovate war noch angemeldet (gemerkte Sitzung, "
                          "kein eigener Login: ob es der richtige ist, zeigt der Konto-Schritt)")
             return "verbunden", ""
-        d = cdp_connect_dialog(b)
+        d = cdp_connect_dialog(b, umgebung)
+        if d and umgebung == "live" and not (len(d["demo"]) == 1 and d["demo"][0].get("an") is True):
+            # TR1c-Prüfer: bevor Connect erneut gedrückt wird, muss bei einem Live-Konto weiter „Live“ nachweislich AN stehen
+            return None, "Connect-Dialog steht noch, aber Live ist nicht mehr nachweislich gewählt — nicht erneut verbunden (nie Demo statt Live)."
         f_neu = cdp_connect_fehler(b)
         if f_neu and f_neu != fehler_alt and not (d and d["netzfehler"]):
             return "abgebrochen", f_neu
@@ -32159,10 +32214,10 @@ def _cdp_tradovate_verbinden(sitz, cmd, opts, trail, beleg=None, merk=None):
     # demselben Username ohne Fehler (11.10. 23:44 UTC). Der Fehler ist vorübergehend (Abmelden kurz davor), nicht der Username. Darum
     # ein dritter Versuch nach längerer Pause; Riegel (Demo, Beleg fürs Abmelden, Hover-Beweis, Werte nie lesen) unverändert.
     for versuch in (1, 2, 3):
-        code, text, vorher = _cdp_dialog_verbinden(s, bool(cmd.get("sitzung_merken")), trail)
+        code, text, vorher = _cdp_dialog_verbinden(s, bool(cmd.get("sitzung_merken")), trail, puls_umgebung(cmd))   # TR1c: Live-Add-on → Live
         if code:
             return code, text, ""
-        ort, text = _cdp_login_ort(s, vorher, benutzer, opts, trail)
+        ort, text = _cdp_login_ort(s, vorher, benutzer, opts, trail, umgebung=puls_umgebung(cmd))   # TR1c: Live bleibt bei Wiederholungen nachgewiesen
         if ort == "verbunden":
             # GEMERKTE SITZUNG STATT EIGENEM LOGIN (Routine „Puls-Fehler" 17.10.2026 20:30 Dubai, Muster „konto_balance: konto # steht im
             # dropdown 0× … — auch nach dem tradovate-login '…'", 1 Fall 17.10. 13:16 UTC auf einem PC mit drei Firmen im selben

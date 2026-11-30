@@ -7102,8 +7102,8 @@ def test_puls_fehler_1611():
     try:
         ob._K3Ort, ob._cdp_kachel_weg = _Ort, (lambda s, trail: None)
         ob.cdp_connect_dialog = lambda bl: {"dialog": {}, "connect": {"rect": [1, 1, 10, 10]}, "demo": [], "nicht_merken": None, "netzfehler": False}
-        ob._cdp_dialog_verbinden = lambda s, merken, trail: ("", "", {"ids": set(), "ms": 0.0})
-        ob._cdp_login_ort = lambda s, vorher, benutzer, opts, trail: ("verbunden", "")
+        ob._cdp_dialog_verbinden = lambda s, merken, trail, umgebung="demo": ("", "", {"ids": set(), "ms": 0.0})   # TR1c: + umgebung
+        ob._cdp_login_ort = lambda s, vorher, benutzer, opts, trail, umgebung="demo": ("verbunden", "")   # TR1c: + umgebung
         ob._cdp_anmelden = _anm
         merk1, tr1 = {}, []
         v1 = ob._cdp_tradovate_verbinden([sz], {"tv_username": "TDFYU000000000"}, {}, tr1, beleg={}, merk=merk1)
@@ -7868,7 +7868,8 @@ def test_cdp_connect_zweiter_versuch():
     chk(r4[0] == "connect" and len(s4.klicks) == 1 and "kein zweiter Versuch" in r4[1], f"Demo nach dem Fehlversuch nicht an → kein zweiter Klick ({r4[1]})")
     chk(r5[0] == "connect" and len(s5.klicks) == 1, "Dialog nach dem Fehlversuch weg → kein zweiter Klick")
     q = _i.getsource(ob._cdp_dialog_verbinden)
-    chk(q.index("_cdp_kachel_weg(s, trail)") < q.index("cdp_connect_dialog(ort.blick())") and q.count("_cdp_kachel_weg(s, trail)") == 2
+    # TR1c (30.11.2026): cdp_connect_dialog bekommt die Umgebung mit
+    chk(q.index("_cdp_kachel_weg(s, trail)") < q.index("cdp_connect_dialog(ort.blick(), umgebung)") and q.count("_cdp_kachel_weg(s, trail)") == 2
         and q.count('"Connect (2. Versuch)"') == 1 and q.index('"Connect")') < q.index('"Connect (2. Versuch)"'),
         "Kachel vor dem Dialog und vor dem zweiten Versuch; genau ein zweiter Connect-Klick")
     if ok:
