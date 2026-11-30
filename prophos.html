@@ -1790,6 +1790,7 @@
   #adm-pane-zm .zm-auf td.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} #adm-pane-zm .zm-auf td.g{color:var(--sub);white-space:nowrap}
   #adm-pane-zm .zm-auf .zm-auf-fuss{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   #adm-pane-zm .zm-auf .zm-auf-leer{color:var(--sub);padding:4px 0}
+  #adm-pane-zm .zm-auf .zm-auf-titel{font-size:11.5px;color:var(--sub);margin:12px 0 4px;font-weight:600}   /* FI4: Käufe je Zahlungsmittel */
   #adm-pane-zm .zm-wahl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px;background:var(--surface-tint);border-radius:10px;margin:8px 0 4px;font-size:13px;color:var(--sub)}
   #adm-pane-zm .plus{color:var(--good)} #adm-pane-zm .minus{color:var(--danger)}
   @media (max-width:820px){
@@ -16240,6 +16241,11 @@
           <label>Kaufpreis (€, optional)</label>
           <input class="input mono" id="ac-purchase-cost" type="number" step="0.01" placeholder="z.B. 450" autocomplete="off">
         </div>
+        <!-- FI4 (30.11.2026): „bezahlt mit“ — Zahlungsmittel der ID, vorausgewählt Standard; ohne Zahlungsmittel bleibt das Feld weg (Kauf wie bisher) -->
+        <div class="field" id="ac-zm-feld" hidden>
+          <label>Bezahlt mit</label>
+          <select class="input" id="ac-zm"></select>
+        </div>
         <div class="field">
           <label>Max Drawdown ($, optional)</label>
           <input class="input mono" id="ac-max-drawdown" type="number" step="100" placeholder="z.B. 10000 (10% von 100K Account)" autocomplete="off">
@@ -16663,6 +16669,10 @@
         <div class="field">
           <label>Kaufpreis pro Account (€)</label>
           <input class="input mono" id="bulk-cost" type="number" step="0.01" placeholder="z.B. 149" autocomplete="off">
+        </div>
+        <div class="field" id="bulk-zm-feld" hidden>
+          <label>Bezahlt mit (alle Accounts)</label>
+          <select class="input" id="bulk-zm"></select>
         </div>
         <div class="field">
           <label>Max Drawdown ($)</label>
@@ -25039,6 +25049,10 @@
       // FI3 (Finn: „alle IDs“): jede ID der Gruppe als Zeile, auch ohne Wallet/Konto — Liste aus Bankkonto- bzw. Zahlungsmittel-Antwort
       let zmP = []; try{ zmP = zmDaten?.personen || [] }catch(_){}   // try: zmDaten steht weiter unten im Modul (TDZ beim allerersten Zeichnen)
       for(const p of [...(bank?.personen || []), ...zmP]) if(p?.user_id) neu(String(p.user_id), idName.get(String(p.user_id)) || p.name || String(p.user_id).slice(0, 8))
+      // FI4: Prophos-Käufe nach dem letzten Kontoauszug sind noch nicht in den Bank-Buchungen — wie im ID-Detail als „vorgemerkt“ abziehen (EUR)
+      if(bank){ let zmV = []; try{ zmV = zmDaten?.zahlungsmittel || [] }catch(_){}
+        for(const z of zmV){ const v = Number(z?.kaeufe?.vorgemerkt) || 0, k = (bank.konten || []).find(x => String(x.id) === String(z.bank_konto_id))
+          if(v > 0 && z.aktiv !== false && k && (k.waehrung || 'EUR') === 'EUR' && map.has(String(z.user_id))){ const g = map.get(String(z.user_id)); g.bankEur -= v; g.bankDa = true } } }
       if(ohne.nWal){ ohne.name = `ohne ID (${ohne.nWal} ${ohne.nWal === 1 ? 'Wallet' : 'Wallets'})`; map.set('ohne', ohne) }
       for(const g of map.values()){ g.bank = g.bankUsd + g.bankEur / fx; g.total = g.meta + g.bank }
       return [...map.values()]
@@ -25222,7 +25236,14 @@
         return { wert: null, w: 'USDT', text: ws.length ? 'lädt …' : 'Wallet nicht sichtbar' }
       }
       const k = zmKonto(z)
-      if(k) return { wert: bkHatSaldo(k) ? Number(k.saldo) || 0 : null, w: k.waehrung || z.waehrung, text: `${Number(k.anzahl) || 0} Buchungen` }
+      // FI4: Prophos-Käufe nach dem letzten Kontoauszug bzw. der letzten Bank-Buchung sind noch nicht in den Bank-Buchungen → als „vorgemerkt“
+      // abziehen (nur EUR-Konten; die Bank-Buchungen bleiben die Wahrheit, es wird nichts doppelt gebucht)
+      const vor = z.aktiv !== false ? Number(z.kaeufe?.vorgemerkt) || 0 : 0, vorEur = vor > 0 && (k?.waehrung || z.waehrung) === 'EUR'   // archivierte wie in der Übersicht nicht
+      if(k){
+        const basis = bkHatSaldo(k) ? Number(k.saldo) || 0 : (vorEur ? 0 : null)
+        return { wert: basis == null ? null : basis - (vorEur ? vor : 0), w: k.waehrung || z.waehrung,
+                 text: `${Number(k.anzahl) || 0} Buchungen` + (vorEur ? ` · −${zmGeld(vor, 'EUR')} vorgemerkt` : '') }
+      }
       if(z.quelle && z.quelle.saldo != null) return { wert: z.quelle.saldo, w: z.quelle.waehrung || z.waehrung, text: `${Number(z.quelle.anzahl) || 0} Buchungen` }
       return { wert: null, w: z.waehrung, text: z.bank_konto_id ? 'noch keine Buchung' : '' }
     }
@@ -25251,7 +25272,16 @@
         <button type="button" class="btn btn-ghost" data-zm-abbruch>Abbrechen</button>
       </div>`
     }
-    function zmAufHtml(z){
+    // FI4: Konto-Käufe, die auf dieses Zahlungsmittel gebucht wurden (neueste 8)
+    function zmKaeufeHtml(z){
+      const k = z.kaeufe || {}, l = Array.isArray(k.letzte) ? k.letzte : []
+      if(!l.length) return ''
+      return `<div class="zm-auf-titel">Käufe (Prophos) · ${Number(k.n) || 0} · −${zmEsc(zmGeld(k.summe, 'EUR'))}${z.art === 'wallet' ? ' · nur Zuordnung, der Bestand kommt von der Chain' : (Number(k.vorgemerkt) > 0 ? ` · davon −${zmEsc(zmGeld(k.vorgemerkt, 'EUR'))} noch nicht im Kontoauszug` : '')}</div>
+        <table>${l.map(t => `<tr><td class="g">${zmTag(t.datum)}</td><td class="g">${zmEsc(t.firma)}</td><td>${zmEsc(t.konto)}</td>
+          <td class="r minus">${zmEsc(zmGeld(t.betrag, t.waehrung))}</td></tr>`).join('')}</table>`
+    }
+    function zmAufHtml(z){ return zmAufInnen(z) + zmKaeufeHtml(z) }
+    function zmAufInnen(z){
       if(z.art === 'wallet'){
         const ws = zmWallets(z)
         if(!ws.length) return '<div class="zm-auf-leer">Diese Wallet steht in dieser Ansicht nicht (Adresse nicht unter dieser ID in Meta Wallet).</div>'
@@ -25308,7 +25338,9 @@
       for(const { z, sd, eur } of zeilen){
         if(zmForm && zmForm.id === String(z.id)){ box.insertAdjacentHTML('beforeend', zmFormHtml(z)); continue }
         const auf = zmAuf.has(String(z.id))
-        const q = z.art === 'wallet' ? (zmWallets(z).map(w => WAL_KURZ[w.chain] || w.chain).join(' · ') || z.quelle?.text || 'Wallet') : (z.quelle?.text || 'ohne Buchungskonto')
+        const nKauf = Number(z.kaeufe?.n) || 0   // FI4: Konto-Käufe auf diesem Zahlungsmittel
+        const q = (z.art === 'wallet' ? (zmWallets(z).map(w => WAL_KURZ[w.chain] || w.chain).join(' · ') || z.quelle?.text || 'Wallet') : (z.quelle?.text || 'ohne Buchungskonto'))
+          + (nKauf ? ` · ${nKauf} ${nKauf === 1 ? 'Kauf' : 'Käufe'} −${zmGeld(z.kaeufe.summe, 'EUR')}` : '')
         const anteil = pos > 0 && eur != null && eur > 0 ? 100 * eur / pos : 0
         const farbe = z.art === 'wallet' ? 'var(--violet)' : 'var(--teal)'
         const stern = z.aktiv === false ? '<span class="zm-stern leer"></span>'
@@ -52906,7 +52938,8 @@
             currency: 'EUR',
             occurred_at: new Date().toISOString().slice(0,10),
             notes: 'Account-Kauf (auto)',
-            auto_generated: true
+            auto_generated: true,
+            zahlungsmittel_id: window._zmGewaehlt?.('ac-zm') || null   // FI4: „bezahlt mit“
           })
         }
 
@@ -54061,11 +54094,13 @@
     async function bulkKlFremdAnlegen(ziel, row){
       const { user_id: _weg, ...felder } = row
       const r = await fetch(`${WATCHER_HOME}/admin/konto-anlegen?ansicht=admin`, { method: 'POST', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', 'sb-token': await bulkKlToken() }, body: JSON.stringify({ ...felder, user_id: ziel }) })
+        headers: { 'Content-Type': 'application/json', 'sb-token': await bulkKlToken() },
+        body: JSON.stringify({ ...felder, user_id: ziel, zahlungsmittel_id: window._zmGewaehlt?.('bulk-zm') || null }) })   // FI4: „bezahlt mit“
       const d = await r.json().catch(() => ({}))
       if(!r.ok || !d.ok) throw new Error(d.msg || d.error || ('HTTP ' + r.status))
       return d
     }
+    window._bulkZielUid = () => (bulkKl && bulkKl.ziel) || ''   // FI4: Ziel-ID des Bulk-Fensters für „bezahlt mit“
     window._bulkKaufliste = async kl => {
       openBulkModal()
       bulkKl = kl; bulkKlKopf(kl)
@@ -54875,7 +54910,8 @@
           if(newAcc.creds?.login && newAcc.creds?.password && newAcc.creds?.server) dupCandidates.push(newAcc)
           if(row.purchase_cost && row.purchase_cost > 0){
             await insertAutoTransaction({ account_id: newAcc.id, account_name: newAcc.name, account_firm: newAcc.firm, kind: 'account_purchase',
-              amount: -Math.abs(row.purchase_cost), currency: 'EUR', occurred_at: jetzt.slice(0, 10), notes: 'Account-Kauf (auto)', auto_generated: true })
+              amount: -Math.abs(row.purchase_cost), currency: 'EUR', occurred_at: jetzt.slice(0, 10), notes: 'Account-Kauf (auto)', auto_generated: true,
+              zahlungsmittel_id: window._zmGewaehlt?.('bulk-zm') || null })   // FI4: „bezahlt mit“ für alle Accounts dieses Fensters
           }
         }catch(e){ console.error(`Bulk insert ${x.id} failed:`, e); errors++ }
       }
@@ -63426,7 +63462,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2371'
+  const OS_TAB_BUILD = '2026-09-22.2372'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -86452,6 +86488,8 @@
         notes:        payload.notes || null,
         auto_generated: !!payload.auto_generated
       }
+      // FI4: gewähltes Zahlungsmittel (sonst setzt der Trigger transactions_zahlungsmittel den Standard der ID; ungültig → ebenfalls Standard)
+      if(payload.zahlungsmittel_id && /^[0-9a-f-]{36}$/i.test(String(payload.zahlungsmittel_id))) row.zahlungsmittel_id = String(payload.zahlungsmittel_id)
       const { data, error } = await supabase
         .from('transactions').insert(row).select('*').single()
       if(error){ console.error('insertAutoTransaction:', error); return null }
@@ -86462,6 +86500,38 @@
       console.error('insertAutoTransaction failed:', e)
       return null
     }
+  }
+
+  /* ── „BEZAHLT MIT“ (FI4, 30.11.2026, Finn: „Wenn ich einen Account kaufe, wird immer mit dem Default gezahlt … Aber auch, dass ich beim
+   * Accountkauf auswählen kann: das wurde diesmal mit dem gezahlt“). Beim Öffnen von „Account hinzufügen“ bzw. Bulk die aktiven Zahlungsmittel
+   * der Ziel-ID laden (GET /zahlungsmittel/auswahl; eigene ID immer, fremde nur mit Admin-Gate), Standard vorausgewählt. Kein Zahlungsmittel,
+   * Fehler oder langsames Netz → Feld bleibt weg und der Kauf läuft wie bisher (Trigger setzt den Standard) — das Anlegen wartet nie hierauf. */
+  const _zmAuswahlStand = {}   // select-id → user_id, für die zuletzt gefüllt wurde
+  window._zmGewaehlt = selId => { const el = document.getElementById(selId); return el && !el.closest('[hidden]') && /^[0-9a-f-]{36}$/i.test(el.value) ? el.value : '' }
+  async function zmAuswahlFuellen(selId, feldId, uid){
+    const sel = document.getElementById(selId), feld = document.getElementById(feldId)
+    if(!sel || !feld) return
+    feld.hidden = true; sel.innerHTML = ''; _zmAuswahlStand[selId] = uid
+    if(!uid || typeof WATCHER_HOME === 'undefined') return
+    try{
+      const { data: { session } } = await supabase.auth.getSession()
+      if(!session?.access_token) return
+      const q = uid === currentUserId ? '' : '?ansicht=admin&user_id=' + encodeURIComponent(uid)
+      const r = await fetch(`${WATCHER_HOME}/zahlungsmittel/auswahl${q}`, { cache: 'no-store', headers: { 'sb-token': session.access_token } })
+      const d = await r.json().catch(() => ({}))
+      if(_zmAuswahlStand[selId] !== uid || !r.ok || !d.ok || !Array.isArray(d.zahlungsmittel) || !d.zahlungsmittel.length) return   // inzwischen andere ID / nichts da
+      sel.innerHTML = d.zahlungsmittel.map(z => `<option value="${escapeHtml(z.id)}"${z.standard ? ' selected' : ''}>${escapeHtml(z.name)} · ${z.art === 'wallet' ? 'Wallet' : 'Konto'}${z.standard ? ' (Standard)' : ''}</option>`).join('')
+      feld.hidden = false
+    }catch(_){ /* Feld bleibt weg — Kauf geht über den Standard */ }
+  }
+  for(const [modalId, selId, feldId, ziel] of [['addAccountModal', 'ac-zm', 'ac-zm-feld', () => window._kontoFuer?.uid || currentUserId],
+                                                ['bulkAddModal', 'bulk-zm', 'bulk-zm-feld', () => window._bulkZielUid?.() || currentUserId]]){
+    const m = document.getElementById(modalId)
+    if(!m) continue
+    // eigene Verdrahtung je Fenster: beim Öffnen (Klasse open) einen Takt warten — Ziel-ID (_kontoFuer / Kaufliste) wird direkt danach gesetzt
+    let warOffen = m.classList.contains('open')   // nur beim Übergang zu → offen füllen (sonst setzte ein späterer Klassenwechsel die Wahl zurück)
+    new MutationObserver(() => { const offen = m.classList.contains('open'); if(offen && !warOffen) setTimeout(() => zmAuswahlFuellen(selId, feldId, ziel()), 0); warOffen = offen })
+      .observe(m, { attributes: true, attributeFilter: ['class'] })
   }
 
   // ── Upsert: aktualisiert eine bestehende Auto-Transaktion (matched über notes-Tag),
@@ -88782,7 +88852,9 @@
     const body = { user_id: fuer.uid, tv_name: fuer.tvName || '', name: acc.name, firm: acc.firm, account_type: acc.type, external_id: acc.externalId,
       purchase_cost: acc.purchaseCost, max_drawdown: acc.maxDrawdown, max_risiko_trade: acc.maxRisikoTrade, auto_planer: acc.autoPlaner !== false,
       consistency_pct: consWert ?? null, payout_ready_at: acc.payoutReadyAt || null, waiting_payout: !!acc.waitingPayoutSince,
-      goal_kind: acc.goalKind || null, goal_target: acc.goalTarget, goal_min_profit: acc.goalMinProfit, goal_done_offset: acc.goalDoneOffset, goal_since: acc.goalSince }
+      goal_kind: acc.goalKind || null, goal_target: acc.goalTarget, goal_min_profit: acc.goalMinProfit, goal_done_offset: acc.goalDoneOffset, goal_since: acc.goalSince,
+      // FI4: „bezahlt mit“ nur aus dem offenen Anlege-Fenster (Direkt-Anlegen ohne Fenster → Standard der ID über den Trigger)
+      zahlungsmittel_id: document.getElementById('addAccountModal')?.classList.contains('open') ? (window._zmGewaehlt?.('ac-zm') || null) : null }
     let d
     _admKTv.laeuft.add(zeile)
     try{ d = await admMailFetch('/admin/konto-anlegen?ansicht=admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) }

@@ -24453,11 +24453,14 @@ def admin_konto_anlegen():
     print(f"[admin-konto] {getattr(g, 'admin_konto_uid', '')} legt für {ziel} an: "
           f"{zeile['name']} ({acc_id})", flush=True)
     if zeile.get("purchase_cost"):   # wie saveAccount: Auto-Transaktion für den Kaufpreis (EUR, negativ)
+        # FI4 (30.11.2026): „bezahlt mit“ aus dem Dialog — nur eine UUID weiterreichen; ob sie dieser ID gehört und aktiv ist, prüft der Trigger
+        # transactions_zahlungsmittel (sonst Standard der ID, sonst leer — der Kauf wird nie abgelehnt)
+        _zm = str(b.get("zahlungsmittel_id") or "").strip().lower()
         try:
             sb_insert("transactions", {"user_id": ziel, "account_id": acc_id, "account_name": zeile["name"], "account_firm": zeile["firm"],
                                        "kind": "account_purchase", "amount": -abs(zeile["purchase_cost"]), "currency": "EUR",
                                        "occurred_at": datetime.now(timezone.utc).date().isoformat(), "notes": "Account-Kauf (auto)",
-                                       "auto_generated": True})
+                                       "auto_generated": True, **({"zahlungsmittel_id": _zm} if ADMIN_MAIL_UID_RE.fullmatch(_zm) else {})})
         except Exception as e:
             hinweis.append(f"Kauf-Transaktion nicht gebucht ({type(e).__name__})")
     markiert = False

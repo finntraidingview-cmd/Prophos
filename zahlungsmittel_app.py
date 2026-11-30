@@ -121,6 +121,53 @@ def _felder_sel():
     return FELDER + (",art" if _art_da() else "")
 
 
+def kaeufe_rechnen(zeilen, stichtag=None):
+    """REIN RECHNEND (Selbsttest), FI4: Konto-Käufe EINES Zahlungsmittels → {n, summe, waehrung, vorgemerkt, letzte[]}. summe/vorgemerkt positiv
+    (Abfluss). vorgemerkt = Käufe NACH dem Stichtag (letzter Kontoauszug bzw. letzte Bank-Buchung des Kontos) — die stehen noch nicht in den
+    Bank-Buchungen; ohne Stichtag (Konto ohne jede Bank-Buchung) zählen alle. Fremdwährungen zählen in n, aber nicht in summe (nur EUR)."""
+    rows = sorted(zeilen or [], key=lambda t: (str(t.get("occurred_at") or ""), str(t.get("id") or "")), reverse=True)
+    eur = [t for t in rows if str(t.get("currency") or "EUR").upper() == "EUR"]
+    summe = round(sum(abs(K._num(t.get("amount"))) for t in eur), 2)
+    vor = round(sum(abs(K._num(t.get("amount"))) for t in eur if not stichtag or str(t.get("occurred_at") or "")[:10] > str(stichtag)[:10]), 2)
+    return {"n": len(rows), "summe": summe, "waehrung": "EUR", "vorgemerkt": vor, "stichtag": stichtag,
+            "letzte": [{"datum": str(t.get("occurred_at") or "")[:10], "betrag": K._num(t.get("amount")), "waehrung": t.get("currency") or "EUR",
+                        "konto": t.get("account_name") or "", "firma": t.get("account_firm") or ""} for t in rows[:8]]}
+
+
+def _kauf_zeilen(ids):
+    """Konto-Käufe (kind account_purchase) je Zahlungsmittel → {zm_id: [zeilen]}. Fehler → {} (Anzeige ohne Käufe, nie ein Abbruch)."""
+    if not ids:
+        return {}
+    try:
+        rows = A["_sb_all"]("transactions", {"select": "id,zahlungsmittel_id,amount,currency,occurred_at,account_name,account_firm",
+                                             "kind": "eq.account_purchase", "zahlungsmittel_id": K._in(ids), "order": "id.asc"}) or []
+    except Exception as e:
+        print(f"[zm] ⚠️ Käufe: {type(e).__name__}", flush=True)
+        return {}
+    out = {}
+    for r in rows:
+        out.setdefault(str(r.get("zahlungsmittel_id")), []).append(r)
+    return out
+
+
+def _stichtage(konto_ids, bank=None):
+    """Stichtag je Bankkonto = Datum der jüngsten Bank-Buchung aus Kontoauszug oder Sheet (quelle auszug/sheet). Review FI4: nicht das Ende eines
+    nur gelesenen Auszugs (dessen Zeilen sind erst nach dem Übernehmen gebucht) und nicht Hand-Buchungen (Zahlung von/an HT decken keine Käufe ab).
+    Ohne solche Buchung → kein Stichtag (alle Käufe vorgemerkt). bank bleibt als Parameter für alte Aufrufer."""
+    out = {}
+    if not konto_ids:
+        return out
+    try:
+        for b in A["_sb_all"]("bank_buchungen", {"select": "id,konto_id,datum,quelle", "konto_id": K._in(konto_ids),
+                                                 "quelle": "in.(auszug,sheet)", "order": "id.asc"}) or []:
+            k, d = str(b.get("konto_id")), str(b.get("datum") or "")[:10]
+            if d and (not out.get(k) or d > out[k]):
+                out[k] = d
+    except Exception as e:
+        print(f"[zm] ⚠️ Stichtag: {type(e).__name__}", flush=True)
+    return out
+
+
 def _tx_anzahl(ids):
     """Buchungen je Zahlungsmittel aus transactions. Fehlt die Spalte noch (SQL nicht eingespielt) → {} und ok=False."""
     if not ids:
@@ -189,7 +236,15 @@ def _liste_der_id(uid):
 
 
 def _standard_setzen(uid, zid):
-    """Erst alle anderen der ID ab, dann dieses an — umgekehrt scheiterte es am Index „ein Standard je ID“."""
+    """Standard der ID auf zid. FI4 (Prüfer-Hinweis FI2): atomar über die RPC zahlungsmittel_standard_setzen (eine Transaktion,
+    sql/2026-11-30_fi4_kauf_zahlungsmittel.sql). Fehlt die Funktion noch (SQL nicht eingespielt), der alte Weg in zwei Schritten:
+    erst alle anderen der ID ab, dann dieses an — umgekehrt scheiterte es am Index „ein Standard je ID“."""
+    if zid:
+        try:
+            K._sb("POST", "rpc/zahlungsmittel_standard_setzen", body={"p_id": str(zid)})
+            return
+        except Exception as e:
+            print(f"[zm] Standard per RPC nicht möglich ({type(e).__name__}) — zwei Schritte", flush=True)
     jetzt = datetime.now(timezone.utc).isoformat()
     K._sb("PATCH", "zahlungsmittel", {"user_id": f"eq.{uid}", "standard": "eq.true", "id": f"neq.{zid}"},
           body={"standard": False, "updated_at": jetzt}, prefer="return=minimal")
@@ -251,6 +306,8 @@ def registrieren(app, ns, bank_app):
             bank = _bank_daten([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")])
             wal = _wallet_saldo({(str(z["user_id"]), str(z["wallet_adresse"])) for z in zm if z.get("wallet_adresse")})
             tx, tx_ok = _tx_anzahl([str(z["id"]) for z in zm])
+            kaeufe = _kauf_zeilen([str(z["id"]) for z in zm])                         # FI4: Konto-Käufe je Zahlungsmittel
+            stich = _stichtage([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")], bank)
             # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
             # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
             drin = {}
@@ -271,6 +328,8 @@ def registrieren(app, ns, bank_app):
                 z["buchungen"] = (tx.get(str(z["id"])) or 0) + ((b or {}).get("anzahl") or 0)
                 z["belegt"] = belegt(z, {str(z.get("bank_konto_id")): (b or {}).get("anzahl") or 0}, tx)
                 z["art"] = art_von(z)
+                z["kaeufe"] = kaeufe_rechnen(kaeufe.get(str(z["id"])) or [],
+                                             stich.get(str(z.get("bank_konto_id") or "")) if z["art"] == "konto" else None)
                 # FI3: die Adresse bleibt in der Antwort — das ID-Detail ordnet darüber die Wallet-Zeilen (id_wallets, live Bestände) zu;
                 # dieselben Admins sehen sie in der Meta-Wallet-Ansicht ohnehin voll
                 z["wallet"] = z["art"] == "wallet"
@@ -295,6 +354,33 @@ def registrieren(app, ns, bank_app):
             return _fehler("GET", e)
         return jsonify({"ok": True, "gruppe": next(x for x in gruppen if x["id"] == gid), "gruppen": gruppen, "personen": personen,
                         "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok})
+
+    @app.route("/zahlungsmittel/auswahl", methods=["GET", "OPTIONS"])
+    def zahlungsmittel_auswahl():
+        """FI4: aktive Zahlungsmittel EINER ID für das Feld „bezahlt mit“ beim Konto-Kauf → {ok, zahlungsmittel:[{id,name,art,waehrung,standard}]}.
+        Die eigene ID darf immer (Login = user_id oder ohne user_id), eine fremde nur mit dem Admin-Gate für ihre Gruppe (wie /admin/zahlungsmittel).
+        Nur Name/Art/Währung — keine Adresse, keine Salden."""
+        if request.method == "OPTIONS":
+            return "", 200
+        uid_login, err = A["_wd_login"]()           # derselbe Login-Check wie kapital_app._gate
+        if err:
+            return err
+        ziel = K._uuid(request.args.get("user_id")) or str(uid_login or "")
+        if not ziel:
+            return jsonify({"ok": False, "error": "user_id fehlt"}), 400
+        if ziel != str(uid_login):
+            erlaubt, err = K._gate()
+            if err:
+                return err
+            if not B._uid_gruppe(ziel) or not K._darf(erlaubt, B._uid_gruppe(ziel)):
+                return jsonify({"ok": False, "error": "ID nicht freigegeben"}), 403
+        try:
+            rows = K._sb("GET", "zahlungsmittel", {"select": _felder_sel(), "user_id": f"eq.{ziel}", "aktiv": "eq.true",
+                                                   "order": "standard.desc,created_at.asc,id.asc"}) or []
+        except Exception as e:
+            return _fehler("auswahl", e)
+        return jsonify({"ok": True, "zahlungsmittel": [{"id": str(z["id"]), "name": z.get("name") or "", "art": art_von(z),
+                                                        "waehrung": z.get("waehrung"), "standard": bool(z.get("standard"))} for z in rows]})
 
     @app.route("/admin/zahlungsmittel/eintrag", methods=["POST", "PATCH", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_eintrag():
