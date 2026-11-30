@@ -266,7 +266,7 @@ def buchungs_liste(bank, kaeufe, payouts, w_konto="EUR"):
         typ = "umbuchung" if art == "Umbuchung" else ("auszug" if q == "auszug" else "sheet" if q == "sheet" else "hand")
         out.append({"id": "b:" + str(b["id"]), "buchung_id": str(b["id"]), "datum": str(b.get("datum") or "")[:10], "typ": typ,
                     "text": b.get("text") or art, "sub": art if typ != "umbuchung" else "Umbuchung", "betrag": round(K._num(b.get("betrag")), 2),
-                    "waehrung": w_konto, "loeschbar": q == "hand"})
+                    "waehrung": w_konto, "loeschbar": q == "hand", "umbuchung_id": b.get("umbuchung_id")})
     for t in kaeufe or []:
         kauf = t.get("kind") == "account_purchase"
         b = round(K._num(t.get("amount")), 2)
@@ -508,6 +508,164 @@ def _firmen_daten(uids):
     except Exception as e:
         print(f"[zm] ⚠️ Firmen: {type(e).__name__}", flush=True)
     return {"firmen_std_da": da, "firmen_std": std, "firmen": {u: sorted(v.values(), key=str.lower) for u, v in firmen.items()}}
+
+
+# ── FI14 TRANSFER (Finn 30.11.2026: „Wenn ich Geld von Revolut auf sein OKX schicke … so und so viel Euro wurden geschickt, und so und so viel
+# Dollar kam raus“) — sql/2026-11-30_fi14_transfer.sql. Konto-Seiten buchen eine Umbuchungs-Zeile, Wallet-Seiten buchen NICHTS: deren Stand kommt live
+# von der Chain, der Transfer ist dort schon drin, sobald er on-chain ankommt (sonst zählte er doppelt). Die Wallet-Seite wird nur einer wallet_tx-Zeile
+# zugeordnet (Anzeige „Transfer von …“ an der on-chain-Bewegung).
+DOLLAR = ("USD", "USDT", "USDC", "USDT0", "USDC.E")
+_TRANSFER_DA = {"ja": None}
+
+
+def in_eur(betrag, waehrung, fx):
+    """REIN RECHNEND (Selbsttest): Betrag in € — EUR 1:1, Dollar und Dollar-Stables (USDT/USDC) × fx (€ je $), sonst None."""
+    w = str(waehrung or "").upper()
+    if w == "EUR":
+        return round(float(betrag), 2)
+    if w in DOLLAR:
+        return round(float(betrag) * float(fx), 2)
+    return None
+
+
+def ankunft_vorschlag(betrag, w_von, w_an, fx):
+    """REIN RECHNEND (Selbsttest): was beim Ziel ankommt, wenn nichts eingetragen ist — gleiche Klasse 1:1 (EUR→EUR, USD↔USDT↔USDC), sonst zum
+    EZB-Kurs (fx = € je $). Unbekannte Währung → None (muss eingetragen werden)."""
+    a, b = str(w_von or "").upper(), str(w_an or "").upper()
+    if a == b or (a in DOLLAR and b in DOLLAR):
+        return round(float(betrag), 2)
+    if a == "EUR" and b in DOLLAR and fx:
+        return round(float(betrag) / float(fx), 2)
+    if a in DOLLAR and b == "EUR":
+        return round(float(betrag) * float(fx), 2)
+    return None
+
+
+def transfer_gebuehr(betrag, w_von, betrag_an, w_an, fx):
+    """REIN RECHNEND (Selbsttest): Gebühr/Kursdifferenz in € = gesendet in € − angekommen in € (None, wenn eine Seite nicht in € rechenbar ist)."""
+    a, b = in_eur(betrag, w_von, fx), in_eur(betrag_an, w_an, fx)
+    return None if a is None or b is None else round(a - b, 2)
+
+
+def transfer_zuordnen(txs, richtung, betrag, datum, belegt=()):
+    """REIN RECHNEND (Selbsttest): passende on-chain-Bewegung (wallet_tx) für eine Wallet-Seite → tx_key | None. richtung 'rein'|'raus', Betrag
+    in Dollar-Stables höchstens 2 % bzw. 1 $ daneben, Tag höchstens 3 Tage vom Transfer-Tag, schon zugeordnete (belegt) nie doppelt; nächster gewinnt."""
+    try:
+        t0 = datetime.fromisoformat(str(datum)[:10])
+    except ValueError:
+        return None
+    best, best_wert = None, None
+    for t in txs or []:
+        if t.get("dir") != richtung or str(t.get("sym") or "").upper() not in DOLLAR or t.get("tx_key") in belegt:
+            continue
+        try:
+            tag = datetime.fromisoformat(str(t.get("ts") or "")[:10])
+        except ValueError:
+            continue
+        abst_tage = abs((tag - t0).days)
+        diff = abs(K._num(t.get("amount")) - float(betrag))
+        if abst_tage > 3 or diff > max(1.0, float(betrag) * 0.02):
+            continue
+        wert = (abst_tage, diff)
+        if best_wert is None or wert < best_wert:
+            best, best_wert = t.get("tx_key"), wert
+    return best
+
+
+def _de(x):
+    """2 Nachkommastellen im deutschen Format (1.234,50)."""
+    return f"{float(x):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def transfer_text(t, zid, namen):
+    """REIN RECHNEND (Selbsttest): (Haupttext, Unterzeile) eines Transfers aus Sicht von zid — „an Chris_OKX“ / „von Revolut“ und
+    „gesendet 1.000,00 EUR → angekommen 1.150,00 USDT · Differenz 12,00 €“."""
+    raus = str(t.get("von_zm")) == str(zid)
+    gegen = namen.get(str(t.get("nach_zm") if raus else t.get("von_zm"))) or "Zahlungsmittel"
+    sub = f"gesendet {_de(t.get('betrag'))} {t.get('waehrung')} → angekommen {_de(t.get('betrag_an'))} {t.get('waehrung_an')}"
+    if t.get("gebuehr_eur") is not None:
+        sub += f" · Differenz {_de(t.get('gebuehr_eur'))} €"
+    if t.get("notiz"):
+        sub += f" · {t.get('notiz')}"
+    return (("an " if raus else "von ") + gegen), sub
+
+
+def konto_transfers_markieren(liste, transfers, zid, namen):
+    """REIN RECHNEND (Selbsttest): Umbuchungs-Zeilen eines Kontos, die zu einem Transfer gehören (umbuchung_id = Transfer-id), werden typ 'transfer'
+    mit Gegenseite und gesendet/angekommen; Löschen über den Transfer (transfer_id)."""
+    tmap = {str(t["id"]): t for t in transfers or []}
+    for e in liste:
+        t = tmap.get(str(e.get("umbuchung_id") or ""))
+        if t:
+            e["typ"], e["transfer_id"], e["loeschbar"] = "transfer", str(t["id"]), True
+            e["text"], e["sub"] = transfer_text(t, zid, namen)
+    return liste
+
+
+def wallet_liste(txs, transfers, zid, namen):
+    """REIN RECHNEND (Selbsttest): Bewegungen einer Wallet = on-chain-Zeilen (wallet_tx, zählen im Live-Stand) + Transfers. Ein Transfer, der einer
+    on-chain-Zeile zugeordnet ist (gespeichert oder gefunden), steht AN dieser Zeile (typ 'transfer', keine eigene Zeile — sonst doppelt). Ohne
+    on-chain-Treffer eine eigene Zeile mit zaehlt False („noch nicht on-chain gesehen“), die nie in einen Saldo rechnet."""
+    out = []
+    zu = {}
+    da = {x.get("tx_key") for x in txs or []}
+    gespeichert = lambda t: t.get("wallet_tx_von") if str(t.get("von_zm")) == str(zid) else t.get("wallet_tx_nach")
+    # Gegenblick FI14: gespeicherte Zuordnungen zuerst belegen — eine Suche darf einem späteren Transfer seine on-chain-Zeile nicht wegnehmen
+    belegt = {gespeichert(t) for t in transfers or [] if gespeichert(t)}
+    for t in transfers or []:
+        raus = str(t.get("von_zm")) == str(zid)
+        key = gespeichert(t)
+        betrag = K._num(t.get("betrag") if raus else t.get("betrag_an"))
+        if key and key not in da:
+            key = None   # on-chain-Zeile nicht geladen (älter als die Liste) → eigene Zeile, damit der Transfer sichtbar + löschbar bleibt
+        elif not key:
+            key = transfer_zuordnen(txs, "raus" if raus else "rein", betrag, t.get("datum"), belegt)
+        if key and key not in zu:
+            belegt.add(key)
+            zu[key] = t
+        else:
+            text, sub = transfer_text(t, zid, namen)
+            out.append({"id": "z:" + str(t["id"]), "datum": str(t.get("datum") or "")[:10], "typ": "transfer", "text": text,
+                        "sub": sub + " · noch nicht on-chain gesehen", "betrag": round(-betrag if raus else betrag, 2),
+                        "waehrung": t.get("waehrung") if raus else t.get("waehrung_an"), "loeschbar": True, "transfer_id": str(t["id"]), "zaehlt": False})
+    for x in txs or []:
+        b = round(K._num(x.get("amount")), 2)
+        e = {"id": "w:" + str(x.get("tx_key")), "datum": str(x.get("ts") or "")[:10], "zeit": x.get("ts"), "typ": "chain",
+             "text": x.get("kommentar") or x.get("kategorie") or ("Eingang" if x.get("dir") == "rein" else "Ausgang"),
+             "sub": " · ".join(v for v in (str(x.get("chain") or "").upper(), x.get("kategorie") if x.get("kommentar") else None) if v),
+             "betrag": b if x.get("dir") == "rein" else -b, "waehrung": x.get("sym") or "USDT", "loeschbar": False, "hash": x.get("hash"),
+             "chain": x.get("chain")}
+        t = zu.get(x.get("tx_key"))
+        if t:
+            e["typ"], e["transfer_id"], e["loeschbar"] = "transfer", str(t["id"]), True
+            e["text"], e["sub"] = transfer_text(t, zid, namen)
+        out.append(e)
+    return sorted([x for x in out if x["datum"]], key=lambda x: (x["datum"], str(x.get("zeit") or ""), x["id"]), reverse=True)
+
+
+def _transfer_da():
+    """Gibt es die Tabelle zm_transfer (SQL FI14)? Nur ein Ja wird gemerkt."""
+    if _TRANSFER_DA["ja"]:
+        return True
+    try:
+        K._sb("GET", "zm_transfer", {"select": "id", "limit": "1"})
+        _TRANSFER_DA["ja"] = True
+    except Exception:
+        return False
+    return True
+
+
+def _wallet_txs(z, limit=400):
+    """on-chain-Bewegungen (wallet_tx) der Wallet-Adresse dieses Zahlungsmittels — nur Wallets DES Besitzers (id_wallets.person_uid)."""
+    adr = str(z.get("wallet_adresse") or "").strip().lower()
+    if not adr:
+        return []
+    ws = A["_sb_all"]("id_wallets", {"select": "id,address", "person_uid": f"eq.{z['user_id']}", "order": "id.asc"}) or []
+    ids = {str(w["id"]) for w in ws if str(w.get("address") or "").strip().lower() == adr}
+    if not ids:
+        return []
+    return K._sb("GET", "wallet_tx", {"select": "tx_key,chain,hash,ts,dir,amount,sym,other,kategorie,kommentar", "wallet_id": K._in(ids),
+                                      "order": "ts.desc", "limit": str(limit)}) or []
 
 
 def _fehler(wo, e):
@@ -936,7 +1094,7 @@ def registrieren(app, ns, bank_app):
                 return jsonify({"ok": False, "error": "Zahlungsmittel nicht gefunden"}), 404
             bank, w_konto = [], bank_waehrung(str(z.get("waehrung") or "EUR").upper())
             if z.get("bank_konto_id"):
-                bank = A["_sb_all"]("bank_buchungen", {"select": "id,datum,betrag,text,art,quelle,created_at", "konto_id": f"eq.{z['bank_konto_id']}",
+                bank = A["_sb_all"]("bank_buchungen", {"select": "id,datum,betrag,text,art,quelle,created_at,umbuchung_id", "konto_id": f"eq.{z['bank_konto_id']}",
                                                        "order": "datum.desc,created_at.desc,id.asc"}) or []
                 k = K._sb("GET", "bank_konten", {"select": "waehrung", "id": f"eq.{z['bank_konto_id']}"}) or []
                 w_konto = str((k[0] if k else {}).get("waehrung") or w_konto).upper()
@@ -949,10 +1107,26 @@ def registrieren(app, ns, bank_app):
             except Exception:
                 payouts = []
             staende, _ = _staende([zid])
-            return jsonify({"ok": True, "zahlungsmittel": {"id": zid, "name": z.get("name"), "waehrung": z.get("waehrung"), "art": art_von(z),
+            liste = buchungs_liste(bank, kaeufe, payouts, w_konto)
+            # FI14: Transfers dieses Zahlungsmittels (beide Richtungen) — Konto: an den Umbuchungs-Zeilen; Wallet: an der on-chain-Bewegung
+            transfers, t_da = [], _transfer_da()
+            if t_da:
+                transfers = K._sb("GET", "zm_transfer", {"select": "id,von_zm,nach_zm,datum,betrag,waehrung,betrag_an,waehrung_an,gebuehr_eur,notiz,"
+                                                                   "wallet_tx_von,wallet_tx_nach", "or": f"(von_zm.eq.{zid},nach_zm.eq.{zid})",
+                                                         "order": "datum.desc"}) or []
+            namen = {str(x["id"]): x.get("name") for x in _liste_der_id(str(z["user_id"]))}
+            art = art_von(z)
+            if art == "wallet":
+                # Käufe/Payouts mit dieser Wallet laufen on-chain schon durch den Live-Stand → nur zur Info (zaehlt False), nie in einen Saldo
+                info = [dict(e, zaehlt=False) for e in liste]
+                liste = sorted(wallet_liste(_wallet_txs(z), transfers, zid, namen) + info,
+                               key=lambda x: (x["datum"], str(x.get("zeit") or ""), x["id"]), reverse=True)
+            else:
+                liste = konto_transfers_markieren(liste, transfers, zid, namen)
+            return jsonify({"ok": True, "zahlungsmittel": {"id": zid, "name": z.get("name"), "waehrung": z.get("waehrung"), "art": art,
                                                            "bank_konto_id": z.get("bank_konto_id")},
-                            "buchungen": buchungs_liste(bank, kaeufe, payouts, w_konto), "staende": (staende.get(zid) or [])[:STAND_VERLAUF],
-                            "konto_waehrung": w_konto})
+                            "buchungen": liste, "staende": (staende.get(zid) or [])[:STAND_VERLAUF],
+                            "konto_waehrung": w_konto if art != "wallet" else str(z.get("waehrung") or "USDT").upper(), "transfer_da": t_da})
         except Exception as e:
             return _fehler("buchungen", e)
 
@@ -1001,6 +1175,88 @@ def registrieren(app, ns, bank_app):
             return jsonify({"ok": True, "umbuchung_id": uid_u})
         except Exception as e:
             return _fehler("umbuchung", e)
+
+    @app.route("/admin/zahlungsmittel/transfer", methods=["POST", "DELETE", "OPTIONS"])
+    def admin_zahlungsmittel_transfer():
+        """FI14 Transfer zwischen zwei Zahlungsmitteln DERSELBEN ID (Konto ↔ Konto, Konto ↔ Wallet, Wallet ↔ Wallet). POST {von, nach, datum,
+        betrag > 0 (gesendet, Währung der Quelle), betrag_an? (angekommen, Währung des Ziels; leer = Vorschlag 1:1 bzw. EZB-Kurs), notiz?} →
+        RPC zm_transfer_buchen (eine Transaktion). DELETE {id} → Transfer weg, seine Bank-Zeilen gehen per Trigger mit.
+        Ohne SQL FI14: Konto ↔ Konto wie die FI12-Umbuchung, mit Wallet 503 mit Grund."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        try:
+            if request.method == "DELETE":
+                tid = K._uuid(body.get("id"))
+                rows = (K._sb("GET", "zm_transfer", {"select": "id,von_zm", "id": f"eq.{tid}"}) or []) if tid and _transfer_da() else []
+                if not rows or not _zm_erlaubt(str(rows[0]["von_zm"]), erlaubt):
+                    return jsonify({"ok": False, "error": "Transfer nicht gefunden"}), 404
+                K._sb("DELETE", "zm_transfer", {"id": f"eq.{tid}"}, prefer="return=minimal")
+                return jsonify({"ok": True})
+            zv, za = _zm_erlaubt(K._uuid(body.get("von")), erlaubt), _zm_erlaubt(K._uuid(body.get("nach")), erlaubt)
+            if not zv or not za or str(zv["id"]) == str(za["id"]):
+                return jsonify({"ok": False, "error": "Zwei verschiedene Zahlungsmittel wählen"}), 400
+            if str(zv["user_id"]) != str(za["user_id"]):
+                return jsonify({"ok": False, "error": "Transfer nur zwischen Zahlungsmitteln derselben ID"}), 400
+            try:
+                b = round(float(str(body.get("betrag")).replace(",", ".")), 2)
+                b_an_roh = body.get("betrag_an")
+                b_an = None if b_an_roh in (None, "") else round(float(str(b_an_roh).replace(",", ".")), 2)
+            except ValueError:
+                return jsonify({"ok": False, "error": "Betrag ist keine Zahl"}), 400
+            if not (0 < b < 1e9) or (b_an is not None and not (0 < b_an < 1e9)):
+                return jsonify({"ok": False, "error": "Betrag größer 0"}), 400
+            tag = K._datum(body.get("datum"))
+            if not tag:
+                return jsonify({"ok": False, "error": "Datum JJJJ-MM-TT"}), 400
+
+            def waehrung(z):
+                if art_von(z) == "wallet":
+                    return str(z.get("waehrung") or "USDT").upper()
+                k = K._sb("GET", "bank_konten", {"select": "waehrung", "id": f"eq.{z['bank_konto_id']}"}) or [] if z.get("bank_konto_id") else []
+                return str((k[0] if k else {}).get("waehrung") or bank_waehrung(str(z.get("waehrung") or "EUR").upper())).upper()
+            for z in (zv, za):
+                if art_von(z) == "konto" and not z.get("bank_konto_id"):
+                    return jsonify({"ok": False, "error": f"„{z.get('name')}“ hat kein Bankkonto — erst „Stand setzen“ bzw. Konto neu anlegen"}), 400
+            w_von, w_an = waehrung(zv), waehrung(za)
+            fx = K._num((K.tageskurs() or {}).get("fx")) or 0.85
+            if b_an is None:
+                b_an = ankunft_vorschlag(b, w_von, w_an, fx)
+                if b_an is None:
+                    return jsonify({"ok": False, "error": f"Angekommen ({w_an}) eintragen — {w_von} → {w_an} ist nicht umrechenbar"}), 400
+            gebuehr = transfer_gebuehr(b, w_von, b_an, w_an, fx)
+            notiz = _txt(body.get("notiz"), 200)
+            von = K._admin_uid() or None
+            text_von = (f"an {za.get('name') or 'Zahlungsmittel'}" + (f" · {notiz}" if notiz else ""))[:300]
+            text_an = (f"von {zv.get('name') or 'Zahlungsmittel'}" + (f" · {notiz}" if notiz else ""))[:300]
+            if not _transfer_da():
+                if zv.get("bank_konto_id") and za.get("bank_konto_id") and art_von(zv) == art_von(za) == "konto":
+                    # ohne SQL FI14 wie die FI12-Umbuchung (zwei Zeilen in EINER Einfügung) — Gebühr steht dann nur in der Antwort
+                    uid_u = K._uuid(str(__import__("uuid").uuid4()))
+                    A["sb_insert"]("bank_buchungen", [
+                        {"konto_id": zv["bank_konto_id"], "datum": tag, "betrag": -b, "art": B.UMBUCHUNG, "quelle": "hand", "umbuchung_id": uid_u, "text": text_von, "angelegt_von": von},
+                        {"konto_id": za["bank_konto_id"], "datum": tag, "betrag": b_an, "art": B.UMBUCHUNG, "quelle": "hand", "umbuchung_id": uid_u, "text": text_an, "angelegt_von": von}])
+                    return jsonify({"ok": True, "umbuchung_id": uid_u, "betrag_an": b_an, "gebuehr_eur": gebuehr, "als": "umbuchung"})
+                return jsonify({"ok": False, "error": "Transfer mit Wallet ist noch nicht eingerichtet (SQL FI14 fehlt: sql/2026-11-30_fi14_transfer.sql)"}), 503
+            # Wallet-Seite: passende on-chain-Bewegung gleich zuordnen (sonst später beim Anzeigen gesucht)
+            def belegte(z):   # Gegenblick FI14: on-chain-Zeilen, die schon einem Transfer gehören, nie zweimal vergeben
+                rows = K._sb("GET", "zm_transfer", {"select": "wallet_tx_von,wallet_tx_nach", "or": f"(von_zm.eq.{z['id']},nach_zm.eq.{z['id']})"}) or []
+                return {k for r in rows for k in (r.get("wallet_tx_von"), r.get("wallet_tx_nach")) if k}
+            tx_von = transfer_zuordnen(_wallet_txs(zv), "raus", b, tag, belegte(zv)) if art_von(zv) == "wallet" else None
+            tx_an = transfer_zuordnen(_wallet_txs(za), "rein", b_an, tag, belegte(za)) if art_von(za) == "wallet" else None
+            tid = K._sb("POST", "rpc/zm_transfer_buchen", body={
+                "p_user": str(zv["user_id"]), "p_von": str(zv["id"]), "p_nach": str(za["id"]), "p_datum": tag,
+                "p_betrag": b, "p_waehrung": w_von, "p_betrag_an": b_an, "p_waehrung_an": w_an, "p_fx": fx, "p_gebuehr": gebuehr, "p_notiz": notiz,
+                "p_von_konto": str(zv["bank_konto_id"]) if art_von(zv) == "konto" else None,
+                "p_nach_konto": str(za["bank_konto_id"]) if art_von(za) == "konto" else None,
+                "p_text_von": text_von, "p_text_nach": text_an, "p_wallet_tx_von": tx_von, "p_wallet_tx_nach": tx_an, "p_angelegt": von})
+            return jsonify({"ok": True, "transfer_id": tid, "betrag_an": b_an, "waehrung": w_von, "waehrung_an": w_an, "gebuehr_eur": gebuehr,
+                            "onchain": bool(tx_von or tx_an)})
+        except Exception as e:
+            return _fehler("transfer " + request.method, e)
 
     @app.route("/admin/zahlungsmittel/stand", methods=["POST", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_stand():
@@ -1209,6 +1465,11 @@ def registrieren(app, ns, bank_app):
                     except Exception:
                         ist_belegt = True
                         grund = "Payout verknüpft"   # FI13: Grund für die Meldung „→ wird archiviert“
+                        try:   # Gegenblick FI14: ein Transfer (on delete restrict) hält es genauso fest
+                            if _transfer_da() and K._sb("GET", "zm_transfer", {"select": "id", "or": f"(von_zm.eq.{zid},nach_zm.eq.{zid})", "limit": "1"}):
+                                grund = "Transfer verknüpft"
+                        except Exception:
+                            pass
                 if ist_belegt:
                     A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"},
                                    {"aktiv": False, "standard": False, "updated_at": datetime.now(timezone.utc).isoformat()})

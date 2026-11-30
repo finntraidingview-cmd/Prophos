@@ -9554,6 +9554,26 @@
     #adm-pane-zm .zm-zeile > .zm-akt{grid-area:1 / 4 / span 2 / 5}
     #adm-pane-zm .zm-zeile .zm-zfirmen:empty{display:none}
   }
+  /* FI14: eigene Seite eines Zahlungsmittels — Rest des Bereichs ausgeblendet, Popup-Bausteine (.zmp-*) als flache Seite */
+  #adm-pane-zm.zm-seite-auf > :not(#zm-seite){display:none !important}
+  #zm-seite .zm-seite-innen{max-width:none;max-height:none;overflow:visible;box-shadow:none;transform:none;border-radius:var(--m-r-card,16px);border:1px solid var(--border-soft);display:block}
+  #zm-seite .zmd-zurueck{margin-bottom:12px;padding:6px 12px}
+  #zm-seite .zmp-leiste{flex-wrap:wrap;row-gap:8px} #zm-seite .zmp-leiste > .zmp-sub{margin-top:0}
+  #zm-seite .zmp-kopf b{font-size:20px} #zm-seite .zmp-saldo{font-size:22px}
+  #zm-seite .zmd-diff{font-size:12.5px;color:var(--ink-2);margin:-4px 0 12px} #zm-seite .zmd-diff span{color:var(--sub)} #zm-seite .zmd-diff small{display:block;color:var(--sub);margin-top:4px}
+  #zm-seite .zmd-tab{border-top:1px solid var(--border-soft)}
+  #zm-seite .zmd-z{display:grid;grid-template-columns:62px 92px minmax(0,1fr) minmax(110px,auto) minmax(110px,auto) 26px;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--border-soft);font-size:13px}
+  #zm-seite .zmd-z.zmd-k{font-size:11.5px;color:var(--sub);font-weight:600;padding:8px 0}
+  #zm-seite .zmd-z.info{opacity:.6}
+  #zm-seite .zmd-z .r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums} #zm-seite .zmd-z .g{color:var(--sub);font-variant-numeric:tabular-nums}
+  #zm-seite .zmp-art.transfer{background:color-mix(in srgb, var(--violet) 12%, transparent);color:var(--violet)} #zm-seite .zmp-art.chain{background:var(--surface-tint);color:var(--ink-2)}
+  @media (max-width:720px){
+    #zm-seite .zmd-z{grid-template-columns:48px minmax(0,1fr) auto 24px;row-gap:2px}
+    #zm-seite .zmd-z > :nth-child(2){grid-column:2;grid-row:2} #zm-seite .zmd-z > .zmp-txt{grid-column:2;grid-row:1}
+    #zm-seite .zmd-z > .zmp-betr{grid-column:3;grid-row:1} #zm-seite .zmd-z > .r.g{grid-column:3;grid-row:2;font-size:11.5px}
+    #zm-seite .zmd-z > :last-child{grid-column:4;grid-row:1 / span 2}
+    #zm-seite .zmd-z.zmd-k{display:none}
+  }
 </style>
 </head>
 <body>
@@ -15358,6 +15378,7 @@
           <!-- ID-DETAIL (FI3): alle Zahlungsmittel dieser ID in einer Liste — Art Wallet (Meta-Wallet-Logik, live Bestände) oder Konto (Bankkonto,
                Revolut, OKX … mit Buchungen); je Zeile aufklappbar. Daten: /admin/zahlungsmittel + Wallets/Bankkonten dieses Tabs. -->
           <div id="adm-pane-zm" hidden>
+            <div id="zm-seite" hidden></div><!-- FI14: eigene Ansicht eines Zahlungsmittels (Transaktionen + Transfer), ersetzt bei Bedarf den Rest des Bereichs -->
             <div class="zm-detail-kopf" hidden>
               <button type="button" class="btn btn-ghost" id="zm-zurueck" style="padding:7px 12px">← alle IDs</button>
               <div class="zm-titel" id="zm-titel">–</div>
@@ -17034,7 +17055,11 @@
     const hash = (location.hash || '').replace('#','')
     // Push-Link „…#fehlerbild=<pfad>“ (29.10.2026, 🔴 Nova ohne SL/TP): Radar öffnen, dann das Fehlerfoto als Overlay
     const fbPfad = /^fehlerbild=/.test(hash) ? decodeURIComponent(hash.slice(11)) : ''
-    const tab = fbPfad ? 'wdlive' : Object.keys(viewTitles).includes(hash) ? hash : 'accounts'
+    // FI14: …#kasse/zm/<id> = Seite eines Zahlungsmittels — die View davor öffnen, die Seite selbst sobald die Daten da sind (zmLaden)
+    const zmLink = hash.match(/^([a-z-]+)\/zm\/([0-9a-f-]{36})$/i)
+    if(zmLink){ window._zmSeiteWunsch = zmLink[2] }
+    const hashView = zmLink ? zmLink[1] : hash
+    const tab = fbPfad ? 'wdlive' : Object.keys(viewTitles).includes(hashView) ? hashView : 'accounts'
     switchView(tab)
     if(fbPfad) setTimeout(() => { try{ pulsFehlerbildZeigen(fbPfad) }catch(_){} }, 1200)
   }
@@ -25465,6 +25490,7 @@
     }
     window._finZmSchliessen = () => {
       if(!zmFinAn) return
+      if(zmD) zmSeiteZu(true)   // FI14
       zmFinAn = false; zmFinRo = false
       const pane = $('adm-pane-zm')
       if(pane){ pane.classList.remove('zm-fin', 'zm-nurlesen'); pane.hidden = true; const kopf = pane.querySelector('.zm-detail-kopf'); if(kopf) kopf.hidden = true }
@@ -25539,17 +25565,28 @@
       }catch(e){
         zmFehler = 'nicht geladen: ' + (e.message || e)
       }finally{ zmLaeuft = false; try{ window._fsRender?.() }catch(_){} }
+      zmSeiteWunschOeffnen()
       if(zmNochmal){ zmNochmal = false; await zmLaden() }
+    }
+    // FI14: Direktlink …#kasse/zm/<id> — sobald das Zahlungsmittel in den Daten steht, Person + Seite öffnen (einmal)
+    function zmSeiteWunschOeffnen(){
+      const id = window._zmSeiteWunsch; if(!id || !zmDaten || zmFinRo) return
+      const z = (zmDaten.zahlungsmittel || []).find(x => String(x.id) === id); if(!z) return
+      window._zmSeiteWunsch = ''
+      if(!zmFinAn && zmDetail !== String(z.user_id)) window._fsDetailOeffnen?.(String(z.user_id))
+      if(z.art === 'wallet' || z.bank_konto_id) zmDetailAuf(z)
     }
     window._zmOeffnen = () => zmLaden()
     window._zmKeinZugriff = () => { zmDaten = null; zmFehler = 'nur für Admins und Verwalter der Gruppe — Wallets stehen unter „Alle Wallets →“' }   // Review FI3: sonst ewig „Lade …“
-    window._zmGruppeNeu = () => { zmDaten = null; zmDetail = ''; zmForm = null; zmAuf.clear(); return zmLaden().catch(() => {}) }
+    window._zmGruppeNeu = () => { if(zmD) zmSeiteZu(true);   // Gegenblick FI14: Seite der alten Gruppe schließen
+      zmDaten = null; zmDetail = ''; zmForm = null; zmAuf.clear(); return zmLaden().catch(() => {}) }
     window._zmStub = d => { zmDaten = d; zmFehler = ''; try{ fsRender() }catch(_){} }   // Test-Haken wie _bkStub (ohne Login zeichnen)
     // FI5: Test-Haken für Wallets (Liste, Bestände, Transfers) — nur Stub-Zeichnen ohne Login, schreibt nichts
     window._zmWalStub = (liste, bal, tx) => { wallets = liste || []; for(const [id, v] of Object.entries(bal || {})) walBal.set(id, v); for(const [id, res] of Object.entries(tx || {})) walTxCache.set(id, { t: Date.now(), res }); try{ fsRender() }catch(_){} }
     window._fsDetailUid = () => zmDetail
     // Klick auf eine Person klappt auf, zweiter Klick zu (FI3-Nachtrag, wie „Käufe nach Person“)
-    window._fsDetailOeffnen = uid => { const u = String(uid || ''); zmDetail = zmDetail === u ? '' : u; zmForm = null; zmAuf.clear(); $('zm-l-msg').textContent = ''; fsRender() }
+    window._fsDetailOeffnen = uid => { if(zmD) zmSeiteZu(true); const u = String(uid || '');   // FI14: Personenwechsel schließt eine offene Seite
+      zmDetail = zmDetail === u ? '' : u; zmForm = null; zmAuf.clear(); $('zm-l-msg').textContent = ''; fsRender() }
     $('zm-zurueck')?.addEventListener('click', () => { zmDetail = ''; zmForm = null; fsRender() })
     $('fs-alle-wallets')?.addEventListener('click', () => window._admFinSichtSetzen?.('wallet', 'alle Wallets'))
     $('fs-alle-konten')?.addEventListener('click', () => { bkPerson = ''; window._admFinSichtSetzen?.('bank', 'alle Konten') })
@@ -25943,7 +25980,7 @@
           : (zmFinRo ? '<span class="zm-stern leer"></span>' : '<button type="button" class="zm-stern" data-zm-std title="Als Standard setzen">☆</button>')
         const ohne = zmStandDa() && z.art !== 'wallet' && !z.stand_saldo
         const wert = z.aktiv === false || ohne ? null : eur
-        const detail = z.art === 'konto' && !zmFinRo && !!z.bank_konto_id
+        const detail = !zmFinRo && (z.art === 'wallet' || !!z.bank_konto_id)   // FI14: beide öffnen die eigene Seite
         // FI13: beim Umbenennen steht der Name als Feld AUSSERHALB des Haupt-Knopfs (ein Eingabefeld im Knopf nähme keine Klicks/Tasten an)
         const umb = zmUmb === String(z.id) && !zmFinRo
         const nameHtml = umb ? `<span class="zm-zname zm-umb"><input type="text" data-zm-uname maxlength="80" value="${zmEsc(z.name)}" aria-label="Neuer Name"><span class="zm-q">Enter speichert · Esc bricht ab</span></span>`
@@ -25962,6 +25999,7 @@
       }
       zmTxFuellen()
       const umNeu = zmUmb && document.querySelector('#zm-ids [data-zm-uname]')
+      if(zmD && !zmD.form) zmDetailRender()   // FI14: offene Seite zieht Stand/Namen nach
       if(umNeu && umWert != null && umId === zmUmb){ umNeu.value = umWert; if(umFokus) umNeu.focus() }   // Gegenblick: nur in DIESELBE Zeile zurück
       if(umNeu) umNeu.disabled = zmUmbLaeuft
     }
@@ -26056,8 +26094,8 @@
       el.innerHTML = inner
       return el
     }
-    function zmPopupZu(id){ const el = document.getElementById(id); if(el){ el.classList.remove('auf'); el.setAttribute('aria-hidden', 'true') } if(id === 'zmd-popup') zmD = null }
-    document.addEventListener('keydown', ev => { if(ev.key === 'Escape'){ for(const id of ['zmn-popup', 'zmd-popup']) if(document.getElementById(id)?.classList.contains('auf')) zmPopupZu(id) } })
+    function zmPopupZu(id){ const el = document.getElementById(id); if(el){ el.classList.remove('auf'); el.setAttribute('aria-hidden', 'true') } }
+    document.addEventListener('keydown', ev => { if(ev.key === 'Escape'){ for(const id of ['zmn-popup']) if(document.getElementById(id)?.classList.contains('auf')) zmPopupZu(id) } })
     function zmNeuAuf(vorwahl){
       if(!zmDetail || zmFinRo) return
       zmNeu = { art: vorwahl || '', w: 'EUR', laeuft: false }
@@ -26156,117 +26194,190 @@
       finally{ zmNeu.laeuft = false; zmNeuPruefen() }
     }
 
-    /* ── FI12 KONTO-DETAIL (Finn: „Wenn ich jetzt hier auf das Konto draufdrücke, will ich alle Transaktionen da sehen und auch Transaktionen
-     * manuell hinzufügen können“) ── Kopf Name · Währung · Stand (€ ≈ $), „+ Transaktion“ (Einzahlung → Zahlung von HT, Auszahlung an Kunde,
-     * Umbuchung zu einem anderen Konto der ID — beide Seiten), darunter alle Buchungen neueste oben (/admin/zahlungsmittel/buchungen). */
-    let zmD = null   // { z, d, art, laeuft }
-    const ZMD_ART = { kauf: 'Kauf', payout: 'Payout', hand: 'Hand', umbuchung: 'Umbuchung', auszug: 'Auszug', sheet: 'Sheet' }
-    const zmKontoW = z => z.waehrung === 'USD' ? 'USD' : 'EUR'   // gebucht wird in der Währung des Bankkontos („beides“ = EUR)
+    /* ── FI14 ZAHLUNGSMITTEL-SEITE (Finn 30.11.2026: „Wenn ich auf ein Konto draufdrücke … will ich die Transaktionen cleaner sehen: nicht nur als
+     * Pop-up, sondern als eigene Ansicht, quasi als eigene Seite“ + „von Konten Transaktionen transferieren … so und so viel Euro wurden geschickt,
+     * und so und so viel Dollar kam raus“) ── Klick auf ein Zahlungsmittel (Konto UND Wallet) öffnet statt des FI12-Popups eine eigene Ansicht im
+     * Bereich #adm-pane-zm (Adresse …#kasse/zm/<id>, Zurück-Knopf und Browser-Zurück schließen sie). Kopf: Name · Währung · Stand € ≈ $; darunter
+     * „+ Transaktion“ (nur Konto: Einzahlung, Auszahlung an Kunde) und „⇄ Transfer“ (zu jedem anderen Zahlungsmittel der ID, Konto ↔ Wallet ↔ Konto,
+     * gesendet + angekommen getrennt, Differenz in €; POST /admin/zahlungsmittel/transfer). Tabelle Datum · Art · Text · Betrag ± · Saldo danach.
+     * Wallet: on-chain-Bewegungen aus wallet_tx (Stand live von der Chain) — ein Transfer steht AN der on-chain-Zeile, zählt nie doppelt. */
+    let zmD = null   // { z, d, art, form: '' | 'tx' | 'tr', laeuft }
+    const ZMD_ART = { kauf: 'Kauf', payout: 'Payout', hand: 'Hand', umbuchung: 'Umbuchung', auszug: 'Auszug', sheet: 'Sheet', transfer: 'Transfer', chain: 'On-chain' }
+    const zmKontoW = z => z.art === 'wallet' ? String(z.waehrung || 'USDT').toUpperCase() : z.waehrung === 'USD' ? 'USD' : 'EUR'   // Konto bucht in der Bankkonto-Währung („beides“ = EUR)
+    const ZM_DOLLAR = ['USD', 'USDT', 'USDC', 'USDT0', 'USDC.E']
+    const zmDollar = w => ZM_DOLLAR.includes(String(w || '').toUpperCase())
+    const zmGleich = (a, b) => String(a || '').toUpperCase() === String(b || '').toUpperCase() || (zmDollar(a) && zmDollar(b))
+    const zmInEur = (b, w) => { const { fx } = fsKurs(); return /^EUR$/i.test(w || '') ? Number(b) : zmDollar(w) ? Number(b) * fx : null }
+    function zmSeiteBasis(){ return (location.hash || '#kasse').split('/')[0] || '#kasse' }
     async function zmDetailAuf(z){
-      zmD = { z, d: null, art: 'ein', laeuft: false, form: false }
-      zmDetailRender()
-      const el = document.getElementById('zmd-popup'); el.classList.add('auf'); el.setAttribute('aria-hidden', 'false')
+      zmD = { z, d: null, art: 'ein', laeuft: false, form: '' }
+      const pane = $('adm-pane-zm'), seite = $('zm-seite'); if(!pane || !seite) return
+      pane.classList.add('zm-seite-auf'); seite.hidden = false
+      try{ if(!/\/zm\//.test(location.hash)) history.pushState({ zmSeite: String(z.id) }, '', zmSeiteBasis() + '/zm/' + encodeURIComponent(z.id)) }catch(_){}
+      zmDetailRender(); window.scrollTo(0, 0)
       await zmDetailLaden()
     }
+    function zmSeiteZu(ausVerlauf){
+      if(!zmD) return
+      zmD = null
+      const pane = $('adm-pane-zm'), seite = $('zm-seite')
+      pane?.classList.remove('zm-seite-auf'); if(seite){ seite.hidden = true; seite.innerHTML = '' }
+      if(!ausVerlauf && /\/zm\//.test(location.hash)){ try{ if(history.state?.zmSeite) history.back(); else history.replaceState(null, '', zmSeiteBasis()) }catch(_){} }
+      zmRender()
+    }
+    window.addEventListener('popstate', () => { if(zmD && !/\/zm\//.test(location.hash)) zmSeiteZu(true) })
+    window._zmSeiteStub = d => { if(zmD){ zmD.d = d; zmD.fehler = ''; zmDetailRender() } }   // Test-Haken wie _zmStub (Buchungen ohne Login zeichnen)
     async function zmDetailLaden(){
       const z = zmD?.z; if(!z) return
       try{
         const d = await rgApi('/admin/zahlungsmittel/buchungen?ansicht=admin&zm=' + encodeURIComponent(z.id))
         if(zmD?.z?.id !== z.id) return
+        if(zmD.form) zmDetailMerken()   // Gegenblick FI14: schon getippte Formular-Werte nicht wegzeichnen
         zmD.d = d; zmD.fehler = ''
       }catch(e){ if(zmD) zmD.fehler = e.message || String(e) }
       zmDetailRender()
     }
+    // „Saldo danach“: vom heutigen Stand rückwärts — nur Zeilen, die im Saldo zählen (zaehlt !== false), in der Saldo-Währung (Dollar-Stables
+    // = Dollar), bei Konten nur nach dem Stichtag des Stands (davor rechnet der Stand selbst, also „–“)
+    function zmSaldoDanach(l, z, sd){
+      const out = new Map(); if(sd.wert == null) return out
+      let lauf = Number(sd.wert); const stich = z.art === 'wallet' ? '' : String(z.stand?.stichtag || '').slice(0, 10)
+      // Gegenblick FI14: Käufe (t:) und Payouts (p:) eines Kontos zählen im Saldo nur „vorgemerkt“ — nach dem Bank-Stichtag (letzter Auszug bzw.
+      // letzte Bank-Buchung); davor stehen sie schon als Bank-Zeile drin und würden sonst doppelt abgezogen
+      const bankStich = z.art === 'wallet' ? '' : String(z.kaeufe?.stichtag || z.eingaenge?.stichtag || '').slice(0, 10)
+      for(const b of l){
+        if(b.zaehlt === false || !zmGleich(b.waehrung, sd.w) || (stich && String(b.datum) <= stich)) continue
+        if(bankStich && /^[tp]:/.test(String(b.id)) && String(b.datum) <= bankStich) continue
+        out.set(b.id, lauf); lauf -= Number(b.betrag) || 0
+      }
+      return out
+    }
     function zmDetailRender(){
-      if(!zmD) return
+      const seite = $('zm-seite'); if(!zmD || !seite) return
       const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === String(zmD.z.id)) || zmD.z
       zmD.z = z
-      const sd = zmSaldo(z), { fx } = fsKurs()
-      const eur = sd.wert == null ? null : /^EUR$/i.test(sd.w || '') ? sd.wert : /^(USD|USDT|USDC)$/i.test(sd.w || '') ? sd.wert * fx : null
-      const ohne = zmStandDa() && !z.stand_saldo
-      const l = zmD.d?.buchungen || []
-      const ziele = (zmDaten?.zahlungsmittel || []).filter(x => String(x.user_id) === String(z.user_id) && x.art === 'konto' && x.aktiv !== false && x.bank_konto_id && String(x.id) !== String(z.id))
-      const f = zmD.form, a = zmD.art
-      const el = zmPopupDom('zmd-popup', `<div class="zmp breit" role="dialog" aria-modal="true" aria-labelledby="zmd-name">
-        <div class="zmp-kopf"><div><b id="zmd-name">${zmEsc(z.name)}</b><div class="zmp-sub"><span class="zm-wchip" style="margin-left:0">${zmEsc(zmWChip(z.waehrung))}</span>
-          ${z.stand ? (z.stand.aus_start ? ' ab Startsaldo beim Anlegen' : ` Stand gesetzt am ${zmEsc(zmTag(z.stand.stichtag))}`) : (zmStandDa() ? ' <span class="zm-st offen"><i></i>Stand fehlt</span>' : '')}</div></div>
-          <div class="zmp-saldo">${eur == null || ohne ? '<span class="zm-strich">–</span>' : zmEurUsd(eur)}</div>
-          <button type="button" class="zmp-x" data-zmd-zu aria-label="Schließen">×</button></div>
-        <div class="zmp-leiste"><b>Transaktionen</b><span class="zmp-sub">${l.length ? '· ' + l.length : ''}</span>
-          <button type="button" class="btn btn-primary" data-zmd-neu style="margin-left:auto">+ Transaktion</button></div>
-        ${f ? `<div class="zmp-form">
+      const sd = zmSaldo(z), eur = sd.wert == null ? null : zmInEur(sd.wert, sd.w)
+      const ohne = zmStandDa() && z.art !== 'wallet' && !z.stand_saldo
+      const l = zmD.d?.buchungen || [], danach = zmSaldoDanach(l, z, sd)
+      const pers = (zmDaten?.personen || []).find(p => p.user_id === String(z.user_id))?.name || 'Person'
+      const andere = (zmDaten?.zahlungsmittel || []).filter(x => String(x.user_id) === String(z.user_id) && x.aktiv !== false && String(x.id) !== String(z.id)
+        && (x.art === 'wallet' || x.bank_konto_id))
+      const konto = z.art !== 'wallet' && !!z.bank_konto_id
+      const f = zmD.form, a = zmD.art, w = zmKontoW(z)
+      const wal = z.art === 'wallet' ? (typeof wallets !== 'undefined' ? wallets : []).find(x => String(x.address || '').toLowerCase() === String(z.wallet_adresse || '').toLowerCase() && String(x.person_uid || '') === String(z.user_id)) : null
+      const txForm = f === 'tx' ? `<div class="zmp-form">
           <div class="zmp-feld"><span>Art</span><div class="zmp-chips"><button type="button" data-zmd-art="ein" class="${a === 'ein' ? 'an' : ''}">Einzahlung</button>
-            <button type="button" data-zmd-art="aus" class="${a === 'aus' ? 'an' : ''}">Auszahlung an Kunde</button>
-            <button type="button" data-zmd-art="um" class="${a === 'um' ? 'an' : ''}"${ziele.length ? '' : ' disabled title="Kein zweites Konto bei dieser ID"'}>Umbuchung</button></div></div>
+            <button type="button" data-zmd-art="aus" class="${a === 'aus' ? 'an' : ''}">Auszahlung an Kunde</button></div></div>
           <div class="zmp-zwei"><label class="zmp-feld"><span>Datum</span><input id="zmd-tag" type="date" value="${zmEsc(zmD.tag || zmHeute())}" max="${zmHeute()}"></label>
-            <label class="zmp-feld"><span>Betrag (${zmKontoW(z)})</span><input id="zmd-betrag" type="number" step="0.01" min="0" placeholder="0,00" value="${zmEsc(zmD.betrag || '')}"></label></div>
-          ${a === 'um' ? `<div class="zmp-zwei"><label class="zmp-feld"><span>an Zahlungsmittel</span><select id="zmd-ziel">${ziele.map(x => `<option value="${zmEsc(x.id)}"${String(x.id) === String(zmD.ziel || '') ? ' selected' : ''}>${zmEsc(x.name)} · ${zmEsc(zmWChip(x.waehrung))}</option>`).join('')}</select></label>
-            <label class="zmp-feld" id="zmd-an-feld"><span id="zmd-an-l">kommt an als</span><input id="zmd-an" type="number" step="0.01" min="0"></label></div>` : ''}
+            <label class="zmp-feld"><span>Betrag (${zmEsc(w)})</span><input id="zmd-betrag" type="number" step="0.01" min="0" placeholder="0,00" value="${zmEsc(zmD.betrag || '')}"></label></div>
           <label class="zmp-feld"><span>Notiz <em>optional</em></span><input id="zmd-notiz" maxlength="200" value="${zmEsc(zmD.notiz || '')}"></label>
           <div class="zm-msgzeile" id="zmd-msg"></div>
           <div class="zmp-fuss"><button type="button" class="btn btn-ghost" data-zmd-ab>Abbrechen</button><button type="button" class="btn btn-primary" data-zmd-ok>Buchen</button></div>
-        </div>` : ''}
-        <div class="zmp-liste">${zmD.fehler ? `<div class="zm-msgzeile">Fehler: ${zmEsc(zmD.fehler)}</div>` : !zmD.d ? '<div class="zm-auf-leer">Lade …</div>' : !l.length ? '<div class="zm-auf-leer">Noch keine Transaktionen — oben „+ Transaktion“.</div>'
-          : l.map(b => `<div class="zmp-b"><span class="g">${zmEsc(zmTag(b.datum))}</span><span class="zmp-art ${zmEsc(b.typ)}">${zmEsc(ZMD_ART[b.typ] || b.typ)}</span>
+        </div>` : ''
+      const vonId = String(zmD.von || z.id), nachWahl = andere.concat([z]).filter(x => String(x.id) !== vonId)
+      const nachId = String(nachWahl.some(x => String(x.id) === String(zmD.nach)) ? zmD.nach : (nachWahl[0]?.id || ''))
+      const trForm = f === 'tr' ? `<div class="zmp-form">
+          <div class="zmp-zwei"><label class="zmp-feld"><span>von</span><select id="zmd-von">${[z].concat(andere).map(x => `<option value="${zmEsc(x.id)}"${String(x.id) === vonId ? ' selected' : ''}>${zmEsc(x.name)} · ${zmEsc(zmKontoW(x))}</option>`).join('')}</select></label>
+            <label class="zmp-feld"><span>nach</span><select id="zmd-nach">${nachWahl.map(x => `<option value="${zmEsc(x.id)}"${String(x.id) === nachId ? ' selected' : ''}>${zmEsc(x.name)} · ${zmEsc(zmKontoW(x))}</option>`).join('')}</select></label></div>
+          <div class="zmp-zwei"><label class="zmp-feld"><span id="zmd-b-l">gesendet</span><input id="zmd-betrag" type="number" step="0.01" min="0" placeholder="0,00" value="${zmEsc(zmD.betrag || '')}"></label>
+            <label class="zmp-feld"><span id="zmd-an-l">angekommen</span><input id="zmd-an" type="number" step="0.01" min="0" placeholder="0,00" value="${zmEsc(zmD.an || '')}"${zmD.anHand ? ' data-hand="1"' : ''}></label></div>
+          <div class="zmd-diff" id="zmd-diff"></div>
+          <div class="zmp-zwei"><label class="zmp-feld"><span>Datum</span><input id="zmd-tag" type="date" value="${zmEsc(zmD.tag || zmHeute())}" max="${zmHeute()}"></label>
+            <label class="zmp-feld"><span>Notiz <em>optional</em></span><input id="zmd-notiz" maxlength="200" value="${zmEsc(zmD.notiz || '')}"></label></div>
+          <div class="zm-msgzeile" id="zmd-msg"></div>
+          <div class="zmp-fuss"><button type="button" class="btn btn-ghost" data-zmd-ab>Abbrechen</button><button type="button" class="btn btn-primary" data-zmd-ok>Transfer buchen</button></div>
+        </div>` : ''
+      seite.innerHTML = `<div class="zmp zm-seite-innen">
+        <button type="button" class="btn btn-ghost zmd-zurueck" data-zmd-zu>← ${zmEsc(pers)}</button>
+        <div class="zmp-kopf"><div><b id="zmd-name">${zmEsc(z.name)}</b><div class="zmp-sub"><span class="zm-wchip" style="margin-left:0">${zmEsc(zmWChip(z.waehrung))}</span>
+          ${z.art === 'wallet' ? ' On-chain-Wallet · Stand live' : z.stand ? (z.stand.aus_start ? ' ab Startsaldo beim Anlegen' : ` Stand gesetzt am ${zmEsc(zmTag(z.stand.stichtag))}`) : (zmStandDa() ? ' <span class="zm-st offen"><i></i>Stand fehlt</span>' : '')}</div></div>
+          <div class="zmp-saldo">${eur == null || ohne ? '<span class="zm-strich">–</span>' : zmEurUsd(eur)}</div></div>
+        <div class="zmp-leiste"><b>Transaktionen</b><span class="zmp-sub">${l.length ? '· ' + l.length : ''}</span>
+          <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+            ${wal ? '<button type="button" class="btn btn-ghost" data-zmd-meta>Meta Wallet →</button>' : ''}
+            ${konto ? '<button type="button" class="btn btn-ghost" data-zmd-neu>+ Transaktion</button>' : ''}
+            <button type="button" class="btn btn-primary" data-zmd-tr${andere.length ? '' : ' disabled title="Kein zweites Zahlungsmittel bei dieser ID"'}>⇄ Transfer</button></span></div>
+        ${txForm}${trForm}
+        <div class="zmd-tab">${zmD.fehler ? `<div class="zm-msgzeile">Fehler: ${zmEsc(zmD.fehler)}</div>` : !zmD.d ? '<div class="zm-auf-leer">Lade …</div>' : !l.length ? '<div class="zm-auf-leer">Noch keine Transaktionen.</div>'
+          : `<div class="zmd-z zmd-k"><span>Datum</span><span>Art</span><span>Text</span><span class="r">Betrag</span><span class="r">Saldo danach</span><span></span></div>` + l.map(b => `<div class="zmd-z${b.zaehlt === false ? ' info' : ''}">
+            <span class="g">${zmEsc(zmTag(b.datum))}</span><span><span class="zmp-art ${zmEsc(b.typ)}">${zmEsc(ZMD_ART[b.typ] || b.typ)}</span></span>
             <span class="zmp-txt">${zmEsc(b.text || '–')}${b.sub && b.sub !== b.text ? `<small>${zmEsc(b.sub)}</small>` : ''}</span>
             <span class="zmp-betr ${Number(b.betrag) < 0 ? 'minus' : 'plus'}">${Number(b.betrag) > 0 ? '+' : ''}${zmEsc(zmGeld(b.betrag, b.waehrung))}</span>
-            ${b.loeschbar ? `<button type="button" class="zm-knopf" data-zmd-del="${zmEsc(b.buchung_id)}" title="${b.typ === 'umbuchung' ? 'Umbuchung löschen (beide Seiten)' : 'Buchung löschen'}">×</button>` : '<span></span>'}</div>`).join('')}</div>
-      </div>`)
-      el.onclick = ev => {
-        if(ev.target === el){ zmPopupZu('zmd-popup'); return }
-        const t = ev.target.closest('[data-zmd-zu],[data-zmd-neu],[data-zmd-ab],[data-zmd-art],[data-zmd-ok],[data-zmd-del]'); if(!t) return
-        if('zmdZu' in t.dataset){ zmPopupZu('zmd-popup'); return }
-        if('zmdNeu' in t.dataset){ zmD.form = !zmD.form; zmD.art = 'ein'; zmD.betrag = ''; zmD.notiz = ''; zmDetailRender(); setTimeout(() => document.getElementById('zmd-betrag')?.focus(), 0); return }
-        if('zmdAb' in t.dataset){ zmD.form = false; zmDetailRender(); return }
-        if('zmdArt' in t.dataset){ zmDetailMerken(); zmD.art = t.dataset.zmdArt; zmDetailRender(); zmDetailAnRechnen(); return }
-        if('zmdOk' in t.dataset){ zmDetailBuchen(t); return }
-        if('zmdDel' in t.dataset){ zmDetailLoeschen(t.dataset.zmdDel, t) }
+            <span class="r g">${danach.has(b.id) ? zmEsc(zmGeld(danach.get(b.id), sd.w)) : '–'}</span>
+            ${b.loeschbar ? `<button type="button" class="zm-knopf" data-zmd-del="${zmEsc(b.transfer_id || b.buchung_id)}"${b.transfer_id ? ' data-zmd-tdel' : ''} title="${b.transfer_id ? 'Transfer löschen (beide Seiten)' : b.typ === 'umbuchung' ? 'Umbuchung löschen (beide Seiten)' : 'Buchung löschen'}">×</button>` : '<span></span>'}</div>`).join('')}</div>
+      </div>`
+      seite.onclick = ev => {
+        const t = ev.target.closest('[data-zmd-zu],[data-zmd-neu],[data-zmd-tr],[data-zmd-ab],[data-zmd-art],[data-zmd-ok],[data-zmd-del],[data-zmd-meta]'); if(!t) return
+        if('zmdZu' in t.dataset){ zmSeiteZu(); return }
+        if('zmdMeta' in t.dataset){ if(wal){ zmSeiteZu(); zmFinZuAdmin(); zmZuWallet(wal) } return }
+        if('zmdNeu' in t.dataset){ zmD.form = zmD.form === 'tx' ? '' : 'tx'; zmD.art = 'ein'; zmD.betrag = ''; zmD.notiz = ''; zmDetailRender(); setTimeout(() => $('zmd-betrag')?.focus(), 0); return }
+        if('zmdTr' in t.dataset){ zmD.form = zmD.form === 'tr' ? '' : 'tr'; zmD.von = String(z.id); zmD.nach = ''; zmD.betrag = ''; zmD.an = ''; zmD.anHand = false; zmD.notiz = ''; zmDetailRender(); setTimeout(() => $('zmd-betrag')?.focus(), 0); return }
+        if('zmdAb' in t.dataset){ zmD.form = ''; zmDetailRender(); return }
+        if('zmdArt' in t.dataset){ zmDetailMerken(); zmD.art = t.dataset.zmdArt; zmDetailRender(); return }
+        if('zmdOk' in t.dataset){ zmD.form === 'tr' ? zmTransferBuchen(t) : zmDetailBuchen(t); return }
+        if('zmdDel' in t.dataset){ zmDetailLoeschen(t.dataset.zmdDel, t, 'zmdTdel' in t.dataset) }
       }
-      el.oninput = ev => { if(ev.target.id === 'zmd-an') ev.target.dataset.hand = '1'; if(ev.target.id === 'zmd-betrag') zmDetailAnRechnen() }
-      el.onchange = ev => { if(ev.target.id === 'zmd-ziel'){ delete document.getElementById('zmd-an')?.dataset.hand; zmDetailAnRechnen() } }
-      zmDetailAnRechnen()
+      seite.oninput = ev => { if(ev.target.id === 'zmd-an'){ ev.target.dataset.hand = '1'; zmD.anHand = true } if(ev.target.id === 'zmd-betrag' || ev.target.id === 'zmd-an') zmTransferRechnen() }
+      seite.onchange = ev => { if(ev.target.id === 'zmd-von' || ev.target.id === 'zmd-nach'){ zmDetailMerken(); if(ev.target.id === 'zmd-von') zmD.nach = ''; delete $('zmd-an')?.dataset.hand; zmD.anHand = false; zmD.an = ''; zmDetailRender() } }
+      zmTransferRechnen()
     }
-    function zmDetailMerken(){ if(!zmD) return; const v = id => document.getElementById(id)?.value; zmD.tag = v('zmd-tag') || zmD.tag; zmD.betrag = v('zmd-betrag') ?? zmD.betrag; zmD.notiz = v('zmd-notiz') ?? zmD.notiz; zmD.ziel = v('zmd-ziel') || zmD.ziel }
-    function zmDetailAnRechnen(){
-      const feld = document.getElementById('zmd-an-feld'), zsel = document.getElementById('zmd-ziel'); if(!feld || !zsel || !zmD) return
-      const ziel = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zsel.value)
-      const wa = zmKontoW(zmD.z), wb = ziel ? zmKontoW(ziel) : wa
-      feld.hidden = wa === wb   // gleiche Währung: kommt 1:1 an
-      document.getElementById('zmd-an-l').textContent = `kommt an als (${wb})`
-      const an = document.getElementById('zmd-an'), b = Number(document.getElementById('zmd-betrag')?.value) || 0, { fx } = fsKurs()
-      if(wa !== wb && !an.dataset.hand) an.value = b ? (wa === 'EUR' ? b / fx : b * fx).toFixed(2) : ''
+    function zmDetailMerken(){ if(!zmD) return; const v = id => document.getElementById(id)?.value; zmD.tag = v('zmd-tag') || zmD.tag; zmD.betrag = v('zmd-betrag') ?? zmD.betrag; zmD.notiz = v('zmd-notiz') ?? zmD.notiz; zmD.von = v('zmd-von') || zmD.von; zmD.nach = v('zmd-nach') || zmD.nach; zmD.an = v('zmd-an') ?? zmD.an }
+    // Transfer: Währungen an die Felder, „angekommen“ als Vorschlag (1:1 in derselben Klasse, sonst EZB-Kurs; überschreibbar), Differenz in €
+    function zmTransferRechnen(){
+      if(zmD?.form !== 'tr') return
+      const alle = zmDaten?.zahlungsmittel || [], von = alle.find(x => String(x.id) === $('zmd-von')?.value), nach = alle.find(x => String(x.id) === $('zmd-nach')?.value)
+      if(!von || !nach) return
+      const wv = zmKontoW(von), wn = zmKontoW(nach), { fx } = fsKurs()
+      $('zmd-b-l').textContent = `gesendet (${wv})`; $('zmd-an-l').textContent = `angekommen (${wn})`
+      const b = Number($('zmd-betrag')?.value) || 0, an = $('zmd-an')
+      if(!an.dataset.hand) an.value = !b ? '' : zmGleich(wv, wn) ? b.toFixed(2) : /^EUR$/i.test(wv) && zmDollar(wn) ? (b / fx).toFixed(2) : zmDollar(wv) && /^EUR$/i.test(wn) ? (b * fx).toFixed(2) : ''
+      const ae = zmInEur(b, wv), ne = zmInEur(Number(an.value) || 0, wn), d = $('zmd-diff')
+      d.innerHTML = b && ae != null && ne != null && Number(an.value) ? `Gebühr / Kursdifferenz: <b>${zmEsc(zmEurNf.format(ae - ne))} €</b> <span>(gesendet ≈ ${zmEsc(zmEurNf.format(ae))} €, angekommen ≈ ${zmEsc(zmEurNf.format(ne))} € · 1 € = ${zmEsc((1 / fx).toFixed(4))} $)</span>`
+        + (von.art === 'wallet' || nach.art === 'wallet' ? '<small>Wallet-Seite: zählt über die Chain (Stand live) — der Transfer wird nur der on-chain-Bewegung zugeordnet, nicht doppelt gebucht.</small>' : '') : ''
+    }
+    async function zmTransferBuchen(btn){
+      if(!zmD || zmD.laeuft) return
+      zmDetailMerken()
+      const m = $('zmd-msg'), b = Number(zmD.betrag), an = Number($('zmd-an')?.value)
+      m.className = 'zm-msgzeile'; m.textContent = ''
+      if(!(b > 0)){ m.textContent = 'Gesendeten Betrag eintragen (größer 0).'; return }
+      if(!(an > 0)){ m.textContent = 'Angekommenen Betrag eintragen — bei dieser Währungs-Kombination gibt es keinen Vorschlag.'; return }
+      if(!zmD.tag){ m.textContent = 'Datum fehlt.'; return }
+      zmD.laeuft = true; btn.disabled = true
+      try{
+        const d = await rgApi('/admin/zahlungsmittel/transfer?ansicht=admin', { method: 'POST', body: JSON.stringify({ von: zmD.von, nach: zmD.nach || $('zmd-nach')?.value, datum: zmD.tag, betrag: b, betrag_an: an, notiz: zmD.notiz || '' }) })
+        zmD.form = ''
+        await Promise.all([zmDetailLaden(), zmLaden(), (window._admBankErlaubt?.() ?? true) ? bkLaden() : null])
+        atToast('Transfer gebucht' + (d.gebuehr_eur != null ? ` · Differenz ${zmEurNf.format(d.gebuehr_eur)} €` : '') + (d.onchain ? ' · on-chain gefunden' : ''), 'ok')
+        zmDetailRender()
+      }catch(e){ const mm = $('zmd-msg'); if(mm){ mm.className = 'zm-msgzeile'; mm.textContent = 'Fehler: ' + (e.message || e) } atToast('Transfer nicht gebucht — ' + (e.message || e), 'warn') }
+      finally{ if(zmD) zmD.laeuft = false; btn.disabled = false }
     }
     async function zmDetailBuchen(btn){
       if(!zmD || zmD.laeuft) return
       zmDetailMerken()
-      const z = zmD.z, m = document.getElementById('zmd-msg'), b = Number(zmD.betrag)
+      const z = zmD.z, m = $('zmd-msg'), b = Number(zmD.betrag)
       m.className = 'zm-msgzeile'; m.textContent = ''
       if(!(b > 0)){ m.textContent = 'Betrag größer 0 eintragen — das Vorzeichen kommt aus der Art.'; return }
       if(!zmD.tag){ m.textContent = 'Datum fehlt.'; return }
       zmD.laeuft = true; btn.disabled = true
       try{
-        if(zmD.art === 'um'){
-          const an = document.getElementById('zmd-an-feld')?.hidden ? b : Number(document.getElementById('zmd-an')?.value)
-          if(!(an > 0)){ m.textContent = 'Betrag, der ankommt, eintragen.'; return }
-          await rgApi('/admin/zahlungsmittel/umbuchung?ansicht=admin', { method: 'POST', body: JSON.stringify({ von: z.id, an: zmD.ziel || document.getElementById('zmd-ziel')?.value, datum: zmD.tag, betrag: b, betrag_an: an, notiz: zmD.notiz || '' }) })
-        }else{
-          const art = zmD.art === 'aus' ? 'Auszahlung an Kunde' : 'Zahlung von HT'
-          await rgApi('/admin/bank/buchung?ansicht=admin', { method: 'POST', body: JSON.stringify({ konto_id: z.bank_konto_id, datum: zmD.tag, betrag: b, art, text: zmD.notiz || (zmD.art === 'aus' ? 'Auszahlung an Kunde' : 'Einzahlung') }) })
-        }
-        zmD.form = false
+        const art = zmD.art === 'aus' ? 'Auszahlung an Kunde' : 'Zahlung von HT'
+        await rgApi('/admin/bank/buchung?ansicht=admin', { method: 'POST', body: JSON.stringify({ konto_id: z.bank_konto_id, datum: zmD.tag, betrag: b, art, text: zmD.notiz || (zmD.art === 'aus' ? 'Auszahlung an Kunde' : 'Einzahlung') }) })
+        zmD.form = ''
         await Promise.all([zmDetailLaden(), zmLaden(), (window._admBankErlaubt?.() ?? true) ? bkLaden() : null])
         zmDetailRender()
-      }catch(e){ const mm = document.getElementById('zmd-msg'); if(mm){ mm.className = 'zm-msgzeile'; mm.textContent = 'Fehler: ' + (e.message || e) } }
+      }catch(e){ const mm = $('zmd-msg'); if(mm){ mm.className = 'zm-msgzeile'; mm.textContent = 'Fehler: ' + (e.message || e) } }
       finally{ if(zmD) zmD.laeuft = false; btn.disabled = false }
     }
-    async function zmDetailLoeschen(bid, btn){
-      if(!confirm('Diese Buchung löschen? (Eine Umbuchung wird auf beiden Seiten gelöscht.)')) return
+    async function zmDetailLoeschen(id, btn, istTransfer){
+      if(!confirm(istTransfer ? 'Diesen Transfer löschen? (Beide Seiten gehen weg; on-chain ändert sich nichts.)' : 'Diese Buchung löschen? (Eine Umbuchung wird auf beiden Seiten gelöscht.)')) return
       btn.disabled = true
       try{
-        await rgApi('/admin/bank/buchung?ansicht=admin', { method: 'DELETE', body: JSON.stringify({ id: bid }) })
+        await rgApi(istTransfer ? '/admin/zahlungsmittel/transfer?ansicht=admin' : '/admin/bank/buchung?ansicht=admin', { method: 'DELETE', body: JSON.stringify({ id }) })
         await Promise.all([zmDetailLaden(), zmLaden(), (window._admBankErlaubt?.() ?? true) ? bkLaden() : null])
         zmDetailRender()
-      }catch(e){ alert('Fehler: ' + (e.message || e)); btn.disabled = false }
+      }catch(e){ atToast('Nicht gelöscht — ' + (e.message || e), 'warn'); btn.disabled = false }
     }
     function zmZuBank(z){ bkPerson = String(z.user_id); bkKonto = String(z.bank_konto_id); window._admFinSichtSetzen?.('bank', z.name) }
     function zmZuWallet(w){
@@ -26363,7 +26474,8 @@
       if('zmTx' in t.dataset){ const w = wallets.find(x => String(x.id) === t.dataset.zmTx); if(w){ zmFinZuAdmin(); zmZuWallet(w) } return }
       if(!z) return
       // FI12 (Finn: „Wenn ich auf das Konto draufdrücke, will ich alle Transaktionen da sehen“): Konto → Konto-Detail; Wallet klappt wie bisher auf
-      if('zmAuf' in t.dataset){ if(z.art === 'konto' && !zmFinRo && z.bank_konto_id){ zmMenue = ''; zmRender(); zmDetailAuf(z); return } zmAuf.has(zid) ? zmAuf.delete(zid) : zmAuf.add(zid); zmRender(); return }
+      if('zmAuf' in t.dataset){ if(!zmFinRo && (z.art === 'wallet' || z.bank_konto_id)){ zmMenue = ''; zmDetailAuf(z); return }   // FI14: Konto UND Wallet → eigene Seite
+       zmAuf.has(zid) ? zmAuf.delete(zid) : zmAuf.add(zid); zmRender(); return }
       // FI9: Stand setzen / abbrechen / falsch eingetragenen entfernen
       if('zmStand' in t.dataset){ zmStandForm = zmStandForm === zid ? '' : zid; zmRender(); setTimeout(() => $('zm-ids')?.querySelector('[data-zm-stand-form] [data-sf="betrag"]')?.focus(), 0); return }
       if('zmStandAb' in t.dataset){ zmStandForm = ''; zmRender(); return }
@@ -26393,7 +26505,7 @@
         if(!confirm(frage)){ zmRender(); return }   // Menü sichtbar schließen
         zmSenden('DELETE', { id: zid }, d => {
           const nachf = d.neuer_standard ? (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === String(d.neuer_standard)) : null
-          const txt = (d.archiviert ? (d.grund === 'Payout verknüpft' ? `„${z.name}“ ist mit einem Payout verknüpft → archiviert.` : `„${z.name}“ hat ${d.grund || 'Buchungen'} → archiviert.`) : `„${z.name}“ gelöscht.`)
+          const txt = (d.archiviert ? (/ verknüpft$/.test(d.grund || '') ? `„${z.name}“ ist mit einem ${d.grund.replace(/ verknüpft$/, '')} verknüpft → archiviert.` : `„${z.name}“ hat ${d.grund || 'Buchungen'} → archiviert.`) : `„${z.name}“ gelöscht.`)
             + (d.neuer_standard ? ` Neuer Standard: ${nachf?.name || 'nächstes Zahlungsmittel'}.` : '')
           atToast(txt, d.archiviert ? 'warn' : 'ok')
           return txt
@@ -64467,7 +64579,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2389'
+  const OS_TAB_BUILD = '2026-09-22.2390'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
