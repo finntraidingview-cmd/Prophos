@@ -26191,6 +26191,7 @@ def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None):
     """REIN RECHNEND: Konten (accounts-Zeilen) → Hinweis-Zeilen [{konto_id, user_id, person, firma, konto, ende4, kauf, verlaengert_am, tage, rot}],
     nach Verlängerungstag sortiert. Nur FTMO Futures · challenge · Archiv reason 'blown' (archiv_je_konto aus fk1_archiv_je_konto) · ohne
     abo_gekuendigt_at. kauf_je_konto = {id: date} (erste Kauf-Buchung), sonst created_at (Dubai-Tag)."""
+    from zoneinfo import ZoneInfo   # ZI1: kein Modul-Import in app.py — ohne ihn NameError bei Konten ohne Kauf-Buchung
     aus = []
     for a in konten or ():
         kid, uid = str(a.get("id") or ""), str(a.get("user_id") or "")
@@ -26279,6 +26280,8 @@ def konto_abo_kuendigen():
         namen = _ap_namen()[0]
     except Exception:
         namen = {}
+    # ZI1 (30.11.2026): Import fehlte — seit FK1 warf jeder GET hier NameError → 500, „Abo kündigen“ erschien nie in „Braucht dich“
+    from zoneinfo import ZoneInfo
     heute = datetime.now(ZoneInfo("Asia/Dubai")).date()
     return jsonify({"ok": True, "faelle": fk1_faelle(konten, archiv, kauf, heute, namen)})
 
