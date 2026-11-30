@@ -44,5 +44,31 @@ for uid, soll in ((A, True), (B, True), (C, False)):
     check(bool(r) is soll, f"Apex für {'freigegebene' if soll else 'gesperrte'} ID {uid[:8]}: {'gefunden' if soll else 'nicht gefunden'}")
 check(app.ap_regel_finden(app.fdp_an_ids(an, firmen, A), "Topstep") is None, "Topstep (an=false, ohne an_ids) bleibt auch für A aus")
 
+print("3) Balance-Auto-Lesen (Prüfer S2): dieselbe Freigabe")
+KA = {"id": "k-a", "user_id": A, "firm": "Apex Trader", "name": "100k PAAPEX… → Funded", "account_type": "funded"}
+KC = {"id": "k-c", "user_id": C, "firm": "Apex Trader", "name": "100k PAAPEX… → Funded", "account_type": "funded"}
+KT = {"id": "k-t", "user_id": C, "firm": "Tradeify", "name": "150k TDFY… → Funded", "account_type": "funded"}
+erg = [k["id"] for k in app.ap_bal_gruppe_funded_filter([KA, KC, KT], firmen, [])]
+check(erg == ["k-a", "k-t"], "Gruppen-Filter: Apex nur für die freigegebene ID, Tradeify für alle")
+erg = [k["id"] for k in app.ap_bal_gruppe_funded_filter([KA, KC, KT], lambda _a: firmen, lambda _a: [])]
+check(erg == ["k-a", "k-t"], "Gruppen-Filter je Konto (UNT4): gleich")
+erg = [k["id"] for k in app.ap_bal_gruppe_funded_filter([KA, KC, KT], [TDFY, dict(APEX, an_ids=None), TOPS], [])]
+check(erg == ["k-t"], "ohne an_ids: Apex für niemanden (wie bisher)")
+
+_alt = {n: getattr(app, n) for n in ("_fdp_regeln_laden", "_sb_all", "_ap_bal_auto_addon_laden", "ap_deaktiviert_anwenden")}
+try:
+    app._fdp_regeln_laden = lambda: {"firmen": [TDFY, APEX, TOPS], "user_ids": [A, C]}
+    app._sb_all = lambda tab, params: ([dict(KA), dict(KC), dict(KT)] if tab == "accounts" else [])
+    app._ap_bal_auto_addon_laden = lambda schon: []
+    app.ap_deaktiviert_anwenden = lambda k: k
+    konten, _ = app._ap_bal_auto_funded_konten()
+    check(sorted(k["id"] for k in konten) == ["k-a", "k-t"], "Funded-Takt (HT): liest Apex nur für die freigegebene ID")
+    app._fdp_regeln_laden = lambda: {"firmen": [dict(TDFY, an=False), APEX, TOPS], "user_ids": [A, C]}
+    konten, _ = app._ap_bal_auto_funded_konten()
+    check([k["id"] for k in konten] == ["k-a"], "keine Firma an, nur an_ids: der Takt läuft trotzdem für die freigegebene ID")
+finally:
+    for n, f in _alt.items():
+        setattr(app, n, f)
+
 print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} FEHLER")
 sys.exit(1 if FEHLER else 0)

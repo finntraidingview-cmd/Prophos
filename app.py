@@ -48313,14 +48313,17 @@ def _ap_bal_auto_funded_konten():
     """Funded-Konten der im Funded-Planer eingeschalteten Firmen + Ende ihres letzten Trades → (konten, letzt). Ohne eingespielte
     funded_plan_regeln (oder ohne Firma an) leer — dann liest der Takt wie bisher nur die Planer-Konten."""
     reg = _fdp_regeln_laden()
-    an = [f for f in ((reg or {}).get("firmen") or []) if isinstance(f, dict) and f.get("an")]
+    firmen = [f for f in ((reg or {}).get("firmen") or []) if isinstance(f, dict)]
+    an = [f for f in firmen if f.get("an")]
     uids = [str(u) for u in ((reg or {}).get("user_ids") or [])]
+    # AP4 (Prüfer S2 30.11.2026): Firmen mit an=false, die eine ID über an_ids freigeben, liest der Takt für diese ID genauso wie der Planer plant
+    an_k = lambda a: fdp_an_ids(an, firmen, a.get("user_id"))   # noqa: E731
     konten = []
-    if an and uids:
+    if (an or any(f.get("an_ids") for f in firmen)) and uids:
         # WP3 (Master 23.11.2026): auch Winning Days — Fall Apex 100k WD, Lesung vor dem Payout, kein Lese-Auftrag (vorher nur Typ funded)
         konten = [a for a in _sb_all("accounts", {"select": AP_KONTO_FELDER + ",waiting_payout_since", "user_id": "in.(" + ",".join(uids) + ")",
                                                   "account_type": "in.(funded,winning_days)"}) or []
-                  if ap_regel_finden(an, a.get("firm")) and (globals().get("fdp_groesse_an") or (lambda _r, _a: True))(ap_regel_finden(an, a.get("firm")), a)]   # LF1: Größe aus → keine Lesung
+                  if ap_regel_finden(an_k(a), a.get("firm")) and (globals().get("fdp_groesse_an") or (lambda _r, _a: True))(ap_regel_finden(an_k(a), a.get("firm")), a)]   # LF1: Größe aus → keine Lesung
     # WP3b (Master 23.11.2026): Add-on-Konten (Striking Apex mit allen Startwerten, RTP Topstep) wie im fdp-Lauf am Firmen-/Größen-Schalter vorbei —
     # Fall Apex 100k Striking: Apex im Funded-Planer aus, Payout bestätigt, die Balance wurde nie nachgelesen. Eigener try: ein Fehler lässt den Rest unberührt
     try:
@@ -48656,14 +48659,17 @@ def ap_bal_gruppe_funded_filter(konten, firmen_fdp, firmen_fcp):
     """REIN RECHNEND (testbar): Funded → Firmen an im Funded-Planer, Funded CFD → Firmen an im Funded-CFD-Planer. Eine Firma, die kein Planer fährt, wird nicht gelesen."""
     an = lambda fs: [f for f in fs or () if isinstance(f, dict) and f.get("an")]
     ga = globals().get("fdp_groesse_an") or (lambda _r, _a: True)   # LF1; Selbsttest-Lader ziehen diese Funktion einzeln (dann wie bisher)
+    # AP4 (Prüfer S2 30.11.2026): Funded Futures auch über an_ids (fdp_an_ids) — wie fdp_planen; ohne die Funktion (Einzel-Lader) wie bisher
+    _ids = globals().get("fdp_an_ids") or (lambda a_, _f, _u: a_)
+    an_fdp = lambda fs, a: _ids(an(fs), [f for f in fs or () if isinstance(f, dict)], a.get("user_id"))   # noqa: E731
     if callable(firmen_fdp) or callable(firmen_fcp):   # UNT4: Firmen je Konto (Regel des Unternehmens der ID)
         fdp_f = firmen_fdp if callable(firmen_fdp) else (lambda _a: firmen_fdp)
         fcp_f = firmen_fcp if callable(firmen_fcp) else (lambda _a: firmen_fcp)
-        return [a for a in konten or () if ap_regel_finden(an(fcp_f(a) if a.get("account_type") == "funded_cfd" else fdp_f(a)), a.get("firm"))
-                and (a.get("account_type") == "funded_cfd" or ga(ap_regel_finden(an(fdp_f(a)), a.get("firm")), a))]   # LF1: Futures-Größe aus
-    fdp, fcp = an(firmen_fdp), an(firmen_fcp)
-    return [a for a in konten or () if ap_regel_finden(fcp if a.get("account_type") == "funded_cfd" else fdp, a.get("firm"))
-            and (a.get("account_type") == "funded_cfd" or ga(ap_regel_finden(fdp, a.get("firm")), a))]   # LF1
+        return [a for a in konten or () if ap_regel_finden(an(fcp_f(a)) if a.get("account_type") == "funded_cfd" else an_fdp(fdp_f(a), a), a.get("firm"))
+                and (a.get("account_type") == "funded_cfd" or ga(ap_regel_finden(an_fdp(fdp_f(a), a), a.get("firm")), a))]   # LF1: Futures-Größe aus
+    fcp = an(firmen_fcp)
+    return [a for a in konten or () if ap_regel_finden(fcp if a.get("account_type") == "funded_cfd" else an_fdp(firmen_fdp, a), a.get("firm"))
+            and (a.get("account_type") == "funded_cfd" or ga(ap_regel_finden(an_fdp(firmen_fdp, a), a.get("firm")), a))]   # LF1
 
 
 def ap_bal_auto_gruppen_tick(jetzt, reg=None):

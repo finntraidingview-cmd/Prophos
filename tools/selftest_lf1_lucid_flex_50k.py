@@ -203,7 +203,7 @@ SRC = open(os.path.join(WURZEL, "app.py"), encoding="utf-8").read()
 fp = SRC[SRC.index("def fdp_planen("):SRC.index("def fdp_planen(") + 12000]
 ok("and fdp_groesse_an(ap_regel_finden(an_von(a.get(\"user_id\")), a.get(\"firm\")), a)]" in fp and "else FDP_GRUND_GROESSE_AUS" in fp,
    "fdp_planen: Größe aus = nicht geplant, in „Heute nicht drin“ mit eigenem Grund")
-ok("if ap_regel_finden(an, a.get(\"firm\")) and (globals().get(\"fdp_groesse_an\") or (lambda _r, _a: True))(ap_regel_finden(an, a.get(\"firm\")), a)]" in SRC, "Balance-Takt HT: Größe aus → keine Lesung")
+ok("if ap_regel_finden(an_k(a), a.get(\"firm\")) and (globals().get(\"fdp_groesse_an\") or (lambda _r, _a: True))(ap_regel_finden(an_k(a), a.get(\"firm\")), a)]" in SRC, "Balance-Takt HT: Größe aus → keine Lesung")   # AP4: an_k = an + Freigabe je ID (an_ids)
 ok("if _fr and fdp_groesse_an(_fr, a):" in SRC, "Abhaken (AP6 Ziel → WD): Größe aus wie Firma aus")
 ok('_FDP_GR_BOOL = ("sl_hinter_liq", "an")' in SRC, "Einstellung: an je Größe als Schalter")
 sq = open(os.path.join(WURZEL, "sql", "2026-11-16_lucid_flex_50k.sql"), encoding="utf-8").read()
