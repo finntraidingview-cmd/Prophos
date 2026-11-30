@@ -73,7 +73,7 @@ GK_SONSTIGES = "Sonstiges"
 TOLERANZ_MIN = 250.0
 TOLERANZ_ANTEIL = 0.03         # Kurs-/CoinPayments-Aufschläge auf die Account-Käufe
 FUSION_FRISCH_S = 3600         # mt5_live-Zeile älter → Hand-Eingabe
-KURS_MERKEN_S = 6 * 3600
+KURS_MERKEN_S = 3600          # FI12 (Finn 30.11.2026: „in Prophos immer der Live-Wechselkurs“): stündlich statt 6 h
 TAKT_S = 3600
 TZ_TAG = "Asia/Dubai"          # Tageswert nach Finns Tag
 

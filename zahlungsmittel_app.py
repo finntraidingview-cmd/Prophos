@@ -33,10 +33,16 @@ import bank_auszug
 A = {}            # Namensraum von app.py — gefüllt in registrieren()
 B = None          # bank_app (Gruppen-, Mitglieder-, Namens-Helfer)
 
-WAEHRUNGEN = ("EUR", "USD", "USDT", "USDC", "AED", "GBP")   # wie der check in sql/2026-11-30_fi2_zahlungsmittel.sql
+WAEHRUNGEN = ("EUR", "USD", "EUR+USD", "USDT", "USDC", "AED", "GBP")   # FI12: 'EUR+USD' = beides (SQL fi12_waehrung_beides)   # wie der check in sql/2026-11-30_fi2_zahlungsmittel.sql
 FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at"
 ARTEN = ("wallet", "konto")
-KONTO_WAEHRUNGEN = ("EUR", "USD")   # wie bank_konten.waehrung (BK1)
+KONTO_WAEHRUNGEN = ("EUR", "USD", "EUR+USD")   # FI12: „beides“ — das Bankkonto dahinter führt EUR (bank_konten kennt nur EUR/USD)
+BEIDES = "EUR+USD"
+
+
+def bank_waehrung(w):
+    """FI12: Währung des Bankkontos zu einer Zahlungsmittel-Währung — „beides“ bucht in EUR (der USD-Teil steht nur als Stand)."""
+    return "EUR" if w == BEIDES else w
 # FI11-Zusatz (Finn: „Finn“ stand zweimal in „Geld nach Person“): archivierte bzw. Test-IDs nicht als Person zeigen — dieselbe Liste wie der
 # Kapital-Reiter (alte ID „Finn“ seit 21.10.2026 archiviert, Test-Login); das Frontend blendet sie nur aus, solange sie nichts haben
 IDS_AUS = frozenset(K.KAPITAL_OHNE_CHIP)
@@ -222,6 +228,39 @@ def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, wa
     vk, ve = (k["vorgemerkt"], e["vorgemerkt"]) if eur else (0.0, 0.0)
     return {"saldo": round(K._num(stand.get("betrag")) + bank_ab - vk + ve, 2), "stand": round(K._num(stand.get("betrag")), 2), "stichtag": tag,
             "bank_ab": bank_ab, "n_ab": len(nach), "vorgemerkt_kaeufe": vk, "vorgemerkt_eingaenge": ve, "ab": eff, "kaeufe": k, "eingaenge": e}
+
+
+def kurs_heute():
+    """FI12: Tageskurs {fx: € je $, quelle, stand} — EZB-Referenzkurs (kapital_app.tageskurs, stündlich gemerkt, Rückfall Prophos-Einstellung)."""
+    try:
+        return K.tageskurs()
+    except Exception as e:
+        print(f"[zm] ⚠️ Kurs: {type(e).__name__}", flush=True)
+        return {"fx": 0.85, "quelle": "Standard 0,85", "stand": None}
+
+
+def buchungs_liste(bank, kaeufe, payouts, w_konto="EUR"):
+    """REIN RECHNEND (Selbsttest), FI12: alle Bewegungen eines Zahlungsmittels für das Konto-Detail, neueste oben → [{id, quelle_id, datum, typ
+    kauf|payout|hand|umbuchung|auszug|sheet, text, sub, betrag ±, waehrung, loeschbar}]. bank = bank_buchungen des Bankkontos, kaeufe = transactions
+    (account_purchase/manual) mit diesem zahlungsmittel_id, payouts = angekommene pending_payouts mit bank_zahlungsmittel_id."""
+    out = []
+    for b in bank or []:
+        art, q = str(b.get("art") or ""), str(b.get("quelle") or "hand")
+        typ = "umbuchung" if art == "Umbuchung" else ("auszug" if q == "auszug" else "sheet" if q == "sheet" else "hand")
+        out.append({"id": "b:" + str(b["id"]), "buchung_id": str(b["id"]), "datum": str(b.get("datum") or "")[:10], "typ": typ,
+                    "text": b.get("text") or art, "sub": art if typ != "umbuchung" else "Umbuchung", "betrag": round(K._num(b.get("betrag")), 2),
+                    "waehrung": w_konto, "loeschbar": q == "hand"})
+    for t in kaeufe or []:
+        kauf = t.get("kind") == "account_purchase"
+        b = round(K._num(t.get("amount")), 2)
+        out.append({"id": "t:" + str(t["id"]), "datum": str(t.get("occurred_at") or "")[:10], "typ": "kauf" if kauf else "hand",
+                    "text": t.get("account_firm") or t.get("notes") or ("Kauf" if kauf else "Transaktion"), "sub": t.get("account_name") or "",
+                    "betrag": -abs(b) if kauf else b, "waehrung": t.get("currency") or "EUR", "loeschbar": False})
+    for p in payouts or []:
+        out.append({"id": "p:" + str(p["id"]), "datum": str(p.get("bank_angekommen_at") or "")[:10], "typ": "payout",
+                    "text": p.get("account_firm") or "Payout", "sub": p.get("account_name") or "", "betrag": abs(round(K._num(p.get("amount")), 2)),
+                    "waehrung": p.get("currency") or "EUR", "loeschbar": False})
+    return sorted([x for x in out if x["datum"]], key=lambda x: (x["datum"], x["id"]), reverse=True)
 
 
 def _staende(zm_ids):
@@ -546,6 +585,12 @@ def registrieren(app, ns, bank_app):
                 # FI9: gesetzter Stichtag-Stand → Saldo ab dort (Stand + Bewegungen danach); vorgemerkt rechnet dann ab max(Stand, Bank-Stichtag)
                 verlauf = staende.get(str(z["id"])) or []
                 st = stand_aktiv(verlauf)
+                st_usd = None
+                if z.get("waehrung") == BEIDES:   # FI12: EUR-Teil rechnet wie ein Konto (Bankkonto EUR), USD-Teil = sein Stand (in € zum Tageskurs)
+                    st = stand_aktiv([r for r in verlauf if str(r.get("waehrung") or "EUR").upper() == "EUR"])
+                    st_usd = stand_aktiv([r for r in verlauf if str(r.get("waehrung") or "").upper() == "USD"])
+                    if not st and st_usd:
+                        st = dict(st_usd, betrag=0, waehrung="EUR")
                 z["stand"], z["staende"], z["stand_saldo"] = st, verlauf[:STAND_VERLAUF], None
                 if st:
                     k_roh = kaeufe.get(str(z["id"])) or []
@@ -560,6 +605,12 @@ def registrieren(app, ns, bank_app):
                         ss = stand_saldo(st, buch_je.get(str(z.get("bank_konto_id") or "")) or [], stich.get(str(z.get("bank_konto_id") or "")),
                                          k_roh, e_roh, st.get("waehrung") or z.get("waehrung") or "EUR")
                         z["kaeufe"], z["eingaenge"] = ss.pop("kaeufe"), ss.pop("eingaenge")
+                        if z.get("waehrung") == BEIDES:
+                            fx = K._num(kurs_heute().get("fx")) or 0.85          # € je $
+                            usd = round(K._num((st_usd or {}).get("betrag")), 2)
+                            ss["teile"] = {"EUR": ss["saldo"], "USD": usd}
+                            ss["usd_stichtag"] = str((st_usd or {}).get("stichtag") or "")[:10] or None
+                            ss["saldo"] = round(ss["saldo"] + usd * fx, 2)       # gerechnet wird in €
                         z["stand_saldo"] = ss
                 # FI3: die Adresse bleibt in der Antwort — das ID-Detail ordnet darüber die Wallet-Zeilen (id_wallets, live Bestände) zu;
                 # dieselben Admins sehen sie in der Meta-Wallet-Ansicht ohnehin voll
@@ -829,6 +880,101 @@ def registrieren(app, ns, bank_app):
         except Exception as e:
             return _fehler("monatsabgleich", e)
 
+    @app.route("/zahlungsmittel/kurs", methods=["GET", "OPTIONS"])
+    def zahlungsmittel_kurs():
+        """FI12 (Finn: „in Prophos immer der Live-Wechselkurs“): {ok, fx (€ je $), kurs (1 € = x $), quelle, stand} — EZB-Referenzkurs, stündlich
+        über Railway gemerkt, Rückfall fx_usd_eur aus den Einstellungen. Nur der öffentliche Kurs, keine Daten — Login wie die übrigen Finanzen."""
+        if request.method == "OPTIONS":
+            return "", 200
+        uid, err = A["_wd_login"]()
+        if err:
+            return err
+        k = kurs_heute()
+        fx = K._num(k.get("fx")) or 0.85
+        return jsonify({"ok": True, "fx": fx, "kurs": round(1 / fx, 4), "quelle": k.get("quelle"), "stand": k.get("stand")})
+
+    @app.route("/admin/zahlungsmittel/buchungen", methods=["GET", "OPTIONS"])
+    def admin_zahlungsmittel_buchungen():
+        """FI12 Konto-Detail (Finn: „Wenn ich auf das Konto draufdrücke, will ich alle Transaktionen da sehen“): ?zm= → alle Bewegungen dieses
+        Zahlungsmittels neueste oben (Bank-Buchungen Hand/Sheet/Auszug/Umbuchung, Prophos-Käufe, angekommene Payouts) + Stand. Gate wie /admin/zahlungsmittel."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        try:
+            zid = K._uuid(request.args.get("zm"))
+            z = _zm_erlaubt(zid, erlaubt) if zid else None
+            if not z:
+                return jsonify({"ok": False, "error": "Zahlungsmittel nicht gefunden"}), 404
+            bank, w_konto = [], bank_waehrung(str(z.get("waehrung") or "EUR").upper())
+            if z.get("bank_konto_id"):
+                bank = A["_sb_all"]("bank_buchungen", {"select": "id,datum,betrag,text,art,quelle,created_at", "konto_id": f"eq.{z['bank_konto_id']}",
+                                                       "order": "datum.desc,created_at.desc,id.asc"}) or []
+                k = K._sb("GET", "bank_konten", {"select": "waehrung", "id": f"eq.{z['bank_konto_id']}"}) or []
+                w_konto = str((k[0] if k else {}).get("waehrung") or w_konto).upper()
+            kaeufe = A["_sb_all"]("transactions", {"select": "id,kind,amount,currency,occurred_at,account_firm,account_name,notes",
+                                                   "zahlungsmittel_id": f"eq.{zid}", "kind": "in.(account_purchase,manual)", "order": "id.asc"}) or []
+            try:
+                payouts = [p for p in (A["_sb_all"]("pending_payouts", {"select": "id,user_id,amount,currency,account_firm,account_name,bank_angekommen_at",
+                                                                        "bank_zahlungsmittel_id": f"eq.{zid}", "order": "id.asc"}) or [])
+                           if p.get("bank_angekommen_at") and str(p.get("user_id")) == str(z["user_id"])]
+            except Exception:
+                payouts = []
+            staende, _ = _staende([zid])
+            return jsonify({"ok": True, "zahlungsmittel": {"id": zid, "name": z.get("name"), "waehrung": z.get("waehrung"), "art": art_von(z),
+                                                           "bank_konto_id": z.get("bank_konto_id")},
+                            "buchungen": buchungs_liste(bank, kaeufe, payouts, w_konto), "staende": (staende.get(zid) or [])[:STAND_VERLAUF],
+                            "konto_waehrung": w_konto})
+        except Exception as e:
+            return _fehler("buchungen", e)
+
+    @app.route("/admin/zahlungsmittel/umbuchung", methods=["POST", "OPTIONS"])
+    def admin_zahlungsmittel_umbuchung():
+        """FI12 Umbuchung zu einem anderen Zahlungsmittel derselben ID — bucht BEIDE Seiten in EINER Einfügung (Ausgang hier, Eingang dort), über
+        umbuchung_id verbunden. {von, an, datum, betrag > 0, betrag_an? (andere Währung), notiz?}. Nur Konten mit Bankkonto."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        try:
+            zv, za = _zm_erlaubt(K._uuid(body.get("von")), erlaubt), _zm_erlaubt(K._uuid(body.get("an")), erlaubt)
+            if not zv or not za or str(zv["id"]) == str(za["id"]):
+                return jsonify({"ok": False, "error": "Zwei verschiedene Zahlungsmittel wählen"}), 400
+            if str(zv["user_id"]) != str(za["user_id"]):
+                return jsonify({"ok": False, "error": "Umbuchung nur zwischen Zahlungsmitteln derselben ID"}), 400
+            if not zv.get("bank_konto_id") or not za.get("bank_konto_id"):
+                return jsonify({"ok": False, "error": "Umbuchung nur zwischen Konten (Wallets haben keine Buchungen)"}), 400
+            try:
+                b = round(float(str(body.get("betrag")).replace(",", ".")), 2)
+                b_an = round(float(str(body.get("betrag_an") if body.get("betrag_an") not in (None, "") else b).replace(",", ".")), 2)
+            except ValueError:
+                return jsonify({"ok": False, "error": "Betrag ist keine Zahl"}), 400
+            if not (0 < b < 1e9) or not (0 < b_an < 1e9):
+                return jsonify({"ok": False, "error": "Betrag größer 0"}), 400
+            tag = K._datum(body.get("datum"))
+            if not tag:
+                return jsonify({"ok": False, "error": "Datum JJJJ-MM-TT"}), 400
+            notiz = _txt(body.get("notiz"), 200)
+            uid_u = K._uuid(str(__import__("uuid").uuid4()))
+            von = K._admin_uid() or None
+            zeilen = [{"konto_id": zv["bank_konto_id"], "datum": tag, "betrag": -b, "art": B.UMBUCHUNG, "quelle": "hand", "umbuchung_id": uid_u,
+                       "text": (f"an {za.get('name') or 'Zahlungsmittel'}" + (f" · {notiz}" if notiz else ""))[:300], "angelegt_von": von},
+                      {"konto_id": za["bank_konto_id"], "datum": tag, "betrag": b_an, "art": B.UMBUCHUNG, "quelle": "hand", "umbuchung_id": uid_u,
+                       "text": (f"von {zv.get('name') or 'Zahlungsmittel'}" + (f" · {notiz}" if notiz else ""))[:300], "angelegt_von": von}]
+            try:
+                A["sb_insert"]("bank_buchungen", zeilen)    # eine Einfügung = beide Seiten oder keine
+            except Exception as e:
+                txt = str(getattr(getattr(e, "response", None), "text", "") or "")
+                if "umbuchung_id" in txt or "check" in txt.lower():
+                    return jsonify({"ok": False, "error": "Umbuchung ist noch nicht eingerichtet (SQL FI12 fehlt)"}), 503
+                raise
+            return jsonify({"ok": True, "umbuchung_id": uid_u})
+        except Exception as e:
+            return _fehler("umbuchung", e)
+
     @app.route("/admin/zahlungsmittel/stand", methods=["POST", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_stand():
         """FI9: POST {zahlungsmittel_id, betrag, stichtag JJJJ-MM-TT, notiz?} → neuer Stichtag-Stand (ersetzt den alten für die Rechnung, der
@@ -864,8 +1010,13 @@ def registrieren(app, ns, bank_app):
             heute = datetime.now(timezone.utc).date()
             if not tag or not ("2020-01-01" <= tag <= (heute + timedelta(days=1)).isoformat()):
                 return jsonify({"ok": False, "error": "Stichtag JJJJ-MM-TT, nicht in der Zukunft"}), 400
+            w_st = str(z.get("waehrung") or "EUR").upper()[:10]
+            if w_st == BEIDES:   # FI12: „beides“ — je Währung ein Stand
+                w_st = str(body.get("waehrung") or "").upper()
+                if w_st not in ("EUR", "USD"):
+                    return jsonify({"ok": False, "error": "Bei „beides“ die Währung des Stands angeben (EUR oder USD)"}), 400
             neu = A["sb_insert"]("zahlungsmittel_stand", {"zahlungsmittel_id": zid, "user_id": str(z["user_id"]), "betrag": betrag,
-                                                          "waehrung": str(z.get("waehrung") or "EUR").upper()[:10], "stichtag": tag,
+                                                          "waehrung": w_st, "stichtag": tag,
                                                           "notiz": _txt(body.get("notiz"), 300), "gesetzt_von": K._admin_uid() or None})
             return jsonify({"ok": True, "stand": neu})
         except Exception as e:
@@ -983,7 +1134,7 @@ def registrieren(app, ns, bank_app):
                 if art == "konto" and not v.get("bank_konto_id"):
                     # FI3: Konto = bank_konten-Zeile (Saldo aus Buchungen, Auszüge wie Bankkonto) — Name als „Bank“, Zweck Sonstiges
                     neues_konto = A["sb_insert"]("bank_konten", {"user_id": uid, "zweck": "Sonstiges", "bank": f["name"][:80],
-                                                                 "waehrung": f["waehrung"], "start_saldo": round(K._num(body.get("start_saldo")), 2),
+                                                                 "waehrung": bank_waehrung(f["waehrung"]), "start_saldo": round(K._num(body.get("start_saldo")), 2),
                                                                  "angelegt_von": KONTO_MARKE})
                     if not neues_konto or not neues_konto.get("id"):
                         return jsonify({"ok": False, "error": "Konto nicht anlegbar"}), 502
@@ -1064,8 +1215,8 @@ def registrieren(app, ns, bank_app):
                     # Review FI3: das ✎-Formular schickt die Währung immer mit — nur bei echter Abweichung ins Bankkonto schreiben (sonst setzte ein
                     # Umbenennen eine auf der Bankkonto-Seite geänderte Währung still zurück)
                     alt = K._sb("GET", "bank_konten", {"select": "waehrung", "id": f"eq.{z['bank_konto_id']}"}) or []
-                    if alt and alt[0].get("waehrung") != f["waehrung"]:
-                        A["sb_update"]("bank_konten", {"id": f"eq.{z['bank_konto_id']}"}, {"waehrung": f["waehrung"]})
+                    if alt and alt[0].get("waehrung") != bank_waehrung(f["waehrung"]):
+                        A["sb_update"]("bank_konten", {"id": f"eq.{z['bank_konto_id']}"}, {"waehrung": bank_waehrung(f["waehrung"])})
             if f:
                 A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"}, dict(f, updated_at=datetime.now(timezone.utc).isoformat()))
             nachf = None

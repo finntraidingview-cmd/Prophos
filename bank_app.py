@@ -28,8 +28,11 @@ A = {}                         # Namensraum von app.py — gefüllt in registrie
 
 ZWECKE = ("Account-Kauf", "Vergütung", "Sonstiges")
 # BK4 (25.11.2026, Finn: nur noch diese vier Arten) — Vorzeichen fest: von HT / Payout = Eingang (+), an HT / Account-Kauf = Ausgang (−)
-ARTEN = ("Zahlung von HT", "Zahlung an HT", "Payout", "Account-Kauf")
-VORZEICHEN = {"Zahlung von HT": 1, "Payout": 1, "Zahlung an HT": -1, "Account-Kauf": -1}
+# FI12 (Finn 30.11.2026, „+ Transaktion“: Einzahlung | Auszahlung an Kunde | Umbuchung): „Auszahlung an Kunde“ (−) dazu (SQL fi12_hand_buchungen);
+# „Umbuchung“ ist KEINE wählbare Art — nur paarweise über POST /admin/zahlungsmittel/umbuchung (zwei Zeilen, umbuchung_id)
+ARTEN = ("Zahlung von HT", "Zahlung an HT", "Payout", "Account-Kauf", "Auszahlung an Kunde")
+VORZEICHEN = {"Zahlung von HT": 1, "Payout": 1, "Zahlung an HT": -1, "Account-Kauf": -1, "Auszahlung an Kunde": -1}
+UMBUCHUNG = "Umbuchung"
 ARTEN_ALT = {"Einzahlung HT": "Zahlung von HT"}   # alter Name aus BK1 (offene Tabs bis zum Neuladen)
 WAEHRUNGEN = ("EUR", "USD")
 
@@ -162,7 +165,7 @@ def _buchung_felder(body, neu):
         a = str(body.get("art") or "").strip()
         a = ARTEN_ALT.get(a, a) or ("Zahlung von HT" if f.get("betrag", 0) > 0 else "Account-Kauf")
         if a not in ARTEN:
-            return None, "Art: Zahlung von HT, Zahlung an HT, Payout oder Account-Kauf"
+            return None, "Art: Zahlung von HT, Zahlung an HT, Payout, Account-Kauf oder Auszahlung an Kunde"
         f["art"] = a
     if "art" in f and "betrag" in f:
         f["betrag"] = abs(f["betrag"]) * VORZEICHEN[f["art"]]   # Vorzeichen folgt der Art (Eingabe „217“ als Account-Kauf = −217)
@@ -265,12 +268,28 @@ def registrieren(app, ns):
                 f, fehler = _buchung_felder(body, True)
                 if fehler:
                     return jsonify({"ok": False, "error": fehler}), 400
-                neu = A["sb_insert"]("bank_buchungen", dict(f, konto_id=kid, quelle="hand", angelegt_von=K._admin_uid() or None))
+                try:
+                    neu = A["sb_insert"]("bank_buchungen", dict(f, konto_id=kid, quelle="hand", angelegt_von=K._admin_uid() or None))
+                except Exception as e:
+                    if f.get("art") == "Auszahlung an Kunde" and "check" in str(getattr(getattr(e, "response", None), "text", "") or "").lower():
+                        return jsonify({"ok": False, "error": "„Auszahlung an Kunde“ ist noch nicht eingerichtet (SQL FI12 fehlt)"}), 503
+                    raise
                 return jsonify({"ok": True, "buchung": neu})
             bid = K._uuid(body.get("id"))
-            rows = (K._sb("GET", "bank_buchungen", {"select": "id,konto_id", "id": f"eq.{bid}"}) or []) if bid else []
+            rows = (K._sb("GET", "bank_buchungen", {"select": "id,konto_id,art", "id": f"eq.{bid}"}) or []) if bid else []
             if not rows or not _konto_erlaubt(rows[0]["konto_id"], erlaubt):
                 return jsonify({"ok": False, "error": "Buchung nicht gefunden"}), 404
+            if rows[0].get("art") == UMBUCHUNG:
+                # FI12: Umbuchung immer als Paar — Löschen nimmt beide Seiten, Ändern geht nicht (löschen und neu buchen)
+                if request.method != "DELETE":
+                    return jsonify({"ok": False, "error": "Umbuchung: löschen und neu buchen"}), 400
+                paar = (K._sb("GET", "bank_buchungen", {"select": "umbuchung_id", "id": f"eq.{bid}"}) or [{}])[0].get("umbuchung_id")
+                if paar:
+                    for r in K._sb("GET", "bank_buchungen", {"select": "id,konto_id", "umbuchung_id": f"eq.{paar}"}) or []:
+                        if not _konto_erlaubt(r["konto_id"], erlaubt):
+                            return jsonify({"ok": False, "error": "Gegenbuchung nicht freigegeben"}), 403
+                    K._sb("DELETE", "bank_buchungen", {"umbuchung_id": f"eq.{paar}"})
+                    return jsonify({"ok": True, "paar": True})
             if request.method == "DELETE":
                 K._sb("DELETE", "bank_buchungen", {"id": f"eq.{bid}"})
                 return jsonify({"ok": True})

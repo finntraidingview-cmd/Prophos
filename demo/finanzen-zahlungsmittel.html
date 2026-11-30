@@ -1,405 +1,445 @@
 <!DOCTYPE html>
-<html lang="de" data-theme="dark">
+<html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Finanzen · Zahlungsmittel · Demo</title>
+<title>Finanzen · Person · Demo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!--
-  FINANZEN — ZAHLUNGSMITTEL JE KUNDE — DEMO (FI1, 30.11.2026). Regel seit 25.11.2026: erst Demo, nach Finns OK nach Prophos.
-  Finn 30.11.2026: „Es reicht doch, dass jeder einzelne Kauf in Prophos die Transaktion ist, und wir nur manuelle Transaktionen
-  hinzufügen, wenn wir den Leuten Geld schicken oder Geld abbuchen oder Payouts reinkommen … Jeder einzelne Kunde hat einmal seine
-  Meta Wallet. Dann kann man verschiedene Sachen hinzufügen: Bankkonten, ein Revolut-Konto, einen OKX-Account, irgendeine
-  Krypto-Payment-Software. Die sind alle vom Prinzip her gleich aufgebaut — wie Zahlungsmethoden bei Companies, wo man sagen kann:
-  das ist das Default-Zahlungsmittel. Wenn ich einen Account kaufe, wird immer mit dem Default gezahlt … aber auch, dass ich beim
-  Accountkauf auswählen kann: das wurde diesmal mit dem gezahlt.“
+  FINANZEN → PERSON — DEMO (FI12, 30.11.2026). Regel seit 25.11.2026: erst Demo, nach Finns OK nach prophos.html.
+  Finn 30.11.2026 (Screenshot Admin → Finanzen → Person aufgeklappt): „Bei ‚Zahlungsmittel hinzufügen‘ erkennt man gar nichts. Mit eigenen Popups
+  machen. Die Übersicht ist richtig schlecht, viel zu viel Text. Auch ‚Payouts aufs Bankkonto‘: Da erkennt man gar nichts, cleaner machen. Und bei
+  Bankkonto hinzufügen, ob es Typ Euro oder USD ist.“
 
   Was die Demo zeigt:
-    1. Zahlungsmittel je Kunde (alle gleich aufgebaut: Art · Name · Währung · Saldo), genau eines ist Standard
-    2. Konto kaufen → die Transaktion entsteht von selbst auf dem Standard, beim Kauf umwählbar
-    3. Von Hand nur: Zahlung von HT / Zahlung an HT
-    4. Payout je Konto: angefragt → erhalten → angekommen (ein Klick legt den Eingang auf dem Zahlungsmittel an). Der letzte Schritt
-       hängt am Auszahlungsweg der Firma: Bank (Apex, Topstep) → „Auf der Bank ✓“; Rise (alle anderen) → „Auf der Wallet ✓“
-    5. je Kunde eine Liste aller Transaktionen mit Haken „geprüft“
-
-  DATEN: nur Beispielwerte (erfundene Kunden, Konten, Beträge; keine IBAN, keine Wallet-Adresse). Nichts wird gespeichert oder
-  gesendet — ein Neuladen stellt den Anfangsstand wieder her. Design-Bausteine wie demo/bankkonten.html (BK2b).
+    1. „+ Zahlungsmittel“ öffnet ein eigenes Popup: zwei Kacheln Wallet / Konto; Konto mit Name, Währung EUR | USD | beides (Chips, Standard EUR)
+       und optional Stand je Währung + Stichtag (FI9); Wallet mit Name, Adresse, Chain.
+    2. Zahlungsmittel als kompakte Zeilen: Name · Währungs-Chip · Stand-Punkt · Saldo · Stern · ⋯ — Erklärungen nur noch im ⓘ.
+    3. „Payouts aufs Bankkonto“ als Tabelle: Firma · Konto …1234 · Betrag · Status-Chip · Aktion (Konto wählen + ✓). Ohne Konto ein „+ Konto“.
+  DATEN: nur erfundene Beispielwerte (keine echten Namen, Beträge, IBAN oder Adressen). Nichts wird gespeichert — Neuladen = Anfangsstand.
+  NACHTRAG (Finn 30.11.2026, Diktat): „manchmal wird vom Eurokonto abgebucht, manchmal vom Dollar-Konto … immer in Euro rechnen, aber den Euro kurz
+  in Prophos in Dollar umrechnen … beim Zahlungsmittel hinzufügen, ob es Euro oder Dollar sind … OKX kann ich Euro und Dollar hinzufügen, also
+  beides … in Prophos immer der Live-Wechselkurs.“ → Währung EUR | USD | beides (Standard EUR, „beides“ = zwei Stand-Felder), KEIN Zwei-Konten-
+  Modell und keine Konto-Gruppe in der UI, gerechnet wird überall in € — daneben klein $ zum Live-Kurs.
+  NACHTRAG 2 (Finn 30.11.2026: „Kennung kann weg, und Kontogruppe kann auch weg … das brauche ich nicht“): Popup „neues Konto“ nur Art, Name,
+  Währung (EUR | USD | beides) und Startsaldo mit Stichtag — Kennung und Konto-Gruppe fliegen beim Einbau auch aus dem Ändern-Formular in
+  prophos.html; die DB-Spalten (kennung, konto_gruppe) bleiben unberührt.
+  NACHTRAG 3 (Finn 30.11.2026: „Wenn ich auf das Konto draufdrücke, will ich alle Transaktionen da sehen und auch Transaktionen manuell hinzufügen
+  können … aktuell sehe ich nicht, wo ich die Transaktion hinzufügen kann“): Klick auf eine Zeile öffnet das Konto-Detail — Kopf (Name, Währung,
+  Stand € ≈ $), „+ Transaktion“ (Datum, Betrag, Art Einzahlung | Auszahlung an Kunde | Umbuchung, Notiz), darunter alle Buchungen neueste oben
+  (Kauf · Payout · Hand · Umbuchung · Auszug). Umbuchung bucht auf beiden Seiten. Finn legt je Währung ein eigenes Zahlungsmittel an (Revolut EUR,
+  Revolut USD), „beides“ bleibt Option (OKX).
+  Bestand: Hand-Buchungen gehen heute in bank_buchungen über POST /admin/bank/buchung (Arten Zahlung von HT +, Zahlung an HT −, Payout +,
+  Account-Kauf −, Vorzeichen fest), Käufe in transactions (zahlungsmittel_id), Payouts in pending_payouts (bank_zahlungsmittel_id), Auszug-Zeilen
+  in bank_buchungen (quelle auszug). Einzahlung = „Zahlung von HT“. Neu nötig: Art „Auszahlung an Kunde“ (−) und „Umbuchung“ (±) mit Verweis auf
+  die Gegenbuchung → sql/2026-11-30_fi12_hand_buchungen.sql (nicht eingespielt).
+  Kurs-Vorschlag: heute nutzt Prophos fx_usd_eur (Admin-Übersicht bzw. Einstellungen, von Hand gepflegt, kein Live-Kurs). Vorschlag: Railway holt
+  stündlich den EZB-Referenzkurs (frei, ohne Schlüssel, z. B. frankfurter.app), Rückfall fx_usd_eur. In der Demo ein fester Beispielkurs.
+  Datenmodell „beides“: sql/2026-11-30_fi12_waehrung_beides.sql (nicht eingespielt) — waehrung 'EUR+USD', Stand je Währung (zahlungsmittel_stand
+  hat die Spalte waehrung schon).
 -->
 <style>
   :root{
-    --violet:#5447CE; --violet-dark:#4539b8; --violet-soft:#887CFC; --violet-tint:rgba(84,71,206,.08);
-    --ink:#101828; --ink-2:#1D2939; --sub:#667085; --sub-2:#98A2B3;
-    --border:#E5E7EB; --border-soft:#EEF2F6; --surface:#FFFFFF; --surface-tint:#F2F4F7; --bg:#FAFBFC;
-    --good:#12B76A; --warn:#F79009; --danger:#F04438; --good-ink:#15803d; --danger-ink:#b91c1c; --warn-ink:#b45309;
-    --good-bg:rgba(18,183,106,.10); --warn-bg:#FFFBEB; --danger-bg:rgba(240,68,56,.08);
-    --r-md:12px; --r-lg:16px;
-    --shadow-card:0 1px 2px rgba(16,24,40,.04); --shadow-card-hover:0 4px 12px rgba(16,24,40,.06);
+    --violet:#5447CE; --violet-tint:rgba(84,71,206,.08);
+    --ink:#101828; --sub:#667085; --sub-2:#98A2B3;
+    --line:#E5E7EB; --surface:#FFFFFF; --surface-tint:#F2F4F7; --bg:#FAFBFC;
+    --good:#12B76A; --good-ink:#15803d; --good-bg:rgba(18,183,106,.10);
+    --warn:#F79009; --warn-ink:#b45309; --warn-bg:#FFFBEB;
+    --danger:#F04438; --danger-ink:#b91c1c;
+    --teal:#16C8C6;
+    /* Prophos-Handy-Design v3 (--m-*) */
+    --m-gap:12px; --m-gut:16px; --m-hair:rgba(16,24,40,.07); --m-r-card:16px; --m-r-ctl:12px; --m-r-sheet:22px; --m-row:44px;
+    --m-shadow-raised:0 4px 16px rgba(16,24,40,.10),0 1px 3px rgba(16,24,40,.06); --m-spring:cubic-bezier(.32,.72,0,1);
   }
-  html[data-theme="dark"]{
-    color-scheme:dark;
-    --violet:#7468F0; --violet-dark:#8A7FF5; --violet-soft:#A79FFF; --violet-tint:rgba(116,104,240,.16);
-    --ink:#F2F4F7; --ink-2:#E4E7EC; --sub:#98A2B3; --sub-2:#6F7A8C;
-    --border:#2A3242; --border-soft:#202836; --surface:#161B26; --surface-tint:#1F2633; --bg:#0C1018;
-    --good:#32D583; --warn:#FDB022; --danger:#F97066; --good-ink:#6CE9A6; --danger-ink:#FDA29B; --warn-ink:#FEC84B;
-    --good-bg:rgba(50,213,131,.12); --warn-bg:#2A2111; --danger-bg:rgba(249,112,102,.12);
-    --shadow-card:0 1px 2px rgba(0,0,0,.35); --shadow-card-hover:0 4px 14px rgba(0,0,0,.45);
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      color-scheme:dark;
+      --violet:#7468F0; --violet-tint:rgba(116,104,240,.16);
+      --ink:#F2F4F7; --sub:#98A2B3; --sub-2:#6F7A8C;
+      --line:#2A3242; --surface:#161B26; --surface-tint:#1F2633; --bg:#0C1018;
+      --good:#32D583; --good-ink:#6CE9A6; --good-bg:rgba(50,213,131,.12);
+      --warn:#FDB022; --warn-ink:#FEC84B; --warn-bg:#2A2111; --danger:#F97066; --danger-ink:#FDA29B; --teal:#2DD4D2;
+      --m-hair:rgba(255,255,255,.08); --m-shadow-raised:0 6px 20px rgba(0,0,0,.55),0 1px 3px rgba(0,0,0,.4);
+    }
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:1280px;margin:0 auto;padding:28px 28px 60px}
   button,input,select{font:inherit;color:inherit}
+  .wrap{max-width:880px;margin:0 auto;padding:24px var(--m-gut) 60px}
   .num{font-variant-numeric:tabular-nums;white-space:nowrap}
-  .plus{color:var(--good-ink)} .minus{color:var(--danger-ink)} .grau{color:var(--sub)}
+  .demo-chip{font-size:11px;font-weight:600;color:var(--violet);background:var(--violet-tint);padding:3px 9px;border-radius:999px}
 
-  .kopf{display:flex;align-items:flex-end;gap:16px;margin-bottom:16px;flex-wrap:wrap}
-  .kopf h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0}
-  .kopf .stand{font-size:12.5px;color:var(--sub);margin-top:4px}
-  .demo-chip{font-size:11px;font-weight:600;color:var(--violet);background:var(--violet-tint);padding:3px 9px;border-radius:999px;vertical-align:middle}
-  .kopf .rechts{margin-left:auto;display:flex;gap:8px}
-  .icon-btn{border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:7px 11px;cursor:pointer;font-size:13px;color:var(--sub)}
-  .icon-btn:hover{color:var(--ink);box-shadow:var(--shadow-card-hover)}
+  .kopf{display:flex;align-items:center;gap:10px;margin-bottom:var(--m-gap)}
+  .kopf h1{font-size:20px;font-weight:700;letter-spacing:-.01em;margin:0}
+  .kacheln{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--m-gap);margin-bottom:var(--m-gap)}
+  .kachel{background:var(--surface);border:1px solid var(--m-hair);border-radius:var(--m-r-card);padding:12px 14px}
+  .kachel span{display:block;font-size:11.5px;color:var(--sub)} .kachel b{display:block;font-size:18px;font-weight:600;margin-top:2px}
+  .kachel small{font-size:11.5px;color:var(--sub)}
 
-  .personen{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
-  .chip{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:6px 13px;cursor:pointer;font-size:13px;color:var(--sub);font-weight:500}
-  .chip:hover{color:var(--ink)}
-  .chip.on{border-color:var(--violet);background:var(--violet-tint);color:var(--ink);font-weight:600}
-  .chip .z{color:var(--sub-2);font-weight:500;margin-left:5px}
+  .karte{background:var(--surface);border:1px solid var(--m-hair);border-radius:var(--m-r-card);margin-bottom:var(--m-gap);overflow:hidden}
+  .karte-kopf{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--m-hair)}
+  .karte-kopf h2{font-size:14px;font-weight:600;margin:0}
+  .karte-kopf .rechts{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .info{position:relative;display:inline-flex;width:18px;height:18px;border-radius:50%;align-items:center;justify-content:center;font-size:11px;color:var(--sub);border:1px solid var(--line);cursor:help}
+  .info:hover::after,.info:focus::after{content:attr(data-tipp);position:absolute;left:50%;top:24px;transform:translateX(-50%);width:260px;background:var(--ink);color:var(--surface);font-size:12px;line-height:1.45;padding:8px 10px;border-radius:10px;z-index:5;white-space:normal;box-shadow:var(--m-shadow-raised)}
+  .btn{white-space:nowrap;border:1px solid var(--line);background:var(--surface);border-radius:var(--m-r-ctl);padding:6px 12px;font-size:13px;font-weight:500;cursor:pointer}
+  .btn:hover{background:var(--surface-tint)}
+  .btn.primaer{background:var(--violet);border-color:var(--violet);color:#fff} .btn.primaer:hover{filter:brightness(1.08)}
+  .btn:disabled{opacity:.45;cursor:default}
 
-  .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
-  .kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:16px 18px;box-shadow:var(--shadow-card)}
-  .kpi-label{font-size:12px;color:var(--sub);font-weight:500}
-  .kpi-value{font-size:26px;font-weight:700;letter-spacing:-.02em;margin-top:4px}
-  .kpi-sub{font-size:12px;color:var(--sub);margin-top:2px}
+  /* Zahlungsmittel-Zeilen: Name · Währung · Stand · Saldo · Stern · ⋯ */
+  .zm{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto 28px 28px;align-items:center;gap:10px;min-height:var(--m-row);padding:6px 14px;border-top:1px solid var(--m-hair)}
+  .zm:first-of-type{border-top:none}
+  .punkt{width:8px;height:8px;border-radius:50%} .punkt.wallet{background:var(--violet)} .punkt.konto{background:var(--teal)}
+  .zm .name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .zm .name small{color:var(--sub);font-weight:400;margin-left:6px}
+  .chip{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--surface-tint);color:var(--sub);margin-left:6px;vertical-align:1px}
+  .stand{font-size:11.5px;color:var(--sub);white-space:nowrap} .stand i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:0}
+  .stand.ok i{background:var(--good)} .stand.offen{color:var(--warn-ink)} .stand.offen i{background:var(--warn)} .stand.live i{background:var(--violet)}
+  .saldo{font-weight:600;text-align:right;min-width:110px}
+  .icon{border:none;background:none;width:28px;height:28px;border-radius:8px;cursor:pointer;color:var(--sub);font-size:15px}
+  .icon:hover{background:var(--surface-tint);color:var(--ink)} .icon.an{color:var(--violet)}
+  .menue{position:absolute;right:14px;margin-top:4px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--m-shadow-raised);padding:4px;z-index:6;min-width:180px}
+  .menue button{display:block;width:100%;text-align:left;border:none;background:none;padding:7px 10px;border-radius:8px;cursor:pointer;font-size:13px}
+  .menue button:hover{background:var(--surface-tint)}
 
-  .grid{display:grid;grid-template-columns:360px minmax(0,1fr);gap:18px;align-items:start}
-  .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow-card);padding:18px 20px}
-  .panel + .panel{margin-top:18px}
-  .p-kopf{display:flex;align-items:baseline;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-  .p-titel{font-size:15px;font-weight:650}
-  .p-sub{font-size:12px;color:var(--sub)}
-  .p-kopf .rechts{margin-left:auto;font-size:12px;color:var(--sub);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  /* Payouts aufs Bankkonto */
+  .pt{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+  .pt th{text-align:left;font-size:11.5px;font-weight:500;color:var(--sub);padding:8px 14px;border-bottom:1px solid var(--m-hair)}
+  .pt td{padding:8px 14px;border-top:1px solid var(--m-hair);vertical-align:middle} .pt tr:first-child td{border-top:none}
+  .pt .r{text-align:right}
+  .status{display:inline-block;font-size:11px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap}
+  .status.weg{background:var(--warn-bg);color:var(--warn-ink)} .status.da{background:var(--good-bg);color:var(--good-ink)}
+  .aktion{display:flex;gap:6px;justify-content:flex-end;align-items:center}
+  .aktion select{border:1px solid var(--line);border-radius:10px;padding:5px 8px;background:var(--surface);font-size:12.5px;max-width:150px;min-width:0}
+  .leer{padding:14px;color:var(--sub);font-size:13px}
 
-  .zm{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:11px 12px;border:1px solid var(--border-soft);border-radius:var(--r-md);margin-top:6px;cursor:pointer;background:transparent;width:100%;text-align:left}
-  .zm:hover{border-color:var(--violet-soft)}
-  .zm.on{border-color:var(--violet);background:var(--violet-tint)}
-  .zm .ic{grid-row:span 2;width:34px;height:34px;border-radius:10px;background:var(--surface-tint);display:grid;place-items:center;font-size:16px}
-  .zm .name{font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .zm .saldo{font-weight:700;font-size:14px;text-align:right}
-  .zm .art2{font-size:12px;color:var(--sub)}
-  .zm .st{text-align:right;font-size:11.5px}
-  .tag{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
-  .tag.ok{color:var(--good-ink);background:var(--good-bg)}
-  .tag.warn{color:var(--warn-ink);background:var(--warn-bg)}
-  .tag.std{color:var(--violet);background:var(--violet-tint)}
-  .tag.leer{color:var(--sub);background:var(--surface-tint)}
-  .link{border:0;background:transparent;color:var(--sub);cursor:pointer;font-size:11.5px;padding:0;text-decoration:underline;text-underline-offset:2px}
-  .link:hover{color:var(--violet)}
+  /* Popup */
+  .schleier{position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:20;opacity:0;pointer-events:none;transition:opacity .18s}
+  .schleier.auf{opacity:1;pointer-events:auto}
+  .popup{width:100%;max-width:440px;background:var(--surface);border-radius:var(--m-r-sheet);box-shadow:var(--m-shadow-raised);padding:18px;transform:translateY(12px);transition:transform .28s var(--m-spring)}
+  .schleier.auf .popup{transform:none}
+  .popup h3{margin:0 0 12px;font-size:16px;font-weight:600;display:flex;align-items:center}
+  .popup h3 .icon{margin-left:auto}
+  .wahl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+  .wahl button{border:1.5px solid var(--line);background:var(--surface);border-radius:var(--m-r-card);padding:14px 12px;text-align:left;cursor:pointer}
+  .wahl button b{display:block;font-size:15px;margin-bottom:3px} .wahl button span{font-size:12px;color:var(--sub);line-height:1.4}
+  .wahl button.an{border-color:var(--violet);background:var(--violet-tint)}
+  .feld{display:block;margin-bottom:12px} .feld > span{display:block;font-size:12px;color:var(--sub);margin-bottom:4px}
+  .feld input,.feld select{width:100%;border:1px solid var(--line);border-radius:var(--m-r-ctl);padding:9px 11px;background:var(--surface)}
+  .feld input:focus,.feld select:focus{outline:2px solid var(--violet-tint);border-color:var(--violet)}
+  .zwei{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+  .usd{display:block;font-size:11px;font-weight:400;color:var(--sub);margin-top:1px} .saldo .usd{text-align:right}
+  .kurs{font-size:11.5px;color:var(--sub);margin-left:auto;display:flex;align-items:center;gap:6px}
+  .chips{display:flex;gap:8px} .chips button{flex:1;border:1.5px solid var(--line);background:var(--surface);border-radius:var(--m-r-ctl);padding:9px;font-weight:600;cursor:pointer}
+  .chips button.an{border-color:var(--violet);background:var(--violet-tint);color:var(--violet)}
+  .optional{font-size:11px;color:var(--sub-2);margin-left:4px}
+  .fehler{color:var(--danger-ink);font-size:12.5px;min-height:18px;margin:-4px 0 8px}
+  .fuss{display:flex;gap:8px;justify-content:flex-end}
 
-  .form{display:grid;gap:8px;padding:10px;background:var(--surface-tint);border-radius:var(--r-md);margin-top:10px}
-  .form.zeile{grid-template-columns:150px minmax(0,1fr) 92px auto}
-  .form.kauf{grid-template-columns:150px 96px 110px minmax(0,1fr) auto}
-  .form.hand{grid-template-columns:128px 160px 110px minmax(0,1fr) minmax(0,1fr) auto}
-  .form input,.form select,.mini{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:7px 9px;min-width:0;width:100%}
-  .form input:focus,.form select:focus,.mini:focus{outline:2px solid var(--violet-soft);outline-offset:-1px}
-  .mini{width:auto;padding:4px 7px;font-size:12px}
-  .btn{border:0;background:var(--violet);color:#fff;border-radius:8px;padding:7px 14px;cursor:pointer;font-weight:600;font-size:13px;white-space:nowrap}
-  .btn:hover{background:var(--violet-dark)}
-  .btn.leise{background:transparent;color:var(--violet);border:1px solid var(--border)}
-  .btn.leise:hover{border-color:var(--violet)}
-  .btn.klein{padding:4px 10px;font-size:12px}
-  .hinweis{font-size:12px;color:var(--sub);margin:8px 2px 0}
+  .popup.breit{max-width:600px;max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+  .d-kopf{display:flex;align-items:flex-start;gap:12px;margin-bottom:12px}
+  .d-kopf .d-stand{margin-left:auto;text-align:right;font-size:20px;font-weight:700} .d-kopf .d-stand .usd{font-size:12px;font-weight:400}
+  .d-kopf h3{margin:0;font-size:17px} .d-kopf .d-sub{font-size:12px;color:var(--sub);margin-top:3px}
+  .d-leiste{display:flex;align-items:center;gap:8px;margin-bottom:10px} .d-leiste .rechts{margin-left:auto}
+  .d-form{border:1px solid var(--m-hair);background:var(--surface-tint);border-radius:var(--m-r-card);padding:12px;margin-bottom:12px}
+  .d-form .chips button{font-size:12.5px;padding:7px 6px}
+  .d-liste{overflow:auto;flex:1;border-top:1px solid var(--m-hair);margin:0 -18px -18px;padding:0 18px 12px}
+  .b{display:grid;grid-template-columns:52px 92px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--m-hair);font-size:13px}
+  .b .dat{color:var(--sub);font-variant-numeric:tabular-nums} .b .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .b .txt small{display:block;color:var(--sub);font-size:11.5px} .b .betr{text-align:right;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .art{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap}
+  .art.kauf{background:var(--violet-tint);color:var(--violet)} .art.payout{background:var(--good-bg);color:var(--good-ink)} .art.hand{background:var(--surface-tint);color:var(--sub)}
+  .art.umbuchung{background:var(--warn-bg);color:var(--warn-ink)} .art.auszug{background:var(--surface-tint);color:var(--sub)}
+  .plus{color:var(--good-ink)} .minus{color:var(--danger-ink)}
+  .zm{cursor:pointer} .zm:hover{background:var(--surface-tint)}
 
-  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:-4px 0 14px}
-  .tab{border:0;background:transparent;padding:8px 12px;cursor:pointer;color:var(--sub);font-weight:600;font-size:13.5px;border-bottom:2px solid transparent;margin-bottom:-1px}
-  .tab:hover{color:var(--ink)} .tab.on{color:var(--ink);border-bottom-color:var(--violet)}
-  .tab .z{font-weight:500;color:var(--sub-2);margin-left:4px}
-
-  .filter{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
-  .f{border:1px solid var(--border);background:transparent;border-radius:999px;padding:3px 10px;cursor:pointer;font-size:12px;color:var(--sub)}
-  .f.on{border-color:var(--violet);color:var(--ink);background:var(--violet-tint)}
-  .rolle{max-height:520px;overflow:auto;border:1px solid var(--border-soft);border-radius:var(--r-md)}
-  table{width:100%;border-collapse:collapse}
-  th{font-size:11px;color:var(--sub-2);text-transform:uppercase;letter-spacing:.05em;font-weight:500;text-align:left;padding:7px 10px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--surface);z-index:1}
-  td{padding:8px 10px;border-bottom:1px solid var(--border-soft);font-size:13px;vertical-align:middle}
-  tr:last-child td{border-bottom:0}
-  th.r,td.r{text-align:right}
-  td.dat{color:var(--sub);white-space:nowrap}
-  td.txt{max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .art{font-size:11.5px;color:var(--sub);background:var(--surface-tint);padding:2px 7px;border-radius:6px;white-space:nowrap}
-  .auto{font-size:10.5px;color:var(--sub-2);margin-left:6px}
-  tr.neu td{animation:blitz 1.6s ease-out}
-  @keyframes blitz{from{background:var(--violet-tint)}to{background:transparent}}
-  .haken{border:1px solid var(--border);background:transparent;border-radius:6px;width:24px;height:24px;cursor:pointer;color:transparent;font-size:13px;line-height:1}
-  .haken:hover{border-color:var(--good);color:var(--sub-2)}
-  .haken.an{border-color:var(--good);background:var(--good-bg);color:var(--good-ink)}
-
-  .po{display:grid;grid-template-columns:minmax(0,1fr) 96px 290px 250px;gap:14px;align-items:center;padding:12px 14px;border:1px solid var(--border-soft);border-radius:var(--r-md);margin-top:8px}
-  .po .k{font-weight:600;font-size:13.5px} .po .u{font-size:12px;color:var(--sub)}
-  .po .betrag{font-weight:700;font-size:15px;text-align:right}
-  .kette{display:flex;align-items:center;gap:0}
-  .st3{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:74px}
-  .st3 .p{width:18px;height:18px;border-radius:50%;border:2px solid var(--border);background:var(--surface);display:grid;place-items:center;font-size:10px;color:transparent}
-  .st3.fertig .p{border-color:var(--good);background:var(--good);color:#fff}
-  .st3.jetzt .p{border-color:var(--violet);box-shadow:0 0 0 4px var(--violet-tint)}
-  .st3 .l{font-size:11px;color:var(--sub);white-space:nowrap} .st3.fertig .l{color:var(--ink)} .st3 .d{font-size:10.5px;color:var(--sub-2);height:13px}
-  .linie{flex:1;height:2px;background:var(--border);min-width:18px;margin-bottom:28px}
-  .linie.fertig{background:var(--good)}
-  .po .aktion{display:flex;gap:6px;align-items:center;justify-content:flex-end;min-width:0}
-  .po .aktion .mini{min-width:0;flex:1 1 0;max-width:140px}
-  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-size:13px;font-weight:500;box-shadow:var(--shadow-card-hover);opacity:0;pointer-events:none;transition:opacity .2s}
-  .toast.an{opacity:1}
-  @media (max-width:1100px){.grid{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}.form.zeile,.form.kauf,.form.hand{grid-template-columns:1fr 1fr}.po{grid-template-columns:1fr 1fr}}
+  @media (max-width:640px){
+    .b{grid-template-columns:46px minmax(0,1fr) auto} .b .art{grid-column:2;grid-row:2;justify-self:start} .b .txt{grid-column:2;grid-row:1}
+    .pt colgroup{display:none} .pt{table-layout:auto}
+    .kacheln{grid-template-columns:1fr 1fr}
+    .kopf{flex-wrap:wrap} .kopf h1{white-space:nowrap} .kurs{margin-left:0;flex-basis:100%}
+    .zm .name{white-space:normal}
+    .zm{grid-template-columns:auto minmax(0,1fr) auto 28px 28px}
+    .zm .stand{grid-column:2;grid-row:2;margin-top:-4px}
+    .pt thead{display:none} .pt tr{display:grid;grid-template-columns:1fr auto;padding:8px 14px;border-top:1px solid var(--m-hair)} .pt td{border:none;padding:2px 0}
+    .pt .aktion{grid-column:1 / -1;justify-content:flex-start;margin-top:4px}
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="kopf">
-    <div>
-      <h1>Finanzen · Zahlungsmittel <span class="demo-chip">DEMO</span></h1>
-      <div class="stand">Beispieldaten · nichts wird gespeichert · Neuladen stellt den Anfangsstand her</div>
-    </div>
-    <div class="rechts">
-      <button class="icon-btn" id="btnTheme">◐ Hell/Dunkel</button>
-    </div>
+  <div class="kopf"><h1>Kunde A</h1><span class="demo-chip">Demo · erfundene Werte</span>
+    <span class="kurs" id="kurs"></span></div>
+  <div class="kacheln">
+    <div class="kachel"><span>Gesamt</span><b class="num" id="k-ges">–</b><small id="k-ges-sub"></small></div>
+    <div class="kachel"><span>Wallets</span><b class="num" id="k-wal">–</b><small id="k-wal-sub"></small></div>
+    <div class="kachel"><span>Konten</span><b class="num" id="k-kto">–</b><small id="k-kto-sub"></small></div>
+    <div class="kachel"><span>Standard</span><b>★</b><small id="k-std"></small></div>
   </div>
-  <div class="personen" id="personen"></div>
-  <div class="kpis" id="kpis"></div>
-  <div class="grid">
-    <div>
-      <div class="panel" id="mittel"></div>
+
+  <div class="karte">
+    <div class="karte-kopf"><h2>Zahlungsmittel</h2>
+      <span class="info" tabindex="0" data-tipp="Wallet = Adresse auf der Chain, Bestand live. Konto = Bankkonto, Revolut, OKX … mit Buchungen und Stand. ★ = Standard: damit bucht jeder Konto-Kauf, beim Kauf umwählbar. Konten zählen nur mit gesetztem Stand.">i</span>
+      <div class="rechts"><button class="btn primaer" id="neu">+ Zahlungsmittel</button></div>
     </div>
-    <div>
-      <div class="panel" id="haupt"></div>
+    <div id="liste"></div>
+  </div>
+
+  <div class="karte">
+    <div class="karte-kopf"><h2>Payouts aufs Bankkonto</h2>
+      <span class="info" tabindex="0" data-tipp="Nur Firmen mit Auszahlungsweg Bank (z. B. Apex, Topstep). Ist das Geld da, Konto wählen und ✓ — dann zählt der Eingang im Saldo dieses Kontos.">i</span>
     </div>
+    <table class="pt"><colgroup><col style="width:20%"><col style="width:14%"><col style="width:15%"><col style="width:20%"><col></colgroup><thead><tr><th>Firma</th><th>Konto</th><th class="r">Betrag</th><th>Status</th><th class="r"></th></tr></thead><tbody id="payouts"></tbody></table>
+  </div>
+
+  <div class="karte">
+    <div class="karte-kopf"><h2>Kunde B</h2><span class="chip">ohne Konto</span>
+      <span class="info" tabindex="0" data-tipp="So sieht ein Payout aus, wenn die Person noch kein Konto hat.">i</span></div>
+    <table class="pt"><colgroup><col style="width:20%"><col style="width:14%"><col style="width:15%"><col style="width:20%"><col></colgroup><tbody id="payouts-b"></tbody></table>
   </div>
 </div>
-<div class="toast" id="toast"></div>
+
+<!-- Popup „Zahlungsmittel hinzufügen“ -->
+<div class="schleier" id="schleier" aria-hidden="true">
+  <div class="popup" role="dialog" aria-modal="true" aria-labelledby="p-titel">
+    <h3 id="p-titel">Zahlungsmittel hinzufügen <button class="icon" id="p-zu" aria-label="Schließen">×</button></h3>
+    <div class="wahl">
+      <button type="button" data-art="konto"><b>Konto</b><span>Bank, Revolut, OKX … mit Buchungen und Stand</span></button>
+      <button type="button" data-art="wallet"><b>Wallet</b><span>Adresse auf der Chain, Bestand live</span></button>
+    </div>
+    <div id="f-konto" hidden>
+      <label class="feld"><span>Name</span><input id="k-name" placeholder="z. B. Wio, Revolut, OKX" maxlength="80" autocomplete="off"></label>
+      <div class="feld"><span>Währung</span><div class="chips" id="k-w"><button type="button" data-w="EUR" class="an">EUR</button><button type="button" data-w="USD">USD</button><button type="button" data-w="EUR+USD">beides</button></div></div>
+      <div class="zwei" id="k-staende">
+        <label class="feld" id="k-feld-eur"><span>Stand EUR <em class="optional">optional</em></span><input id="k-stand-eur" type="number" step="0.01" placeholder="0,00 €"></label>
+        <label class="feld" id="k-feld-usd" hidden><span>Stand USD <em class="optional">optional</em></span><input id="k-stand-usd" type="number" step="0.01" placeholder="0,00 $"></label>
+        <label class="feld"><span>am</span><input id="k-tag" type="date"></label>
+      </div>
+    </div>
+    <div id="f-wallet" hidden>
+      <label class="feld"><span>Name</span><input id="w-name" placeholder="z. B. Meta Wallet 2" maxlength="80" autocomplete="off"></label>
+      <label class="feld"><span>Adresse</span><input id="w-adr" placeholder="0x… / T… / Base58" autocomplete="off" spellcheck="false"></label>
+      <label class="feld"><span>Chain</span><select id="w-chain"><option>Ethereum + Arbitrum</option><option>Tron</option><option>Solana</option><option>BNB Chain</option></select></label>
+    </div>
+    <div class="fehler" id="p-fehler"></div>
+    <div class="fuss"><button class="btn" id="p-ab">Abbrechen</button><button class="btn primaer" id="p-ok" disabled>Hinzufügen</button></div>
+  </div>
+</div>
+
+<!-- Konto-Detail (Nachtrag 3) -->
+<div class="schleier" id="d-schleier" aria-hidden="true">
+  <div class="popup breit" role="dialog" aria-modal="true" aria-labelledby="d-name">
+    <div class="d-kopf"><div><h3 id="d-name"></h3><div class="d-sub" id="d-sub"></div></div><div class="d-stand num" id="d-stand"></div><button class="icon" id="d-zu" aria-label="Schließen">×</button></div>
+    <div class="d-leiste"><b style="font-size:13px">Transaktionen</b><span class="d-sub" id="d-n"></span><div class="rechts"><button class="btn primaer" id="d-neu">+ Transaktion</button></div></div>
+    <div class="d-form" id="d-form" hidden>
+      <div class="feld"><span>Art</span><div class="chips" id="t-art"><button type="button" data-a="ein" class="an">Einzahlung</button><button type="button" data-a="aus">Auszahlung an Kunde</button><button type="button" data-a="um">Umbuchung</button></div></div>
+      <div class="zwei">
+        <label class="feld"><span>Datum</span><input id="t-tag" type="date"></label>
+        <label class="feld"><span id="t-betrag-l">Betrag</span><input id="t-betrag" type="number" step="0.01" min="0" placeholder="0,00"></label>
+      </div>
+      <div class="zwei" id="t-um" hidden>
+        <label class="feld"><span>an Zahlungsmittel</span><select id="t-ziel"></select></label>
+        <label class="feld" id="t-an-feld"><span id="t-an-l">kommt an als</span><input id="t-an" type="number" step="0.01" min="0"></label>
+      </div>
+      <label class="feld"><span>Notiz <em class="optional">optional</em></span><input id="t-notiz" maxlength="200" placeholder="z. B. Überweisung an Kunde"></label>
+      <div class="fehler" id="t-fehler"></div>
+      <div class="fuss"><button class="btn" id="t-ab">Abbrechen</button><button class="btn primaer" id="t-ok">Buchen</button></div>
+    </div>
+    <div class="d-liste" id="d-liste"></div>
+  </div>
+</div>
 
 <script>
-// ───────────────────────── Stammdaten (Beispiel) ─────────────────────────
-// Alle Zahlungsmittel sind gleich aufgebaut: {id, art, name, waehrung, start, standard}. Die Art ist nur ein Etikett.
-const ARTEN = {meta:{n:'Meta Wallet',ic:'🦊'}, bank:{n:'Bankkonto',ic:'🏦'}, revolut:{n:'Revolut',ic:'💳'}, okx:{n:'OKX',ic:'⚫'}, krypto:{n:'Krypto-Payment',ic:'🪙'}};
-const TX_ARTEN = ['Account-Kauf','Payout','Zahlung von HT','Zahlung an HT'];     // wie bank_buchungen.art (BK4)
-const FIRMEN = [['Tradeify','150k',189],['Lucid Trading','150k',195],['Apex Trader','150k',147],['Topstep','150k',149],['FundedNext','100k',465],['FTMO','100k',450],['FTMO','200k',900],['The5%ers','100k',142],['Tradeify CFD','100k',420],['FTMO Futures','50k',120]];
-// Auszahlungsweg je Firma (Finn 30.11.2026: „Nur Apex und Topstep: nur da kommen die auf den Bankaccount. Sonst alles Rise.“) — eine
-// Einstellung je Firma, kein fester Name im Code: 'bank' = Eingang auf einem Bank-Zahlungsmittel, 'rise' = Eingang auf der Meta Wallet (USDC)
-const WEG = {'Apex Trader':'bank', 'Topstep':'bank'};
-const weg = f => WEG[f] || 'rise';
-const WEG_N = {bank:['Auf der Bank','Bank'], rise:['Auf der Wallet','Rise → Wallet']};
-const KURS = 0.86;                                       // Beispielkurs USD/USDT → EUR, nur für die Summen-Kachel
-const HEUTE = new Date('2026-11-30T12:00:00');
-
-const P = [
-  {id:'a', name:'Kunde A', mittel:[
-    {id:'a1', art:'revolut', name:'Revolut', waehrung:'EUR', start:1800, standard:true},
-    {id:'a2', art:'meta',    name:'Meta Wallet', waehrung:'USDT', start:4200},
-    {id:'a3', art:'okx',     name:'OKX', waehrung:'USDT', start:2600}]},
-  {id:'b', name:'Kunde B', mittel:[
-    {id:'b1', art:'bank', name:'Bankkonto', waehrung:'EUR', start:900, standard:true},
-    {id:'b2', art:'meta', name:'Meta Wallet', waehrung:'USDT', start:1900}]},
-  {id:'c', name:'Kunde C', mittel:[
-    {id:'c1', art:'meta',   name:'Meta Wallet', waehrung:'USDT', start:3200, standard:true},
-    {id:'c2', art:'revolut',name:'Revolut', waehrung:'EUR', start:2400},
-    {id:'c3', art:'krypto', name:'Krypto-Payment', waehrung:'USDT', start:1600},
-    {id:'c4', art:'bank',   name:'Bankkonto', waehrung:'EUR', start:1500}]}
-];
-
-// ───────────────────────── Beispiel-Transaktionen (fester Zufall, immer gleich) ─────────────────────────
-let _s = 20261130; const rnd = () => (_s = (_s * 1664525 + 1013904223) % 4294967296) / 4294967296;
-const pick = a => a[Math.floor(rnd() * a.length)];
-const iso = d => d.toLocaleDateString('sv');
-const vor = t => { const d = new Date(HEUTE); d.setDate(d.getDate() - t); return iso(d); };
-let TX = [], PO = [], _id = 0;
-// Vorauswahl für den Eingang: Bank-Weg → Standard, wenn er ein Bank-Zahlungsmittel ist, sonst das erste Bankkonto/Revolut; Rise-Weg → Meta Wallet
-const zielVon = (p, f) => { const b = m => m.art === 'bank' || m.art === 'revolut', s = p.mittel.find(m => m.standard);
-  return weg(f) === 'bank' ? (b(s) ? s : p.mittel.find(b) || s) : (p.mittel.find(m => m.art === 'meta') || s); };
-const nr = () => 'x' + (++_id);
-const konto = (f, g) => g + ' ' + (f === 'FTMO Futures' ? 'FTMO' : '') + Math.floor(100000 + rnd() * 899999);
-for(const p of P){
-  const std = p.mittel.find(m => m.standard), andere = p.mittel.filter(m => !m.standard);
-  const n = p.id === 'a' ? 34 : 14;
-  for(let i = 0; i < n; i++){
-    const t = Math.floor(rnd() * 58) + 2, [f, g, preis] = pick(FIRMEN);
-    const m = rnd() < .8 ? std : pick(andere);
-    TX.push({id:nr(), p:p.id, zm:m.id, datum:vor(t), art:'Account-Kauf', betrag:-preis, text:f + ' · ' + konto(f, g), auto:true, ok:t > 12});
+  // Live-Kurs (Beispielwert): 1 € = KURS $. Vorschlag: Railway holt stündlich den EZB-Referenzkurs, Rückfall fx_usd_eur aus den Einstellungen
+  const KURS = 1.16, KURS_STAND = '10:15'
+  const heute = new Date().toISOString().slice(0, 10)
+  const nf2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 })
+  const geld = (v, w) => nf2.format(v) + (w === 'EUR' ? ' €' : w === 'USD' ? ' $' : ' ' + w)
+  // gerechnet wird in €; daneben klein der $-Wert zum Live-Kurs
+  const inEurVon = (v, w) => w === 'EUR' ? v : (w === 'USD' || w === 'USDT' || w === 'USDC') ? v / KURS : null
+  const euro = (v, rund) => `${(rund ? nf0 : nf2).format(v)} €<span class="usd">≈ ${(rund ? nf0 : nf2).format(v * KURS)} $</span>`
+  const tag = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.` : ''
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+  // erfundene Beispieldaten — ein Zahlungsmittel = ein Eintrag; „beides“ hat je Währung einen Stand
+  const zm = [
+    { id: 1, art: 'wallet', name: 'Meta Wallet', waehrung: 'USDT', staende: { USDT: 1240.5 }, live: true },
+    { id: 2, art: 'konto', name: 'Wio', waehrung: 'EUR', staende: { EUR: 812.4 }, stand: '2026-11-25', standard: true },
+    { id: 3, art: 'konto', name: 'OKX', waehrung: 'EUR+USD', staende: { EUR: 400, USD: 250 }, stand: '2026-11-25' },
+    { id: 4, art: 'konto', name: 'Revolut EUR', waehrung: 'EUR', staende: {} },
+    { id: 5, art: 'konto', name: 'Revolut USD', waehrung: 'USD', staende: { USD: 640 }, stand: '2026-11-28' },
+  ]
+  const payouts = [
+    { id: 'p1', firma: 'Testfirma A', konto: '50k …0002', betrag: 1850, waehrung: 'USD', status: 'weg', erhalten: '2026-11-27' },
+    { id: 'p2', firma: 'Testfirma B', konto: '100k …4417', betrag: 960, waehrung: 'USD', status: 'da', angekommen: '2026-11-24', zm: 2 },
+  ]
+  const payoutsB = [{ id: 'p3', firma: 'Testfirma A', konto: '50k …0815', betrag: 1200, waehrung: 'USD', status: 'weg' }]
+  let menueAuf = null
+  // erfundene Buchungen je Zahlungsmittel (Quelle wie in Prophos: Kauf = transactions, Payout = pending_payouts, Hand/Umbuchung/Auszug = bank_buchungen)
+  const buchungen = {
+    2: [{ d: '2026-11-29', art: 'kauf', text: 'Testfirma A', sub: '50k Challenge', b: -99 },
+        { d: '2026-11-28', art: 'umbuchung', text: 'an OKX', sub: 'Umbuchung', b: -200 },
+        { d: '2026-11-27', art: 'hand', text: 'Einzahlung', sub: 'von HT', b: 500 },
+        { d: '2026-11-26', art: 'payout', text: 'Testfirma B', sub: '100k …4417', b: 827.59 },
+        { d: '2026-11-25', art: 'auszug', text: 'Kartengebühr', sub: 'aus Kontoauszug', b: -2.5 }],
+    3: [{ d: '2026-11-28', art: 'umbuchung', text: 'von Wio', sub: 'Umbuchung', b: 200, w: 'EUR' },
+        { d: '2026-11-26', art: 'kauf', text: 'Testfirma C', sub: '100k Challenge', b: -155, w: 'USD' }],
+    4: [],
   }
-  for(let i = 0; i < (p.id === 'a' ? 5 : 2); i++)
-    TX.push({id:nr(), p:p.id, zm:std.id, datum:vor(4 + i * 11), art:'Zahlung von HT', betrag:[1500, 2000, 2500, 1000][i % 4], text:'Geld für Käufe', auto:false, ok:i > 0});
-  TX.push({id:nr(), p:p.id, zm:std.id, datum:vor(20), art:'Zahlung an HT', betrag:-1800, text:'Gewinn weitergeleitet', auto:false, ok:true});
-  // Payouts: 3 Zustände — angefragt · erhalten (in Prophos abgehakt) · auf der Bank
-  const pos = p.id === 'a'
-    ? [['Tradeify','150k',4050,'bank',26,23,21],['Apex Trader','150k',2500,'bank',15,12,10],['Topstep','150k',3600,'erhalten',6,3,null],['Tradeify','150k',4050,'erhalten',5,2,null],['Apex Trader','150k',1900,'angefragt',2,null,null],['FundedNext','100k',1450,'angefragt',1,null,null]]
-    : [['Lucid Trading','150k',2700,'bank',18,15,13],['Topstep','150k',1800,'erhalten',4,2,null],['Tradeify','150k',4050,'angefragt',1,null,null]];
-  for(const [f, g, usd, st, t1, t2, t3] of pos){
-    const o = {id:nr(), p:p.id, firma:f, konto:konto(f, g), usd, status:st, angefragt:vor(t1), erhalten:t2 != null ? vor(t2) : null, bank:t3 != null ? vor(t3) : null, zm:null};
-    if(st === 'bank'){
-      const z = zielVon(p, f);
-      o.zm = z.id;
-      TX.push({id:nr(), p:p.id, zm:z.id, datum:o.bank, art:'Payout', betrag:z.waehrung === 'EUR' ? Math.round(usd * KURS) : usd, text:f + ' · ' + o.konto + (weg(f) === 'rise' ? ' · über Rise' : ''), auto:true, ok:true, po:o.id});
+  const ARTNAME = { kauf: 'Kauf', payout: 'Payout', hand: 'Hand', umbuchung: 'Umbuchung', auszug: 'Auszug' }
+
+  // Saldo = Stand + alle Buchungen NACH dem Stichtag (FI9), in €
+  function saldoEur(z){
+    const e = Object.entries(z.staende || {})
+    if(!e.length) return null
+    const nach = (typeof buchungen !== 'undefined' ? buchungen[z.id] || [] : []).filter(x => !z.stand || x.d > z.stand)
+    return e.reduce((a, [w, v]) => a + (inEurVon(v, w) || 0), 0) + nach.reduce((a, x) => a + (inEurVon(x.b, x.w || (z.waehrung === 'USD' ? 'USD' : 'EUR')) || 0), 0)
+  }
+  const wChip = w => w === 'EUR+USD' ? 'EUR + USD' : w
+  function render(){
+    document.getElementById('kurs').innerHTML = `Live-Kurs 1 € = ${String(KURS).replace('.', ',')} $ · ${KURS_STAND} <span class="info" tabindex="0" data-tipp="Gerechnet wird überall in Euro, der $-Wert daneben zum Live-Kurs. Vorschlag: Railway holt stündlich den EZB-Referenzkurs; fällt er aus, gilt der Kurs aus den Einstellungen. In der Demo ein Beispielwert.">i</span>`
+    const wal = zm.filter(z => z.art === 'wallet'), kto = zm.filter(z => z.art === 'konto')
+    const sumW = wal.reduce((a, z) => a + (saldoEur(z) || 0), 0), sumK = kto.filter(z => z.stand).reduce((a, z) => a + (saldoEur(z) || 0), 0)
+    const ohne = kto.filter(z => !z.stand).length
+    document.getElementById('k-ges').innerHTML = euro(sumW + sumK, true); document.getElementById('k-ges-sub').textContent = ''
+    document.getElementById('k-wal').innerHTML = euro(sumW, true); document.getElementById('k-wal-sub').textContent = `${wal.length} Wallet${wal.length === 1 ? '' : 's'}`
+    document.getElementById('k-kto').innerHTML = euro(sumK, true); document.getElementById('k-kto-sub').textContent = `${kto.length} Konten${ohne ? ` · ${ohne} ohne Stand` : ''}`
+    document.getElementById('k-std').textContent = zm.find(z => z.standard)?.name || '–'
+    document.getElementById('liste').innerHTML = zm.map(z => {
+      const st = z.art === 'wallet' ? '<span class="stand live"><i></i>live</span>'
+        : z.stand ? `<span class="stand ok"><i></i>Stand ${tag(z.stand)}</span>` : '<span class="stand offen"><i></i>Stand fehlt</span>'
+      const v = z.art === 'konto' && !z.stand ? null : saldoEur(z)
+      const teile = Object.entries(z.staende || {}).map(([w, x]) => geld(x, w)).join(' + ')
+      return `<div class="zm" data-id="${z.id}"><span class="punkt ${z.art}"></span>
+        <span class="name">${esc(z.name)}<span class="chip">${esc(wChip(z.waehrung))}</span></span>
+        ${st}<span class="saldo num" title="${esc(teile)}">${v == null ? '<span style="color:var(--sub-2)">–</span>' : euro(v)}</span>
+        <button class="icon${z.standard ? ' an' : ''}" data-std title="${z.standard ? 'Standard' : 'Als Standard setzen'}">${z.standard ? '★' : '☆'}</button>
+        <button class="icon" data-menue title="Mehr">⋯</button></div>
+        ${menueAuf === z.id ? `<div style="position:relative"><div class="menue">${z.art === 'konto' ? '<button>Stand setzen</button><button>Monats-Abgleich</button><button>Alle Buchungen →</button>' : '<button>Transfers →</button>'}<button>Ändern</button><button>Archivieren</button></div></div>` : ''}`
+    }).join('')
+    const konten = zm.filter(z => z.art === 'konto')
+    const vor = (konten.find(z => z.standard) || konten[0])?.id
+    document.getElementById('payouts').innerHTML = payouts.map(p => zeile(p, konten, vor)).join('')
+    document.getElementById('payouts-b').innerHTML = payoutsB.map(p => zeile(p, [], null)).join('')
+  }
+  function zeile(p, konten, vor){
+    const k = zm.find(z => z.id === p.zm)
+    const akt = p.status === 'da' ? `<button class="btn" data-zurueck="${p.id}">zurück</button>`
+      : konten.length ? `<select data-ziel="${p.id}">${konten.map(z => `<option value="${z.id}"${z.id === vor ? ' selected' : ''}>${esc(z.name)}</option>`).join('')}</select><button class="btn primaer" data-da="${p.id}">✓ auf Bank</button>`
+      : `<button class="btn primaer" data-konto-neu>+ Konto</button>`
+    return `<tr><td><b>${esc(p.firma)}</b></td><td class="num" style="color:var(--sub)">${esc(p.konto)}</td><td class="r num"><b style="color:var(--good-ink)">+${euro(inEurVon(p.betrag, p.waehrung))}</b></td>
+      <td>${p.status === 'da' ? `<span class="status da">✓ auf Bank ${tag(p.angekommen)}</span>${k ? `<div style="font-size:11.5px;color:var(--sub);margin-top:2px">${esc(k.name)}</div>` : ''}` : `<span class="status weg">unterwegs${p.erhalten ? ' · seit ' + tag(p.erhalten) : ''}</span>`}</td>
+      <td><div class="aktion">${akt}</div></td></tr>`
+  }
+  document.addEventListener('click', ev => {
+    const t = ev.target
+    const zeileEl = t.closest('.zm')
+    if(zeileEl && !t.closest('button') && zm.find(z => z.id === Number(zeileEl.dataset.id))?.art === 'konto'){ detailAuf(Number(zeileEl.dataset.id)); return }
+    if(t.closest('[data-menue]')){ const id = Number(zeileEl.dataset.id); menueAuf = menueAuf === id ? null : id; render(); return }
+    if(t.closest('[data-std]')){ zm.forEach(z => { z.standard = z.id === Number(zeileEl.dataset.id) }); render(); return }
+    if(t.closest('[data-da]')){ const p = payouts.find(x => x.id === t.dataset.da); p.status = 'da'; p.angekommen = heute; p.zm = Number(document.querySelector(`[data-ziel="${p.id}"]`).value); render(); return }
+    if(t.closest('[data-zurueck]')){ const p = payouts.find(x => x.id === t.dataset.zurueck); p.status = 'weg'; delete p.angekommen; render(); return }
+    if(t.closest('[data-konto-neu]')){ popupAuf('konto'); return }
+    if(menueAuf != null && !t.closest('.menue')){ menueAuf = null; render() }
+  })
+
+  // ── Konto-Detail (Nachtrag 3) ──
+  let dId = null, tArt = 'ein'
+  const D = id => document.getElementById(id)
+  function detailAuf(id){ dId = id; D('d-form').hidden = true; detailRender(); D('d-schleier').classList.add('auf'); D('d-schleier').setAttribute('aria-hidden', 'false') }
+  function detailZu(){ D('d-schleier').classList.remove('auf'); D('d-schleier').setAttribute('aria-hidden', 'true'); dId = null }
+  function detailRender(){
+    const z = zm.find(x => x.id === dId); if(!z) return
+    D('d-name').textContent = z.name
+    D('d-sub').innerHTML = `<span class="chip" style="margin-left:0">${esc(wChip(z.waehrung))}</span> ${z.stand ? `· Stand gesetzt am ${tag(z.stand)}` : '· <span style="color:var(--warn-ink)">Stand fehlt</span>'}`
+    const v = z.stand ? saldoEur(z) : null
+    D('d-stand').innerHTML = v == null ? '<span style="color:var(--sub-2)">–</span>' : euro(v)
+    const l = (buchungen[dId] || []).slice().sort((a, b) => b.d.localeCompare(a.d))
+    D('d-n').textContent = l.length ? `· ${l.length}` : ''
+    D('d-liste').innerHTML = l.length ? l.map(x => { const w = x.w || (z.waehrung === 'USD' ? 'USD' : 'EUR')
+      return `<div class="b"><span class="dat">${tag(x.d)}</span><span class="art ${x.art}">${ARTNAME[x.art]}</span>
+        <span class="txt">${esc(x.text)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>
+        <span class="betr ${x.b < 0 ? 'minus' : 'plus'}">${x.b > 0 ? '+' : ''}${esc(geld(x.b, w))}${w !== 'EUR' ? `<span class="usd">≈ ${nf2.format(inEurVon(x.b, w))} €</span>` : ''}</span></div>` }).join('')
+      : '<div class="leer" style="padding:18px 0">Noch keine Transaktionen — oben „+ Transaktion“.</div>'
+    const ziele = zm.filter(x => x.art === 'konto' && x.id !== dId)
+    D('t-ziel').innerHTML = ziele.map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(wChip(x.waehrung))}</option>`).join('')
+  }
+  const wVon = z => z.waehrung === 'USD' ? 'USD' : 'EUR'   // „beides“: gebucht wird in € (USD-Teil über den Stand)
+  function artSetzenT(a){ tArt = a; document.querySelectorAll('#t-art button').forEach(b => b.classList.toggle('an', b.dataset.a === a)); D('t-um').hidden = a !== 'um'; umAnRechnen() }
+  function umAnRechnen(){
+    const z = zm.find(x => x.id === dId), ziel = zm.find(x => x.id === Number(D('t-ziel').value))
+    D('t-betrag-l').textContent = `Betrag (${z ? wVon(z) : 'EUR'})`
+    if(!ziel || !z){ D('t-an-feld').hidden = true; return }
+    const wa = wVon(z), wb = wVon(ziel), b = Number(D('t-betrag').value) || 0
+    D('t-an-feld').hidden = wa === wb   // gleiche Währung: kommt 1:1 an
+    D('t-an-l').textContent = `kommt an als (${wb})`
+    if(wa !== wb && !D('t-an').dataset.hand) D('t-an').value = b ? (wa === 'EUR' ? b * KURS : b / KURS).toFixed(2) : ''
+  }
+  D('d-zu').addEventListener('click', detailZu)
+  D('d-schleier').addEventListener('click', ev => { if(ev.target === D('d-schleier')) detailZu() })
+  D('d-neu').addEventListener('click', () => { D('d-form').hidden = !D('d-form').hidden; D('t-tag').value = heute; D('t-tag').max = heute; for(const id of ['t-betrag', 't-an', 't-notiz']) D(id).value = ''; delete D('t-an').dataset.hand; D('t-fehler').textContent = ''; artSetzenT('ein'); if(!D('d-form').hidden) D('t-betrag').focus() })
+  D('t-ab').addEventListener('click', () => { D('d-form').hidden = true })
+  document.querySelectorAll('#t-art button').forEach(b => b.addEventListener('click', () => artSetzenT(b.dataset.a)))
+  D('t-betrag').addEventListener('input', umAnRechnen); D('t-ziel').addEventListener('change', () => { delete D('t-an').dataset.hand; umAnRechnen() })
+  D('t-an').addEventListener('input', () => { D('t-an').dataset.hand = '1' })
+  D('t-ok').addEventListener('click', () => {
+    const b = Number(D('t-betrag').value), z = zm.find(x => x.id === dId)
+    if(!(b > 0)){ D('t-fehler').textContent = 'Betrag größer 0 eintragen — das Vorzeichen kommt aus der Art.'; return }
+    if(!D('t-tag').value){ D('t-fehler').textContent = 'Datum fehlt.'; return }
+    const notiz = D('t-notiz').value.trim(), w = wVon(z)
+    const liste = buchungen[dId] = buchungen[dId] || []
+    if(tArt === 'ein') liste.push({ d: D('t-tag').value, art: 'hand', text: 'Einzahlung', sub: notiz || 'von HT', b, w })
+    else if(tArt === 'aus') liste.push({ d: D('t-tag').value, art: 'hand', text: 'Auszahlung an Kunde', sub: notiz, b: -b, w })
+    else{
+      const ziel = zm.find(x => x.id === Number(D('t-ziel').value))
+      if(!ziel){ D('t-fehler').textContent = 'Ziel-Zahlungsmittel wählen.'; return }
+      const an = wVon(ziel) === w ? b : Number(D('t-an').value)
+      if(!(an > 0)){ D('t-fehler').textContent = 'Betrag, der ankommt, eintragen.'; return }
+      liste.push({ d: D('t-tag').value, art: 'umbuchung', text: `an ${ziel.name}`, sub: notiz || 'Umbuchung', b: -b, w })   // beide Seiten
+      ;(buchungen[ziel.id] = buchungen[ziel.id] || []).push({ d: D('t-tag').value, art: 'umbuchung', text: `von ${z.name}`, sub: notiz || 'Umbuchung', b: an, w: wVon(ziel) })
     }
-    PO.push(o);
+    D('d-form').hidden = true; detailRender(); render()
+  })
+  document.addEventListener('keydown', ev => { if(ev.key === 'Escape' && dId != null) detailZu() })
+
+  // ── Popup ──
+  const P = id => document.getElementById(id)
+  let art = '', waehrung = 'EUR'
+  function waehrungSetzen(w){ waehrung = w; document.querySelectorAll('#k-w button').forEach(x => x.classList.toggle('an', x.dataset.w === w))
+    P('k-feld-eur').hidden = w === 'USD'; P('k-feld-usd').hidden = w === 'EUR'; pruefen() }
+  function popupAuf(vorwahl){ art = ''; for(const id of ['k-name', 'k-stand-eur', 'k-stand-usd', 'w-name', 'w-adr']) P(id).value = ''; P('k-tag').value = heute; P('k-tag').max = heute; P('p-fehler').textContent = ''
+    waehrungSetzen('EUR')
+    artSetzen(vorwahl || ''); P('schleier').classList.add('auf'); P('schleier').setAttribute('aria-hidden', 'false'); setTimeout(() => (vorwahl ? P('k-name') : document.querySelector('.wahl button')).focus(), 60) }
+  function popupZu(){ P('schleier').classList.remove('auf'); P('schleier').setAttribute('aria-hidden', 'true') }
+  function artSetzen(a){ art = a; document.querySelectorAll('.wahl button').forEach(b => b.classList.toggle('an', b.dataset.art === a)); P('f-konto').hidden = a !== 'konto'; P('f-wallet').hidden = a !== 'wallet'; pruefen() }
+  function pruefen(){
+    const ok = art === 'konto' ? P('k-name').value.trim() && waehrung : art === 'wallet' ? P('w-name').value.trim() && P('w-adr').value.trim().length > 20 : false
+    P('p-ok').disabled = !ok
+    P('p-ok').textContent = art === 'wallet' ? 'Wallet hinzufügen' : art === 'konto' ? 'Konto hinzufügen' : 'Hinzufügen'
   }
-}
-
-// ───────────────────────── Zustand + Helfer ─────────────────────────
-let person = 'a', zmFilter = null, reiter = 'tx', artFilter = null, nurOffen = false, neuId = null, zmForm = false;
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const zeichen = w => w === 'EUR' ? ' €' : w === 'USD' ? ' $' : ' ' + w;
-const geld = (x, w, nk = 0) => new Intl.NumberFormat('de-DE', {minimumFractionDigits:nk, maximumFractionDigits:nk}).format(x) + zeichen(w);
-const geldVz = (x, w) => (x > 0 ? '+' : x < 0 ? '−' : '') + geld(Math.abs(x), w);
-const tag = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' : '';
-const pers = () => P.find(p => p.id === person);
-const mittel = id => pers().mittel.find(m => m.id === id);
-const std = () => pers().mittel.find(m => m.standard);
-const txP = () => TX.filter(t => t.p === person);
-const saldo = m => m.start + TX.filter(t => t.zm === m.id).reduce((s, t) => s + t.betrag, 0);
-const inEur = (x, w) => w === 'EUR' ? x : x * KURS;
-const toast = s => { const t = $('toast'); t.textContent = s; t.classList.add('an'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('an'), 2600); };
-const optMittel = sel => pers().mittel.map(m => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.name)} · ${m.waehrung}${m.standard ? ' (Standard)' : ''}</option>`).join('');
-
-// ───────────────────────── Zeichnen ─────────────────────────
-function malen(){
-  $('personen').innerHTML = P.map(p => `<button class="chip${p.id === person ? ' on' : ''}" data-p="${p.id}">${esc(p.name)}<span class="z">${p.mittel.length} Zahlungsmittel</span></button>`).join('');
-  const ms = pers().mittel, tx = txP(), po = PO.filter(o => o.p === person);
-  const ges = ms.reduce((s, m) => s + inEur(saldo(m), m.waehrung), 0);
-  const monat = iso(HEUTE).slice(0, 7), kaeufe = tx.filter(t => t.art === 'Account-Kauf' && t.datum.startsWith(monat));
-  const unterwegs = po.filter(o => o.status !== 'bank'), offen = tx.filter(t => !t.ok).length;
-  $('kpis').innerHTML = [
-    ['Auf allen Zahlungsmitteln', geld(Math.round(ges), 'EUR'), ms.length + ' Zahlungsmittel · USDT zum Beispielkurs'],
-    ['Käufe im November', geld(Math.abs(kaeufe.reduce((s, t) => s + inEur(t.betrag, mittel(t.zm).waehrung), 0)), 'EUR'), kaeufe.length + ' Konten · von selbst gebucht'],
-    ['Payouts unterwegs', geld(unterwegs.reduce((s, o) => s + o.usd, 0), 'USD'), unterwegs.length + ' noch nicht angekommen'],
-    ['Noch nicht geprüft', String(offen), 'von ' + tx.length + ' Transaktionen']
-  ].map(([l, v, s]) => `<div class="kpi"><div class="kpi-label">${l}</div><div class="kpi-value num">${v}</div><div class="kpi-sub">${s}</div></div>`).join('');
-
-  // links: Zahlungsmittel
-  $('mittel').innerHTML = `<div class="p-kopf"><div class="p-titel">Zahlungsmittel</div><div class="p-sub">${esc(pers().name)}</div>
-      <div class="rechts"><button class="btn leise klein" id="zmNeu">+ Hinzufügen</button></div></div>`
-    + ms.map(m => { const s = saldo(m), n = TX.filter(t => t.zm === m.id).length;
-        return `<div class="zm${zmFilter === m.id ? ' on' : ''}" data-zm="${m.id}" role="button" tabindex="0">
-          <div class="ic">${ARTEN[m.art].ic}</div>
-          <div class="name">${esc(m.name)} ${m.standard ? '<span class="tag std">Standard</span>' : ''}</div>
-          <div class="saldo num ${s < 0 ? 'minus' : ''}">${s < 0 ? '−' : ''}${geld(Math.abs(Math.round(s)), m.waehrung)}</div>
-          <div class="art2">${ARTEN[m.art].n} · ${m.waehrung} · ${n} Transaktionen</div>
-          <div class="st">${m.standard ? '' : `<button class="link" data-std="${m.id}">als Standard</button>`}</div></div>`; }).join('')
-    + (zmForm ? `<div class="form zeile"><select id="zmArt">${Object.entries(ARTEN).map(([k, a]) => `<option value="${k}">${a.n}</option>`).join('')}</select>
-        <input id="zmName" placeholder="Name, z. B. Revolut Business"><select id="zmW"><option>EUR</option><option>USD</option><option>USDT</option></select>
-        <button class="btn" id="zmOk">Anlegen</button></div>` : '')
-    + `<div class="hinweis">Alle gleich aufgebaut: Art · Name · Währung · Saldo. Genau eines ist Standard — damit wird jeder Konto-Kauf gebucht, solange beim Kauf nichts anderes gewählt wird.</div>`;
-
-  // rechts
-  const poOffen = po.filter(o => o.status !== 'bank').length;
-  let h = `<div class="tabs">
-    <button class="tab${reiter === 'tx' ? ' on' : ''}" data-r="tx">Transaktionen<span class="z">${tx.length}</span></button>
-    <button class="tab${reiter === 'kauf' ? ' on' : ''}" data-r="kauf">Konto kaufen</button>
-    <button class="tab${reiter === 'po' ? ' on' : ''}" data-r="po">Payouts<span class="z">${poOffen} unterwegs</span></button></div>`;
-  if(reiter === 'tx') h += txHtml(tx);
-  if(reiter === 'kauf') h += kaufHtml(tx);
-  if(reiter === 'po') h += poHtml(po);
-  $('haupt').innerHTML = h;
-  neuId = null;
-}
-
-function zeilen(liste){
-  return `<div class="rolle"><table><thead><tr><th>Datum</th><th>Art</th><th>Text</th><th>Zahlungsmittel</th><th class="r">Betrag</th><th class="r">Geprüft</th></tr></thead><tbody>`
-    + (liste.length ? liste.map(t => { const m = mittel(t.zm);
-        return `<tr class="${t.id === neuId ? 'neu' : ''}"><td class="dat">${tag(t.datum)}</td><td><span class="art">${t.art}</span></td>
-          <td class="txt" title="${esc(t.text)}">${esc(t.text)}${t.auto ? '<span class="auto">von selbst</span>' : ''}</td>
-          <td class="grau">${ARTEN[m.art].ic} ${esc(m.name)}</td>
-          <td class="r num ${t.betrag > 0 ? 'plus' : 'minus'}">${geldVz(t.betrag, m.waehrung)}</td>
-          <td class="r"><button class="haken${t.ok ? ' an' : ''}" data-ok="${t.id}" title="${t.ok ? 'geprüft — Klick nimmt den Haken zurück' : 'als geprüft abhaken'}">✓</button></td></tr>`; }).join('')
-      : `<tr><td colspan="6" class="grau" style="text-align:center;padding:22px">Keine Transaktionen in dieser Auswahl</td></tr>`)
-    + `</tbody></table></div>`;
-}
-
-function txHtml(tx){
-  let l = tx.filter(t => (!zmFilter || t.zm === zmFilter) && (!artFilter || t.art === artFilter) && (!nurOffen || !t.ok)).sort((a, b) => b.datum.localeCompare(a.datum) || b.id.localeCompare(a.id, undefined, {numeric:true}));
-  const zm = zmFilter ? mittel(zmFilter) : null;
-  return `<div class="filter">
-      <button class="f${!zmFilter ? ' on' : ''}" data-zmf="">Alle Zahlungsmittel</button>${zm ? `<button class="f on" data-zmf="">${ARTEN[zm.art].ic} ${esc(zm.name)} ✕</button>` : ''}
-      <span class="grau">·</span>
-      <button class="f${!artFilter ? ' on' : ''}" data-af="">Alle Arten</button>${TX_ARTEN.map(a => `<button class="f${artFilter === a ? ' on' : ''}" data-af="${a}">${a}</button>`).join('')}
-      <span class="grau">·</span><button class="f${nurOffen ? ' on' : ''}" data-offen="1">nur ungeprüft</button>
-      <span class="grau num" style="margin-left:auto">${l.length} Zeilen</span></div>`
-    + zeilen(l)
-    + `<div class="p-kopf" style="margin:16px 0 0"><div class="p-titel">Von Hand eintragen</div><div class="p-sub">nur, wenn HT Geld schickt oder abbucht — Käufe und Payouts kommen von selbst</div></div>
-      <div class="form hand"><input type="date" id="hDat" value="${iso(HEUTE)}"><select id="hArt"><option>Zahlung von HT</option><option>Zahlung an HT</option></select>
-        <input id="hBetrag" inputmode="decimal" placeholder="Betrag"><select id="hZm">${optMittel((zmFilter && mittel(zmFilter) ? zmFilter : std().id))}</select>
-        <input id="hText" placeholder="Text (optional)"><button class="btn" id="hOk">Eintragen</button></div>`;
-}
-
-function kaufHtml(tx){
-  const s = std(), letzte = tx.filter(t => t.art === 'Account-Kauf').sort((a, b) => b.datum.localeCompare(a.datum) || b.id.localeCompare(a.id, undefined, {numeric:true})).slice(0, 8);
-  return `<div class="p-kopf"><div class="p-titel">Konto kaufen</div><div class="p-sub">so sähe der Schritt beim Anlegen eines Kontos aus (einzeln, Bulk und „Gekauft“ in der Kaufliste)</div></div>
-    <div class="form kauf"><select id="kFirma">${[...new Set(FIRMEN.map(f => f[0]))].map(f => `<option>${f}</option>`).join('')}</select>
-      <select id="kGr"></select><input id="kPreis" inputmode="decimal" placeholder="Preis">
-      <select id="kZm">${optMittel(s.id)}</select><button class="btn" id="kOk">Konto anlegen</button></div>
-    <div class="hinweis">Vorausgewählt ist das Standard-Zahlungsmittel (${ARTEN[s.art].ic} ${esc(s.name)}). Ein anderes wählen = „diesmal damit gezahlt“ — die Transaktion landet dort, der Standard bleibt.</div>
-    <div class="p-kopf" style="margin:18px 0 8px"><div class="p-titel">Zuletzt gekauft</div><div class="p-sub">jede Zeile ist von selbst entstanden</div></div>` + zeilen(letzte);
-}
-
-function poHtml(po){
-  const ord = {angefragt:0, erhalten:1, bank:2};
-  po = [...po].sort((a, b) => ord[a.status] - ord[b.status] || b.angefragt.localeCompare(a.angefragt));
-  return `<div class="p-kopf"><div class="p-titel">Payouts</div><div class="p-sub">je Konto: angefragt → erhalten (in Prophos abgehakt) → angekommen</div></div>
-    <div class="filter"><span class="grau">Auszahlungsweg je Firma:</span>${[...new Set(po.map(o => o.firma))].map(f => `<button class="f${weg(f) === 'bank' ? ' on' : ''}" data-weg="${esc(f)}" title="Klick wechselt Bank / Rise">${esc(f)} · ${WEG_N[weg(f)][1]}</button>`).join('')}</div>`
-    + po.map(o => { const i = ord[o.status], m = o.zm ? mittel(o.zm) : null;
-        const st = (n, l, d) => `<div class="st3${i >= n ? ' fertig' : i === n - 1 ? ' jetzt' : ''}"><div class="p">✓</div><div class="l">${l}</div><div class="d">${tag(d)}</div></div>`;
-        return `<div class="po"><div><div class="k">${esc(o.firma)} <span class="tag leer">${WEG_N[weg(o.firma)][1]}</span></div><div class="u">${esc(o.konto)}</div></div>
-          <div class="betrag num plus">${geld(o.usd, 'USD')}</div>
-          <div class="kette">${st(0, 'Angefragt', o.angefragt)}<div class="linie${i >= 1 ? ' fertig' : ''}"></div>${st(1, 'Erhalten', o.erhalten)}<div class="linie${i >= 2 ? ' fertig' : ''}"></div>${st(2, o.zm ? (mittel(o.zm).art === 'meta' ? 'Auf der Wallet' : 'Auf der Bank') : WEG_N[weg(o.firma)][0], o.bank)}</div>
-          <div class="aktion">${o.status === 'angefragt' ? `<button class="btn leise klein" data-erh="${o.id}">Erhalten abhaken</button>`
-            : o.status === 'erhalten' ? `<select class="mini" id="pz_${o.id}">${optMittel(zielVon(pers(), o.firma).id)}</select><button class="btn klein" data-bank="${o.id}">${WEG_N[weg(o.firma)][0]} ✓</button>`
-            : `<span class="tag ok">${ARTEN[m.art].ic} ${esc(m.name)}</span>`}</div></div>`; }).join('')
-    + `<div class="hinweis">Der letzte Schritt hängt am Auszahlungsweg der Firma: <b>Bank</b> (Apex, Topstep) → „Auf der Bank ✓“, vorausgewählt das Bank-Zahlungsmittel. <b>Rise</b> (alle anderen) → „Auf der Wallet ✓“, vorausgewählt die Meta Wallet. Der Klick legt den Eingang als Transaktion dort an (Art Payout) — einzeln je Payout sichtbar, kein doppeltes Eintragen.</div>`;
-}
-
-// ───────────────────────── Klicks ─────────────────────────
-document.addEventListener('click', e => {
-  const t = e.target.closest('[data-p],[data-std],[data-zm],[data-r],[data-zmf],[data-af],[data-offen],[data-ok],[data-erh],[data-bank],[data-weg],#zmNeu,#zmOk,#hOk,#kOk,#btnTheme');
-  if(!t) return;
-  const d = t.dataset;
-  if(t.id === 'btnTheme'){ const h = document.documentElement; h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark'; return; }
-  if(d.p){ person = d.p; zmFilter = null; artFilter = null; nurOffen = false; zmForm = false; }
-  else if(d.std){ pers().mittel.forEach(m => m.standard = m.id === d.std); toast('Standard: ' + mittel(d.std).name + ' — ab jetzt für jeden Kauf vorausgewählt'); }
-  else if(d.zm){ zmFilter = zmFilter === d.zm ? null : d.zm; reiter = 'tx'; }
-  else if(d.r){ reiter = d.r; }
-  else if('zmf' in d){ zmFilter = null; }
-  else if('af' in d){ artFilter = d.af || null; }
-  else if(d.offen){ nurOffen = !nurOffen; }
-  else if(d.ok){ const x = TX.find(x => x.id === d.ok); x.ok = !x.ok; }
-  else if(d.weg){ WEG[d.weg] = weg(d.weg) === 'bank' ? 'rise' : 'bank'; }
-  else if(d.erh){ const o = PO.find(o => o.id === d.erh); o.status = 'erhalten'; o.erhalten = iso(HEUTE); toast('Payout erhalten — fehlt noch: ' + WEG_N[weg(o.firma)][0].toLowerCase()); }
-  else if(d.bank){ const o = PO.find(o => o.id === d.bank), m = mittel($('pz_' + o.id).value);
-    o.status = 'bank'; o.bank = iso(HEUTE); o.zm = m.id;
-    const x = {id:nr(), p:person, zm:m.id, datum:o.bank, art:'Payout', betrag:m.waehrung === 'EUR' ? Math.round(o.usd * KURS) : o.usd, text:o.firma + ' · ' + o.konto + (weg(o.firma) === 'rise' ? ' · über Rise' : ''), auto:true, ok:true, po:o.id};
-    TX.push(x); neuId = x.id; toast('Eingang gebucht auf ' + m.name + ': ' + geldVz(x.betrag, m.waehrung)); }
-  else if(t.id === 'zmNeu'){ zmForm = !zmForm; }
-  else if(t.id === 'zmOk'){ const art = $('zmArt').value, name = $('zmName').value.trim() || ARTEN[art].n;
-    pers().mittel.push({id:nr(), art, name, waehrung:$('zmW').value, start:0}); zmForm = false; toast(name + ' angelegt'); }
-  else if(t.id === 'hOk'){ const b = Math.abs(parseFloat(String($('hBetrag').value).replace(',', '.'))), art = $('hArt').value;
-    if(!b){ $('hBetrag').focus(); return; }
-    const x = {id:nr(), p:person, zm:$('hZm').value, datum:$('hDat').value || iso(HEUTE), art, betrag:art === 'Zahlung von HT' ? b : -b, text:$('hText').value.trim() || (art === 'Zahlung von HT' ? 'Geld für Käufe' : 'Geld zurück an HT'), auto:false, ok:false};
-    TX.push(x); neuId = x.id; toast(art + ' eingetragen'); }
-  else if(t.id === 'kOk'){ const f = $('kFirma').value, g = $('kGr').value, preis = Math.abs(parseFloat(String($('kPreis').value).replace(',', '.')));
-    if(!preis){ $('kPreis').focus(); return; }
-    const m = mittel($('kZm').value), x = {id:nr(), p:person, zm:m.id, datum:iso(HEUTE), art:'Account-Kauf', betrag:-preis, text:f + ' · ' + konto(f, g), auto:true, ok:false};
-    TX.push(x); neuId = x.id; toast('Konto angelegt — ' + geld(preis, m.waehrung) + ' von ' + m.name + ' abgezogen' + (m.standard ? '' : ' (nicht der Standard)')); }
-  malen(); if(reiter === 'kauf') kaufFuellen();
-});
-document.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target.matches('.zm')) e.target.click(); });
-document.addEventListener('change', e => { if(e.target.id === 'kFirma' || e.target.id === 'kGr') kaufFuellen(e.target.id === 'kGr'); });
-// Größen und Preis zur Firma vorschlagen (Beispiel-Schablonen)
-function kaufFuellen(nurPreis){
-  const f = $('kFirma'); if(!f) return;
-  const gr = FIRMEN.filter(x => x[0] === f.value);
-  if(!nurPreis) $('kGr').innerHTML = gr.map(x => `<option>${x[1]}</option>`).join('');
-  const z = gr.find(x => x[1] === $('kGr').value) || gr[0];
-  $('kPreis').value = z[2];
-}
-malen();
+  P('neu').addEventListener('click', () => popupAuf())
+  P('p-zu').addEventListener('click', popupZu); P('p-ab').addEventListener('click', popupZu)
+  P('schleier').addEventListener('click', ev => { if(ev.target === P('schleier')) popupZu() })
+  document.addEventListener('keydown', ev => { if(ev.key === 'Escape') popupZu() })
+  document.querySelectorAll('.wahl button').forEach(b => b.addEventListener('click', () => { artSetzen(b.dataset.art); setTimeout(() => P(b.dataset.art === 'konto' ? 'k-name' : 'w-name').focus(), 0) }))
+  document.querySelectorAll('#k-w button').forEach(b => b.addEventListener('click', () => waehrungSetzen(b.dataset.w)))
+  for(const id of ['k-name', 'w-name', 'w-adr']) P(id).addEventListener('input', pruefen)
+  P('p-ok').addEventListener('click', () => {
+    if(art === 'konto'){
+      const staende = {}
+      if(waehrung !== 'USD' && P('k-stand-eur').value !== '') staende.EUR = Number(P('k-stand-eur').value)
+      if(waehrung !== 'EUR' && P('k-stand-usd').value !== '') staende.USD = Number(P('k-stand-usd').value)
+      if(Object.keys(staende).length && !P('k-tag').value){ P('p-fehler').textContent = 'Zum Stand gehört ein Datum.'; return }
+      if(waehrung === 'EUR+USD' && Object.keys(staende).length === 1){ P('p-fehler').textContent = 'Bei „beides“ beide Stände eintragen (0 ist erlaubt).'; return }
+      zm.push({ id: Date.now(), art: 'konto', name: P('k-name').value.trim(), waehrung, staende, stand: Object.keys(staende).length ? P('k-tag').value : null })
+    }else{
+      zm.push({ id: Date.now(), art: 'wallet', name: P('w-name').value.trim(), waehrung: 'USDT', staende: { USDT: 0 }, live: true })
+    }
+    popupZu(); render()
+  })
+  render()
 </script>
 </body>
 </html>
