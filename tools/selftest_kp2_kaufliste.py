@@ -142,7 +142,7 @@ pruef("const klVKey = z => z.vorlage ? 'v' + z.vorlage.id" in fe and "nur gleich
 
 # Finn zu „Gekauft": Futures → PA1 ohne Fenster (sofort grün + Countdown), CFD → direkt das Anlegen-Fenster; „Später" mit Uhr-Symbol
 pruef("const futures = klFutures(b.z.firma)" in fe and "if(typeof tpFirmIstFutures === 'function') return !!tpFirmIstFutures(f)" in fe
-      and "const r = await window.pa1Gekauft({ user_id: b.z.user_id, firma: b.z.firma, vorlage_id: vid, anzahl: b.n })" in fe,
+      and "const r = await window.pa1Gekauft({ user_id: b.z.user_id, firma: b.z.firma, vorlage_id: vid, anzahl: b.n, zahlungsmittel_id: b.zm })" in fe,   # ZM1: + „Bezahlt mit?“
       "Gekauft: nur Futures gehen an PA1, CFD direkt ins Anlegen-Fenster")
 pruef("Puls prüft in ${" in fe and "pa.knopf.art !== 'gruen'" in fe, "grüner Knopf mit Countdown bis zur Puls-Prüfung")
 pruef("KL_UHR" in fe and "7 Tage ausblenden (alle Zeilen, auch neue), danach wieder da" in fe, "„Später“ mit Uhr-Symbol und Tooltip")

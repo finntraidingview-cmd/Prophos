@@ -3357,6 +3357,14 @@
   .kl-sp-g .kl-sp-pfeil{border-top-left-radius:0;border-bottom-left-radius:0;border-left:0;padding-left:6px;padding-right:6px}
   .kl-sp-menu{position:fixed;z-index:400;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 30px -8px rgba(16,24,40,.3);padding:4px;display:flex;flex-direction:column;min-width:170px}
   .kl-sp-menu button{border:0;background:none;text-align:left;font:inherit;font-size:12.5px;color:var(--ink);padding:7px 10px;border-radius:7px;cursor:pointer}
+  /* ZM1 „Bezahlt mit?“ — eigenes kleines Popup der Kaufliste */
+  .kl-zm-ov{position:fixed;inset:0;z-index:450;background:rgba(16,24,40,.28);display:flex;align-items:center;justify-content:center;padding:16px}
+  .kl-zm-box{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 16px 40px -10px rgba(16,24,40,.35);padding:14px;width:min(320px,100%)}
+  .kl-zm-t{font-weight:600;font-size:14px;color:var(--ink)} .kl-zm-sub{font-size:12px;color:var(--ink-soft,#667085);margin:2px 0 10px}
+  .kl-zm-l{display:flex;flex-direction:column;gap:6px} .kl-zm-h{font-size:12.5px;color:var(--ink-soft,#667085);padding:4px 2px}
+  .kl-zm-w{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;font:inherit;font-size:13px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px;cursor:pointer}
+  .kl-zm-w:hover{background:var(--surface-tint)} .kl-zm-w.an{border-color:var(--violet,#6d5bd0);box-shadow:0 0 0 1px var(--violet,#6d5bd0) inset}
+  .kl-zm-w small{color:var(--ink-soft,#667085);font-size:11.5px} .kl-zm-std{white-space:nowrap} .kl-zm-f{display:flex;justify-content:flex-end;margin-top:10px}
   .kl-sp-menu button:hover{background:var(--surface-tint)} .kl-sp-menu button[data-t="pause"]{color:var(--warn-ink,#b45309);border-top:1px solid var(--border-soft);border-radius:0 0 7px 7px}
   .kl-sp{margin-top:8px;border-top:1px solid var(--border-soft);padding-top:6px}
   .kl-sp-kopf{border:0;background:none;font:inherit;font-size:12px;color:var(--sub);cursor:pointer;padding:4px 2px} .kl-sp-kopf:hover{color:var(--ink)}
@@ -32529,8 +32537,10 @@
     }catch(e){ return { ok: false, code: 'verbindung', msg: 'Railway nicht erreichbar — von Hand anlegen' } }
   }
   const pa1Neu = () => { try{ if(typeof window.pa1Neu === 'function') window.pa1Neu() }catch(_){} }
-  window.pa1Gekauft = async ({ user_id, firma, vorlage_id, anzahl } = {}) => {
-    const d = await pa1Fetch('/konto-suche', { method: 'POST', body: JSON.stringify({ user_id: user_id || undefined, firma, vorlage_id, anzahl: anzahl || 1 }) })
+  // ZM1 (Finn 30.11.2026): zahlungsmittel_id = im Popup „Bezahlt mit?“ bestätigt → posten.zm; Railway bucht den Kauf beim Anlegen damit (leer → Standard der ID)
+  window.pa1Gekauft = async ({ user_id, firma, vorlage_id, anzahl, zahlungsmittel_id } = {}) => {
+    const zm = /^[0-9a-f-]{36}$/i.test(String(zahlungsmittel_id || '')) ? String(zahlungsmittel_id) : undefined
+    const d = await pa1Fetch('/konto-suche', { method: 'POST', body: JSON.stringify({ user_id: user_id || undefined, firma, vorlage_id, anzahl: anzahl || 1, zahlungsmittel_id: zm }) })
     pa1Neu()
     return d
   }
@@ -54682,6 +54692,8 @@
     }
     window._bulkZielUid = () => (bulkKl && bulkKl.ziel) || ''   // FI4: Ziel-ID des Bulk-Fensters für „bezahlt mit“
     window._bulkKaufliste = async kl => {
+      // ZM1: im „Bezahlt mit?“-Popup der Kaufliste bestätigt → bulk-zm vorbelegt (zmAuswahlFuellen nimmt es beim Füllen, zählt als Hand-Wahl)
+      window._zmVorwahl = kl && kl.zahlungsmittelId ? { sel: 'bulk-zm', uid: kl.ziel || currentUserId, id: kl.zahlungsmittelId, at: Date.now() } : null
       openBulkModal()
       bulkKl = kl; bulkKlKopf(kl)
       if(typeof bbHinweis === 'function') bbHinweis()   // SC3: Screenshot-Fläche sagt, dass bei fremder ID keine Passwörter mitgehen
@@ -64042,7 +64054,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2381'
+  const OS_TAB_BUILD = '2026-09-22.2382'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -87118,6 +87130,13 @@
       sel._zm = { std: (d.zahlungsmittel.find(z => z.standard) || {}).id || '', fstd: (d.firmen_std && typeof d.firmen_std === 'object') ? d.firmen_std : {} }
       feld.hidden = false
       zmVorauswahl(sel, document.getElementById(feld.dataset.firmaFeld || '')?.value)   // Firma steht evtl. schon (Vorbefüllen / Vorlage)
+      // ZM1: Wahl aus „Bezahlt mit?“ (Kaufliste → Gekauft) — nur für dieses Feld, dieselbe ID und frisch (≤ 30 s), einmal verbraucht
+      const vw = window._zmVorwahl
+      if(vw && vw.sel === selId && String(vw.uid) === String(uid) && Date.now() - vw.at < 30000 && [...sel.options].some(o => o.value === vw.id)){
+        sel.value = vw.id; sel.dataset.manuell = '1'
+        const h = sel.parentElement?.querySelector('.zm-firma-hinweis'); if(h) h.textContent = 'bei „Gekauft“ bestätigt'
+      }
+      if(vw && vw.sel === selId) window._zmVorwahl = null
     }catch(_){ /* Feld bleibt weg — Kauf geht über den Standard */ }
   }
   for(const [modalId, selId, feldId, ziel, firmaId] of [['addAccountModal', 'ac-zm', 'ac-zm-feld', () => window._kontoFuer?.uid || currentUserId, 'ac-firm'],
@@ -100027,6 +100046,69 @@ ${stBlock}
     const u = t.querySelector('.kl-undo'); if(u) u.onclick = () => { t.classList.remove('an'); undo() }
     klToast.t = setTimeout(() => t.classList.remove('an'), undo ? 6000 : 3000)
   }
+  /* ZM1 „BEZAHLT MIT?“ (Finn 30.11.2026: „Wenn man dann auf ‚Gekauft' drückt, muss man immer noch ganz kurz sagen, welche Zahlungsmethode …
+   * wenn man einmal auf ‚Gekauft' drückt, noch ganz kurz das Zahlungsmittel bestätigen“). Eigenes kleines Popup vor jedem Gekauft-Block (ID × Firma):
+   * Zahlungsmittel der Ziel-ID aus GET /zahlungsmittel/auswahl (gleiche Quelle wie das Feld „bezahlt mit“, FI4), vorausgewählt Standard der Firma,
+   * sonst Standard der ID. Ein Klick auf ein Zahlungsmittel bestätigt (Enter = Vorauswahl). Keins hinterlegt / nicht ladbar → Hinweis + „Weiter
+   * ohne“ (null — der Trigger bucht dann den Standard). → Promise {zm: id|null} | null (Abbrechen, Esc, Klick daneben = nichts gemeldet).
+   * klZmWahl ist REIN RECHNEND (Test-Haken window._klZm). */
+  function klZmWahl(d, firma){
+    const liste = (d && d.ok && Array.isArray(d.zahlungsmittel)) ? d.zahlungsmittel.filter(z => z && /^[0-9a-f-]{36}$/i.test(String(z.id || ''))) : []
+    const fstd = (d && d.firmen_std && typeof d.firmen_std === 'object') ? d.firmen_std : {}
+    const f = String(firma || '').trim().toLowerCase(), fid = f && fstd[f], std = (liste.find(z => z.standard) || {}).id || ''
+    const vor = (fid && liste.some(z => String(z.id) === String(fid))) ? String(fid) : (std || (liste[0] ? String(liste[0].id) : ''))
+    return { liste, vor, firmaStd: !!(fid && String(fid) === vor) }
+  }
+  async function klZmLaden(uid){
+    const own = typeof currentUserId !== 'undefined' && String(uid || '') === String(currentUserId || '')
+    const q = !uid || own ? '' : '?ansicht=admin&user_id=' + encodeURIComponent(uid)
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null, t = ctl && setTimeout(() => ctl.abort(), 8000)
+    try{
+      const r = await fetch(`${WATCHER_HOME}/zahlungsmittel/auswahl${q}`, { cache: 'no-store', headers: { 'sb-token': await klToken() }, signal: ctl ? ctl.signal : undefined })
+      const d = await r.json().catch(() => ({}))
+      return r.ok && d && d.ok ? d : { ok: false }
+    }catch(_){ return { ok: false } }
+    finally{ if(t) clearTimeout(t) }
+  }
+  function klZmFragen(z, n){
+    return new Promise(fertig => {
+      document.getElementById('kl-zm-ov')?._zu?.(null)
+      const ov = document.createElement('div'); ov.id = 'kl-zm-ov'; ov.className = 'kl-zm-ov'
+      ov.innerHTML = `<div class="kl-zm-box" role="dialog" aria-modal="true" aria-labelledby="kl-zm-t"><div class="kl-zm-t" id="kl-zm-t">Bezahlt mit?</div>
+        <div class="kl-zm-sub">${klEsc(z.name || '')}${z.name ? ' · ' : ''}${klEsc(z.firma || '')}${n > 1 ? ' · ' + n + '×' : ''}</div>
+        <div class="kl-zm-l"><div class="kl-zm-h">lädt …</div></div>
+        <div class="kl-zm-f"><button type="button" class="btn btn-ghost btn-mini" data-kl-zm-ab>Abbrechen</button></div></div>`
+      document.body.appendChild(ov)
+      let vor = null, fertigt = false
+      const zu = w => { if(fertigt) return; fertigt = true; document.removeEventListener('keydown', taste, true); ov.remove(); fertig(w) }
+      const taste = e => {
+        if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); zu(null) }
+        else if(e.key === 'Enter' && vor !== null && !e.target.closest?.('[data-kl-zm],[data-kl-zm-ab]')){ e.preventDefault(); zu({ zm: vor || null }) }
+      }
+      ov._zu = zu
+      document.addEventListener('keydown', taste, true)
+      ov.addEventListener('click', e => {
+        if(e.target === ov || e.target.closest('[data-kl-zm-ab]')){ zu(null); return }
+        const b = e.target.closest('[data-kl-zm]'); if(b && !b.disabled) zu({ zm: b.dataset.klZm || null })
+      })
+      klZmLaden(z.user_id).then(d => {
+        if(fertigt) return
+        const w = klZmWahl(d, z.firma), box = ov.querySelector('.kl-zm-l')
+        if(!w.liste.length){
+          vor = ''
+          box.innerHTML = `<div class="kl-zm-h">${d && d.ok ? 'Kein Zahlungsmittel hinterlegt — der Kauf geht trotzdem.' : 'Zahlungsmittel nicht ladbar — der Kauf geht mit dem Standard der ID.'}</div>
+            <button type="button" class="kl-zm-w an" data-kl-zm="">Weiter ohne</button>`
+        }else{
+          vor = w.vor
+          box.innerHTML = w.liste.map(x => { const id = String(x.id), an = id === w.vor
+            const zusatz = an && w.firmaStd ? `Standard für ${klEsc(z.firma)}` : x.standard ? 'Standard' : ''
+            return `<button type="button" class="kl-zm-w${an ? ' an' : ''}" data-kl-zm="${klEsc(id)}"><span>${klEsc(x.name || '?')} <small>· ${x.art === 'wallet' ? 'Wallet' : 'Konto'}</small></span>${zusatz ? `<small class="kl-zm-std">${zusatz}</small>` : ''}</button>` }).join('')
+        }
+        ov.querySelector('.kl-zm-w.an')?.focus()
+      })
+    })
+  }
+  window._klZm = { wahl: klZmWahl, fragen: klZmFragen }   // Test-Haken
   async function klPost(pfad, body, admin){
     const r = await fetch(`${WATCHER_HOME}${pfad}${admin ? '?ansicht=admin' : ''}`, { method: 'POST', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'sb-token': await klToken() }, body: JSON.stringify(body) })
@@ -100326,6 +100408,12 @@ ${stBlock}
           const liste = await klVorlagen(true)
           for(const x of zl) if(x.z.firma === b.z.firma) x.z.vorlage = klVorlage(x.z.firma, x.z.einheit, liste, x.z.groesse, x.z.gruppe_ziel)
         }
+        // ZM1: kurz „Gekauft" → erst „Bezahlt mit?“ (Futures und CFD gleich). Langes Drücken = Fenster, dort steht das Feld „bezahlt mit“ ohnehin.
+        if(!manuell){
+          const w = await klZmFragen(b.z, b.n)
+          if(!w){ klToast(`${b.z.firma}: abgebrochen — nichts gemeldet`); I.auswahl.clear(); laden(true); return }
+          b.zm = w.zm || null
+        }
         if(futures && !manuell){
           const vid = b.z.vorlage && b.z.vorlage.id
           let grund = ''
@@ -100333,7 +100421,7 @@ ${stBlock}
           else if(!vid) grund = `keine Bulk-Vorlage für ${b.z.firma}${b.z.groesse ? ' ' + Math.round(b.z.groesse / 1000) + 'k' : ''}`
           else {
             try{
-              const r = await window.pa1Gekauft({ user_id: b.z.user_id, firma: b.z.firma, vorlage_id: vid, anzahl: b.n })
+              const r = await window.pa1Gekauft({ user_id: b.z.user_id, firma: b.z.firma, vorlage_id: vid, anzahl: b.n, zahlungsmittel_id: b.zm })
               if(r && r.ok){
                 if(r.auftrag){ const au = Object.assign({}, r.auftrag, { _lokal_at: Date.now() })
                   I.pa1Lokal = [...(I.pa1Lokal || []).filter(a => String(a.id) !== String(au.id)), au]
@@ -100348,7 +100436,7 @@ ${stBlock}
           b.hinweis = `Puls hat nicht übernommen: ${grund}`   // steht zusätzlich fest im Fenster-Kopf (Toast wurde übersehen, Finn 26.11.2026)
         }
         const vid = b.z.vorlage && b.z.vorlage.id
-        window._bulkKaufliste({ ziel: b.z.user_id, zielName: b.z.name, firma: b.z.firma, vorlageId: vid, anzahl: b.n, hinweis: b.hinweis || '',
+        window._bulkKaufliste({ ziel: b.z.user_id, zielName: b.z.name, firma: b.z.firma, vorlageId: vid, anzahl: b.n, hinweis: b.hinweis || '', zahlungsmittelId: b.zm || null,
           block: i, bloecke: bl.length, fertig: naechster, abbruch: () => { I.auswahl.clear(); laden(true) } })
       }
       naechster()

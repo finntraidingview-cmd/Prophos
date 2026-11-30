@@ -26472,10 +26472,27 @@ def pa1_posten(a):
     return [{"vorlage_id": str(a.get("vorlage_id")), "anzahl": int(a.get("anzahl") or 1)}] if (a or {}).get("vorlage_id") else []
 
 
-def pa1_posten_plus(posten, vid, n, jetzt_iso=None):
+def pa1_zm_lesen(b):
+    """REIN RECHNEND (ZM1, Finn 30.11.2026: „wenn man einmal auf ‚Gekauft' drückt, noch ganz kurz das Zahlungsmittel bestätigen“): Body von
+    POST /konto-suche → zahlungsmittel_id (UUID, klein) | None. Ob es der ID gehört und aktiv ist, prüft beim Buchen der Trigger
+    transactions_zahlungsmittel (sonst Standard der ID) — der Kauf wird nie abgelehnt."""
+    z = str((b if isinstance(b, dict) else {}).get("zahlungsmittel_id") or "").strip().lower()
+    return z if ADMIN_MAIL_UID_RE.fullmatch(z) else None
+
+
+def pa1_posten_zm(posten, vid):
+    """REIN RECHNEND (ZM1): bestätigtes Zahlungsmittel des Postens dieser Vorlage (posten[].zm) | None."""
+    for p in posten or ():
+        if isinstance(p, dict) and str(p.get("vorlage_id")) == str(vid) and ADMIN_MAIL_UID_RE.fullmatch(str(p.get("zm") or "")):
+            return str(p["zm"])
+    return None
+
+
+def pa1_posten_plus(posten, vid, n, jetzt_iso=None, zm=None):
     """REIN RECHNEND (PA1b, Finn 25.11.2026: 4–5 Tradeify für dieselbe ID → EINE Prüfung): weiterer Klick „Gekauft" → (posten_neu, summe) oder
     (None, summe_alt), wenn der Deckel PA1_MAX_ANZAHL je Suche überschritten würde. Gleiche Vorlage addiert, andere Vorlage = neuer Posten.
-    at = Zeit des letzten Klicks am Posten (liegt sie nach laeuft_at, prüft der Auftrag direkt nach dem Lauf noch einmal, +1–3 min)."""
+    at = Zeit des letzten Klicks am Posten (liegt sie nach laeuft_at, prüft der Auftrag direkt nach dem Lauf noch einmal, +1–3 min).
+    zm (ZM1) = beim Klick bestätigtes Zahlungsmittel → posten.zm (der letzte Klick mit Wahl gilt für den Posten; ohne Wahl bleibt die alte)."""
     p = [dict(x) for x in posten or ()]
     alt = sum(int(x.get("anzahl") or 0) for x in p)
     if alt + int(n) > PA1_MAX_ANZAHL:
@@ -26490,6 +26507,8 @@ def pa1_posten_plus(posten, vid, n, jetzt_iso=None):
     if jetzt_iso:
         x["at"] = jetzt_iso               # letzter Klick (Folgelauf-Erkennung)
         x.setdefault("ab", jetzt_iso)     # erster Klick dieses Postens — bleibt (PA1c: Bezug für „vorher gesehen")
+    if zm:
+        x["zm"] = str(zm)                 # ZM1: „Bezahlt mit?“ — Railway bucht damit den Kauf beim Anlegen
     return p, alt + int(n)
 
 
@@ -26731,9 +26750,12 @@ def _pa1_alarm(a, titel, text):
         print(f"[pa1] ⚠️ Alarm nicht gesendet: {type(e).__name__}: {e}", flush=True)
 
 
-def _pa1_anlegen(uid, a, namen, vorlage):
+def _pa1_anlegen(uid, a, namen, vorlage, zm=None):
     """Legt je Kennung ein Konto für uid an (Riegel zuerst, dann accounts, Kauf-Buchung, tv_konten markiert). → [{id, ext, name}]. Wirft nie;
-    eine Kennung mit Fehler fällt raus (Riegel wieder frei, damit eine spätere Prüfung sie anlegen kann)."""
+    eine Kennung mit Fehler fällt raus (Riegel wieder frei, damit eine spätere Prüfung sie anlegen kann). zm (ZM1) = beim Klick bestätigtes
+    Zahlungsmittel → zahlungsmittel_id der Kauf-Buchung (wie FI4 in /admin/konto-anlegen; ohne → Trigger setzt den Standard der ID)."""
+    zm = str(zm or "").strip().lower()
+    zm_feld = {"zahlungsmittel_id": zm} if ADMIN_MAIL_UID_RE.fullmatch(zm) else {}
     aus = []
     firma = a.get("firma")
     for k in namen or ():
@@ -26771,7 +26793,7 @@ def _pa1_anlegen(uid, a, namen, vorlage):
             ("Kauf-Buchung", lambda: zeile.get("purchase_cost") and sb_insert("transactions", {
                 "user_id": uid, "account_id": acc_id, "account_name": zeile["name"], "account_firm": firma, "kind": "account_purchase",
                 "amount": -abs(float(zeile["purchase_cost"])), "currency": "EUR", "occurred_at": datetime.now(timezone.utc).date().isoformat(),
-                "notes": "Account-Kauf (auto, Gekauft-Knopf)", "auto_generated": True})),
+                "notes": "Account-Kauf (auto, Gekauft-Knopf)", "auto_generated": True, **zm_feld})),
             ("TV-Zeile", lambda: sb_update("tv_konten", {"user_id": f"eq.{uid}", "name": f"eq.{k}", "angelegt_account_id": "is.null"}, {"angelegt_account_id": acc_id})),
         ):
             try:
@@ -26843,7 +26865,8 @@ def _pa1_erledigt(uid, a, b, erg):
                 else:
                     angelegt = []
                     for vid in dict.fromkeys(w for _k, w in zu):   # je Vorlage ihre Kennungen, angelegt merkt die Vorlage (Rest je Posten)
-                        angelegt += [dict(x, vorlage_id=vid) for x in _pa1_anlegen(uid, a, [k for k, w in zu if w == vid], vorlagen[vid])]
+                        angelegt += [dict(x, vorlage_id=vid) for x in _pa1_anlegen(uid, a, [k for k, w in zu if w == vid], vorlagen[vid],
+                                                                                   zm=pa1_posten_zm(posten, vid))]   # ZM1: „Bezahlt mit?“ des Postens
                     if angelegt:   # sofort festhalten — unabhängig vom Status-Guard unten (sonst gälten sie beim nächsten Lauf als „bekannt, fehlt")
                         a = dict(a, angelegt=(a.get("angelegt") or []) + angelegt)
                         try:
@@ -26907,6 +26930,7 @@ def konto_suche():
     if fehler:
         return jsonify({"ok": False, "code": fehler[0], "msg": fehler[1]}), (200 if fehler[0] == "firma_nicht" else 400)
     firma, vid, anzahl = wahl
+    zm = pa1_zm_lesen(b)                            # ZM1: „Bezahlt mit?“ (None = Standard der ID beim Buchen)
     wer = str(_login_uid_mail()[0] or "") or None   # Login, der drückte (Spur)
     try:   # alle Gruppen (HT und Emin, Finn 25.11.2026) — fremde IDs nur über das Gate in _konto_ziel_uid
         v = (sb_select("bulk_vorlagen", {"select": "id,firm,account_type,aktiv", "id": f"eq.{vid}", "limit": "1"}) or [None])[0]
@@ -26934,7 +26958,7 @@ def konto_suche():
             if offen:
                 o = offen[0]
                 gek = o.get("art") == "gekauft"
-                posten, summe = pa1_posten_plus(pa1_posten(o) if gek else [], vid, anzahl, jetzt.isoformat())
+                posten, summe = pa1_posten_plus(pa1_posten(o) if gek else [], vid, anzahl, jetzt.isoformat(), zm=zm)
                 if posten is None:
                     return jsonify({"ok": False, "code": "anzahl", "msg": f"Höchstens {PA1_MAX_ANZAHL} Konten je Suche ({firma}: schon {summe}) — Rest von Hand"}), 400
                 body = {"posten": posten, "anzahl": summe}
@@ -26957,7 +26981,8 @@ def konto_suche():
                 continue
             try:
                 a = sb_insert("tv_konten_auftrag", {"user_id": ziel, "firma": firma, "art": "gekauft", "anzahl": anzahl, "vorlage_id": vid,
-                                                    "posten": [{"vorlage_id": vid, "anzahl": anzahl, "at": jetzt.isoformat(), "ab": jetzt.isoformat()}],
+                                                    "posten": [{"vorlage_id": vid, "anzahl": anzahl, "at": jetzt.isoformat(), "ab": jetzt.isoformat(),
+                                                                **({"zm": zm} if zm else {})}],
                                                     "frist_bis": frist.isoformat(), "erstellt_von": wer, "faellig_at": faellig.isoformat()})
                 break
             except requests.exceptions.HTTPError as e:   # gleichzeitiger Klick hat den Auftrag eben angelegt → neu lesen, dazu addieren
