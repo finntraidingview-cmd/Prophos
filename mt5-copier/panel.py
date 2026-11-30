@@ -5360,8 +5360,10 @@ def _puls_chrome_frisch():
     lage = puls_merker_lage(read_json(PULS_MERKER_PFAD, None), time.time())
     if not lage.get("frisch"):
         return 200, {"ok": False, "code": "kein_merker", "msg": "kein frischer Neustart-Merker — nichts zu heilen"}
-    if scharf_konto_fest():
-        return 409, {"ok": False, "code": "kein_neustart", "retry_ok": True, "msg": "offener TradingView-Trade mit Fusion-Hedge auf diesem PC — kein Neustart"}
+    # Prüfer-Hinweis (a) zu PF2: für den HARTEN Neustart sperrt jeder lebende scharf-Eintrag, auch Topstep (quelle tsx) — scharf_konto_fest
+    # blendet tsx aus (NV3: dort ändert er nur die Konto-Wahl), ein harter Neustart schlösse aber auch den TopstepX-Tab des offenen Trades
+    if scharf_konto_fest() or any(scharf_lebt(x, time.time()) for x in scharf_laden()):
+        return 409, {"ok": False, "code": "kein_neustart", "retry_ok": True, "msg": "offener Trade mit Fusion-Hedge auf diesem PC (TradingView/Topstep) — kein Neustart"}
     if not TV_ORDER_LOCK.acquire(blocking=False):
         return 409, {"ok": False, "code": "puls_beschaeftigt", "retry_ok": True, "msg": "Es läuft schon ein Browser-Lauf — später erneut."}
     try:

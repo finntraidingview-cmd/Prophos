@@ -100,7 +100,7 @@ class Lock:
         self.gehalten = False
 
 
-def panel_lauf(merker, scharf=False, lock_frei=True, mt5_frei=True, liste=None, bot_res=None):
+def panel_lauf(merker, scharf=False, lock_frei=True, mt5_frei=True, liste=None, bot_res=None, tsx_scharf=False):
     calls = {"bot": 0, "tab": []}
     lock = Lock(lock_frei)
 
@@ -113,7 +113,7 @@ def panel_lauf(merker, scharf=False, lock_frei=True, mt5_frei=True, liste=None, 
         calls["argv"] = argv
         return P()
     g = {"read_json": lambda p, d=None: merker, "time": time, "puls_merker_lage": L, "PULS_MERKER_PFAD": "x", "scharf_konto_fest": lambda: scharf,
-         "TV_ORDER_LOCK": lock, "_browser_und_mt5_frei": lambda tv_eigen=False: mt5_frei, "_cdp_get": lambda p: liste or [],
+         "TV_ORDER_LOCK": lock, "scharf_laden": lambda: ([{"quelle": "tsx", "ext_id": "X"}] if tsx_scharf else []), "scharf_lebt": lambda x, j: True, "_browser_und_mt5_frei": lambda tv_eigen=False: mt5_frei, "_cdp_get": lambda p: liste or [],
          "cdp_prophos_ziele": lambda l, u="": ((l[0] if l else None), None), "_TAB_OEFFNEN": {"url": "", "geoeffnet": []}, "os": os, "HERE": MT5,
          "ensure_bot_source": lambda: None, "subprocess": type("S", (), {"run": staticmethod(run), "TimeoutExpired": TimeoutError}), "bot_argv": lambda b: ["py", b],
          "BOT_STAND": {}, "json": json, "_tab_oeffnen": lambda url, lock_gehalten=False: (calls["tab"].append((url, lock_gehalten, lock.gehalten)), (True, "ok"))[1],
@@ -128,6 +128,8 @@ st, res, c, lk = panel_lauf(None)
 check(res["code"] == "kein_merker" and c["bot"] == 0, "Panel: ohne Merker nichts")
 st, res, c, lk = panel_lauf(frisch, scharf=True)
 check(st == 409 and res["code"] == "kein_neustart" and c["bot"] == 0 and not lk.gehalten, "Panel: offener TV-Trade mit Hedge → 409, kein Neustart")
+st, res, c, lk = panel_lauf(frisch, tsx_scharf=True)
+check(st == 409 and res["code"] == "kein_neustart" and c["bot"] == 0, "Panel: offener Topstep-Trade mit Hedge (quelle tsx) → 409 (Prüfer-Hinweis a)")
 st, res, c, lk = panel_lauf(frisch, lock_frei=False)
 check(st == 409 and res["code"] == "puls_beschaeftigt" and c["bot"] == 0, "Panel: Puls-Lauf aktiv → 409")
 st, res, c, lk = panel_lauf(frisch, mt5_frei=False)
