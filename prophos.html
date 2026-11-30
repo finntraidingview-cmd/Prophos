@@ -1744,6 +1744,20 @@
   #adm-pane-zm .zm-name{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #adm-pane-zm .zm-name small{display:block;font-weight:400;font-size:11.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis}
   #adm-pane-zm .zm-tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;margin-left:6px;vertical-align:1px}
+  #adm-pane-zm .zm-mab{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0;background:var(--surface)}
+  #adm-pane-zm .zm-mab-kopf{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:13.5px}
+  #adm-pane-zm .zm-mab-tipp{font-size:12px;color:var(--sub);margin:0 0 8px} #adm-pane-zm .zm-mab-warn{color:var(--danger);font-weight:500}
+  #adm-pane-zm .zm-mab-uk{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px} #adm-pane-zm .zm-mab-chip{font-size:11.5px;background:var(--surface-tint);border-radius:999px;padding:3px 10px;color:var(--sub)} #adm-pane-zm .zm-mab-chip b{color:var(--ink);margin-right:3px}
+  #adm-pane-zm .zm-mab-hoch{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px} #adm-pane-zm .zm-mab-dateien{display:flex;flex-direction:column;gap:4px;font-size:12px} #adm-pane-zm .zm-mab-dateien div{display:flex;gap:8px;align-items:center}
+  #adm-pane-zm .zm-mab-salden{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:8px}
+  #adm-pane-zm .zm-mab-k{background:var(--surface-tint);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;font-size:11.5px;color:var(--sub)} #adm-pane-zm .zm-mab-k b{font-size:14px;color:var(--ink)}
+  #adm-pane-zm .zm-mab-zahlen{font-size:12px;color:var(--sub);margin:0 0 8px}
+  #adm-pane-zm .zm-mab-tab{width:100%;border-collapse:collapse;font-size:12.5px} #adm-pane-zm .zm-mab-tab th{text-align:left;font-weight:500;color:var(--sub);font-size:11.5px;padding:4px 6px;border-bottom:1px solid var(--line)}
+  #adm-pane-zm .zm-mab-tab td{padding:5px 6px;border-bottom:1px solid var(--border-soft, var(--line));vertical-align:top} #adm-pane-zm .zm-mab-tab .r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  #adm-pane-zm .zm-mab-tab .g{color:var(--sub)} #adm-pane-zm .zm-mab-tab .minus{color:var(--danger)} #adm-pane-zm .zm-mab-tab .plus{color:var(--good)} #adm-pane-zm .zm-mab-nur td{background:color-mix(in srgb, var(--warn) 6%, transparent)}
+  #adm-pane-zm .zm-mab-tag{display:inline-block;font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;white-space:nowrap} #adm-pane-zm .zm-mab-tag.ok{background:color-mix(in srgb, var(--good) 12%, transparent);color:var(--good)}
+  #adm-pane-zm .zm-mab-tag.ca{background:var(--warn-bg);color:var(--warn-ink)} #adm-pane-zm .zm-mab-tag.fehlt{background:color-mix(in srgb, var(--danger) 10%, transparent);color:var(--danger)}
+  #adm-pane-zm .zm-mab-ueb{width:auto;padding:0 7px;font-size:11.5px;margin-left:4px} #adm-pane-zm .zm-mab-tab select{font-size:11.5px;margin-left:4px}
   #adm-pane-zm .zm-stand{white-space:nowrap} #adm-pane-zm .zm-stand i{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 4px 0 1px;vertical-align:1px}
   #adm-pane-zm .zm-stand.ok i{background:var(--good)} #adm-pane-zm .zm-stand.offen i{background:var(--warn)} #adm-pane-zm .zm-stand.offen{color:var(--warn-ink)}
   #adm-pane-zm .zm-stand-knopf{width:auto;padding:0 8px;font-size:11.5px;font-weight:600}
@@ -15242,6 +15256,8 @@
               </div>
               <div id="zm-form-box"></div>
               <div id="zm-ids"></div>
+              <!-- FI10: Monats-Abgleich eines Kontos (alle Währungen der Konto-Gruppe zusammen) -->
+              <div id="zm-mab" class="zm-mab" hidden></div>
               <div id="zm-firmen"></div>
               <div id="zm-payouts"></div>
             </div>
@@ -25401,6 +25417,8 @@
         <select id="zm-f-chain" title="Chain"><option value="evm">Ethereum + Arbitrum</option>${Object.keys(WAL_CHAINS).filter(c => !WAL_IMMER.includes(c)).map(c => `<option value="${c}">${zmEsc(WAL_CHAINS[c].label)}</option>`).join('')}</select>` : ''}
         <select id="zm-f-w" title="Währung">${ws.map(x => `<option${x === w0 ? ' selected' : ''}>${x}</option>`).join('')}</select>
         <input id="zm-f-kennung" placeholder="Kennung (optional, keine IBAN/Karte)" maxlength="120" autocomplete="off" value="${zmEsc(z ? z.kennung || '' : '')}">
+        ${art === 'konto' && zmDaten?.zahlungsmittel?.some?.(x => 'konto_gruppe' in x) ? `<input id="zm-f-gruppe" list="zm-f-gruppen" placeholder="Konto-Gruppe, z. B. Wio (EUR + USD)" maxlength="40" autocomplete="off" title="Gleicher Name bei dieser ID = ein Konto — der Monats-Abgleich nimmt die Auszüge aller Währungen zusammen" value="${zmEsc(z ? z.konto_gruppe || '' : '')}">
+        <datalist id="zm-f-gruppen">${[...new Set((zmDaten.zahlungsmittel || []).filter(x => String(x.user_id) === String(zmDetail) && x.konto_gruppe).map(x => x.konto_gruppe))].map(g => `<option value="${zmEsc(g)}">`).join('')}</datalist>` : ''}
         ${!z && art === 'konto' ? '<input id="zm-f-start" type="number" step="0.01" placeholder="Startsaldo" style="width:110px;flex:0 0 auto" title="Stand vor der ersten Buchung (leer = 0)">' : ''}
         <button type="button" class="btn btn-primary" data-zm-ok>${z ? 'Speichern' : (art === 'wallet' ? 'Wallet hinzufügen' : 'Konto hinzufügen')}</button>
         ${z ? `<button type="button" class="btn btn-ghost" data-zm-aktiv="${z.aktiv === false ? '1' : '0'}">${z.aktiv === false ? 'Wieder aktiv' : 'Archivieren'}</button>` : ''}
@@ -25445,6 +25463,131 @@
         <div class="zm-sf-info">Stand = Kontostand am ENDE dieses Tages — alles an diesem Tag steckt schon drin, gerechnet wird ab dem Folgetag: Saldo = Stand + alle Bewegungen danach (Käufe, Payouts, Bank-Buchungen, Auszug-Zeilen). Mitten am Tag abgefragt und heute kommt noch etwas? Dann den Vortag mit dem Stand von gestern Abend nehmen. Ältere Buchungen bleiben sichtbar, zählen aber nicht. Ein neuer Stand ersetzt den alten für die Rechnung.</div>
       </div>`
     }
+    /* ── FI10 MONATS-ABGLEICH (30.11.2026, Finn: „jeden Monat einmal einfach einen Kontoauszug hochladen, der dann alle Transaktionen vergleicht.
+     * Es gibt oft ein Euro- und ein Dollar-Konto … beides hoch, aber es wird beides in eins genommen. Man erkennt so die Transaktionen: ob das grob
+     * mit den Account-Käufen übereinstimmt.“) ── Ein Konto = alle Konto-Zahlungsmittel der ID mit gleicher Konto-Gruppe (je Währung eins, mit
+     * eigenem Bankkonto + Stand). Mehrere Dateien auf einmal, je Datei das Unterkonto (geraten aus dem Dateinamen), dann ein gemeinsamer Abgleich vom
+     * Server (/admin/zahlungsmittel/monatsabgleich). Nichts wird automatisch gebucht — „übernehmen“ je Zeile wie BK6. */
+    const zmMabLeer = () => ({ zm: '', d: null, laedt: false, poll: 0, versuche: 0, dateien: [], fehler: '' })
+    let zmMab = zmMabLeer()
+    function zmMabOeffnen(zid){
+      clearTimeout(zmMab.poll)
+      zmMab = zmMab.zm === zid ? zmMabLeer() : Object.assign(zmMabLeer(), { zm: zid, laedt: true })
+      zmMabRender()
+      if(zmMab.zm){ zmMabLaden(); setTimeout(() => $('zm-mab')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 50) }
+    }
+    async function zmMabLaden(){
+      const zid = zmMab.zm; if(!zid) return
+      try{
+        const d = await rgApi(`/admin/zahlungsmittel/monatsabgleich?ansicht=admin&zm=${encodeURIComponent(zid)}&fx=${encodeURIComponent(fsKurs().fx)}`)
+        if(zmMab.zm !== zid) return
+        zmMab.d = d; zmMab.fehler = ''
+      }catch(e){ if(zmMab.zm !== zid) return; zmMab.fehler = e.message || String(e) }
+      zmMab.laedt = false; zmMabRender()
+      clearTimeout(zmMab.poll)
+      if(zmMab.d?.unterkonten?.some(u => u.liest) && ++zmMab.versuche <= 40) zmMab.poll = setTimeout(zmMabLaden, 3000)
+      else zmMab.versuche = 0
+    }
+    function zmMabZielRaten(name, uk){
+      const n = String(name || '').toLowerCase()
+      const nach = w => uk.find(u => u.waehrung === w)
+      return (/usd|dollar|\$/.test(n) && nach('USD')) || (/eur|euro|€/.test(n) && nach('EUR')) || uk[0]
+    }
+    function zmMabRender(){
+      const box = $('zm-mab'); if(!box) return
+      const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zmMab.zm)
+      if(!zmMab.zm || !z || String(z.user_id) !== String(zmDetail)){ box.hidden = true; box.innerHTML = ''; return }
+      box.hidden = false
+      const d = zmMab.d, uk = d?.unterkonten || []
+      const tag = t => t ? zmTag(t) : '–'
+      const kach = (t, w, cls) => `<div class="zm-mab-k"><span>${t}</span><b class="${cls || ''}">${w}</b></div>`
+      let h = `<div class="zm-mab-kopf"><b>Monats-Abgleich · ${zmEsc(d?.gruppe ? 'Konto „' + d.gruppe + '“' : z.name)}</b>` +
+        `<button type="button" class="zm-knopf" data-mab-zu title="Schließen">×</button></div>`
+      if(zmMab.fehler) h += `<div class="zm-msgzeile">Fehler: ${zmEsc(zmMab.fehler)}</div>`
+      if(!d){ box.innerHTML = h + '<div class="zm-auf-leer">Lade …</div>'; return }
+      if(d.gruppe_da && !d.gruppe) h += `<div class="zm-mab-tipp">Euro- und Dollar-Konto bei derselben Bank? Beim Zahlungsmittel (✎) dieselbe „Konto-Gruppe“ eintragen — dann nimmt der Abgleich beide zusammen.</div>`
+      h += `<div class="zm-mab-uk">${uk.map(u => `<span class="zm-mab-chip"><b>${zmEsc(u.waehrung)}</b> ${zmEsc(u.name)} · ${u.auszug ? `Auszug ${tag(u.auszug.von)}–${tag(u.auszug.bis)}` : 'noch kein Auszug'}${u.liest ? ' · wird gelesen …' : ''}${u.fehler ? ' · ' + zmEsc(u.fehler) : ''}${u.falsche_waehrung ? ` · <b class="zm-mab-warn">Auszug ist in ${zmEsc(u.falsche_waehrung)} — falsches Unterkonto? nicht mitgerechnet</b>` : ''}</span>`).join('')}</div>`
+        + (d.zeitraum_ungleich ? '<div class="zm-mab-tipp">Die Auszüge decken verschiedene Zeiträume ab — Gesamt € addiert Endsalden verschiedener Tage.</div>' : '')
+      // Hochladen: mehrere Dateien, je Datei das Unterkonto
+      h += `<div class="zm-mab-hoch"><label class="btn btn-ghost" style="padding:6px 11px">Auszüge wählen (PDF/CSV, mehrere)<input type="file" data-mab-datei multiple accept=".pdf,.csv,application/pdf,text/csv" hidden></label>`
+      if(zmMab.dateien.length){
+        h += `<div class="zm-mab-dateien">${zmMab.dateien.map((f, n) => `<div><span>${zmEsc(f.file.name)}</span><select data-mab-ziel="${n}">${uk.map(u => `<option value="${zmEsc(u.bank_konto_id)}"${u.bank_konto_id === f.ziel ? ' selected' : ''}>${zmEsc(u.waehrung + ' · ' + u.name)}</option>`).join('')}</select></div>`).join('')}</div>
+          <button type="button" class="btn btn-primary" data-mab-hoch style="padding:6px 11px">${zmMab.dateien.length === 1 ? 'Hochladen' : zmMab.dateien.length + ' hochladen'}</button>`
+      }
+      h += '</div>'
+      const zeilen = d.zeilen || [], nurP = d.nur_prophos || []
+      if(!zeilen.length){ box.innerHTML = h + `<div class="zm-auf-leer">${uk.some(u => u.liest) ? 'Auszüge werden gelesen …' : 'Noch kein gelesener Auszug — oben hochladen.'}</div>`; return }
+      // Salden je Währung + gesamt €
+      const je = d.je_waehrung || {}, ges = d.gesamt_eur || {}
+      const diffCls = v => v == null ? '' : Math.abs(v) < 0.01 ? 'bk-plus' : 'bk-minus'
+      const fmtDiff = (v, w) => v == null ? '–' : (v > 0 ? '+' : '') + zmGeld(v, w)
+      h += '<div class="zm-mab-salden">' + Object.entries(je).map(([w, o]) => kach(`${w} · Auszug / Prophos`, `${o.auszug_da ? zmGeld(o.auszug, w) : '–'} / ${o.prophos_da ? zmGeld(o.prophos, w) : '–'}`) + kach(`${w} · Differenz`, fmtDiff(o.differenz, w), diffCls(o.differenz))).join('') +
+        (Object.keys(je).length > 1 ? kach('Gesamt € · Auszug / Prophos', `${zmGeld(ges.auszug, 'EUR')} / ${zmGeld(ges.prophos, 'EUR')}`) + kach('Gesamt € · Differenz', fmtDiff(ges.differenz, 'EUR'), diffCls(ges.differenz)) : '') + '</div>'
+      const kaufZ = zeilen.filter(x => x.prophos), genau = kaufZ.filter(x => x.prophos.genau).length
+      const fehltEcht = zeilen.filter(x => x.bank === 'fehlt' && !x.prophos).length
+      h += `<div class="zm-mab-zahlen">${genau} passt · ${kaufZ.length - genau} passt (ca.) · ${nurP.length} nur in Prophos · ${fehltEcht} Zeile${fehltEcht === 1 ? '' : 'n'} ohne Gegenstück · Kurs 1 $ = ${String(d.fx).replace('.', ',')} €</div>`
+      const pTxt = p => `${{ kauf: 'Kauf', payout: 'Payout', hand: 'Transaktion' }[p.typ] || 'Prophos'}${p.firma ? ' ' + zmEsc(p.firma) : ''}${p.text ? ' · ' + zmEsc(p.text) : ''} · ${tag(p.datum)} · ${zmEsc(zmGeld(p.betrag, p.waehrung))}`
+      const pTag = p => p.genau ? '<span class="zm-mab-tag ok">✓ passt</span>'
+        : `<span class="zm-mab-tag ca" title="Betrag nach Umrechnung ±5 %, Datum ±3 Tage">passt (ca.) ${zmEsc((p.diff_eur > 0 ? '+' : '') + zmGeld(p.diff_eur, 'EUR'))}${p.diff_pct != null ? ` · ${p.diff_pct > 0 ? '+' : ''}${String(p.diff_pct).replace('.', ',')} %` : ''}</span>`
+      const bTag = x => x.bank === 'passt' ? '<span class="zm-mab-tag ok" title="Steht als Bank-Buchung in Prophos">gebucht</span>'
+        : x.bank === 'abweichend' ? `<span class="zm-mab-tag ca" title="Bank-Buchung mit anderem Betrag (${zmEsc(zmGeld(x.differenz, x.waehrung))}) — im Konto „Alle Buchungen“ anpassen">Betrag weicht ab</span>`
+        : x.bank === 'fehlt' ? `<span class="zm-mab-tag fehlt">nicht gebucht</span>` : ''
+      h += `<div class="table-wrap"><table class="zm-mab-tab"><thead><tr><th>Datum</th><th>Konto</th><th>Auszug</th><th class="r">Betrag</th><th>Prophos</th><th>Bank</th></tr></thead><tbody>` +
+        zeilen.map(x => {
+          const arten = ['Zahlung von HT', 'Zahlung an HT', 'Payout', 'Account-Kauf'].filter(a => (a === 'Zahlung von HT' || a === 'Payout') === (Number(x.betrag) > 0))
+          const ueb = x.bank === 'fehlt' ? `<select data-mab-art>${arten.map(a => `<option${a === x.art ? ' selected' : ''}>${a}</option>`).join('')}</select><button type="button" class="zm-knopf zm-mab-ueb" data-mab-ueb="${zmEsc(x.auszug_id)}" data-mab-i="${x.i}" title="Als Bank-Buchung übernehmen">übernehmen</button>` : ''
+          return `<tr><td class="g">${tag(x.datum)}</td><td class="g">${zmEsc(x.waehrung)}</td><td>${zmEsc(x.text || '–')}</td>` +
+            `<td class="r ${Number(x.betrag) < 0 ? 'minus' : 'plus'}">${Number(x.betrag) > 0 ? '+' : ''}${zmEsc(zmGeld(x.betrag, x.waehrung))}</td>` +
+            `<td>${x.prophos ? pTxt(x.prophos) + ' ' + pTag(x.prophos) + (x.prophos.text_passt ? ' <span class="g" title="Händlertext nennt Firma bzw. Zahlungsdienst">· Händler ✓</span>' : '') + (x.prophos.ohne_zm ? ' <span class="g">· ohne Zahlungsmittel</span>' : '') : '<span class="g">—</span>'}</td>` +
+            `<td>${bTag(x)}${ueb}</td></tr>`
+        }).join('') +
+        nurP.map(p => `<tr class="zm-mab-nur"><td class="g">${tag(p.datum)}</td><td class="g">${zmEsc(p.waehrung)}</td><td class="g">— nicht im Auszug</td><td class="r ${p.betrag < 0 ? 'minus' : 'plus'}">${zmEsc(zmGeld(p.betrag, p.waehrung))}</td><td>${pTxt(p)}${p.ohne_zm ? ' <span class="g">· ohne Zahlungsmittel</span>' : ''}</td><td><span class="zm-mab-tag fehlt" title="In Prophos, aber in keinem der Auszüge — anderes Konto? prüfen">nur in Prophos</span></td></tr>`).join('') +
+        '</tbody></table></div>'
+      box.innerHTML = h
+    }
+    $('zm-mab')?.addEventListener('change', async ev => {
+      const inp = ev.target.closest('[data-mab-datei]')
+      if(inp){
+        const uk = zmMab.d?.unterkonten || []
+        zmMab.dateien = [...(inp.files || [])].filter(f => /\.(pdf|csv)$/i.test(f.name) || /pdf|csv/.test(f.type)).map(f => ({ file: f, ziel: zmMabZielRaten(f.name, uk)?.bank_konto_id || '' }))
+        zmMabRender(); return
+      }
+      const sel = ev.target.closest('[data-mab-ziel]')
+      if(sel){ const f = zmMab.dateien[Number(sel.dataset.mabZiel)]; if(f) f.ziel = sel.value }
+    })
+    $('zm-mab')?.addEventListener('click', async ev => {
+      const t = ev.target.closest('[data-mab-zu],[data-mab-hoch],[data-mab-ueb]'); if(!t) return
+      const m = $('zm-l-msg')
+      if('mabZu' in t.dataset){ clearTimeout(zmMab.poll); zmMab = zmMabLeer(); zmMabRender(); return }
+      if('mabHoch' in t.dataset){
+        const liste = zmMab.dateien.filter(f => f.ziel); if(!liste.length) return
+        t.disabled = true; m.className = 'zm-msgzeile gut'; m.textContent = 'Lädt hoch …'
+        let ok = 0
+        const fehler = [], rest = []
+        for(const f of liste){
+          try{
+            if(f.file.size > 10 * 1024 * 1024) throw new Error('größer als 10 MB')
+            const typ = /\.csv$/i.test(f.file.name) || f.file.type === 'text/csv' ? 'csv' : 'pdf'
+            const daten = await new Promise((ja, nein) => { const r = new FileReader(); r.onload = () => ja(String(r.result).split(',')[1] || ''); r.onerror = () => nein(new Error('Datei nicht lesbar')); r.readAsDataURL(f.file) })
+            await rgApi('/admin/bank/auszug?ansicht=admin', { method: 'POST', body: JSON.stringify({ konto_id: f.ziel, name: f.file.name, typ, daten }) })
+            ok++
+          }catch(e){ fehler.push(`${f.file.name}: ${e.message || e}`); rest.push(f) }
+        }
+        // Gegenblick: Fehler nicht von der Erfolgsmeldung überschreiben, fehlgeschlagene Dateien bleiben gewählt
+        m.className = fehler.length ? 'zm-msgzeile' : 'zm-msgzeile gut'
+        m.textContent = [ok ? `${ok} ${ok === 1 ? 'Auszug' : 'Auszüge'} hochgeladen — wird gelesen …` : '', fehler.length ? 'Fehler: ' + fehler.join(' · ') : ''].filter(Boolean).join(' ')
+        zmMab.dateien = rest; zmMab.versuche = 0; zmMabLaden(); return
+      }
+      if('mabUeb' in t.dataset){
+        const art = t.parentElement.querySelector('[data-mab-art]')?.value
+        t.disabled = true
+        try{
+          const d = await rgApi('/admin/bank/auszug/uebernehmen?ansicht=admin', { method: 'POST', body: JSON.stringify({ auszug_id: t.dataset.mabUeb, zeilen: [{ i: Number(t.dataset.mabI), art }] }) })
+          m.className = 'zm-msgzeile gut'; m.textContent = `${d.anzahl || 1} Buchung übernommen.`
+          await zmMabLaden(); zmLaden().catch(() => {}); if(window._admBankErlaubt?.() ?? true) bkLaden().catch(() => {})
+        }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); t.disabled = false }
+      }
+    })
     async function zmStandSenden(methode, body, gutText){
       const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
       try{
@@ -25523,7 +25666,7 @@
       return (buch.length ? `<table>${buch.map(b => `<tr><td class="g">${zmTag(b.datum)}</td><td class="g">${zmEsc(b.art)}</td><td>${zmEsc(b.text || '')}</td>
           <td class="r ${Number(b.betrag) < 0 ? 'minus' : 'plus'}">${Number(b.betrag) > 0 ? '+' : ''}${zmGeld(b.betrag, w)}</td></tr>`).join('')}</table>`
           : `<div class="zm-auf-leer">${bkDaten ? 'Noch keine Buchungen.' : 'Buchungen laden …'}</div>`)
-        + (z.bank_konto_id ? `<div class="zm-auf-fuss"><button type="button" class="btn btn-primary" data-zm-az style="padding:6px 11px" title="Monats-Abgleich: Kontoauszug (PDF/CSV) hochladen — Prophos vergleicht ihn mit allem, was es für dieses Konto kennt">Kontoauszug hochladen</button> <button type="button" class="btn btn-ghost" data-zm-bank style="padding:6px 11px">Alle Buchungen · Kontoauszug →</button></div>` : '')
+        + (z.bank_konto_id ? `<div class="zm-auf-fuss"><button type="button" class="btn btn-primary" data-zm-mab style="padding:6px 11px" title="Monats-Abgleich: Kontoauszüge (EUR + USD …) hochladen — Prophos vergleicht alle Zeilen zusammen mit den Käufen, Payouts und Buchungen dieses Kontos">Monats-Abgleich</button> <button type="button" class="btn btn-ghost" data-zm-bank style="padding:6px 11px">Alle Buchungen · Kontoauszug →</button></div>` : '')
     }
     // Detail einer ID — aufgerufen aus fsRender, wenn zmDetail gesetzt ist
     function zmRender(){
@@ -25562,6 +25705,7 @@
         + kp('Standard', std ? '★' : '–', std ? zmEsc(std.name) : 'noch keins — ☆ in der Liste setzen')
       if($('zm-payouts')) $('zm-payouts').innerHTML = zmPayoutsHtml(uid)   // FI6
       if($('zm-firmen')) $('zm-firmen').innerHTML = zmFirmenHtml(uid)      // FI7
+      zmMabRender()                                                         // FI10
       const box = $('zm-ids'); box.innerHTML = ''
       if(zmDaten && !l.length) box.innerHTML = '<div class="zm-leer-id">Noch kein Zahlungsmittel — „+ Zahlungsmittel“ (Wallet oder Konto).</div>'
       for(const { z, sd, eur } of zeilen){
@@ -25577,7 +25721,7 @@
           : '<button type="button" class="zm-stern" data-zm-std title="Als Standard dieser ID setzen">☆</button>'
         box.insertAdjacentHTML('beforeend', `<div class="zm-bar${z.aktiv === false ? ' is-archiv' : ''}" data-zm-id="${zmEsc(z.id)}">
           <button type="button" class="adm-row adm-row-btn${auf ? ' is-on' : ''}" data-zm-auf title="${auf ? 'Transaktionen zuklappen' : 'Transaktionen zeigen'}">
-            <div class="adm-row-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}<small>${zmEsc(q)}${sd.text ? ' · ' + zmEsc(sd.text) : ''}${z.kennung ? ' · ' + zmEsc(z.kennung) : ''}${zmAzStand(z)}${zmStandTag(z, sd)}</small></div>
+            <div class="adm-row-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}<small>${zmEsc(q)}${sd.text ? ' · ' + zmEsc(sd.text) : ''}${z.kennung ? ' · ' + zmEsc(z.kennung) : ''}${z.konto_gruppe ? ' · Konto „' + zmEsc(z.konto_gruppe) + '“' : ''}${zmAzStand(z)}${zmStandTag(z, sd)}</small></div>
             <div class="adm-track"><div class="adm-fill" style="width:${anteil.toFixed(1)}%;background:${farbe}"></div></div>
             <div class="adm-val${sd.wert != null && sd.wert < 0 ? ' bk-minus' : ''}">${sd.wert == null ? '–' : zmEsc(zmGeld(sd.wert, sd.w))}</div>
             <div class="adm-pct">${eur != null && eur > 0 && pos > 0 ? Math.round(anteil) + ' %' : ''}</div>
@@ -25656,6 +25800,7 @@
       const name = $('zm-f-name').value.trim()
       if(!name){ $('zm-f-name').focus(); return }
       const body = { name, waehrung: $('zm-f-w').value, kennung: $('zm-f-kennung').value.trim() }
+      if($('zm-f-gruppe')) body.konto_gruppe = $('zm-f-gruppe').value.trim()   // FI10
       if(zmForm?.id) return zmSenden('PATCH', Object.assign(body, { id: zmForm.id }), 'Gespeichert.')
       const art = zmForm.art, qi = $('zm-f-quelle')?.value
       const q = qi !== undefined && qi !== '' ? (((zmDaten.frei || {})[zmDetail] || []).filter(f => art === 'wallet' ? f.wallet_adresse : f.bank_konto_id))[Number(qi)] : null
@@ -25712,7 +25857,7 @@
       }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); t.disabled = false }
     })
     function zmKlick(ev){
-      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx],[data-zm-stand],[data-zm-stand-ok],[data-zm-stand-ab],[data-zm-stand-del]')
+      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx],[data-zm-stand],[data-zm-stand-ok],[data-zm-stand-ab],[data-zm-stand-del],[data-zm-mab]')
       if(!t) return
       const zeile = t.closest('[data-zm-id]') || t.closest('[data-zm-auf-von]') || t.closest('[data-zm-stand-form]')
       const zid = zeile?.dataset.zmId || zeile?.dataset.zmAufVon || zeile?.dataset.zmStandForm
@@ -25740,6 +25885,7 @@
       }
       if('zmBank' in t.dataset){ zmZuBank(z); return }
       // FI8: Auszug direkt aus Finanzen → Person → Konto: Dateiwahl jetzt (noch im Klick, sonst blockt der Browser), danach zeigt das Konto den Abgleich
+      if('zmMab' in t.dataset){ zmMabOeffnen(zid); return }   // FI10
       if('zmAz' in t.dataset){ zmZuBank(z); $('bk-az-datei')?.click(); return }
       if('zmEdit' in t.dataset){ zmForm = { id: zid }; zmRender(); setTimeout(() => $('zm-f-name')?.focus(), 0); return }
       if('zmStd' in t.dataset){ if(z.standard || z.aktiv === false) return; zmSenden('PATCH', { id: zid, standard: true }, `„${z.name}“ ist jetzt Standard.`); return }
@@ -63750,7 +63896,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2377'
+  const OS_TAB_BUILD = '2026-09-22.2378'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

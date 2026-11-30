@@ -38,6 +38,7 @@ FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wa
 ARTEN = ("wallet", "konto")
 KONTO_WAEHRUNGEN = ("EUR", "USD")   # wie bank_konten.waehrung (BK1)
 KONTO_MARKE = "zahlungsmittel"     # bank_konten.angelegt_von eines hier angelegten Kontos
+_GRUPPE_DA = {"ja": None}          # FI10: Spalte konto_gruppe vorhanden?
 _ART_DA = {"ja": None}             # Spalte art vorhanden? (einmal geprüft, nur positiv gemerkt)
 
 
@@ -66,7 +67,17 @@ def felder(body, neu):
         f["kennung"] = _txt(body.get("kennung"), 120)
     if "notiz" in body:
         f["notiz"] = _txt(body.get("notiz"), 300)
+    if "konto_gruppe" in body:   # FI10: gleicher Name bei derselben ID = ein Konto (EUR + USD …); leer = eigenes
+        g = re.sub(r"\s+", " ", str(body.get("konto_gruppe") or "")).strip()
+        if len(g) > 40:
+            return None, "Konto-Gruppe höchstens 40 Zeichen"
+        f["konto_gruppe"] = g or None
     return f, None
+
+
+def gruppe_norm(g):
+    """FI10: Vergleichsform der Konto-Gruppe (ohne Groß/Klein, Rand- und Mehrfach-Leerzeichen)."""
+    return re.sub(r"\s+", " ", str(g or "")).strip().lower()
 
 
 def standard_nachfolger(liste, ohne_id):
@@ -118,8 +129,20 @@ def _art_da():
     return True
 
 
+def _gruppe_da():
+    """FI10: gibt es zahlungsmittel.konto_gruppe? Nur ein Ja wird gemerkt."""
+    if _GRUPPE_DA["ja"]:
+        return True
+    try:
+        K._sb("GET", "zahlungsmittel", {"select": "konto_gruppe", "limit": "1"})
+        _GRUPPE_DA["ja"] = True
+    except Exception:
+        return False
+    return True
+
+
 def _felder_sel():
-    return FELDER + (",art" if _art_da() else "")
+    return FELDER + (",art" if _art_da() else "") + (",konto_gruppe" if _gruppe_da() else "")
 
 
 def kaeufe_rechnen(zeilen, stichtag=None):
@@ -601,6 +624,153 @@ def registrieren(app, ns, bank_app):
         except Exception as e:
             return _fehler("payout-bank", e)
 
+    @app.route("/admin/zahlungsmittel/monatsabgleich", methods=["GET", "OPTIONS"])
+    def admin_zahlungsmittel_monatsabgleich():
+        """FI10 (Finn: „jeden Monat einmal einen Kontoauszug hochladen, der alle Transaktionen vergleicht … Euro- und Dollar-Konto … beides in eins“):
+        ?zm=<id>[&fx=] → das Konto (alle Konto-Zahlungsmittel derselben ID mit gleicher konto_gruppe, sonst nur dieses) mit je Unterkonto dem
+        jüngsten Auszug + Abgleich wie FI8 (Bank-Buchungen, Saldo ab Stand FI9), dazu alle Auszug-Zeilen zusammen grob gegen die Prophos-Käufe/
+        Hand-Transaktionen/Payouts dieser Zahlungsmittel (und Käufe der ID ohne Zahlungsmittel) im Zeitraum. Saldo je Währung + gesamt in €."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        try:
+            zid = K._uuid(request.args.get("zm"))
+            z = _zm_erlaubt(zid, erlaubt) if zid else None
+            if not z:
+                return jsonify({"ok": False, "error": "Zahlungsmittel nicht gefunden"}), 404
+            try:
+                fx = float(request.args.get("fx") or 0.85)
+            except ValueError:
+                fx = 0.85
+            fx = fx if 0.3 < fx < 3 else 0.85
+            uid = str(z["user_id"])
+            alle = K._sb("GET", "zahlungsmittel", {"select": _felder_sel(), "user_id": f"eq.{uid}", "order": "created_at.asc,id.asc"}) or []
+            g = gruppe_norm(z.get("konto_gruppe"))
+            mitglieder = [x for x in alle if x.get("bank_konto_id") and x.get("aktiv") is not False
+                          and (str(x["id"]) == str(z["id"]) or (g and gruppe_norm(x.get("konto_gruppe")) == g))]
+            if not z.get("bank_konto_id"):
+                return jsonify({"ok": False, "error": "Dieses Zahlungsmittel hat kein Bankkonto — Auszüge gehen nur bei Konten"}), 400
+            if not any(str(x["id"]) == str(z["id"]) for x in mitglieder):
+                mitglieder.insert(0, z)
+            konten = {str(k["id"]): k for k in (A["_sb_all"]("bank_konten", {"select": "id,waehrung,bank,zweck", "id": K._in([str(x["bank_konto_id"]) for x in mitglieder]),
+                                                                              "order": "id.asc"}) or [])}
+            aus, zeilen_alle, von_min, bis_max = [], [], None, None
+            for x in mitglieder:
+                kid = str(x["bank_konto_id"])
+                w = str((konten.get(kid) or {}).get("waehrung") or x.get("waehrung") or "EUR").upper()
+                liste = K._sb("GET", "bank_auszuege", {"select": "id,status,fehler,von,bis,endsaldo,waehrung,datei_name,created_at",
+                                                       "konto_id": f"eq.{kid}", "order": "created_at.desc", "limit": "6"}) or []
+                offen = [a for a in liste if a.get("status") in ("hochgeladen", "liest") and not bank_auszug._haengt(a)]   # hängende nicht ewig „liest“
+                gelesen = next((a for a in liste if a.get("status") == "gelesen"), None)
+                m = {"zm_id": str(x["id"]), "name": x.get("name") or "", "waehrung": w, "bank_konto_id": kid, "liest": len(offen),
+                     "fehler": next((a.get("fehler") for a in liste[:1] if a.get("status") == "fehler"), None), "auszug": None, "abgleich": None}
+                if gelesen:
+                    a = (K._sb("GET", "bank_auszuege", {"select": "*", "id": f"eq.{gelesen['id']}"}) or [None])[0]
+                    erg, _ = bank_auszug._abgleich_fuer(a) if a else (None, None)
+                    m["auszug"] = {k: a.get(k) for k in ("id", "von", "bis", "endsaldo", "waehrung", "datei_name", "created_at")}
+                    m["abgleich"] = erg
+                    # Gegenblick FI10 (Stopp): Auszug in anderer Währung als das Unterkonto (falsch zugeordnete Datei) → nicht mitrechnen, sagen
+                    wa = str(a.get("waehrung") or "").upper()
+                    if wa and wa != w:
+                        m["falsche_waehrung"], m["abgleich"] = wa, None
+                        aus.append(m)
+                        continue
+                    for i, zl in enumerate(a.get("zeilen") or []):
+                        zeilen_alle.append({"key": f"{a['id']}:{i}", "auszug_id": a["id"], "i": i, "zm_id": str(x["id"]), "waehrung": w,
+                                            "datum": zl["datum"], "betrag": zl["betrag"],
+                                            "text": " · ".join(v for v in (zl.get("text"), zl.get("gegenseite")) if v)[:300]})
+                    von_min = min(filter(None, [von_min, a.get("von")])) if a.get("von") else von_min
+                    bis_max = max(filter(None, [bis_max, a.get("bis")])) if a.get("bis") else bis_max
+                aus.append(m)
+            # Prophos-Posten im Zeitraum (±5 Tage): Käufe + Hand-Transaktionen dieser Zahlungsmittel und Käufe der ID ohne Zahlungsmittel, Payouts
+            posten = []
+            if von_min and bis_max:
+                ab = (datetime.fromisoformat(von_min) - timedelta(days=5)).date().isoformat()
+                bis5 = (datetime.fromisoformat(bis_max) + timedelta(days=5)).date().isoformat()
+                ids = {str(x["id"]) for x in mitglieder}
+                tx = A["_sb_all"]("transactions", {"select": "id,kind,amount,currency,occurred_at,account_firm,account_name,notes,zahlungsmittel_id",
+                                                   "user_id": f"eq.{uid}", "kind": "in.(account_purchase,manual)", "occurred_at": f"gte.{ab}",
+                                                   "order": "id.asc"}) or []
+                for t in tx:
+                    d, zmt = str(t.get("occurred_at") or "")[:10], str(t.get("zahlungsmittel_id") or "")
+                    kauf = t.get("kind") == "account_purchase"
+                    if d > bis5 or not (zmt in ids or (kauf and not zmt)):
+                        continue
+                    b = round(K._num(t.get("amount")), 2)
+                    if not b:
+                        continue
+                    posten.append({"id": "tx:" + str(t["id"]), "typ": "kauf" if kauf else "hand", "datum": d, "betrag": -abs(b) if kauf else b,
+                                   "waehrung": t.get("currency") or "EUR", "firma": t.get("account_firm") or "",
+                                   "text": t.get("account_name") or t.get("notes") or "", "ohne_zm": not zmt})
+                try:
+                    po = A["_sb_all"]("pending_payouts", {"select": "id,user_id,status,amount,currency,account_firm,account_name,received_at,bank_angekommen_at,bank_zahlungsmittel_id",
+                                                          "user_id": f"eq.{uid}", "status": "eq.received", "order": "id.asc"}) or []
+                except Exception:
+                    po = []
+                for p in po:
+                    d = str(p.get("bank_angekommen_at") or p.get("received_at") or "")[:10]
+                    zp = str(p.get("bank_zahlungsmittel_id") or "")
+                    if not d or not (ab <= d <= bis5) or (zp and zp not in ids):
+                        continue
+                    posten.append({"id": "po:" + str(p["id"]), "typ": "payout", "datum": d, "betrag": abs(round(K._num(p.get("amount")), 2)),
+                                   "waehrung": p.get("currency") or "EUR", "firma": p.get("account_firm") or "", "text": p.get("account_name") or "",   # wie FI8 (prophos_posten)
+                                   "tol_tage": 5, "ohne_zm": not zp})
+            treffer, nur = bank_auszug.grob_zuordnen(zeilen_alle, posten, fx)
+            # Bank-Status je Zeile aus dem FI8-Abgleich des Unterkontos
+            status = {}
+            for m in aus:
+                e = m.get("abgleich") or {}
+                a_id = (m.get("auszug") or {}).get("id")
+                for x in e.get("passt") or []:
+                    status[f"{a_id}:{x['i']}"] = {"bank": "passt"}
+                for x in e.get("fehlt") or []:
+                    status[f"{a_id}:{x['i']}"] = {"bank": "fehlt", "art": x.get("art")}
+                for x in e.get("abweichend") or []:
+                    status[f"{a_id}:{x['i']}"] = {"bank": "abweichend", "buchung_id": x.get("buchung_id"), "differenz": x.get("differenz")}
+            for zl in zeilen_alle:
+                zl.update(status.get(zl["key"]) or {"bank": "?"})
+                zl["prophos"] = treffer.get(zl["key"])
+                if zl["prophos"] and zl.get("bank") == "fehlt":   # Art-Vorschlag aus dem Treffer
+                    zl["art"] = {"kauf": "Account-Kauf", "payout": "Payout"}.get(zl["prophos"]["typ"]) or zl.get("art")
+                    if (float(zl["betrag"]) > 0) != (zl["art"] in ("Payout", "Zahlung von HT")):
+                        zl["art"] = status.get(zl["key"], {}).get("art")
+            # Saldo je Währung + gesamt in € (Kurs wie Finanzen)
+            # Gegenblick FI10 (Stopp): je Unterkonto zählen nur beide Werte zusammen — fehlt einer (kein Endsaldo, Stand nach „bis“, kein Auszug),
+            # ist die Differenz dieser Währung offen statt halb gerechnet
+            je = {}
+            for m in aus:
+                e = m.get("abgleich") or {}
+                a = m.get("auszug") or {}
+                o = je.setdefault(m["waehrung"], {"auszug": 0.0, "prophos": 0.0, "auszug_da": False, "prophos_da": False, "vollstaendig": True})
+                if a.get("endsaldo") is not None:
+                    o["auszug"] = round(o["auszug"] + K._num(a["endsaldo"]), 2)
+                    o["auszug_da"] = True
+                if e.get("saldo_prophos") is not None:
+                    o["prophos"] = round(o["prophos"] + K._num(e["saldo_prophos"]), 2)
+                    o["prophos_da"] = True
+                if a.get("endsaldo") is None or e.get("saldo_prophos") is None:
+                    o["vollstaendig"] = False
+            for o in je.values():
+                o["differenz"] = round(o["auszug"] - o["prophos"], 2) if o["vollstaendig"] else None
+            ges = {"auszug": 0.0, "prophos": 0.0}
+            for w, o in je.items():
+                ea, ep = bank_auszug.in_eur(o["auszug"], w, fx), bank_auszug.in_eur(o["prophos"], w, fx)
+                ges["auszug"] += ea or 0
+                ges["prophos"] += ep or 0
+            ges = {k: round(v, 2) for k, v in ges.items()}
+            ges["differenz"] = round(ges["auszug"] - ges["prophos"], 2) if je and all(o["differenz"] is not None for o in je.values()) else None
+            zeilen_alle.sort(key=lambda x: (x["datum"], x["key"]), reverse=True)
+            # Hinweis: Unterkonten mit Auszügen verschiedener Zeiträume (Enden > 7 Tage auseinander) — Gesamt-€ addiert dann verschiedene Tage
+            enden = sorted(str((m.get("auszug") or {}).get("bis") or "") for m in aus if (m.get("auszug") or {}).get("bis") and not m.get("falsche_waehrung"))
+            zeitraum_ungleich = len(enden) > 1 and (datetime.fromisoformat(enden[-1]) - datetime.fromisoformat(enden[0])).days > 7
+            return jsonify({"ok": True, "gruppe": z.get("konto_gruppe") or None, "fx": fx, "unterkonten": aus, "zeilen": zeilen_alle,
+                            "nur_prophos": sorted(nur, key=lambda p: p["datum"], reverse=True), "je_waehrung": je, "gesamt_eur": ges,
+                            "von": von_min, "bis": bis_max, "gruppe_da": _gruppe_da(), "zeitraum_ungleich": zeitraum_ungleich})
+        except Exception as e:
+            return _fehler("monatsabgleich", e)
+
     @app.route("/admin/zahlungsmittel/stand", methods=["POST", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_stand():
         """FI9: POST {zahlungsmittel_id, betrag, stichtag JJJJ-MM-TT, notiz?} → neuer Stichtag-Stand (ersetzt den alten für die Rechnung, der
@@ -737,6 +907,8 @@ def registrieren(app, ns, bank_app):
                 if not uid or not B._uid_gruppe(uid) or not K._darf(erlaubt, B._uid_gruppe(uid)):
                     return jsonify({"ok": False, "error": "ID nicht freigegeben"}), 403
                 f, fehler = felder(body, True)
+                if f is not None and "konto_gruppe" in f and not _gruppe_da():
+                    f.pop("konto_gruppe")
                 if fehler:
                     return jsonify({"ok": False, "error": fehler}), 400
                 art, fehler = art_pruefen(body)
@@ -813,6 +985,8 @@ def registrieren(app, ns, bank_app):
             f, fehler = felder(body, False)
             if fehler:
                 return jsonify({"ok": False, "error": fehler}), 400
+            if "konto_gruppe" in f and not _gruppe_da():
+                f.pop("konto_gruppe")   # FI10-SQL noch nicht eingespielt
             if "aktiv" in body:
                 f["aktiv"] = bool(body.get("aktiv"))
                 if not f["aktiv"]:

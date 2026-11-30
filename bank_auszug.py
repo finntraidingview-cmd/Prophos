@@ -323,6 +323,85 @@ def _unscharf(zeilen, fehlt, kandidaten, tol, kid, tol_von=None):
     return sorted(out, key=lambda x: x["i"])
 
 
+# ── FI10 (30.11.2026): grobe Zuordnung Auszug-Zeilen (EUR + USD) ↔ Prophos-Käufe/Payouts ─────────────────────────────────────────
+# Finn: „Man erkennt so die Transaktionen: ob das grob mit den Account-Käufen übereinstimmt, mit den Daten in Prophos.“ Betrag nach Umrechnung
+# ±5 % (Karten-/Wechselkursaufschlag), Datum ±3 Tage (Payouts ±5), Händlertext mit Firmenname/Zahlungsdienstleister zählt vor. Eindeutig
+# (gleiche Währung, Betrag auf den Cent) vor unscharf, nie eine Zeile oder ein Posten zweimal. Nur Anzeige — gebucht wird nichts.
+GROB_TOL = 0.05
+GROB_TAGE = 3
+PROZESSOREN = ("stripe", "paddle", "paypal", "checkout.com", "checkout", "adyen", "fastspring", "xsolla", "2checkout", "skrill", "rise", "deel",
+               "whop", "nuvei", "rapyd", "shift4", "worldpay", "revolut pay")
+_FIRMEN_FUELL = {"trader", "trading", "futures", "funded", "funding", "capital", "prop", "the", "firm", "fx", "cfd", "llc", "ltd", "inc", "markets",
+                 "blue", "green", "alpha", "global", "pro", "one", "top"}   # Gegenblick: allgemeine Wörter („Blue Guardian“ → nur „guardian“)
+
+
+def firmen_woerter(firma):
+    """„Apex Trader“ → {'apex'}, „FundedNext Futures“ → {'fundednext'}, „The5%ers“ → {'the5ers', '5ers'} — Wörter ≥ 3 Zeichen ohne Füllwörter,
+    dazu der ganze Name ohne Leerzeichen."""
+    f = re.sub(r"[^a-z0-9 ]", "", str(firma or "").lower())
+    w = {x for x in f.split() if len(x) >= 3 and x not in _FIRMEN_FUELL}
+    ganz = f.replace(" ", "")
+    if len(ganz) >= 4:
+        w.add(ganz)
+    if ganz.startswith("the") and len(ganz) > 5:
+        w.add(ganz[3:])
+    return w
+
+
+def text_passt(text, firma):
+    """Händlertext enthält ein Wort der Firma oder einen Zahlungsdienstleister → True."""
+    t = str(text or "").lower()
+    t2 = re.sub(r"[^a-z0-9]", "", t)
+    # Firmenwort auch zusammengeschrieben („APEXTRADERFUNDING“), Zahlungsdienst nur als ganzes Wort (Gegenblick: „Sunrise“ ≠ „rise“)
+    return any(w in t2 for w in firmen_woerter(firma)) or any(re.search(r"(?<![a-z0-9])" + re.escape(p) + r"(?![a-z0-9])", t) for p in PROZESSOREN)
+
+
+def in_eur(betrag, waehrung, fx_usd_eur):
+    w = str(waehrung or "EUR").upper()
+    if w == "EUR":
+        return float(betrag)
+    if w in ("USD", "USDT", "USDC"):
+        return float(betrag) * float(fx_usd_eur)
+    return None
+
+
+def grob_zuordnen(zeilen, posten, fx_usd_eur=0.85, tol=GROB_TOL, tage=GROB_TAGE):
+    """REIN RECHNEND (Selbsttest), FI10. zeilen = [{key, datum, betrag ±, waehrung, text}] (alle Auszüge zusammen), posten = [{id, typ kauf|payout|hand,
+    datum, betrag ±, waehrung, firma, text, tol_tage?}]. → (treffer {key: {...}}, nur_posten [...]). treffer: genau (gleiche Währung, Cent),
+    sonst ca. mit Abweichung Auszug − Prophos in € und %; text = Händlertext passt."""
+    paare = []
+    for z in zeilen:
+        ze = in_eur(z["betrag"], z.get("waehrung"), fx_usd_eur)
+        if ze is None or round(float(z["betrag"]), 2) == 0:
+            continue
+        zt = _tag(z["datum"])
+        for p in posten:
+            pe = in_eur(p["betrag"], p.get("waehrung"), fx_usd_eur)
+            if pe is None or not p.get("datum") or (pe > 0) != (ze > 0):
+                continue
+            d = abs((_tag(p["datum"]) - zt).days)
+            if d > p.get("tol_tage", tage):
+                continue
+            genau = str(z.get("waehrung") or "EUR").upper() == str(p.get("waehrung") or "EUR").upper() and abs(float(z["betrag"]) - float(p["betrag"])) < 0.005
+            rel = abs(ze - pe) / abs(pe) if pe else 1
+            if not genau and rel > tol:
+                continue
+            tp = text_passt(z.get("text"), p.get("firma"))
+            paare.append(((0 if genau else 1, 0 if tp else 1, round(rel, 6), d, str(z["key"]), str(p["id"])), z, p, genau, tp, ze, pe))
+    treffer, benutzt = {}, set()
+    for _, z, p, genau, tp, ze, pe in sorted(paare, key=lambda x: x[0]):
+        k = z["key"]
+        if k in treffer or p["id"] in benutzt:
+            continue
+        benutzt.add(p["id"])
+        treffer[k] = {"id": p["id"], "typ": p.get("typ"), "firma": p.get("firma") or "", "text": p.get("text") or "", "datum": p["datum"],
+                      "betrag": round(float(p["betrag"]), 2), "waehrung": p.get("waehrung") or "EUR", "genau": genau, "text_passt": tp,
+                      "diff_eur": round(ze - pe, 2), "diff_pct": round(100 * (ze - pe) / abs(pe), 1) if pe else None,
+                      "ohne_zm": bool(p.get("ohne_zm"))}
+    nur = [p for p in posten if p["id"] not in benutzt]
+    return treffer, nur
+
+
 def faellig(letzter, heute=None):
     """Tage seit dem letzten Auszug (Ende des Zeitraums, sonst Upload-Tag); fällig ab FAELLIG_TAGE. Kein Auszug → None (keine Erinnerung)."""
     if not letzter:
