@@ -1808,6 +1808,9 @@
   #fs-person-dist > #adm-pane-zm{margin:6px 0 14px 12px;padding-left:12px;border-left:2px solid var(--violet-tint)}   /* aufgeklappte Person: direkt unter ihrer Zeile */
   #fs-person-dist > #adm-pane-zm .panel{box-shadow:none}
   #adm-pane-zm .zm-detail-kopf[hidden]{display:none}
+  /* FI11: Personen-Block unter dem Haupt-Menüpunkt „Finanzen“ (eingeloggte ID) — ohne „← alle IDs“; Kunden-Login nur lesend */
+  #fin-zm-host > #adm-pane-zm{margin:0 0 14px} #adm-pane-zm.zm-fin :is(#zm-zurueck,#zm-summe){display:none}   /* Kopfsumme stammt aus den Admin-Daten aller IDs — hier zählen die Kacheln */
+  #adm-pane-zm.zm-nurlesen :is(.zm-akt,#zm-neu,#zm-firmen,.zm-auf-fuss,.zm-psel,[data-zm-stand-del],#zm-form-box){display:none}
   #adm-pane-zm .zm-detail-kopf{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
   #adm-pane-zm .zm-titel{font-size:18px;font-weight:700}
   #adm-pane-zm .zm-summe{margin-left:auto;text-align:right;font-size:12.5px;color:var(--sub)} #adm-pane-zm .zm-summe b{display:block;font-size:22px;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -12342,6 +12345,9 @@
         </div>
       </div>
 
+      <!-- FI11: Zahlungsmittel der eingeloggten ID — derselbe Personen-Block wie Admin → Finanzen (#adm-pane-zm wandert hierher) -->
+      <div id="fin-zm-host" hidden></div>
+
       <!-- Zyklus / Abrechnung -->
       <div class="panel" id="fin-settle-card" style="margin-bottom:14px;background:linear-gradient(135deg,var(--surface) 0%,var(--surface-soft,color-mix(in srgb, var(--violet) 4%, transparent)) 100%)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 18px">
@@ -17835,6 +17841,7 @@
     // Eigene Rechnungen beim Betreten der Finanzen laden (28.08.2026) — über
     // window, weil finRgLoad in der Modul-Reihenfolge erst später definiert wird.
     if(name === 'payouts' && typeof window.finRgLoad === 'function') window.finRgLoad()
+    try{ if(name === 'payouts') window._finZmOeffnen?.(); else window._finZmSchliessen?.() }catch(_){}   // FI11: Zahlungsmittel der eingeloggten ID
     // Flotte + Aggregator: der Flotten-Block wohnt seit 25.08.2026 abends im
     // TRADES-Tab (Finns Ansage: „Live-Trades ist schon laengst raus") — der
     // 5s-Aggregator (TSX/MetaApi/Duplikium) laeuft, solange Trades offen ist.
@@ -25128,12 +25135,15 @@
       let zmStand = null; try{ if(zmDaten?.stand_da) zmStand = zmDaten.zahlungsmittel || [] }catch(_){}
       const zmZuKonto = new Map((zmStand || []).filter(z => z.bank_konto_id).map(z => [String(z.bank_konto_id), z]))
       for(const k of (bank?.konten || [])){
+        // FI11-Zusatz (Master 30.11.2026, Finn: „Konten fügt er je Kunde selbst hinzu“): ein inaktives Bankkonto zählt nirgends; mit Ständen
+        // zählt ein Bankkonto nur über ein AKTIVES Konto-Zahlungsmittel — ohne Zahlungsmittel weder Summe noch „Stand fehlt“
+        if(k.aktiv === false) continue
+        const z = zmStand ? zmZuKonto.get(String(k.id)) : null
+        if(zmStand && (!z || z.aktiv === false)) continue
         const g = neu(String(k.user_id), idName.get(String(k.user_id)) || k.name || '–')
         g.nKto++
         if(zmStand){
-          const z = zmZuKonto.get(String(k.id))
-          if(z && z.aktiv === false) continue
-          if(!z?.stand_saldo){ g.nFehlt = (g.nFehlt || 0) + 1; g.fehlt = [...(g.fehlt || []), z || { name: ([k.bank, k.zweck].filter(Boolean).join(' · ') || 'Bankkonto') + ' — erst als Zahlungsmittel anlegen', art: 'konto', waehrung: k.waehrung }]; continue }
+          if(!z.stand_saldo){ g.nFehlt = (g.nFehlt || 0) + 1; g.fehlt = [...(g.fehlt || []), z]; continue }
           if((z.stand?.waehrung || k.waehrung) === 'USD') g.bankUsd += Number(z.stand_saldo.saldo) || 0; else g.bankEur += Number(z.stand_saldo.saldo) || 0
           g.bankDa = true; g.nGesetzt = (g.nGesetzt || 0) + 1
           continue
@@ -25160,6 +25170,9 @@
       if(bank && !zmStand){ let zmV = []; try{ zmV = zmDaten?.zahlungsmittel || [] }catch(_){}   // FI9: mit Ständen steckt „vorgemerkt“ schon im Stand-Saldo
         for(const z of zmV){ const v = (Number(z?.kaeufe?.vorgemerkt) || 0) - (Number(z?.eingaenge?.vorgemerkt) || 0), k = (bank.konten || []).find(x => String(x.id) === String(z.bank_konto_id))   // FI6: Payout-Eingänge gegenrechnen
           if(v !== 0 && z.aktiv !== false && k && (k.waehrung || 'EUR') === 'EUR' && map.has(String(z.user_id))){ const g = map.get(String(z.user_id)); g.bankEur -= v; g.bankDa = true } } }
+      // FI11-Zusatz: archivierte IDs (Server ids_aus, z. B. die alte ID „Finn“) ausblenden — nur solange sie nichts haben (nie Geld verstecken)
+      let aus = []; try{ aus = zmDaten?.ids_aus || [] }catch(_){}
+      for(const u of aus){ const g = map.get(String(u)); if(g && !g.nWal && !g.nKto && !g.bankDa && !g.nFehlt) map.delete(String(u)) }
       if(ohne.nWal){ ohne.name = `ohne ID (${ohne.nWal} ${ohne.nWal === 1 ? 'Wallet' : 'Wallets'})`; map.set('ohne', ohne) }
       for(const g of map.values()){ g.bank = g.bankUsd + g.bankEur / fx; g.total = g.meta + g.bank }
       return [...map.values()]
@@ -25186,6 +25199,8 @@
       // (oben die Summen), dann welche Person gerade wie viel Geld hat. Wenn ich auf die jeweilige Person draufdrücke, sehe ich alles aufgelistet.“):
       // Kacheln oben, darunter „Geld nach Person“ in € (Wallets zum Kurs wie bisher umgerechnet), Klick klappt die Person auf — das ID-Detail
       // (#adm-pane-zm, zmRender) hängt dann direkt unter ihrer Zeile. Das Detail vor dem Neuzeichnen aus der Liste holen (innerHTML = '' löschte es).
+      let _zmFin = false; try{ _zmFin = zmFinAn }catch(_){}
+      if(_zmFin){ finZmRender(); return }   // FI11: solange die Haupt-Seite „Finanzen“ den Block hat, bleibt er dort (vor dem Reiter — Gegenblick)
       let _zmTab = false; try{ _zmTab = zmTabAn }catch(_){}   // try: zmTabAn steht weiter unten (TDZ beim allerersten Zeichnen, wie zmDaten)
       if(_zmTab){ zmTabRender(); return }   // FI5: im Reiter „Zahlungsmittel“ lebt das ID-Detail dort
       const pane = $('adm-pane-zm')
@@ -25275,7 +25290,7 @@
         if(det){ offenZeile.after(pane); let formOffen = false; try{ formOffen = (!!zmForm && !!pane.querySelector('[data-zm-form]')) || (!!zmStandForm && !!pane.querySelector('[data-zm-stand-form]')) }catch(_){} if(!formOffen) zmRender() }
       }
     }
-    window._fsRender = () => { if(!$('adm-pane-finsum')?.hidden || !$('adm-pane-zmtab')?.hidden) fsRender() }   // FI5: auch im Reiter „Zahlungsmittel“ (fsRender biegt dort in zmTabRender ab)
+    window._fsRender = () => { let fin = false; try{ fin = zmFinAn }catch(_){}; if(fin || !$('adm-pane-finsum')?.hidden || !$('adm-pane-zmtab')?.hidden) fsRender() }   // FI5: auch im Reiter „Zahlungsmittel“ (fsRender biegt dort in zmTabRender ab)
     window._fsOeffnen = () => {
       fsRender()
       walOpen()   // lädt Wallets + Balances nur beim ersten Öffnen; walRender zieht die Übersicht nach
@@ -25292,6 +25307,51 @@
     /* FI5 REITER „ZAHLUNGSMITTEL“ (Finn 30.11.2026: „Es soll nur Übersicht, Meta Wallet und Zahlungsmittel geben“): oben eine ID wählen, darunter
      * derselbe Personen-Block wie beim Klick in der Übersicht — #adm-pane-zm wandert in #zm-tab-host. Ohne Wahl die zuletzt offene bzw. die
      * ID mit dem meisten Geld. Daten wie die Übersicht (_fsOeffnen). */
+    /* FI11 HAUPT-SEITE „FINANZEN“ (Finn 30.11.2026: „wenn ich auf der jeweiligen ID bin, direkt auf Finanzen gehen kann und da die Transaktionen und
+     * so weiter sehe“): derselbe Personen-Block (#adm-pane-zm, zmRender) wandert in #fin-zm-host, Daten nur der eingeloggten ID
+     * (/admin/zahlungsmittel?user_id=). Admin/Verwalter mit Gate: alles wie im Admin; jeder andere Login: nur eigene ID, nur lesen (Server nur_lesen,
+     * Knöpfe aus, zmKlick lässt nur Aufklappen durch). Beim Verlassen kommt der Admin-Stand (offene ID) zurück, Daten laden neu. */
+    let zmFinAn = false, zmFinRo = false, zmFinVorher = null, zmGen = 0   // zmGen: Sichtwechsel verwirft Antworten, die noch unterwegs sind
+    function finZmRender(){
+      const host = $('fin-zm-host'), pane = $('adm-pane-zm'); if(!host || !pane) return
+      if(pane.parentElement !== host) host.appendChild(pane)
+      host.hidden = false; pane.hidden = false
+      pane.classList.add('zm-fin'); pane.classList.toggle('zm-nurlesen', zmFinRo || !zmDaten)
+      const kopf = pane.querySelector('.zm-detail-kopf'); if(kopf) kopf.hidden = false
+      // wie fsRender/zmTabRender: ein offenes Formular (Hinzufügen, ✎, Stand) nicht durch nachkommende Bestände/Laden wegzeichnen (Gegenblick)
+      let formOffen = false; try{ formOffen = (!!zmForm && !!pane.querySelector('[data-zm-form]')) || (!!zmStandForm && !!pane.querySelector('[data-zm-stand-form]')) }catch(_){}
+      if(!formOffen) zmRender()
+    }
+    window._finZmOeffnen = () => {
+      let uid = ''; try{ uid = String((typeof currentUserId !== 'undefined' && currentUserId) || '') }catch(_){}
+      if(!uid){ if($('fin-zm-host')) $('fin-zm-host').hidden = true; return }
+      if(!zmFinAn) zmFinVorher = { detail: zmDetail }
+      if(!zmFinAn || zmDetail !== uid){ zmDaten = null; zmFehler = ''; zmAuf.clear(); zmForm = null; zmStandForm = ''; zmGen++ }
+      zmFinAn = true; zmDetail = uid
+      finZmRender()
+      try{ walOpen() }catch(_){}   // Wallet-Bestände live wie im Admin (RLS id_wallets: eigene bzw. freigegebene)
+      zmLaden().catch(() => {})
+    }
+    window._finZmSchliessen = () => {
+      if(!zmFinAn) return
+      zmFinAn = false; zmFinRo = false
+      const pane = $('adm-pane-zm')
+      if(pane){ pane.classList.remove('zm-fin', 'zm-nurlesen'); pane.hidden = true; const kopf = pane.querySelector('.zm-detail-kopf'); if(kopf) kopf.hidden = true }
+      if($('fin-zm-host')) $('fin-zm-host').hidden = true
+      zmDetail = zmFinVorher?.detail || ''; zmFinVorher = null
+      zmDaten = null; zmAuf.clear(); zmForm = null; zmStandForm = ''; zmGen++   // Admin lädt seine Gruppe neu
+      // Gegenblick b2: steht der Admin-Reiter Übersicht/Zahlungsmittel offen, Block sofort zurückholen und die Gruppe laden
+      if(!$('adm-pane-finsum')?.hidden || !$('adm-pane-zmtab')?.hidden){ try{ fsRender() }catch(_){}; zmLaden().catch(() => {}) }
+    }
+    // Sprünge in Admin-Unterseiten (Bankkonto, Meta Wallet, Auszug) aus der Haupt-Seite: erst in den Admin-Reiter „Finanzen“ wechseln
+    function zmFinZuAdmin(){
+      if(!zmFinAn) return
+      const uid = zmDetail
+      window._finZmSchliessen(); zmDetail = uid
+      try{ (window.switchView || switchView)('kasse') }catch(_){}   // Gegenblick: der Admin-Bereich ist die View „kasse“
+      document.querySelector('.adm-tab[data-admtab="wallet"]')?.click()
+    }
+    window._zmFinStub = (d, uid) => { zmFinAn = true; zmDetail = uid; zmDaten = d; zmFehler = ''; zmFinRo = !!d?.nur_lesen; finZmRender() }   // Test-Haken (ohne Login zeichnen)
     let zmTabAn = false, zmTabAuto = false   // zmTabAuto: die ID mit dem meisten Geld nur EINMAL vorwählen (danach gilt Finns Wahl, auch „leer“)
     function zmTabRender(){
       const host = $('zm-tab-host'), pane = $('adm-pane-zm'), sel = $('zm-person'); if(!host || !pane || !sel) return
@@ -25335,12 +25395,15 @@
       if(zmLaeuft){ zmNochmal = true; return }   // wie bkLaden: ein Laden während eines laufenden genau einmal nachholen
       zmLaeuft = true
       try{
-        const g = zmGruppe()
-        const r = await rgApi('/admin/zahlungsmittel?ansicht=admin' + (g ? '&gruppe=' + encodeURIComponent(g) : ''), { raw: true })
+        const g = zmGruppe(), gen = zmGen
+        // FI11: auf der Haupt-Seite „Finanzen“ nur die eingeloggte ID (Server: mit Admin-Gate bearbeitbar, sonst nur_lesen)
+        const r = await rgApi(zmFinAn && zmDetail ? '/admin/zahlungsmittel?ansicht=admin&user_id=' + encodeURIComponent(zmDetail)
+          : '/admin/zahlungsmittel?ansicht=admin' + (g ? '&gruppe=' + encodeURIComponent(g) : ''), { raw: true })
         const d = await r.json().catch(() => ({}))
+        if(gen !== zmGen){ zmNochmal = true; return }   // FI11: Sicht gewechselt (Finanzen ↔ Admin, andere ID) — Antwort verwerfen, neu laden
         if(r.status === 401 || r.status === 403){ zmDaten = null; zmFehler = 'kein Zugriff'; return }
         if(!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status))
-        zmDaten = d; zmFehler = ''
+        zmDaten = d; zmFehler = ''; zmFinRo = !!d.nur_lesen
       }catch(e){
         zmFehler = 'nicht geladen: ' + (e.message || e)
       }finally{ zmLaeuft = false; try{ window._fsRender?.() }catch(_){} }
@@ -25672,7 +25735,8 @@
     function zmRender(){
       const uid = zmDetail; if(!uid) return
       const g = fsPersonen().find(x => x.key === uid)
-      const name = g?.name || (zmDaten?.personen || []).find(p => p.user_id === uid)?.name || uid.slice(0, 8)
+      const pName = (zmDaten?.personen || []).find(p => p.user_id === uid)?.name
+      const name = (zmFinAn ? pName : '') || g?.name || pName || uid.slice(0, 8)   // FI11: auf der Finanzen-Seite der Name aus den eigenen Daten
       $('zm-titel').textContent = name
       $('zm-summe').innerHTML = g ? `<b>${zmEsc(fsUsd.format(g.total))}</b>Wallets ${zmEsc(fsUsd.format(g.meta).replace('$', 'USDT').trim())} · Konten ${zmEsc(fsEur.format(g.bankEur))}${g.bankUsd ? ' + ' + zmEsc(fsUsd.format(g.bankUsd)) : ''}` : ''
       const msg = $('zm-msg')
@@ -25859,6 +25923,7 @@
     function zmKlick(ev){
       const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx],[data-zm-stand],[data-zm-stand-ok],[data-zm-stand-ab],[data-zm-stand-del],[data-zm-mab]')
       if(!t) return
+      if(zmFinAn && (zmFinRo || !zmDaten) && !('zmAuf' in t.dataset)) return   // FI11: Kunden-Login nur lesen — nur Aufklappen
       const zeile = t.closest('[data-zm-id]') || t.closest('[data-zm-auf-von]') || t.closest('[data-zm-stand-form]')
       const zid = zeile?.dataset.zmId || zeile?.dataset.zmAufVon || zeile?.dataset.zmStandForm
       const z = zid ? (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zid) : null
@@ -25866,7 +25931,7 @@
       if('zmAbbruch' in t.dataset){ zmForm = null; $('zm-l-msg').textContent = ''; zmRender(); return }
       if('zmOk' in t.dataset){ zmFormSenden(); return }
       if('zmAktiv' in t.dataset){ const an = t.dataset.zmAktiv === '1'; zmSenden('PATCH', { id: zmForm.id, aktiv: an }, an ? 'Wieder aktiv.' : 'Archiviert.'); return }
-      if('zmTx' in t.dataset){ const w = wallets.find(x => String(x.id) === t.dataset.zmTx); if(w) zmZuWallet(w); return }
+      if('zmTx' in t.dataset){ const w = wallets.find(x => String(x.id) === t.dataset.zmTx); if(w){ zmFinZuAdmin(); zmZuWallet(w) } return }
       if(!z) return
       if('zmAuf' in t.dataset){ zmAuf.has(zid) ? zmAuf.delete(zid) : zmAuf.add(zid); zmRender(); return }
       // FI9: Stand setzen / abbrechen / falsch eingetragenen entfernen
@@ -25883,10 +25948,10 @@
         if(!confirm('Diesen Kontostand entfernen? (Nur für falsch eingetragene — der Saldo rechnet dann ab dem vorigen Stand.)')) return
         zmStandSenden('DELETE', { id: t.dataset.zmStandDel }, 'Stand entfernt.'); return
       }
-      if('zmBank' in t.dataset){ zmZuBank(z); return }
+      if('zmBank' in t.dataset){ zmFinZuAdmin(); zmZuBank(z); return }
       // FI8: Auszug direkt aus Finanzen → Person → Konto: Dateiwahl jetzt (noch im Klick, sonst blockt der Browser), danach zeigt das Konto den Abgleich
       if('zmMab' in t.dataset){ zmMabOeffnen(zid); return }   // FI10
-      if('zmAz' in t.dataset){ zmZuBank(z); $('bk-az-datei')?.click(); return }
+      if('zmAz' in t.dataset){ zmFinZuAdmin(); zmZuBank(z); $('bk-az-datei')?.click(); return }
       if('zmEdit' in t.dataset){ zmForm = { id: zid }; zmRender(); setTimeout(() => $('zm-f-name')?.focus(), 0); return }
       if('zmStd' in t.dataset){ if(z.standard || z.aktiv === false) return; zmSenden('PATCH', { id: zid, standard: true }, `„${z.name}“ ist jetzt Standard.`); return }
       if('zmDel' in t.dataset){
@@ -63896,7 +63961,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2378'
+  const OS_TAB_BUILD = '2026-09-22.2379'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

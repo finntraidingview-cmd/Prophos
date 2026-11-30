@@ -25,7 +25,7 @@ Fehlerantworten wie bank_app: nur der Fehlertyp, nie Zeilenwerte (Kennung/Adress
 import re
 from datetime import datetime, timedelta, timezone
 
-from flask import request, jsonify
+from flask import request, jsonify, g
 
 import kapital_app as K
 import bank_auszug
@@ -37,6 +37,9 @@ WAEHRUNGEN = ("EUR", "USD", "USDT", "USDC", "AED", "GBP")   # wie der check in s
 FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at"
 ARTEN = ("wallet", "konto")
 KONTO_WAEHRUNGEN = ("EUR", "USD")   # wie bank_konten.waehrung (BK1)
+# FI11-Zusatz (Finn: „Finn“ stand zweimal in „Geld nach Person“): archivierte bzw. Test-IDs nicht als Person zeigen — dieselbe Liste wie der
+# Kapital-Reiter (alte ID „Finn“ seit 21.10.2026 archiviert, Test-Login); das Frontend blendet sie nur aus, solange sie nichts haben
+IDS_AUS = frozenset(K.KAPITAL_OHNE_CHIP)
 KONTO_MARKE = "zahlungsmittel"     # bank_konten.angelegt_von eines hier angelegten Kontos
 _GRUPPE_DA = {"ja": None}          # FI10: Spalte konto_gruppe vorhanden?
 _ART_DA = {"ja": None}             # Spalte art vorhanden? (einmal geprüft, nur positiv gemerkt)
@@ -467,15 +470,31 @@ def registrieren(app, ns, bank_app):
         dazu je ID die noch nicht verknüpften Bankkonten und Wallet-Adressen (Auswahl beim Hinzufügen)."""
         if request.method == "OPTIONS":
             return "", 200
+        # FI11 (Finn 30.11.2026: „wenn ich auf der jeweiligen ID bin, direkt auf Finanzen gehen … und da die Transaktionen … sehe“):
+        # ?user_id= → nur diese ID. Mit Admin-Gate (ihre Gruppe erlaubt) wie bisher bearbeitbar; ohne Gate NUR die eigene Login-ID, lesend
+        # (nur_lesen: true — alle Schreib-Routen behalten ihr Gate). Ohne user_id unverändert.
+        uid_f = K._uuid(request.args.get("user_id"))
+        nur_lesen = False
         erlaubt, err = K._gate()
         if err:
-            return err
+            if not uid_f or err[1] != 403 or str(getattr(g, "kapital_uid", "") or "") != uid_f:
+                return err
+            nur_lesen = True
         try:
-            gruppen = B._gruppen(erlaubt)
-            gid = B._gruppe_waehlen(gruppen, K._uuid(request.args.get("gruppe")))
-            if not gid:
-                return jsonify({"ok": False, "error": "Keine Gruppe freigegeben"}), 403
-            uids = B._mitglieder(gid)
+            if uid_f:
+                gid = B._uid_gruppe(uid_f)
+                gruppen = [] if nur_lesen else B._gruppen(erlaubt)
+                if not nur_lesen and (not gid or not any(x["id"] == gid for x in gruppen)):
+                    if str(getattr(g, "kapital_uid", "") or "") != uid_f:
+                        return jsonify({"ok": False, "error": "ID nicht freigegeben"}), 403
+                    nur_lesen, gruppen = True, []   # Gegenblick: eigene ID außerhalb der verwalteten Gruppe → wie jeder Login nur lesend
+                uids = {uid_f}
+            else:
+                gruppen = B._gruppen(erlaubt)
+                gid = B._gruppe_waehlen(gruppen, K._uuid(request.args.get("gruppe")))
+                if not gid:
+                    return jsonify({"ok": False, "error": "Keine Gruppe freigegeben"}), 403
+                uids = B._mitglieder(gid)
             zm = A["_sb_all"]("zahlungsmittel", {"select": _felder_sel(), "user_id": K._in(uids), "order": "created_at.asc,id.asc"}) if uids else []
             konten = A["_sb_all"]("bank_konten", {"select": "id,user_id,bank,zweck,waehrung,aktiv", "user_id": K._in(uids),
                                                   "order": "created_at.asc,id.asc"}) if uids else []
@@ -559,12 +578,22 @@ def registrieren(app, ns, bank_app):
                     gesehen.add(a)
                     fw.append({"wallet_adresse": a, "text": f"Wallet {kennung_kurz(a)}" + (f" · {w['label']}" if w.get("label") else ""),
                                "waehrung": "USDT"})
-                if fb or fw:
+                if (fb or fw) and not nur_lesen:
                     frei[u] = fb + fw
-            personen = sorted(({"user_id": u, "name": namen.get(u) or u[:8]} for u in uids), key=lambda p: p["name"].lower())
+            personen = sorted(({"user_id": u, "name": namen.get(u) or u[:8]} for u in uids if u not in IDS_AUS or u == uid_f),
+                              key=lambda p: p["name"].lower())
         except Exception as e:
             return _fehler("GET", e)
-        return jsonify({"ok": True, "gruppe": next(x for x in gruppen if x["id"] == gid), "gruppen": gruppen, "personen": personen,
+        if nur_lesen:   # FI11 (Master): interne Admin-Notizen nie an Kunden — serverseitig weg (Stand-Notiz, gesetzt_von, Notiz am Zahlungsmittel)
+            for z in zm:
+                z.pop("notiz", None)
+                for s in [z.get("stand")] + list(z.get("staende") or []):
+                    if isinstance(s, dict):
+                        s.pop("notiz", None)
+                        s.pop("gesetzt_von", None)
+        gruppe = next((x for x in gruppen if x["id"] == gid), {"id": gid, "name": "", "ht": None})
+        return jsonify({"ok": True, "gruppe": gruppe, "gruppen": gruppen, "personen": personen, "nur_lesen": nur_lesen,
+                        "ids_aus": sorted(IDS_AUS),
                         "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts, "stand_da": stand_da,
                         **_firmen_daten(uids)})
 
