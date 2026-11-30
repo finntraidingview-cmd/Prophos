@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Prophos TV-Reader
 // @namespace    prophos
-// @version      0.10.9
+// @version      0.10.10
 // @description  Liest offene TradingView-Positionen live aus dem DOM und schickt sie an den lokalen Prophos-Empfaenger. Seit 0.3 zusaetzlich das BEDIENFELD (Konto-Umschalter, Symbol-Suche, Order-Ticket, Kaufen/Verkaufen) mit Bildschirm-Geometrie — die Augen fuer den Puls, der mit echter Maus klickt. Seit 0.5 auch die KONTO-ZUSAMMENFASSUNG (Balance, Today's P&L …) fuer den Orbit-V2-Rundgang.
 // @match        https://*.tradingview.com/*
 // @grant        GM_xmlhttpRequest
@@ -28,6 +28,8 @@
 // kommt ueber @updateURL/@downloadURL (GitHub-raw) von selbst.
 //
 // CHANGELOG (Kurzform, Details an den Stellen im Code):
+//   0.10.10 30.11.2026 TRADOVATE-LIVE-KONTO (TR1i, Jacob pc-auzre5: Umschalter „2332403 -609.25 USD“ → „Reader blind: kein Konto angemeldet“, Hedge
+//                      schloss nicht mit): reine 6–9-Ziffern-Nummer zaehlt als Konto, NUR in der vollen Umschalter-Form „<Nr> <Betrag> <Waehrung>“ (RX_KONTO_LIVE). Demo bitgleich.
 //   0.10.9 02.11.2026  KEIN RUECKSTAU (Lotse Simon: /positions.ts lief der Uhr 101 → 323 s hinterher, 1:1 wachsend): je Endpunkt hoechstens EIN offener POST (postEinzeln),
 //                      ein Tick waehrend des Laufs merkt nur den neuesten Stand und schickt ihn sofort nach der Antwort — nie eine Warteschlange. Plakette
 //                      zeigt die Laufzeit des letzten POST in ms.
@@ -200,7 +202,7 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
   // Bedienfeld-Abruf, welcher Stand wirklich laeuft.
   // 0.9.9 (07.10.2026): nur @updateURL/@downloadURL — Repo privat, Update kommt über den lokalen Reader (127.0.0.1:8790/userscript/…)
   // 0.9.10 (27.10.2026): gekuerzte Kennung ohne Ziffern im Umschalter zaehlt als Konto (s. RX_KONTO_KURZ)
-  const VERSION    = '0.10.9';
+  const VERSION    = '0.10.10';
   const SCRIPT_START_MS = Date.now();   // 0.9.7: Bezug für die Lade-Schonfrist im Puls-Chrome
   // 0.9.0: Puls-Chrome-Modus (Orbit V3) — je Chrome-Profil gespeichert, siehe CHANGELOG
   // 0.10.4 (30.10.2026, Simon pc-pmqd8g): der Schalter fehlte nach einer Tampermonkey-Neuinstallation (Abzeichen „● Reader · 1 Pos" statt
@@ -424,7 +426,7 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
   }
   // Konto-Kennung aus dem Broker-Panel (Konto-Umschalter, gleiche Signaturen wie das Bedienfeld),
   // nur jeden BF_JEDER-ten Tick neu gelesen — die Suche geht durchs halbe DOM.
-  const kontoMerk = { text: null, ts: 0 };
+  const kontoMerk = { text: null, ts: 0, live: false };   // live: 0.10.10 — Text kam aus einem Live-Umschalter (nur Ziffern)
   // 0.8.5: stabile Kennung dieses Tabs (ueberlebt F5 im selben Tab, nicht einen neuen Tab)
   const TAB_ID = (() => {
     // 0.9.3: Puls-Chrome mit eigener Kennung — nie eine vom reader-server als Feed gemerkte tab_id weiterverwenden
@@ -450,11 +452,23 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
   const RX_KONTONR = /[A-Z]{2,}[A-Z0-9_-]*?\d{5,}/i;   // Kontonummer aus dem Knopf-Text (0.9.2, unveraendert)
   // 0.9.10: gekuerzte Kennung (≥ 4 Grossbuchstaben, ≥ 10 Zeichen, direkt „…"/„...") — wie augen.js 0.8.6 RX_KENNUNG_GEKUERZT
   const RX_KONTO_KURZ = /^([A-Z]{4,}[A-Z0-9_-]{6,})\s*(?:…|\.{3})/;
-  function kontoIstEcht(t) { t = String(t || ''); return RX_KONTO_ECHT.test(t) || RX_KONTO_ECHT4.test(t) || RX_KONTO_KURZ.test(t.trim()); }
+  // 0.10.10 (30.11.2026, TR1i, Jacob pc-auzre5, Live-Trade offen: Umschalter „2332403 -609.25 USD", Badge „Reader blind: kein Konto
+  // angemeldet — Stand eingefroren, Hedge bleibt stehen" → der Fusion-Hedge schloss nicht mit). Tradovate-LIVE-Konten bestehen nur aus
+  // Ziffern (wie order_bot/augen.js TR1f). Erkannt NUR in genau der Umschalter-Form „<6–9 Ziffern> <Betrag> <Waehrung>" (ganzer Text) bzw.
+  // als nackte 6–9-stellige Nummer, die aus genau so einem Umschalter kam — das ist das Live-Kennzeichen: Demo-/Eval-Kennungen tragen
+  // immer Buchstaben (TDFY…, PAAPEX…, FTDFYSLX…), fuer sie greift wie bisher zuerst die alte Regel und alles bleibt bitgleich.
+  // Kurse („21,543.25"), Kontrakte („NQZ6") oder Mengen haben nie diese Form.
+  const RX_KONTO_LIVE = /^(\d{6,9}) [-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})? [A-Z]{3}$/;
+  const RX_KONTO_LIVE_NR = /^\d{6,9}$/;
+  const kontoLiveText = (t) => kontoEntdoppeln(String(t || '').replace(/\s+/g, ' ').trim());
+  function kontoIstLive(t) { return RX_KONTO_LIVE.test(kontoLiveText(t)); }
+  function kontoIstEcht(t) { t = String(t || ''); return RX_KONTO_ECHT.test(t) || RX_KONTO_ECHT4.test(t) || RX_KONTO_KURZ.test(t.trim()) || kontoIstLive(t); }
   function kontoNrAus(t) { t = String(t || ''); return t.match(RX_KONTONR) || t.match(RX_KONTO_ECHT4); }
+  // Live-Nummer aus dem Umschalter-Text MIT Leerzeichen (ohne sie klebt die Balance an der Nummer: „2332403609.25USD") → '' | Nummer
+  function kontoNrLive(t) { const m = kontoLiveText(t).match(RX_KONTO_LIVE); return m ? m[1] : ''; }
   // Konto im Umschalter angemeldet? (Rohwert — vor 0.8.8 war das allein die Rolle)
   function kontoAngemeldet(jetzt) {
-    return !!(kontoMerk.text && kontoIstEcht(kontoMerk.text) && (jetzt - kontoMerk.ts) < 30000);
+    return !!(kontoMerk.text && (kontoIstEcht(kontoMerk.text) || kontoMerk.live) && (jetzt - kontoMerk.ts) < 30000);
   }
   // 0.8.8: ein markierter Feed-Tab bleibt Feed, auch wenn sich jemand (Puls) darin anmeldet
   function feedMarkiert() {
@@ -489,6 +503,8 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
     if (lr) kand.sort((a, b) => (a.getBoundingClientRect().top - lr.top) - (b.getBoundingClientRect().top - lr.top));
     const m = kontoNrAus(tc(kand[0]).replace(/\s/g, ''));   // 0.9.8: alte Regel zuerst, sonst 4 Endziffern
     if (m) return m[0];
+    const nrLive = kontoNrLive(tc(kand[0]));   // 0.10.10 TR1i: Tradovate-Live (nur Ziffern) — nur in der vollen Umschalter-Form
+    if (nrLive) return nrLive;
     const k = tc(kand[0]).match(RX_KONTO_KURZ);   // 0.9.10: nur das Stueck mit „…" — nie als volle Nummer ausgeben
     return k ? k[1] + '…' : '';
   }
@@ -523,7 +539,7 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
       const k = suche(SIG_KONTO_SCHALTER);
       let t = k && k.text ? String(k.text).replace(/\s+/g, ' ').trim().slice(0, 64) : '';
       if (!kontoIstEcht(t)) { const nr = kontoNummerAmSchalter(); if (nr) t = nr; }   // 0.9.2 / 0.9.8
-      if (t) { kontoMerk.text = t; kontoMerk.ts = Date.now(); }
+      if (t) { kontoMerk.text = t; kontoMerk.ts = Date.now(); kontoMerk.live = kontoIstLive(t) || RX_KONTO_LIVE_NR.test(t); }   // 0.10.10: nackte Nummer nur aus kontoNummerAmSchalter (Live-Form)
     } catch (_) {}
     return kontoMerk;
   }
@@ -2056,7 +2072,7 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
 (function prophosLader() {
   'use strict';
   const LADER_V = 1;
-  const EINGEBAUT = '0.10.9';                 // = VERSION im Kern (Selbsttest prueft die Gleichheit)
+  const EINGEBAUT = '0.10.10';                 // = VERSION im Kern (Selbsttest prueft die Gleichheit)
   const KERN_URL = 'http://127.0.0.1:8790/userscript/kern.json';
   const MERK = 'prophos_kern_v1';             // GM-Speicher: {version, sha, code, at}
   const info = { v: LADER_V, eval: null, laeuft: EINGEBAUT, quelle: 'eingebaut', bereit: null, fehler: '' };
