@@ -117,7 +117,16 @@ with tempfile.TemporaryDirectory() as td:
     json.dump({"weg": "tvv2", "at": time.time(), "grund": "x"}, open(pfad, "w"))
     d.los(pfad, weg="tvv2")
     check(d.ruf == ["neustart", "erster"] and not os.path.exists(pfad) and json.loads(d.aus[-1]).get("ok") is True
-      and json.loads(d.aus[-1]).get("trail", "").startswith("VORAB "), "Merker von Orbit gilt auch für Topstep/umgekehrt (ein Puls-Chrome); Erfolg trägt den Vermerk")
+      and json.loads(d.aus[-1]).get("trail", "").startswith("VORAB "), "Orbit-Merker → Orbit-Lauf startet vorab neu; Erfolg trägt den Vermerk")
+    # PF1b: fremder Weg verbraucht nie (Orbit-Lauf + Topstep-Merker → kein Neustart, Merker bleibt für den nächsten Topstep-Lauf)
+    d2 = Lauf({"ok": True, "trail": "x"}, sprung=50.0)
+    json.dump({"weg": "tsv2", "at": time.time(), "grund": "x"}, open(pfad, "w"))
+    d2.los(pfad, weg="tvv2")
+    check(d2.ruf == ["erster"] and d2.neustarts == 0 and os.path.exists(pfad) and "gilt für tsv2, nicht tvv2" in json.loads(d2.aus[-1]).get("trail", ""),
+          "Topstep-Merker wird von Orbit NIE verbraucht (PN1 erneuert nur die eigenen Tabs) — bleibt liegen")
+    d3 = Lauf({"ok": True, "trail": "x"}, sprung=50.0)
+    d3.los(pfad, weg="tsv2")
+    check(d3.ruf == ["neustart", "erster"] and not os.path.exists(pfad), "… und der nächste Topstep-Lauf heilt damit")
     # verfallen
     e = Lauf(erg(), sprung=60.0)
     json.dump({"weg": "tsv2", "at": time.time() - 46 * 60, "grund": "x"}, open(pfad, "w"))
@@ -130,20 +139,28 @@ with tempfile.TemporaryDirectory() as td:
     f = Lauf(erg(), sprung=10.0)
     json.dump({"weg": "tsv2", "at": time.time(), "grund": "x"}, open(pfad, "w"))
     f.los(pfad, verboten="kein Neustart: offener TradingView-Trade mit Fusion-Hedge auf diesem PC (Panel)")
-    check(f.ruf[0] == "erster" and f.neustarts == 0 and "nicht gemacht" in str(f.aus[-1].get("trail")) and not os.path.exists(pfad),
-          "offener TV-Trade mit Hedge → kein Vorab-Neustart")
+    check(f.ruf[0] == "erster" and f.neustarts == 0 and "aufgeschoben" in str(f.aus[-1].get("trail")) and os.path.exists(pfad),
+          "offener TV-Trade mit Hedge → kein Vorab-Neustart, Merker bleibt (aufgeschoben, PF1b)")
+    os.remove(pfad)
     # Tab-Deckel
     ob._TAB_DECKEL_ZU[0] = True
     try:
         g = Lauf(erg(), sprung=10.0)
         json.dump({"weg": "tsv2", "at": time.time(), "grund": "x"}, open(pfad, "w"))
         g.los(pfad)
-        check(g.neustarts == 0 and "Tab-Deckel" in str(g.aus[-1].get("trail")), "Tab-Deckel → kein Vorab-Neustart")
+        check(g.neustarts == 0 and "Tab-Deckel" in str(g.aus[-1].get("trail")) and os.path.exists(pfad), "Tab-Deckel → kein Vorab-Neustart, Merker bleibt")
     finally:
         ob._TAB_DECKEL_ZU[0] = False
     # nach dem Klick: nie vormerken
-    h = Lauf(erg(gesendet=True), sprung=60.0)
     _ = os.path.exists(pfad) and os.remove(pfad)
+    # kaputter Merker (keine Zeit / kein dict) → gelöscht, kein Neustart
+    for kaputt in ('[1, 2]', '{"weg": "tsv2"}', 'kein json'):
+        open(pfad, "w").write(kaputt)
+        k = Lauf({"ok": True, "trail": "x"}, sprung=10.0)
+        k.los(pfad)
+        check(k.neustarts == 0 and (kaputt == 'kein json' or not os.path.exists(pfad)), f"kaputter Merker {kaputt!r} → kein Neustart")
+        _ = os.path.exists(pfad) and os.remove(pfad)
+    h = Lauf(erg(gesendet=True), sprung=60.0)
     h.los(pfad)
     check(not os.path.exists(pfad), "Fehler nach dem Klick → kein Merker")
     # genug Zeit: normaler Neustart nach dem Fehler wie bisher, kein Merker

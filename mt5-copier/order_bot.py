@@ -33023,7 +33023,7 @@ def _puls_neustart_ablegen(cmd, res):
 # Topstep-Pläne). Spur jedes Mal gleich: TopstepX-Seite nach 25 s nicht fertig geladen, dann CDP-Timeout (~44 s), „chrome_neustart: nein — zu
 # wenig Zeit (84 s übrig, nötig 100 s)". Der hängende Puls-Chrome wurde so NIE neu gestartet, jeder Neuversuch lief in dieselbe Wand.
 # Jetzt: würde der Neustart nur an der Zeit scheitern (sonst 'direkt' = Fehler vor dem Klick, nichts gesendet), merkt sich der Bot das in
-# einer Datei neben sich; der NÄCHSTE Puls-Lauf (Orbit oder Topstep, ≤ 45 min) startet das Puls-Chrome dann ZUERST neu — mit vollem
+# einer Datei neben sich; der NÄCHSTE Puls-Lauf DESSELBEN Wegs (PF1b; ≤ 45 min) startet das Puls-Chrome dann ZUERST neu — mit vollem
 # Zeitbudget (TopstepX-Lauf ok: Median 54 s, max 106 s + ~25 s Neustart < 160 s) — und zählt das als den einen Neustart dieses Laufs.
 # Dieselben Riegel wie beim Neustart nach dem Fehler: kein Neustart bei offenem TV-Trade mit Hedge (verboten), nach dem Tab-Deckel, nach
 # einem Klick ohne Beweis ('lesung' merkt nichts vor). Der Merker gilt genau einmal (vor dem Neustart gelöscht); scheitert der Lauf nach
@@ -33097,15 +33097,21 @@ def _puls_mit_neustart(weg, erster, zweiter, lesung, url, neustart=None, jetzt=N
     vorab = ""
     if merker is not None:
         m = _neustart_merker_lesen(merker)
-        if m is not None:
+        # PF1b (Master 30.11.2026, Marc pc-7ftp5l): nur ein Lauf DESSELBEN Wegs verbraucht den Merker — lebt ein Prophos-Tab im Puls-Chrome, erneuert
+        # der Neustart nur die Tabs des eigenen Wegs (PN1); ein Orbit-Lauf hätte den hängenden TopstepX-Tab nie angefasst. Verbot/Tab-Deckel:
+        # Merker bleibt liegen (aufgeschoben, nicht verloren) bis er verfällt; nur verbraucht oder verfallen wird er gelöscht.
+        if m is not None and not neustart_vorab_faellig(m, time.time()):
             _neustart_merker_loeschen(merker)
-            if not neustart_vorab_faellig(m, time.time()):
-                vorab = "vorgemerkter Neustart verfallen (> 45 min) — keiner"
-            elif verboten:
-                vorab = f"vorgemerkter Neustart nicht gemacht — {verboten}"
+            vorab = "vorgemerkter Neustart verfallen (> 45 min) — keiner"
+        elif m is not None and str(m.get("weg") or "") != str(weg):
+            vorab = f"vorgemerkter Neustart gilt für {str(m.get('weg') or '?')}, nicht {weg} — bleibt liegen"
+        elif m is not None:
+            if verboten:
+                vorab = f"vorgemerkter Neustart aufgeschoben (Merker bleibt) — {verboten}"
             elif _TAB_DECKEL_ZU[0]:
-                vorab = "vorgemerkter Neustart nicht gemacht — Tab-Deckel"
+                vorab = "vorgemerkter Neustart aufgeschoben (Merker bleibt) — Tab-Deckel"
             else:
+                _neustart_merker_loeschen(merker)
                 vs = _StempelSpur()
                 try:
                     ok_v = bool(neustart(vs, url))
