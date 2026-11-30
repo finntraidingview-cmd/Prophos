@@ -60,23 +60,37 @@ pruef(f"nie ein Konto: nackte Nummer, Kurse, Kontrakte, Fill-Text, 5-/10-stellig
       len(n) == len(FAELLE["nie"]) and not falsch)
 d = R.get("demo") or []
 # Vergleich mit der Fassung auf origin/main: kontoIstEcht/kontoNrAus müssen für Demo-Texte UND die „nie“-Texte bitgleich sein
-ALT = subprocess.run(["git", "show", "origin/main:tv-reader/tv-reader.user.js"], cwd=W, capture_output=True, text=True).stdout
+ALT = subprocess.run(["git", "show", "c2ad198b^:tv-reader/tv-reader.user.js"], cwd=W, capture_output=True, text=True).stdout
 alt_regeln = ALT[ALT.index("  const RX_KONTO_ECHT = "):ALT.index("  // Konto im Umschalter angemeldet?")]
 vgl = FAELLE["demo"] + FAELLE["nie"]
 js_alt = (alt_regeln + "\nvar V = " + json.dumps(vgl) + ";\nJSON.stringify(V.map(function(t){ var m = kontoNrAus(t.replace(/\\s/g, '')); return [kontoIstEcht(t), m ? m[0] : null] }));")
 js_neu = (regeln + entd + "\nvar V = " + json.dumps(vgl) + ";\nJSON.stringify(V.map(function(t){ var m = kontoNrAus(t.replace(/\\s/g, '')); return [kontoIstEcht(t), m ? m[0] : null] }));")
 lauf = lambda j: json.loads(subprocess.run(["osascript", "-l", "JavaScript", "-e", j], capture_output=True, text=True, timeout=60).stdout.strip() or "null")
 A, N = lauf(js_alt), lauf(js_neu)
-pruef(f"Demo + Nicht-Konten bitgleich zu origin/main ({sum(1 for x, y in zip(A or [], N or []) if x != y)} Abweichungen)", A is not None and A == N)
+if A is None or N is None:
+    print("  JSC alt/neu:", A is None, N is None)
+pruef(f"Demo + Nicht-Konten bitgleich zum Stand vor TR1i ({sum(1 for x, y in zip(A or [], N or []) if x != y)} Abweichungen)", A is not None and A == N)
 pruef(f"Demo nie über die Live-Regel ({[x[2] for x in d]})", len(d) == len(FAELLE["demo"]) and not any(x[2] for x in d))
 
 # ── Verdrahtung ──
 pruef("Umschalter: alte Regel zuerst, dann Live-Nummer aus dem Text MIT Leerzeichen",
-      US.index("const m = kontoNrAus(tc(kand[0]).replace(/\\s/g, ''));") < US.index("const nrLive = kontoNrLive(tc(kand[0]));"))
-pruef("Angemeldet: Live-Umschalter (auch als nackte Nummer aus kontoNummerAmSchalter) zählt",
-      "kontoMerk.live = kontoIstLive(t) || RX_KONTO_LIVE_NR.test(t);" in US and "(kontoIstEcht(kontoMerk.text) || kontoMerk.live)" in US)
-pruef("Version 0.10.10 an allen drei Stellen + Rollout-Soll in Prophos", "// @version      0.10.10" in US and "const VERSION    = '0.10.10';" in US
-      and "const EINGEBAUT = '0.10.10';" in US and "const TVTM_VERSION_SOLL = '0.10.10'" in HTML)
+      US.index("const m = kontoNrAus(tc(kand[0]).replace(/\\s/g, ''));") < US.index("const nrLive = kontoNrLive(textKnoten(kand[0]));"))
+pruef("Angemeldet: Live nur aus der Umschalter-Form (Text oder kontoNummerAmSchalter mit Live-Merker), nie aus einer beliebigen nackten Nummer",
+      "if (nr) { t = nr; live = kontoNrWarLive; }" in US and "kontoMerk.live = live;" in US and "(kontoIstEcht(kontoMerk.text) || kontoMerk.live)" in US
+      and "RX_KONTO_LIVE_NR" not in US)
+pruef("Umschalter: Live-Form je Textknoten gelesen (textContent klebt Nummer und Betrag)", "const nrLive = kontoNrLive(textKnoten(kand[0]));" in US
+      and "!kontoIstLive(textKnoten(e))" in US and "document.createTreeWalker(el, NodeFilter.SHOW_TEXT)" in US)
+# Textknoten wie TradingView sie rendert (getrennte spans) → join mit Leerzeichen wie textKnoten; geklebter textContent allein greift nie
+KN = [["2332403", "-609.25", "USD"], ["2332403", "-", "609.25", "USD"], ["2332403", "150,012.40", "USD"], ["2332403", "\u2212609.25", "USD"],
+      ["2332403 -609.25 USD", "2332403 -609.25 USD"]]
+js_kn = (regeln + entd + "\nvar K = " + json.dumps(KN) + ";\nJSON.stringify({ knoten: K.map(function(k){ return kontoNrLive(k.join(' ')) }),"
+         " klebt: [kontoIstLive('2332403-609.25USD'), kontoIstLive('2332403150,012.40USD'), kontoNrLive('2332403-609.25USD')] });")
+RK = json.loads(subprocess.run(["osascript", "-l", "JavaScript", "-e", js_kn], capture_output=True, text=True, timeout=60).stdout.strip() or "{}")
+pruef(f"je Textknoten: Nummer | Betrag | USD, Vorzeichen als eigener Knoten, positiv, U+2212, entdoppelt → 2332403 ({RK.get('knoten')})",
+      RK.get("knoten") == ["2332403"] * 5)
+pruef(f"geklebter textContent greift allein nie (Grenze Nummer/Betrag nicht eindeutig) ({RK.get('klebt')})", RK.get("klebt") == [False, False, ""])
+pruef("Version 0.10.11 an allen drei Stellen + Rollout-Soll in Prophos", "// @version      0.10.11" in US and "const VERSION    = '0.10.11';" in US
+      and "const EINGEBAUT = '0.10.11';" in US and "const TVTM_VERSION_SOLL = '0.10.11'" in HTML)
 pruef("dieselbe Ziffern-Länge wie order_bot/augen.js (6–9)", "^(\\d{6,9}) " in US)
 
 print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} FEHLER: {FEHLER}")

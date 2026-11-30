@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Prophos TV-Reader
 // @namespace    prophos
-// @version      0.10.10
+// @version      0.10.11
 // @description  Liest offene TradingView-Positionen live aus dem DOM und schickt sie an den lokalen Prophos-Empfaenger. Seit 0.3 zusaetzlich das BEDIENFELD (Konto-Umschalter, Symbol-Suche, Order-Ticket, Kaufen/Verkaufen) mit Bildschirm-Geometrie — die Augen fuer den Puls, der mit echter Maus klickt. Seit 0.5 auch die KONTO-ZUSAMMENFASSUNG (Balance, Today's P&L …) fuer den Orbit-V2-Rundgang.
 // @match        https://*.tradingview.com/*
 // @grant        GM_xmlhttpRequest
@@ -28,6 +28,8 @@
 // kommt ueber @updateURL/@downloadURL (GitHub-raw) von selbst.
 //
 // CHANGELOG (Kurzform, Details an den Stellen im Code):
+//   0.10.11 30.11.2026 LIVE-KONTO JE TEXTKNOTEN (Gegenblick TR1i): textContent klebt Nummer + Betrag aus getrennten spans („2332403-609.25USD“) — die
+//                      Live-Form wird je Textknoten mit Leerzeichen gelesen (wie augen.js txtK); Live-Merker nur aus der Umschalter-Form.
 //   0.10.10 30.11.2026 TRADOVATE-LIVE-KONTO (TR1i, Jacob pc-auzre5: Umschalter „2332403 -609.25 USD“ → „Reader blind: kein Konto angemeldet“, Hedge
 //                      schloss nicht mit): reine 6–9-Ziffern-Nummer zaehlt als Konto, NUR in der vollen Umschalter-Form „<Nr> <Betrag> <Waehrung>“ (RX_KONTO_LIVE). Demo bitgleich.
 //   0.10.9 02.11.2026  KEIN RUECKSTAU (Lotse Simon: /positions.ts lief der Uhr 101 → 323 s hinterher, 1:1 wachsend): je Endpunkt hoechstens EIN offener POST (postEinzeln),
@@ -202,7 +204,7 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
   // Bedienfeld-Abruf, welcher Stand wirklich laeuft.
   // 0.9.9 (07.10.2026): nur @updateURL/@downloadURL — Repo privat, Update kommt über den lokalen Reader (127.0.0.1:8790/userscript/…)
   // 0.9.10 (27.10.2026): gekuerzte Kennung ohne Ziffern im Umschalter zaehlt als Konto (s. RX_KONTO_KURZ)
-  const VERSION    = '0.10.10';
+  const VERSION    = '0.10.11';
   const SCRIPT_START_MS = Date.now();   // 0.9.7: Bezug für die Lade-Schonfrist im Puls-Chrome
   // 0.9.0: Puls-Chrome-Modus (Orbit V3) — je Chrome-Profil gespeichert, siehe CHANGELOG
   // 0.10.4 (30.10.2026, Simon pc-pmqd8g): der Schalter fehlte nach einer Tampermonkey-Neuinstallation (Abzeichen „● Reader · 1 Pos" statt
@@ -458,14 +460,27 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
   // als nackte 6–9-stellige Nummer, die aus genau so einem Umschalter kam — das ist das Live-Kennzeichen: Demo-/Eval-Kennungen tragen
   // immer Buchstaben (TDFY…, PAAPEX…, FTDFYSLX…), fuer sie greift wie bisher zuerst die alte Regel und alles bleibt bitgleich.
   // Kurse („21,543.25"), Kontrakte („NQZ6") oder Mengen haben nie diese Form.
-  const RX_KONTO_LIVE = /^(\d{6,9}) [-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})? [A-Z]{3}$/;
-  const RX_KONTO_LIVE_NR = /^\d{6,9}$/;
+  const RX_KONTO_LIVE = /^(\d{6,9}) (?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})? [A-Z]{3}$/;
   const kontoLiveText = (t) => kontoEntdoppeln(String(t || '').replace(/\s+/g, ' ').trim());
   function kontoIstLive(t) { return RX_KONTO_LIVE.test(kontoLiveText(t)); }
   function kontoIstEcht(t) { t = String(t || ''); return RX_KONTO_ECHT.test(t) || RX_KONTO_ECHT4.test(t) || RX_KONTO_KURZ.test(t.trim()) || kontoIstLive(t); }
   function kontoNrAus(t) { t = String(t || ''); return t.match(RX_KONTONR) || t.match(RX_KONTO_ECHT4); }
   // Live-Nummer aus dem Umschalter-Text MIT Leerzeichen (ohne sie klebt die Balance an der Nummer: „2332403609.25USD") → '' | Nummer
   function kontoNrLive(t) { const m = kontoLiveText(t).match(RX_KONTO_LIVE); return m ? m[1] : ''; }
+  // Gegenblick TR1i (STOPP): textContent klebt Nummer, Betrag und Waehrung aus getrennten spans zusammen („2332403-609.25USD“, positiv sogar
+  // „2332403150,012.40USD“ — dann ist die Grenze nicht mehr eindeutig). Fuer die Live-Form deshalb den Text JE TEXTKNOTEN mit Leerzeichen
+  // lesen — gleiche Regel wie augen.js txtK (0.8.3), aus der der Vorfall-Text „2332403 -609.25 USD“ stammt.
+  function textKnoten(el) {
+    if (!el) return '';
+    const teile = [];
+    try {
+      const lauf = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let k;
+      while ((k = lauf.nextNode())) { const v = String(k.nodeValue || '').replace(/\s+/g, ' ').trim(); if (v) teile.push(v); }
+    } catch (_) { return String((el && el.textContent) || ''); }
+    return teile.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  let kontoNrWarLive = false;   // die letzte Nummer aus kontoNummerAmSchalter kam aus der Live-Form (nur dann zaehlt eine nackte Nummer)
   // Konto im Umschalter angemeldet? (Rohwert — vor 0.8.8 war das allein die Rolle)
   function kontoAngemeldet(jetzt) {
     return !!(kontoMerk.text && (kontoIstEcht(kontoMerk.text) || kontoMerk.live) && (jetzt - kontoMerk.ts) < 30000);
@@ -493,7 +508,7 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
     const lr = leiste && sichtbar(leiste) ? leiste.getBoundingClientRect() : null;
     const tc = (e) => kontoEntdoppeln(String((e && e.textContent) || '').replace(/\s+/g, ' ').trim());
     let kand = [...document.querySelectorAll('button,[role="button"]')].filter(sichtbar).filter((e) => {
-      if (!kontoIstEcht(tc(e))) return false;   // 0.9.8: auch 4 Endziffern; 0.9.10: auch gekuerzt
+      if (!kontoIstEcht(tc(e)) && !kontoIstLive(textKnoten(e))) return false;   // 0.9.8: auch 4 Endziffern; 0.9.10: auch gekuerzt; 0.10.10: Live je Textknoten
       if (e.closest('[data-name="order-panel"],table,[role="listbox"],[role="menu"],[data-name="menu-inner"],[data-name="popup-menu-container"]')) return false;
       const r = e.getBoundingClientRect();
       return lr ? (r.top >= lr.top - 4 && r.left <= lr.left + 400) : r.top > window.innerHeight * 0.3;
@@ -501,10 +516,11 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
     kand = kand.filter((k) => !kand.some((m) => m !== k && k.contains(m)));   // innerster Knopf
     if (!kand.length || (!lr && kand.length > 1)) return '';
     if (lr) kand.sort((a, b) => (a.getBoundingClientRect().top - lr.top) - (b.getBoundingClientRect().top - lr.top));
+    kontoNrWarLive = false;
     const m = kontoNrAus(tc(kand[0]).replace(/\s/g, ''));   // 0.9.8: alte Regel zuerst, sonst 4 Endziffern
     if (m) return m[0];
-    const nrLive = kontoNrLive(tc(kand[0]));   // 0.10.10 TR1i: Tradovate-Live (nur Ziffern) — nur in der vollen Umschalter-Form
-    if (nrLive) return nrLive;
+    const nrLive = kontoNrLive(textKnoten(kand[0]));   // 0.10.10 TR1i: Tradovate-Live (nur Ziffern) — nur in der vollen Umschalter-Form, je Textknoten
+    if (nrLive) { kontoNrWarLive = true; return nrLive; }
     const k = tc(kand[0]).match(RX_KONTO_KURZ);   // 0.9.10: nur das Stueck mit „…" — nie als volle Nummer ausgeben
     return k ? k[1] + '…' : '';
   }
@@ -538,8 +554,9 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
     try {
       const k = suche(SIG_KONTO_SCHALTER);
       let t = k && k.text ? String(k.text).replace(/\s+/g, ' ').trim().slice(0, 64) : '';
-      if (!kontoIstEcht(t)) { const nr = kontoNummerAmSchalter(); if (nr) t = nr; }   // 0.9.2 / 0.9.8
-      if (t) { kontoMerk.text = t; kontoMerk.ts = Date.now(); kontoMerk.live = kontoIstLive(t) || RX_KONTO_LIVE_NR.test(t); }   // 0.10.10: nackte Nummer nur aus kontoNummerAmSchalter (Live-Form)
+      let live = kontoIstLive(t);
+      if (!kontoIstEcht(t)) { const nr = kontoNummerAmSchalter(); if (nr) { t = nr; live = kontoNrWarLive; } }   // 0.9.2 / 0.9.8; 0.10.10: Live nur aus der Umschalter-Form
+      if (t) { kontoMerk.text = t; kontoMerk.ts = Date.now(); kontoMerk.live = live; }
     } catch (_) {}
     return kontoMerk;
   }
@@ -2072,7 +2089,7 @@ function prophosKern(GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMen
 (function prophosLader() {
   'use strict';
   const LADER_V = 1;
-  const EINGEBAUT = '0.10.10';                 // = VERSION im Kern (Selbsttest prueft die Gleichheit)
+  const EINGEBAUT = '0.10.11';                 // = VERSION im Kern (Selbsttest prueft die Gleichheit)
   const KERN_URL = 'http://127.0.0.1:8790/userscript/kern.json';
   const MERK = 'prophos_kern_v1';             // GM-Speicher: {version, sha, code, at}
   const info = { v: LADER_V, eval: null, laeuft: EINGEBAUT, quelle: 'eingebaut', bereit: null, fehler: '' };

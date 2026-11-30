@@ -99,7 +99,7 @@ _alt = t[t.index("if(!einfach){"):t.index("if(st.positionen.some(x => x && (x.wu
 check("hedgeMasterWegEntscheid({" in _alt and "if(kurzEndeSperrt(kurz)){ kurzEndeMelden(p, kurz); continue }" in _alt and "if(st.positionen.some(x => x && x.pnl_unklar)) continue" in _alt and "continue\n        }" in _alt, "alte Regel unverändert im eigenen Zweig")
 _neu = t[t.index("if(st.positionen.some(x => x && (x.wurzel || tvSymbolWurzel(x.symbol || '')) === wz))"):]
 check("kurzEndeSperrt(" not in _neu and "hedgeReaderEinfachEntscheid({" in _neu, "neue Regel: Balance entscheidet nicht")
-check("const TVTM_VERSION_SOLL = '0.10.10'" in HTML and "const VERSION    = '0.10.10'" in MAIN and "const EINGEBAUT = '0.10.10'" in MAIN and "leer_beweis" in MAIN, "Rollout: Flotten-Datei 0.10.9, Soll 0.10.9")
+check("const TVTM_VERSION_SOLL = '0.10.11'" in HTML and "const VERSION    = '0.10.11'" in MAIN and "const EINGEBAUT = '0.10.11'" in MAIN and "leer_beweis" in MAIN, "Rollout: Flotten-Datei 0.10.9, Soll 0.10.9")
 check("if(hedgeTvUnterwegs()){ verwerfen(); return }" in t, "Puls unterwegs setzt Konto-Zeitraum zurück")
 check("jetzt - _hedgeSchnellKonto.get(pid) >= 5000){ _hedgeSchnellGesehenAt.set(pid, jetzt)" in t, "Sichtung zählt ab 5 s im Konto")   # seit 87f62cca mit Block: dieselbe Regel, dazu hedgeSichtMerken
 i = HTML.index("async function hedgeTsxSchnellTick(")
