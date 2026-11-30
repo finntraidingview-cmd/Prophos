@@ -163,6 +163,42 @@ pan = open(os.path.join(WURZEL, "mt5-copier", "panel.py"), encoding="utf-8").rea
 check(pan.count('cmd["geschwister"] = [str(x).strip()[:60] for x in g][:60] if isinstance(g, list) else []') >= 3,
       "Panel reicht geschwister in tv-konto/tv-lesen/tv-close unverändert durch ('@umgebung=live' passt in 60 Zeichen)")
 
+# ── 6 TR1d/TR1e: Add-on „Live“ sichtbar, schalten nur Admin über die RPC, Riegel in der DB ─────────────────────────────────
+check("const accLiveAnbietbar = a => !!a && a.type === 'funded' && /tradeify/i.test(String(a.firm || '')) && !/cfd/i.test(String(a.firm || ''))" in html,
+      "Live anbietbar nur bei Tradeify-Futures (nicht Tradeify CFD), Kontoart Funded")
+i6 = html.index("function accLiveSchalterHtml(a, frei)")
+sch = html[i6:html.index("\n  }\n", i6)]
+check("if(!_liveStand.admin || !a || !(accLiveAnbietbar(a) || accLiveIst(a))) return ''" in sch and 'data-acc-addon="lv"' in sch,
+      "TR1e: Schalter nur für Admins (konten_live.admin), nur anbietbar oder schon an")
+j6 = html.index("async function accLiveUmstellen(a, btn)")
+um = html[j6:html.index("\n  }\n", j6)]
+check("if(!a || !_liveStand.admin) return false" in um and "if(an && !accLiveAnbietbar(a)) return false" in um and um.count("if(!confirm(frage)) return false") == 1
+      and "Live-Add-on für ${a.name} einschalten?" in um and "Live-Add-on für ${a.name} ausschalten?" in um and "normalen Demo-Weg" in um,
+      "TR1e: Rückfrage in BEIDE Richtungen (an: echtes Geld/Live; aus: normaler Demo-Weg)")
+check("supabase.rpc('konto_live_setzen', { p_konto: String(a.id), p_an: an })" in um and "accounts').update" not in um,
+      "TR1e: Schreiben nur über die RPC konto_live_setzen, nie über accounts.update")
+k6 = html.index("async function accAddonUmstellen(id, art, btn)")
+aum = html[k6:html.index("\n  }\n", k6)]
+check("if(await accLiveUmstellen(a, btn)) renderAccounts()" in aum and "echtgeld:" not in aum, "Accounts: Klick auf „Live“ geht über accLiveUmstellen, kein echtgeld im accounts.update")
+i7 = html.index("function accAddonsHtml(a, archiviert)")
+add = html[i7:html.index("\n  }\n", i7)]
+check("const lvChip = accLiveSchalterHtml(a, frei)" in add and "liveStandLaden(" in add, "Accounts → Add-ons: Live-Chip über accLiveSchalterHtml (nur Admin)")
+check("${accTypChipHtml(a)}${accLiveChipHtml(a)}" in html and "const accLiveChipHtml = a => accLiveIst(a)" in html,
+      "Abzeichen „Live“ in der Typ-Spalte für alle (auch fremde Konten über konten_live)")
+i8 = html.index("function admKontoZeileHtml(a, r, jetztIso, o = {})")
+adm = html[i8:html.index("\n    }\n", i8)]
+check("window._accLiveChipHtml?.(a)" in adm and "window._accLiveSchalterHtml?.(a, true)" in adm, "Admin → Alle Accounts: Abzeichen + Schalter (Jacobs Konten aus der Admin-Sicht)")
+check("tb.querySelectorAll('[data-acc-addon=\"lv\"]')" in html and "window._accLiveUmstellen?.(admKontoAusZeile(r), el)" in html, "Admin-Liste verdrahtet den Schalter")
+check("#adm-pane-konten .acc-addon.lv.an{" in html and "#dashboard-view .acc-addon.lv.an{" in html, "Farben in Accounts und Admin-Liste")
+sql = open(os.path.join(WURZEL, "sql", "2026-11-30_tr1e_live_addon_riegel.sql"), encoding="utf-8").read()
+aktiv = "\n".join(z_ for z_ in sql.splitlines() if not z_.strip().startswith("--"))
+check("if current_user in ('anon', 'authenticated') then" in aktiv and "new.echtgeld := old.echtgeld;" in aktiv and "new.echtgeld := false;" in aktiv
+      and "before insert or update on public.accounts" in aktiv, "SQL: Trigger hält echtgeld für Browser-Logins fest (Update alter Wert, Insert false)")
+check("if not public.wd_admin() then" in aktiv and "security definer" in aktiv and "k.firm ilike '%tradeify%' and k.firm not ilike '%cfd%' and k.account_type = 'funded'" in aktiv,
+      "SQL: RPC konto_live_setzen nur Admin (wd_admin/admin_voll), an nur bei Tradeify-Futures-Funded")
+check("revoke all on function public.konto_live_setzen(uuid, boolean) from public, anon;" in aktiv and "grant execute on function public.konten_live() to authenticated;" in aktiv
+      and "drop trigger if exists accounts_echtgeld_riegel" in aktiv and "create or replace function" in aktiv, "SQL: Rechte gesetzt, idempotent")
+
 print()
 if FEHLER:
     print(f"✗ {len(FEHLER)} Fehler")

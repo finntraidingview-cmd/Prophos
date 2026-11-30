@@ -5662,6 +5662,16 @@
   :where([data-theme=dark]) #dashboard-view .acc-addon.od.an{background:rgba(22,160,120,.14);border-color:rgba(22,160,120,.45);color:#5cc4a3}
   #dashboard-view .acc-addon.st.an{border-color:#B9C3F2;background:#EEF1FD;color:#3A4BA8}   /* ST1 Striking */
   :where([data-theme=dark]) #dashboard-view .acc-addon.st.an{background:rgba(99,120,230,.15);border-color:rgba(99,120,230,.45);color:#9fb0f5}
+  #dashboard-view .acc-addon.lv.an{border-color:#F3A9A9;background:#FDECEC;color:#B42318}   /* TR1d Live (echtes Geld) */
+  :where([data-theme=dark]) #dashboard-view .acc-addon.lv.an{background:rgba(240,80,80,.14);border-color:rgba(240,80,80,.45);color:#f39a9a}
+  #dashboard-view .type-badge.acc-lv-chip{margin-left:6px;background:#FDECEC;border-color:#F3A9A9;color:#B42318;vertical-align:middle}
+  :where([data-theme=dark]) #dashboard-view .type-badge.acc-lv-chip{background-color:rgba(240,80,80,.14);border-color:rgba(240,80,80,.45);color:#f39a9a}
+  /* TR1e: dieselben Live-Farben in Admin → Alle Accounts (#adm-pane-konten liegt nicht in #dashboard-view) */
+  #adm-pane-konten .acc-addon{font:inherit;font-size:11px;font-weight:600;line-height:1;padding:4px 8px;border-radius:999px;border:1px dashed var(--line);background:transparent;color:var(--sub);cursor:pointer;vertical-align:middle}
+  #adm-pane-konten .acc-addon.lv.an{border-style:solid;border-color:#F3A9A9;background:#FDECEC;color:#B42318}
+  :where([data-theme=dark]) #adm-pane-konten .acc-addon.lv.an{background:rgba(240,80,80,.14);border-color:rgba(240,80,80,.45);color:#f39a9a}
+  #adm-pane-konten .type-badge.acc-lv-chip{margin-left:6px;background:#FDECEC;border-color:#F3A9A9;color:#B42318;vertical-align:middle}
+  :where([data-theme=dark]) #adm-pane-konten .type-badge.acc-lv-chip{background-color:rgba(240,80,80,.14);border-color:rgba(240,80,80,.45);color:#f39a9a}
   #dashboard-view .acc-addon.acc-addon-fest{cursor:default}   /* SK1 Striking Apex: je ID am Apex-Tacho geschaltet, am Konto nur Anzeige */
   #dashboard-view .acc-ap-k .acc-ap-s{font-size:11px}
   #dashboard-view .acc-ap-s.raus{color:#b45309}
@@ -21817,6 +21827,10 @@
     window._admZyklusNachladen = () => { window._wdZyklusLaden?.({ admin: true }).then(g => { if(g) window._admZyklusNeuZeichnen() }).catch(() => {}) }
     function admKontenVerdrahten(tb){
       tb.querySelectorAll('[data-acc-rec]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); window._recovererOeffnen?.(el.dataset.accRec, el.dataset.recName) }))   // Recoverer-Chip (02.11.2026)
+      // TR1e: Live-Schalter (nur Admin) — Konto aus der Admin-Zeile, Schreiben über die RPC, danach neu zeichnen
+      tb.querySelectorAll('[data-acc-addon="lv"]').forEach(el => el.addEventListener('click', async e => { e.preventDefault(); e.stopPropagation()
+        const r = (admData && admData.accounts || []).find(x => String(x.id) === String(el.dataset.accId)); if(!r) return
+        if(await window._accLiveUmstellen?.(admKontoAusZeile(r), el)) admKontenRender() }))
       tb.querySelectorAll('[data-acc-po]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); accPayoutFeldOeffnen(el.dataset.accPo) }))   // nur eigene Konten
       tb.querySelectorAll('[data-adm-k-radar]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); admKontoRadarOeffnen(el.dataset.admKRadar) }))   // Trade-Chip → Radar (20.10.2026)
       // Trade planen für diese ID (29.10.2026, Finn): bestehendes Trade-Popup im Fremd-Modus — Plan landet beim Besitzer, kein ID-Wechsel
@@ -21852,6 +21866,10 @@
            <div style="font-size:11px;color:var(--sub);margin-top:2px"><span style="font-weight:500">Stand · ${escapeHtml(quelle)}</span>${r.balance_at ? `<span style="margin-left:6px">${escapeHtml(timeAgo(r.balance_at))}</span>` : ''}</div>`
         : '<span class="mono" style="color:var(--sub-2)">—</span>'
       let typ = ''; try{ typ = accTypChipHtml(a) + (r.archived ? '' : accRecovererChipHtml(a)) + (r.archived ? '' : accRefundChipHtml(a, r.payouts_n ?? 0)) + accOnDemandChipHtml(a) + accZielChipHtml(a) + accRisikoChipHtml(a) }catch(_){ typ = escapeHtml(a.type || '–') }
+      // TR1e (Finn 30.11.2026: „Wie sehe ich bei Jacob dieses Add-on, oder wie kann ich es hinzufügen?“): hier sieht und schaltet der Admin Live auch an
+      // Konten anderer IDs (Jacob) — Abzeichen allen, Schalter nur Admin (konten_live), Schreiben über die RPC konto_live_setzen
+      try{ window._liveStandLaden?.(() => { try{ admKontenRender() }catch(_){} })
+        typ += (window._accLiveChipHtml?.(a) || '') + (r.archived ? '' : ' ' + (window._accLiveSchalterHtml?.(a, true) || '')) }catch(_){}
       let planer = ''; try{ planer = accPlanerZelleHtml(a, true) }catch(_){ planer = '<span style="color:var(--sub-2)">—</span>' }
       let trade = ''; try{ trade = admKontoTradeZelleHtml(a, r, jetztIso) }catch(_){ trade = '<span class="adm-k-trade-leer">–</span>' }   // Trade-Spalte (20.10.2026, AL1 06.11.2026)
       // Heute traden (16.10.2026): bei Funded Futures das kompakte Zeichen in der Planer-Spalte (Ergebnis aus /admin/overview heute_traden)
@@ -51459,6 +51477,13 @@
         : `Striking (Apex) an für diese ID — Ziel je Zyklus = max(2 × Payout-Cap, nötiger Profit), kein WD-Farmer, kein Recoverer${zs}${pn}${zv}. Schalten am Apex-Tacho im Muster-Portfolio`
       chips.push(`<span class="acc-addon st an acc-addon-fest" title="${escapeHtml(t)}">Striking${fehlt ? ' · ' + fehlt + ' fehlt' : ''}</span>`)
     }
+    // TR1d (Finn 30.11.2026: „Wie sehe ich bei Jacob dieses Add-on, oder wie kann ich es hinzufügen?“): Add-on „Live“ = accounts.echtgeld (Tradeify Elite
+    // Live, echtes Geld) — anbietbar nur bei Tradeify-Futures-Funded; ist es an, immer zeigen, damit man es ausschalten kann. Wirkung: Puls verbindet Tradovate mit
+    // „Live“ statt „Demo“ (tvUmgebungMarke → order_bot puls_umgebung), WD-Tabelle „Tradeify Live“ (kontoIstTradeifyLive)
+    // TR1e: Schalter nur für Admins (Server-RPC), sonst kein Chip — das Abzeichen „Live“ in der Typ-Spalte zeigt den Zustand allen
+    liveStandLaden(() => { try{ renderAccounts() }catch(_){} })
+    const lvChip = accLiveSchalterHtml(a, frei)
+    if(lvChip) chips.push(lvChip)
     // TS1-F (Finn 20.11.2026): Responsible Trader Programm — gesetzt je ID am Topstep-Tacho (addon_firma 'topstep'/'rtp'), hier nur Anzeige
     if(accTopstepRtpKonto(a) && firmaAddonAn('topstep', 'rtp'))
       chips.push(`<span class="acc-addon an acc-addon-fest" title="${escapeHtml('Responsible Trader Programm an für diese ID — Ziel 28–30k $, Tag 1 = 40 %, je Trade ≤ 40 % vom Ziel, danach Winning Days. Schalten am Topstep-Tacho im Muster-Portfolio')}">RTP</span>`)
@@ -51470,6 +51495,9 @@
     if(art === 'eins' && !accIstFundedNextCfd(a) && !(a.maxRisikoTrade > 0) && !accEinsProzentName(a)) return   // O1b: anschalten nur bei FundedNext
     let upd = null, msg = ''
     if(art === 'od'){ upd = { on_demand: !a.onDemand, name: kontoNameMitAddons(a.name, { od: !a.onDemand }) }; msg = upd.on_demand ? 'On Demand an — der Funded-CFD-Planer nimmt ab dem nächsten Lauf die On-Demand-Regel' : 'On Demand aus — wieder die normale Regel der Firma' }
+    else if(art === 'lv'){   // TR1e: Live nur über die Admin-RPC (accLiveUmstellen: Rückfrage in beiden Richtungen), nie über accounts.update
+      if(await accLiveUmstellen(a, btn)) renderAccounts()
+      return }
     else if(art === 'st'){   // ST1: anschalten nur bei FundingPips Funded CFD, ausschalten immer
       if(a.type !== 'funded_cfd' || a.striking === undefined || (!a.striking && !accIstFundingPipsCfd(a))) return
       upd = { striking: !a.striking, name: kontoNameMitAddons(a.name, { st: !a.striking }) }
@@ -51735,6 +51763,58 @@
   // steht im Chip-Titel, im Konto-Bearbeiten und in den Konto-Daten (accO1DetailZeilen — Hook für die Detailseite K1 von S5)
   const accIstFundedNextCfd = a => !!a && /f(ou|u)nded\s*next/i.test(String(a.firm || '')) && !/futures/i.test(String(a.firm || ''))
   const accIstFundingPipsCfd = a => !!a && /funding\s*pips/i.test(String(a.firm || '')) && !/futures/i.test(String(a.firm || ''))   // ST1: Striking
+  // TR1d: Live-Add-on anbietbar = Tradeify-Futures (nicht „Tradeify CFD“), Kontoart Funded
+  const accLiveAnbietbar = a => !!a && a.type === 'funded' && /tradeify/i.test(String(a.firm || '')) && !/cfd/i.test(String(a.firm || ''))
+  /* TR1e (Prüfer-Stopp zu TR1d): echtgeld schaltet NUR ein Admin, serverseitig über die RPC konto_live_setzen (wd_admin = admin_voll); ein Trigger hält
+   * jeden anderen Browser-Schreibversuch auf dem alten Wert (sql/2026-11-30_tr1e_live_addon_riegel.sql). Ob der Login schalten darf und welche Konten
+   * Live haben (auch fremde, für Admin → Alle Accounts), liefert die RPC konten_live() — einmal je Minute gemerkt. Ohne RPC (SQL fehlt): kein Chip,
+   * Abzeichen wie bisher aus accounts.echtgeld der eigenen Konten. */
+  const _liveStand = { admin: false, ids: new Set(), at: 0, laedt: false, fehlt: false }
+  function liveStandLaden(neuZeichnen){
+    if(_liveStand.laedt || (Date.now() - _liveStand.at < 60000 && _liveStand.at)) return
+    _liveStand.laedt = true
+    Promise.resolve(supabase.rpc('konten_live')).then(({ data, error }) => {
+      _liveStand.at = Date.now()
+      if(error){ _liveStand.fehlt = true; _liveStand.admin = false; return }
+      const alt = _liveStand.admin + '|' + [..._liveStand.ids].sort().join(',')
+      _liveStand.fehlt = false; _liveStand.admin = !!(data && data.admin === true)
+      _liveStand.ids = new Set(((data && data.ids) || []).map(String))
+      if(alt !== _liveStand.admin + '|' + [..._liveStand.ids].sort().join(',') && typeof neuZeichnen === 'function') neuZeichnen()
+    }).catch(() => { _liveStand.at = Date.now(); _liveStand.fehlt = true }).finally(() => { _liveStand.laedt = false })
+  }
+  const accLiveIst = a => !!a && (a.echtgeld === true || _liveStand.ids.has(String(a.id)))
+  // TR1d: Abzeichen „Live“ in der Typ-Spalte (wie „On Demand“), damit man ein Echtgeld-Konto auch ohne Add-ons-Spalte sieht
+  const accLiveChipHtml = a => accLiveIst(a)
+    ? ' <span class="type-badge acc-lv-chip" title="Live-Add-on: echtes Geld (Tradeify Elite Live) — Puls verbindet Tradovate mit „Live“ statt „Demo“">Live</span>' : ''
+  // TR1e: Schalter nur für Admins (konten_live.admin), sonst nichts — Anzeige bleibt das Abzeichen in der Typ-Spalte
+  function accLiveSchalterHtml(a, frei){
+    if(!_liveStand.admin || !a || !(accLiveAnbietbar(a) || accLiveIst(a))) return ''
+    const an = accLiveIst(a)
+    const t = an ? 'Live an — echtes Geld: Puls verbindet Tradovate mit „Live“ statt „Demo“ · Winning Days über die Tabelle „Tradeify Live“ · Klick schaltet aus (mit Rückfrage)'
+      : 'Live aus — Klick schaltet an (nur für Tradeify-Elite-Live-Konten mit echtem Geld, mit Rückfrage) — schalten nur Admin'
+    return `<button type="button" class="acc-addon lv${an ? ' an' : ''}" data-acc-addon="lv" data-acc-id="${escapeHtml(String(a.id))}" title="${escapeHtml(t)}"${frei ? '' : ' disabled'}>Live</button>`
+  }
+  // TR1e: ein Weg für Accounts und Admin → Alle Accounts — Rückfrage in BEIDE Richtungen, Schreiben nur über die RPC (Server prüft Admin + Firma/Typ)
+  async function accLiveUmstellen(a, btn){
+    if(!a || !_liveStand.admin) return false
+    const an = !accLiveIst(a)
+    if(an && !accLiveAnbietbar(a)) return false
+    const frage = an ? `Live-Add-on für ${a.name} einschalten?\n\nEchtes Geld: Puls verbindet Tradovate mit „Live“ statt „Demo“, der Tradeify-Live-Planer übernimmt das Konto.`
+      : `Live-Add-on für ${a.name} ausschalten?\n\nEchtes Geld: Das Konto läuft danach über den normalen Demo-Weg (Puls verbindet mit „Demo“, normaler Tradeify-Planer).`
+    if(!confirm(frage)) return false
+    if(btn) btn.disabled = true
+    try{
+      const { data, error } = await supabase.rpc('konto_live_setzen', { p_konto: String(a.id), p_an: an })
+      if(error) throw error
+      const neu = data === true
+      if(neu) _liveStand.ids.add(String(a.id)); else _liveStand.ids.delete(String(a.id))
+      const eigen = (accounts || []).find(x => String(x.id) === String(a.id)); if(eigen) eigen.echtgeld = neu
+      a.echtgeld = neu
+      if(typeof atToast === 'function') atToast('Add-on · ' + (neu ? 'Live an — Puls verbindet Tradovate für dieses Konto mit „Live“' : 'Live aus — Puls verbindet wieder mit „Demo“'), 'start')
+      return true
+    }catch(e){ if(btn) btn.disabled = false; if(typeof atToast === 'function') atToast('Live nicht gespeichert: ' + ((e && e.message) || e), 'end'); return false }
+  }
+  window._accLiveUmstellen = accLiveUmstellen; window._accLiveSchalterHtml = accLiveSchalterHtml; window._accLiveChipHtml = accLiveChipHtml; window._liveStandLaden = liveStandLaden
   function accZielFestText(a){
     const z = a && a.fcpZiel, usd = z && Number(z.usd)
     if(!(usd > 0)) return ''
@@ -52555,7 +52635,7 @@
               ${meta}
             </td>
             <td>${escapeHtml(a.firm || '–')}</td>
-            <td>${accTypChipHtml(a)}${isArchived ? '' : accRecovererChipHtml(a)}${accDeaktChipHtml(a)}${accRefundChipHtml(a)}${accZielChipHtml(a)}${a.type === 'funded_cfd' ? '' : accRisikoChipHtml(a)}${accWdToggleHtml(a)}</td>
+            <td>${accTypChipHtml(a)}${accLiveChipHtml(a)}${isArchived ? '' : accRecovererChipHtml(a)}${accDeaktChipHtml(a)}${accRefundChipHtml(a)}${accZielChipHtml(a)}${a.type === 'funded_cfd' ? '' : accRisikoChipHtml(a)}${accWdToggleHtml(a)}</td>
             <td>${balCell}</td>
             <td data-stop-row-click="1">${accAddonsHtml(a, isArchived) || '<span style="color:var(--sub-2)">—</span>'}</td>
             <td>${(_mtcLogin && !isArchived && typeof mt5KontoIst === 'function' && mt5KontoIst(a)) ? `<div>${accTermBtnHtml(a.id)}</div>` : ''}${linksHtml}${accTermStatusHtml(a.id)}</td>
@@ -63962,7 +64042,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2380'
+  const OS_TAB_BUILD = '2026-09-22.2381'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
