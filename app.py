@@ -28122,7 +28122,10 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
     puffer = round(_ap_spanne(kette.get("puffer"), u["puffer"]) or 0)
     # letzter Tag (Rest ≤ Tagesziel): Rest + Puffer, damit das Konto sicher über das Phasenziel kommt (159.000 statt 158.990) —
     # gilt auch am Reparatur-Tag (Finn 13.10.2026: „bei 156k den Take Profit so anpassen, dass sie bei 9.000 rauskommen")
-    tagesziel = round(rest + puffer) if rest <= float(kette["tagesziel_usd"]) else round(float(kette["tagesziel_usd"]))
+    # TS1c (Prüfer 30.11.2026 zu TS1b): letzter Tag schon ab Rest ≤ Tagesziel + AP_REST_MIN — seit dem gestreuten Ein-Trade-TP (4.450–4.550) kann ein Rest von
+    # 4.501–4.599 übrig bleiben; ein Zwei-Trade-Tag holte dann fest 4.500 und ließ 1–99 $ = „Rest von Hand“ stehen. Für Reste ≤ Tagesziel bitgleich wie vorher
+    letzt_grenze = float(kette["tagesziel_usd"]) + float(globals().get("AP_REST_MIN", 100))
+    tagesziel = round(rest + puffer) if rest <= letzt_grenze else round(float(kette["tagesziel_usd"]))
     dll_puffer = None
     if daily and mll is not None:
         if angefressen:
@@ -28150,7 +28153,7 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
         # kette.ein_trade_tp (Standard in AP_KETTE_STANDARD). Am letzten Tag (Rest ≤ tagesziel_usd) bleibt es bei Rest + Puffer. Bliebe nach einem Treffer weniger als
         # AP_REST_MIN bis zum Phasenziel übrig (z. B. Rest 4.520, gewürfelt 4.460 → 60 $ = „Rest von Hand“), holt der Trade gleich Rest + Puffer — die Kette bleibt
         # nie knapp unter dem Ziel hängen
-        if rest > float(kette["tagesziel_usd"]):
+        if rest > letzt_grenze:
             _tpw = round(_ap_spanne(kette.get("ein_trade_tp") or AP_KETTE_STANDARD["ein_trade_tp"], u.get("ein_tp", 0.5)))
             tagesziel = round(rest + puffer) if rest - _tpw < float(globals().get("AP_REST_MIN", 100)) else _tpw
         tp, sl = tagesziel, verlust
@@ -28173,7 +28176,7 @@ def ap_kette_trade1(regel, kette, groesse, ziel, balance, u, peak=None, mll_bele
     # Konto (Balance = Startgröße, kein höherer Tagesschluss belegt); sonst normal. Nur Anzeige — keine Rechnung hängt daran.
     if reparatur:
         tag_typ = "reparatur"
-    elif rest <= float(kette["tagesziel_usd"]) or (ein_wurf and tagesziel >= rest):   # TS1b: Ein-Trade-Tag holt den Rest bis zum Ziel
+    elif rest <= letzt_grenze or (ein_wurf and tagesziel >= rest):   # TS1b/TS1c: letzter Tag bzw. Ein-Trade-Tag holt den Rest bis zum Ziel
         tag_typ = "final"
     elif abs(float(balance) - float(groesse)) < 1 and float(peak or 0) <= float(groesse) + 1:
         tag_typ = "erster"

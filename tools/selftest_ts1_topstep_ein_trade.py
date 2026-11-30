@@ -170,8 +170,11 @@ def main():
     wr1 = R(KETTE, "challenge", 154480.0, dict(us[3], ein_trade=True, ein_tp=0.1), peak=154480.0)[0]       # Rest 4.520, gewürfelt 4.460 → 60 $ übrig
     check(wr1["tp"] == wr1["kette"]["tagesziel"] and 4545 <= wr1["tp"] <= 4560 and wr1["kette"]["tag_typ"] == "final",
           f"Rest 4.520, gewürfelt 4.460 (60 $ blieben übrig < AP_REST_MIN): TP = Rest + Puffer {wr1['tp']}, Finaler Tag")
-    wr2 = R(KETTE, "challenge", 154400.0, dict(us[3], ein_trade=True, ein_tp=0.0), peak=154400.0)[0]       # Rest 4.600, gewürfelt 4.450 → 150 $ übrig ≥ 100
-    check(wr2["tp"] == 4450 and wr2["kette"]["tag_typ"] == "normal", f"Rest 4.600, gewürfelt 4.450 (150 $ bleiben ≥ AP_REST_MIN): TP 4.450 ({wr2['tp']})")
+    wr2 = R(KETTE, "challenge", 154350.0, dict(us[3], ein_trade=True, ein_tp=0.0), peak=154350.0)[0]       # Rest 4.650, gewürfelt 4.450 → 200 $ übrig ≥ 100
+    check(wr2["tp"] == 4450 and wr2["kette"]["tag_typ"] == "normal", f"Rest 4.650, gewürfelt 4.450 (200 $ bleiben ≥ AP_REST_MIN): TP 4.450 ({wr2['tp']})")
+    wr3 = R(KETTE, "challenge", 154400.0, dict(us[3], ein_trade=True, ein_tp=0.0), peak=154400.0)[0]       # Rest 4.600 = Grenze → letzter Tag (TS1c)
+    check(wr3["tp"] == wr3["kette"]["tagesziel"] and 4625 <= wr3["tp"] <= 4640 and wr3["kette"]["tag_typ"] == "final",
+          f"Rest 4.600 (= Tagesziel + AP_REST_MIN): letzter Tag, TP = Rest + Puffer {wr3['tp']}")
     haengt = []
     for x in (0.0, 0.05, 0.1, 0.33, 0.5, 0.77, 0.9999):
         for start in (150000.0, 150013.0, 150060.0, 150110.0, 150150.0, 150480.0, 152000.0):
@@ -185,6 +188,57 @@ def main():
             if bal < 159000.0 and not (haengt and haengt[-1][1] == start and haengt[-1][0] == x):
                 haengt.append((x, start, bal, "nach 10 Tagen nicht am Ziel"))
     check(not haengt, f"Kette nur aus Ein-Trade-Gewinntagen (TP-Anteil 0 … 1, 7 Startstände): erreicht 159.000 immer, nie „Rest von Hand“ ({haengt[:3]})")
+
+    # TS1c (Prüfer zu TS1b): nach einem Ein-Trade-Tag mit TP ≠ 4.500 holt auch ein ZWEI-Trade-Tag den Rest — letzter Tag ab Rest ≤ Tagesziel + AP_REST_MIN
+    KR_ = a["ap_kette_regel"](KETTE)
+    z1 = R(KETTE, "challenge", 154460.0, dict(us[3]), peak=154460.0)[0]          # 150.000 → Ein-Trade 4.460 → Rest 4.540, nächster Tag zwei Trades
+    check(z1["kette"]["tagesziel"] >= 4540 + 25 and z1["kette"]["tag_typ"] == "final" and "1/2" in z1["stufe"],
+          f"Rest 4.540 am Zwei-Trade-Tag: Tagesziel = Rest + Puffer {z1['kette']['tagesziel']} (vorher fest 4.500 → 40 $ „Rest von Hand“), Finaler Tag")
+    t2z, _g = a["ap_kette_trade2"](z1["kette"], 154460.0, 154460.0 + 2000, KETTE, KR_, 0.5)
+    check(t2z and 154460.0 + 2000 + t2z["tp"] >= 159000.0, f"… Trade 2 nach T1 +2.000 holt das Ziel 159.000 (TP2 {t2z and t2z['tp']})")
+    z2 = R(KETTE, "challenge", 154540.0, dict(us[3]), peak=154540.0)[0]          # umgekehrt: Ein-Trade 4.540 → Rest 4.460
+    check(z2["kette"]["tagesziel"] >= 4460 + 25 and z2["kette"]["tag_typ"] == "final", f"umgekehrt Rest 4.460 (nach TP 4.540): Rest + Puffer {z2['kette']['tagesziel']}")
+    z3 = R(KETTE, "challenge", 154390.0, dict(us[3]), peak=154390.0)[0]          # Rest 4.610 > 4.600 → normaler Tag 4.500, danach 110 $ ≥ AP_REST_MIN
+    check(z3["kette"]["tagesziel"] == 4500 and 4610 - 4500 >= 100, f"Rest 4.610: Zwei-Trade-Tag weiter 4.500 (übrig 110 ≥ AP_REST_MIN) ({z3['kette']['tagesziel']})")
+    z4 = R(KETTE, "challenge", 154500.0, dict(us[3]), peak=154500.0)[0]
+    check(4525 <= z4["kette"]["tagesziel"] <= 4540, f"Rest genau 4.500: wie vor TS1c Rest + Puffer ({z4['kette']['tagesziel']})")
+    for b_, rest_ in ((149950.0, 9050), (149920.0, 9080), (149990.0, 9010)):    # knapp über 2 × Tagesziel
+        z5 = R(KETTE, "challenge", b_, dict(us[3]), peak=150000.0)[0]
+        check(z5["kette"]["tagesziel"] == 4500 and rest_ - 4500 <= 4600, f"Rest {rest_}: erster Tag 4.500, danach Rest {rest_ - 4500} ≤ 4.600 = letzter Tag")
+    # Kettensimulation: zufällige Folge Ein/Zwei, TP über die ganze Spanne, Gewinn/Verlust je Trade — nie „Rest von Hand“
+    sim = random.Random(20261130)
+    stats, haengt2 = {"ziel": 0, "blow": 0, "offen": 0}, []
+    for lauf_ in range(3000):
+        bal = peak = 150000.0
+        for _tag in range(40):
+            if bal >= 159000.0:
+                stats["ziel"] += 1
+                break
+            u_ = {"tp": sim.random(), "sl": sim.random(), "menge": sim.random(), "puffer": sim.random()}
+            if sim.random() < 0.75:
+                u_.update(ein_trade=True, ein_tp=sim.random())
+            w_, g_ = R(KETTE, "challenge", bal, u_, peak=peak)
+            if not w_:
+                if "geblowt" in str(g_) or "Boden" in str(g_):
+                    stats["blow"] += 1
+                else:
+                    haengt2.append((lauf_, round(bal, 2), g_))
+                break
+            start = bal
+            if sim.random() < 0.5:
+                bal += w_["tp"]
+            else:
+                bal -= w_["sl"]
+            k_ = w_["kette"]
+            if not (k_.get("ein_trade") or k_.get("reparatur")):
+                w2_, g2_ = a["ap_kette_trade2"](k_, start, bal, KETTE, KR_, sim.random())
+                if w2_:
+                    bal += w2_["tp"] if sim.random() < 0.5 else -w2_["sl"]
+            peak = max(peak, bal)
+        else:
+            stats["offen"] += 1
+    check(not haengt2 and stats["ziel"] > 300 and stats["blow"] > 300,
+          f"Kettensimulation 3.000 Konten (gemischte Ein-/Zwei-Trade-Tage, TP 4.450–4.550, Gewinn/Verlust): nie ein anderer Grund als geblowt/Ziel — {stats} {haengt2[:3]}")
 
     # Reparatur-Tag bleibt genau wie vorher — der Wurf ändert dort nichts
     ra = R(KETTE, "challenge", 147000.0, dict(us[3]), peak=150000.0)
