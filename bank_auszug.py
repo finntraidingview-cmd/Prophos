@@ -186,7 +186,7 @@ def _tag(s):
     return date.fromisoformat(str(s)[:10])
 
 
-def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=None, tol=TOLERANZ_TAGE, auszug_id=None):
+def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=None, tol=TOLERANZ_TAGE, auszug_id=None, prophos=None):
     """Auszug ↔ Buchungen eines Kontos. passt = gleicher Betrag (auf Cent) und Datum ±tol Tage, je Buchung höchstens einmal (nächstes
     Datum gewinnt). fehlt = Auszug-Zeilen ohne Partner (mit Art-Vorschlag), nur = Buchungen im Zeitraum von..bis ohne Partner,
     differenz = Endsaldo − Saldo Prophos am Tag „bis". → dict"""
@@ -233,10 +233,83 @@ def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=No
         else:
             zb = round(float(z["betrag"]), 2)
             fehlt.append({"i": i, "art": art_vorschlag(zb, (z.get("text") or "") + " " + (z.get("gegenseite") or ""))})
-    nur = [b["id"] for b in frei if b["id"] not in benutzt and von and bis and von <= str(b["datum"])[:10] <= bis]
-    saldo_prophos = round(float(start_saldo or 0) + sum(float(b["betrag"]) for b in frei if not bis or str(b["datum"])[:10] <= bis), 2)
+    nur_set = [b for b in frei if b["id"] not in benutzt and von and bis and von <= str(b["datum"])[:10] <= bis]
+    # 3) FI8 „Betrag weicht ab“: übrige Zeile ↔ übrige Buchung im Zeitraum, gleiches Vorzeichen, Datum ±tol, Betrag höchstens ABWEICHUNG_MAX
+    #    auseinander (nächster Betrag gewinnt) — die Zeile ist dann nicht „fehlt“ und die Buchung nicht „nur in Prophos“ (Betrag anpassen statt
+    #    doppelt buchen)
+    # 4) FI8 Monats-Abgleich: was Prophos sonst für dieses Konto kennt und noch nicht in den Bank-Buchungen steht (vorgemerkte Konto-Käufe,
+    #    angekommene Payouts, Hand-Transaktionen mit diesem Zahlungsmittel — nach dem Stichtag). Eine fehlende Zeile mit passendem Posten bleibt
+    #    „fehlt“ (übernehmen bucht sie ins Konto, dann fällt der Posten aus „vorgemerkt“), zeigt aber den Posten; übrige Posten = nur in Prophos.
+    posten = [p for p in (prophos or []) if p.get("datum")]
+    p_zu = {}
+    frei_p = {p["id"]: p for p in posten}
+    for f in sorted(fehlt, key=lambda f: zeilen[f["i"]]["datum"]):
+        z = zeilen[f["i"]]
+        zt, zb = _tag(z["datum"]), round(float(z["betrag"]), 2)
+        c = sorted(((abs((_tag(p["datum"]) - zt).days), str(p["id"])), p["id"]) for p in frei_p.values()
+                   if abs(round(float(p["betrag"]), 2) - zb) < 0.005 and abs((_tag(p["datum"]) - zt).days) <= p.get("tol", tol))
+        if c:
+            p_zu[f["i"]] = (c[0][1], 0.0)
+            frei_p.pop(c[0][1])
+    # erst nach den genauen Posten (Review): eine Zeile, die genau zu einem vorgemerkten Kauf passt, nie unscharf an eine andere Buchung
+    # Kandidaten wie beim genauen Treffer: alle noch freien Buchungen (auch knapp außerhalb von..bis, Datum ±tol), nicht nur „nur in Prophos“
+    #  Gegenblick FI8: Buchungen aus (anderen) Kontoauszügen sind belegt und nie Kandidat — ein „Betrag aus Auszug“ würde jenen Abgleich verfälschen
+    abweichend = _unscharf(zeilen, [f for f in fehlt if f["i"] not in p_zu],
+                           [b for b in frei if b["id"] not in benutzt and b.get("quelle") != "auszug"], tol, lambda b: b["id"])
+    weg_b = {x["buchung_id"] for x in abweichend}
+    weg_i = {x["i"] for x in abweichend}
+    fehlt = [f for f in fehlt if f["i"] not in weg_i]
+    nur = [b["id"] for b in nur_set if b["id"] not in weg_b]
+    rest_p = [p for p in frei_p.values()]
+    for x in _unscharf(zeilen, [f for f in fehlt if f["i"] not in p_zu], rest_p, tol, lambda p: p["id"], tol_von=lambda p: p.get("tol", tol)):
+        p_zu[x["i"]] = (x["buchung_id"], x["differenz"])
+        frei_p.pop(x["buchung_id"], None)
+    for f in fehlt:
+        if f["i"] in p_zu:
+            pid, diff = p_zu[f["i"]]
+            p = next(q for q in posten if q["id"] == pid)
+            f["prophos"] = {"id": pid, "typ": p.get("typ"), "text": p.get("text") or "", "datum": p["datum"], "betrag": p["betrag"], "differenz": diff}
+            if p.get("art_vorschlag") and (float(zeilen[f["i"]]["betrag"]) > 0) == (p["art_vorschlag"] in ("Zahlung von HT", "Payout")):
+                f["art"] = p["art_vorschlag"]
+    # Gegenblick FI8: alle Posten, die im Saldo bis „bis“ zählen (auch vor „von“, nach dem Stichtag) — sonst Differenz ohne sichtbare Zeile
+    nur_prophos = [p for p in frei_p.values() if not bis or str(p["datum"])[:10] <= bis]
+    saldo_bank = round(float(start_saldo or 0) + sum(float(b["betrag"]) for b in frei if not bis or str(b["datum"])[:10] <= bis), 2)
+    vorgemerkt = round(sum(float(p["betrag"]) for p in posten if not bis or str(p["datum"])[:10] <= bis), 2)
+    saldo_prophos = round(saldo_bank + vorgemerkt, 2)
     differenz = round(float(endsaldo) - saldo_prophos, 2) if endsaldo is not None else None
-    return {"passt": passt, "fehlt": fehlt, "nur": nur, "von": von, "bis": bis, "saldo_prophos": saldo_prophos, "differenz": differenz}
+    return {"passt": passt, "fehlt": fehlt, "nur": nur, "abweichend": abweichend, "nur_prophos": nur_prophos, "von": von, "bis": bis,
+            "saldo_bank": saldo_bank, "vorgemerkt": vorgemerkt, "saldo_prophos": saldo_prophos, "differenz": differenz}
+
+
+ABWEICHUNG_MAX = 0.10           # FI8: „Betrag weicht ab“ höchstens 10 % des größeren Betrags auseinander, sonst zwei verschiedene Umsätze
+
+
+def _unscharf(zeilen, fehlt, kandidaten, tol, kid, tol_von=None):
+    """FI8: übrige Auszug-Zeilen (fehlt) ↔ übrige Kandidaten (Buchungen/Posten) mit gleichem Vorzeichen, Datum ±tol, Betrag nah — je Seite
+    höchstens einmal, kleinste Abweichung zuerst. → [{i, buchung_id, betrag_prophos, differenz}] (differenz = Auszug − Prophos)."""
+    paare = []
+    for f in fehlt:
+        z = zeilen[f["i"]]
+        zt, zb = _tag(z["datum"]), round(float(z["betrag"]), 2)
+        for b in kandidaten:
+            bb = round(float(b["betrag"]), 2)
+            if (bb > 0) != (zb > 0) or abs(bb - zb) < 0.005:
+                continue
+            tage = abs((_tag(b["datum"]) - zt).days)
+            if tage > (tol_von(b) if tol_von else tol):
+                continue
+            if abs(bb - zb) > ABWEICHUNG_MAX * max(abs(bb), abs(zb)):
+                continue
+            paare.append((abs(bb - zb), tage, f["i"], str(kid(b)), b))
+    out, gi, gb = [], set(), set()
+    for d, _, i, bid, b in sorted(paare, key=lambda x: x[:4]):
+        if i in gi or bid in gb:
+            continue
+        gi.add(i)
+        gb.add(bid)
+        out.append({"i": i, "buchung_id": kid(b), "betrag_prophos": round(float(b["betrag"]), 2),
+                    "differenz": round(round(float(zeilen[i]["betrag"]), 2) - round(float(b["betrag"]), 2), 2)})
+    return sorted(out, key=lambda x: x["i"])
 
 
 def faellig(letzter, heute=None):
@@ -365,8 +438,30 @@ def letzte_je_konto(konto_ids):
         if k in out:
             continue
         stand = r.get("bis") or str(r.get("created_at") or "")[:10]
-        out[k] = {"id": r["id"], "status": r["status"], "bis": r.get("bis"), "faellig_tage": faellig(stand)}
+        o = out[k] = {"id": r["id"], "status": r["status"], "bis": r.get("bis"), "faellig_tage": faellig(stand)}
+        o["monat_offen"] = monat_offen(r.get("bis"))
+    # FI8: „zuletzt abgeglichen bis“ = jüngstes ENDE (nicht der jüngste Upload — ein nachgereichter alter Monat verschiebt den Stand nicht zurück)
+    for r in rows:
+        o = out[str(r["konto_id"])]
+        if r.get("bis") and (not o.get("abgeglichen_bis") or str(r["bis"]) > o["abgeglichen_bis"]):
+            o["abgeglichen_bis"] = str(r["bis"])[:10]
+    for o in out.values():
+        o["monat_offen"] = monat_offen(o.get("abgeglichen_bis"))
     return out
+
+
+MONAT_SPIEL_TAGE = 7
+
+
+def monat_offen(bis, heute=None):
+    """FI8 (Master 30.11.2026): Monats-Abgleich fällig, wenn der letzte volle Monat noch nicht abgeglichen ist — d. h. der jüngste gelesene
+    Auszug endet vor dem letzten Tag des Vormonats. Ohne Auszug → True."""
+    heute = heute or datetime.now(timezone.utc).date()
+    letzter_vormonat = heute.replace(day=1) - timedelta(days=1)
+    if not bis:
+        return True
+    # CSV-Auszüge enden am Tag der letzten Zeile, nicht am Monatsende → 7 Tage Spiel (ein Konto ohne Umsatz in der letzten Woche gilt als erledigt)
+    return _tag(bis) < letzter_vormonat - timedelta(days=MONAT_SPIEL_TAGE)
 
 
 def _fehler(wo, e):
@@ -393,14 +488,78 @@ def _haengt(a):
         return False
 
 
+PAYOUT_TOL_TAGE = 5             # FI8: Payout ↔ Eingang auf dem Konto — Überweisungen brauchen länger als Kartenzahlungen
+
+
+def prophos_posten(kaeufe, payouts, stichtag, waehrung):
+    """REIN RECHNEND (Selbsttest), FI8: Prophos-Posten eines Konto-Zahlungsmittels, die noch nicht in den Bank-Buchungen stehen (nach dem
+    Stichtag = jüngste Bank-Buchung aus Auszug/Sheet, wie „vorgemerkt“ in zahlungsmittel_app). kaeufe = transactions (account_purchase +
+    manual) mit diesem zahlungsmittel_id, payouts = pending_payouts mit bank_zahlungsmittel_id und bank_angekommen_at. Nur Posten in der
+    Währung des Kontos (andere zählen in „andere_waehrung“). → (posten [{id, typ, datum, betrag ±, text, art_vorschlag, tol}], andere_waehrung)"""
+    w = str(waehrung or "EUR").upper()
+    out, andere = [], 0
+    for t in kaeufe or []:
+        d = str(t.get("occurred_at") or "")[:10]
+        b = round(K._num(t.get("amount")), 2)
+        if not d or not b or (stichtag and d <= str(stichtag)[:10]):
+            continue
+        if str(t.get("currency") or "EUR").upper() != w:
+            andere += 1
+            continue
+        kauf = t.get("kind") == "account_purchase"
+        betrag = -abs(b) if kauf else b
+        out.append({"id": "tx:" + str(t["id"]), "typ": "kauf" if kauf else "hand", "datum": d, "betrag": betrag,
+                    "text": " · ".join(x for x in (t.get("account_firm"), t.get("account_name") or t.get("notes")) if x)[:120],
+                    "art_vorschlag": "Account-Kauf" if kauf else ("Zahlung von HT" if betrag > 0 else "Zahlung an HT"), "tol": TOLERANZ_TAGE})
+    for p in payouts or []:
+        d = str(p.get("bank_angekommen_at") or "")[:10]
+        b = abs(round(K._num(p.get("amount")), 2))
+        if not d or not b or (stichtag and d <= str(stichtag)[:10]):
+            continue
+        if str(p.get("currency") or "EUR").upper() != w:
+            andere += 1
+            continue
+        out.append({"id": "po:" + str(p["id"]), "typ": "payout", "datum": d, "betrag": b,
+                    "text": " · ".join(x for x in (p.get("account_firm"), p.get("account_name")) if x)[:120], "art_vorschlag": "Payout",
+                    "tol": PAYOUT_TOL_TAGE})
+    return sorted(out, key=lambda x: (x["datum"], x["id"])), andere
+
+
+def _posten_fuer(konto_id, buch, waehrung, user_id=None):
+    """FI8: Prophos-Posten des Zahlungsmittels, das dieses Bankkonto trägt. Fehler/kein Zahlungsmittel → ([], 0, stichtag) — der Abgleich
+    läuft dann wie BK6 nur gegen die Bank-Buchungen."""
+    stichtag = max((str(b.get("datum"))[:10] for b in buch if b.get("quelle") in ("auszug", "sheet") and b.get("datum")), default=None)
+    try:
+        zm = K._sb("GET", "zahlungsmittel", {"select": "id", "bank_konto_id": f"eq.{konto_id}"}) or []
+        if not zm:
+            return [], 0, stichtag
+        ids = K._in([str(z["id"]) for z in zm])
+        kaeufe = A["_sb_all"]("transactions", {"select": "id,kind,amount,currency,occurred_at,account_firm,account_name,notes",
+                                               "zahlungsmittel_id": ids, "kind": "in.(account_purchase,manual)", "order": "id.asc"}) or []
+        try:
+            payouts = A["_sb_all"]("pending_payouts", {"select": "id,user_id,status,amount,currency,account_firm,account_name,bank_angekommen_at",
+                                                       "bank_zahlungsmittel_id": ids, "bank_angekommen_at": "not.is.null", "order": "id.asc"}) or []
+            # Gegenblick FI8: wie Finanzen (FI6) nur erhaltene Payouts derselben ID
+            payouts = [p for p in payouts if p.get("status") == "received" and (not user_id or str(p.get("user_id")) == str(user_id))]
+        except Exception:
+            payouts = []                     # Spalten aus FI6 fehlen noch
+    except Exception as e:
+        print(f"[bank-auszug] ⚠️ Posten: {type(e).__name__}", flush=True)
+        return [], 0, stichtag
+    posten, andere = prophos_posten(kaeufe, payouts, stichtag, waehrung)
+    return posten, andere, stichtag
+
+
 def _abgleich_fuer(a):
-    konto = (K._sb("GET", "bank_konten", {"select": "id,start_saldo,waehrung", "id": f"eq.{a['konto_id']}"}) or [{}])[0]
-    buch = A["_sb_all"]("bank_buchungen", {"select": "id,datum,betrag,text,art,auszug_id,auszug_zeile", "konto_id": f"eq.{a['konto_id']}",
+    konto = (K._sb("GET", "bank_konten", {"select": "id,user_id,start_saldo,waehrung", "id": f"eq.{a['konto_id']}"}) or [{}])[0]
+    buch = A["_sb_all"]("bank_buchungen", {"select": "id,datum,betrag,text,art,quelle,auszug_id,auszug_zeile", "konto_id": f"eq.{a['konto_id']}",
                                            "order": "datum.asc,created_at.asc,id.asc"}) or []
     if a.get("status") != "gelesen":
         return None, buch
+    posten, andere, stichtag = _posten_fuer(a["konto_id"], buch, konto.get("waehrung") or "EUR", konto.get("user_id"))
     erg = abgleich(a.get("zeilen") or [], buch, K._num(konto.get("start_saldo")), a.get("von"), a.get("bis"),
-                   K._num(a["endsaldo"]) if a.get("endsaldo") is not None else None, auszug_id=a.get("id"))
+                   K._num(a["endsaldo"]) if a.get("endsaldo") is not None else None, auszug_id=a.get("id"), prophos=posten)
+    erg["stichtag"], erg["posten_andere_waehrung"] = stichtag, andere
     w_konto, w_auszug = str(konto.get("waehrung") or "EUR").upper(), str(a.get("waehrung") or "").upper()
     erg["waehrung_passt"] = not w_auszug or w_auszug == w_konto
     erg["waehrung_auszug"] = w_auszug or None
@@ -524,7 +683,8 @@ def registrieren(app, ns, bank_app):
             if not erg.get("waehrung_passt", True):
                 return jsonify({"ok": False, "error": f"Auszug ist in {erg.get('waehrung_auszug')}, das Konto nicht — bitte das richtige Konto wählen"}), 409
             fehlt = {f["i"] for f in erg["fehlt"]}
-            neue = []
+            posten_je = {f["i"]: f["prophos"] for f in erg["fehlt"] if f.get("prophos")}   # FI8
+            neue, payout_tag = [], {}
             for w in (body.get("zeilen") or [])[:500]:
                 try:
                     i = int(w.get("i"))
@@ -537,7 +697,17 @@ def registrieren(app, ns, bank_app):
                 if (float(z["betrag"]) > 0) != (B.VORZEICHEN[art] > 0):   # Review BK6: Art mit falschem Vorzeichen würde ewig „fehlt" bleiben
                     return jsonify({"ok": False, "error": f"„{art}“ passt nicht zum Vorzeichen der Zeile vom {z['datum']}"}), 400
                 text = " · ".join(x for x in (z.get("text"), z.get("gegenseite")) if x)[:300] or None
-                neue.append({"konto_id": a["konto_id"], "datum": z["datum"], "betrag": abs(round(float(z["betrag"]), 2)) * B.VORZEICHEN[art],
+                # Gegenblick FI8 (Stopp): der Stichtag (jüngste Auszug-/Sheet-Buchung) muss den zugeordneten Posten überdecken, sonst zählt er
+                # nach dem Übernehmen weiter als vorgemerkt → doppelt. Payout: Eingangstag laut Auszug wird der Ankunftstag (war Klick-Tag);
+                # Kauf/Transaktion (höchstens 3 Tage später erfasst): Buchung auf den Tag des Postens
+                datum_b = z["datum"]
+                p = posten_je.get(i)
+                if p and str(p.get("datum") or "") > z["datum"]:
+                    if p.get("typ") == "payout":
+                        payout_tag[str(p["id"]).split(":", 1)[-1]] = z["datum"]
+                    else:
+                        datum_b = str(p["datum"])[:10]
+                neue.append({"konto_id": a["konto_id"], "datum": datum_b, "betrag": abs(round(float(z["betrag"]), 2)) * B.VORZEICHEN[art],
                              "text": text, "art": art, "quelle": "auszug", "auszug_id": a["id"], "auszug_zeile": i,
                              "angelegt_von": K._admin_uid() or None})
                 fehlt.discard(i)
@@ -550,6 +720,11 @@ def registrieren(app, ns, bank_app):
                 if "23505" in txt or "duplicate key" in txt:   # unique (auszug_id, auszug_zeile): schon übernommen (zwei Klicks/Tabs)
                     return jsonify({"ok": False, "error": "Schon übernommen — Seite neu laden"}), 409
                 raise
-            return jsonify({"ok": True, "anzahl": len(neue)})
+            for pid, tag in payout_tag.items():
+                try:
+                    A["sb_update"]("pending_payouts", {"id": f"eq.{K._uuid(pid)}"}, {"bank_angekommen_at": tag})
+                except Exception as e:
+                    print(f"[bank-auszug] ⚠️ Payout-Tag: {type(e).__name__}", flush=True)
+            return jsonify({"ok": True, "anzahl": len(neue), "payout_tag": len(payout_tag)})
         except Exception as e:
             return _fehler("uebernehmen", e)

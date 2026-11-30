@@ -1678,7 +1678,9 @@
   #adm-pane-bank .bk-arten[hidden]{display:none}
   /* BK6 (25.11.2026): Kontoauszug-Abgleich im Detail + „Auszug fällig" in der Liste */
   #adm-pane-bank .bk-faellig{display:inline-block;font-size:11px;font-weight:500;color:#B54708;background:#FFFAEB;padding:1px 7px;border-radius:999px;margin-left:6px;vertical-align:1px}
-  #adm-pane-bank .bk-az-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}
+  #adm-pane-bank .bk-az-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:12px}
+  #adm-pane-bank .bk-az-abw{color:var(--sub);text-decoration:line-through;font-size:11.5px;margin-left:4px}
+  #adm-pane-bank .bk-az-posten{color:var(--sub)}
   #adm-pane-bank .bk-az-k{background:var(--surface-tint);border-radius:10px;padding:8px 10px}
   #adm-pane-bank .bk-az-k span{display:block;font-size:11px;color:var(--sub)} #adm-pane-bank .bk-az-k b{display:block;font-size:15px;font-variant-numeric:tabular-nums;margin-top:2px}
   #adm-pane-bank .bk-az-tag{display:inline-block;font-size:11px;font-weight:500;padding:2px 8px;border-radius:999px;white-space:nowrap}
@@ -1738,6 +1740,8 @@
   #adm-pane-zm .zm-name{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #adm-pane-zm .zm-name small{display:block;font-weight:400;font-size:11.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis}
   #adm-pane-zm .zm-tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;margin-left:6px;vertical-align:1px}
+  #adm-pane-zm .zm-az{white-space:nowrap} #adm-pane-zm .zm-az i{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 4px 0 1px;vertical-align:1px}
+  #adm-pane-zm .zm-az.ok i{background:var(--good)} #adm-pane-zm .zm-az.offen i{background:var(--warn)} #adm-pane-zm .zm-az.offen{color:var(--warn-ink)}
   #adm-pane-zm .zm-tag.std{color:var(--violet);background:var(--violet-tint)} #adm-pane-zm .zm-tag.arch{color:var(--sub);background:var(--surface-tint)}
   #adm-pane-zm .zm-w,#adm-pane-zm .zm-q,#adm-pane-zm .zm-n{font-size:12.5px;color:var(--sub)}
   #adm-pane-zm .zm-q{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -24947,30 +24951,56 @@
       if(!(a.status === 'gelesen' && g)) return
       if(g.waehrung_passt === false){ $('bk-az-msg').className = 'bk-msgzeile'; $('bk-az-msg').textContent = `Der Auszug ist in ${g.waehrung_auszug}, das Konto in ${k.waehrung || 'EUR'} — falsches Konto? Übernehmen ist gesperrt.` }
       const kach = (t, w, cls) => `<div class="bk-az-k"><span>${t}</span><b class="${cls || ''}">${w}</b></div>`
-      $('bk-az-kpis').innerHTML = kach('✓ passt', g.passt.length) + kach('fehlt in Prophos', g.fehlt.length, g.fehlt.length ? 'bk-minus' : '') +
-        kach('nur in Prophos', g.nur.length, g.nur.length ? 'bk-minus' : '') +
-        kach('Saldo-Differenz', g.differenz == null ? '–' : (g.differenz > 0 ? '+' : '') + bkGeld(g.differenz, k.waehrung), g.differenz ? 'bk-minus' : 'bk-plus')
+      // FI8 (30.11.2026, Finn: „alle Monate ein Konto auschecken … die manuellen Finanzen mit dem Kontoauszug vergleichen“): verglichen wird
+      // alles, was Prophos für dieses Konto kennt — Bank-Buchungen und, nach dem Stichtag, vorgemerkte Käufe / angekommene Payouts / Hand-Transaktionen
+      const abw = g.abweichend || [], nurP = g.nur_prophos || [], nNur = g.nur.length + nurP.length
+      const fehltEcht = g.fehlt.filter(f => !f.prophos).length
+      $('bk-az-kpis').innerHTML = kach('✓ passt', g.passt.length) + kach('fehlt in Prophos', fehltEcht, fehltEcht ? 'bk-minus' : '') +
+        (g.fehlt.length > fehltEcht ? kach('in Prophos vorgemerkt', g.fehlt.length - fehltEcht) : '') +
+        kach('Betrag weicht ab', abw.length, abw.length ? 'bk-minus' : '') +
+        kach('nur in Prophos', nNur, nNur ? 'bk-minus' : '') +
+        kach('Saldo Auszug', a.endsaldo == null ? '–' : bkGeld(a.endsaldo, k.waehrung)) +
+        kach('Saldo Prophos', g.saldo_prophos == null ? '–' : bkGeld(g.saldo_prophos, k.waehrung)) +
+        kach('Differenz', g.differenz == null ? '–' : (g.differenz > 0 ? '+' : '') + bkGeld(g.differenz, k.waehrung), g.differenz ? 'bk-minus' : 'bk-plus')
+      $('bk-az-kpis').title = g.vorgemerkt ? `Saldo Prophos = Bank-Buchungen ${bkGeld(g.saldo_bank, k.waehrung)} ${g.vorgemerkt < 0 ? '−' : '+'} vorgemerkt ${bkGeld(Math.abs(g.vorgemerkt), k.waehrung)} (Käufe/Payouts nach ${bkTag(g.stichtag)})` : ''
       const buch = new Map((bkDaten.buchungen || []).filter(b => String(b.konto_id) === bkKonto).map(b => [String(b.id), b]))
       const zeilen = a.zeilen || [], rows = []
-      for(const f of g.fehlt) rows.push({ art: 'fehlt', datum: zeilen[f.i].datum, z: zeilen[f.i], i: f.i, vorschlag: f.art })
+      for(const f of g.fehlt) rows.push({ art: 'fehlt', datum: zeilen[f.i].datum, z: zeilen[f.i], i: f.i, vorschlag: f.art, p: f.prophos })
       for(const id of g.nur){ const b = buch.get(String(id)); if(b) rows.push({ art: 'nur', datum: b.datum, b }) }
+      for(const x of (g.abweichend || [])){ const b = buch.get(String(x.buchung_id)); if(b) rows.push({ art: 'abw', datum: zeilen[x.i].datum, z: zeilen[x.i], b, x }) }
+      for(const p of (g.nur_prophos || [])) rows.push({ art: 'nurp', datum: p.datum, p })   // FI8: vorgemerkter Posten ohne Auszug-Zeile
       if(bkAz.passtAuf) for(const p of g.passt){ const b = buch.get(String(p.buchung_id)); rows.push({ art: 'ok', datum: zeilen[p.i].datum, z: zeilen[p.i], b }) }
       rows.sort((x, y) => String(y.datum).localeCompare(String(x.datum)))
       const tb = $('bk-az-rows'); tb.innerHTML = ''
       for(const r of rows){
         const tr = document.createElement('tr'); if(r.art === 'ok') tr.className = 'grau'
-        const betrag = r.z ? Number(r.z.betrag) : Number(r.b?.betrag)
+        const betrag = r.z ? Number(r.z.betrag) : r.b ? Number(r.b.betrag) : Number(r.p?.betrag)
         const ztext = r.z ? [r.z.text, r.z.gegenseite].filter(Boolean).join(' · ') : ''
+        const pTyp = p => ({ kauf: 'Kauf', payout: 'Payout', hand: 'Transaktion' }[p.typ] || 'Prophos')
+        const prophosZelle = r.b ? bkEsc(r.b.text || r.b.art || '–') + (r.art === 'abw' ? ` <span class="bk-az-abw">${bkGeld(r.b.betrag, k.waehrung)}</span>` : '')
+          : r.p ? `<span class="bk-az-posten">${bkEsc(pTyp(r.p))}${r.p.text ? ' · ' + bkEsc(r.p.text) : ''} · ${bkTag(r.p.datum)}${r.art === 'fehlt' && r.p.differenz ? ` <span class="bk-az-abw">${bkGeld(r.p.betrag, k.waehrung)}</span>` : ''}</span>`
+          : '<span style="color:var(--sub-2)">—</span>'
         tr.innerHTML = `<td style="white-space:nowrap">${bkTag(r.datum)}</td><td>${bkEsc(ztext || (r.z ? '–' : '—'))}</td>` +
-          `<td>${r.b ? bkEsc(r.b.text || r.b.art || '–') : '<span style="color:var(--sub-2)">—</span>'}</td>` +
+          `<td>${prophosZelle}</td>` +
           `<td class="adm-num ${betrag < 0 ? 'bk-minus' : 'bk-plus'}" style="white-space:nowrap">${betrag > 0 ? '+' : ''}${bkGeld(betrag, k.waehrung)}</td><td></td>`
         const zelle = tr.lastElementChild
         if(r.art === 'ok') zelle.innerHTML = '<span class="bk-az-tag ok">✓ passt</span>'
         else if(r.art === 'nur') zelle.innerHTML = '<span class="bk-az-tag nur" title="Steht in Prophos, aber nicht im Auszug — Tippfehler, anderes Konto oder löschen (in der Tabelle unten)">nur in Prophos</span>'
+        else if(r.art === 'nurp') zelle.innerHTML = '<span class="bk-az-tag nur" title="In Prophos für dieses Zahlungsmittel erfasst (nach dem letzten Kontoauszug), aber nicht im Auszug — anderes Zahlungsmittel? prüfen">nur in Prophos · prüfen</span>'
+        else if(r.art === 'abw'){
+          // FI8: Betrag weicht ab — die Buchung auf den Auszug-Betrag setzen (Art bleibt, Vorzeichen gleich); nichts geschieht ohne Klick
+          zelle.innerHTML = `<span class="bk-az-tag fehlt" title="Auszug ${bkEsc(bkGeld(betrag, k.waehrung))} · Prophos ${bkEsc(bkGeld(r.b.betrag, k.waehrung))}">Betrag weicht ab · ${r.x.differenz > 0 ? '+' : ''}${bkEsc(bkGeld(r.x.differenz, k.waehrung))}</span>` +
+            `<button type="button" class="bk-knopf" data-az-betrag>Betrag aus Auszug</button>`
+          zelle.querySelector('[data-az-betrag]').addEventListener('click', async ev => {
+            const knopf = ev.currentTarget; knopf.disabled = true   // Gegenblick: currentTarget ist nach dem await null
+            if(await bkSenden('/admin/bank/buchung', 'PATCH', { id: r.b.id, betrag: betrag, art: r.b.art }, $('bk-az-msg'), 'Betrag angepasst.')) await bkAzLaden(bkKonto)
+            else knopf.disabled = false
+          })
+        }
         else{
           tr.dataset.azI = r.i
           const arten = BK_ARTEN.filter(x => (BK_VZ[x] > 0) === (betrag > 0))   // Review BK6: nur Arten mit dem Vorzeichen der Zeile
-          zelle.innerHTML = `<span class="bk-az-tag fehlt">fehlt</span><select data-az-art>${arten.map(x => `<option${x === r.vorschlag ? ' selected' : ''}>${bkEsc(x)}</option>`).join('')}</select>` +
+          zelle.innerHTML = `<span class="bk-az-tag ${r.p ? 'ok' : 'fehlt'}" title="${r.p ? 'In Prophos als ' + bkEsc(pTyp(r.p)) + ' vorgemerkt, noch nicht im Konto gebucht — übernehmen bucht es ins Konto' : 'Weder Buchung noch Kauf/Payout in Prophos'}">${r.p ? (r.p.differenz ? 'vorgemerkt · Betrag weicht ab' : 'vorgemerkt ✓') : 'fehlt'}</span><select data-az-art>${arten.map(x => `<option${x === r.vorschlag ? ' selected' : ''}>${bkEsc(x)}</option>`).join('')}</select>` +
             (g.waehrung_passt === false ? '' : `<button type="button" class="bk-knopf" data-az-ok>übernehmen</button>`)
           zelle.querySelector('[data-az-ok]')?.addEventListener('click', ev => bkAzUebernehmen([{ i: r.i, art: zelle.querySelector('[data-az-art]').value }], ev.currentTarget))
         }
@@ -25261,6 +25291,14 @@
       if(z.quelle && z.quelle.saldo != null) return { wert: z.quelle.saldo, w: z.quelle.waehrung || z.waehrung, text: `${Number(z.quelle.anzahl) || 0} Buchungen` }
       return { wert: null, w: z.waehrung, text: z.bank_konto_id ? 'noch keine Buchung' : '' }
     }
+    // FI8 (30.11.2026, Finn: „alle Monate oder so ein Konto auschecken“): je Konto-Zahlungsmittel kleiner Punkt „abgeglichen bis TT.MM.“ —
+    // orange, solange der letzte volle Monat noch nicht per Kontoauszug abgeglichen ist (keine Alarme, nur hier)
+    function zmAzStand(z){
+      if(z.art === 'wallet' || !z.bank_konto_id || z.aktiv === false) return ''
+      const k = zmKonto(z), az = k ? k.auszug : z.quelle?.auszug
+      const bis = az?.abgeglichen_bis || az?.bis, offen = !az || az.monat_offen !== false
+      return ` · <span class="zm-az ${offen ? 'offen' : 'ok'}" title="${offen ? 'Monats-Abgleich fällig — Kontoauszug des letzten Monats hochladen' : 'Letzter Monat per Kontoauszug abgeglichen'}"><i></i>${bis ? 'abgeglichen bis ' + zmEsc(zmTag(bis)) : 'noch kein Kontoauszug'}</span>`
+    }
     function zmFormHtml(z){
       const frei = ((zmDaten?.frei || {})[zmDetail] || [])
       if(!z && !zmForm.art) return `<div class="zm-wahl">Was hinzufügen?
@@ -25363,7 +25401,7 @@
       return (buch.length ? `<table>${buch.map(b => `<tr><td class="g">${zmTag(b.datum)}</td><td class="g">${zmEsc(b.art)}</td><td>${zmEsc(b.text || '')}</td>
           <td class="r ${Number(b.betrag) < 0 ? 'minus' : 'plus'}">${Number(b.betrag) > 0 ? '+' : ''}${zmGeld(b.betrag, w)}</td></tr>`).join('')}</table>`
           : `<div class="zm-auf-leer">${bkDaten ? 'Noch keine Buchungen.' : 'Buchungen laden …'}</div>`)
-        + (z.bank_konto_id ? `<div class="zm-auf-fuss"><button type="button" class="btn btn-ghost" data-zm-bank style="padding:6px 11px">Alle Buchungen · Kontoauszug →</button></div>` : '')
+        + (z.bank_konto_id ? `<div class="zm-auf-fuss"><button type="button" class="btn btn-primary" data-zm-az style="padding:6px 11px" title="Monats-Abgleich: Kontoauszug (PDF/CSV) hochladen — Prophos vergleicht ihn mit allem, was es für dieses Konto kennt">Kontoauszug hochladen</button> <button type="button" class="btn btn-ghost" data-zm-bank style="padding:6px 11px">Alle Buchungen · Kontoauszug →</button></div>` : '')
     }
     // Detail einer ID — aufgerufen aus fsRender, wenn zmDetail gesetzt ist
     function zmRender(){
@@ -25414,7 +25452,7 @@
           : '<button type="button" class="zm-stern" data-zm-std title="Als Standard dieser ID setzen">☆</button>'
         box.insertAdjacentHTML('beforeend', `<div class="zm-bar${z.aktiv === false ? ' is-archiv' : ''}" data-zm-id="${zmEsc(z.id)}">
           <button type="button" class="adm-row adm-row-btn${auf ? ' is-on' : ''}" data-zm-auf title="${auf ? 'Transaktionen zuklappen' : 'Transaktionen zeigen'}">
-            <div class="adm-row-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}<small>${zmEsc(q)}${sd.text ? ' · ' + zmEsc(sd.text) : ''}${z.kennung ? ' · ' + zmEsc(z.kennung) : ''}</small></div>
+            <div class="adm-row-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}<small>${zmEsc(q)}${sd.text ? ' · ' + zmEsc(sd.text) : ''}${z.kennung ? ' · ' + zmEsc(z.kennung) : ''}${zmAzStand(z)}</small></div>
             <div class="adm-track"><div class="adm-fill" style="width:${anteil.toFixed(1)}%;background:${farbe}"></div></div>
             <div class="adm-val${sd.wert != null && sd.wert < 0 ? ' bk-minus' : ''}">${sd.wert == null ? '–' : zmEsc(zmGeld(sd.wert, sd.w))}</div>
             <div class="adm-pct">${eur != null && eur > 0 && pos > 0 ? Math.round(anteil) + ' %' : ''}</div>
@@ -25549,7 +25587,7 @@
       }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); t.disabled = false }
     })
     function zmKlick(ev){
-      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-tx]')
+      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx]')
       if(!t) return
       const zeile = t.closest('[data-zm-id]') || t.closest('[data-zm-auf-von]')
       const zid = zeile?.dataset.zmId || zeile?.dataset.zmAufVon
@@ -25562,6 +25600,8 @@
       if(!z) return
       if('zmAuf' in t.dataset){ zmAuf.has(zid) ? zmAuf.delete(zid) : zmAuf.add(zid); zmRender(); return }
       if('zmBank' in t.dataset){ zmZuBank(z); return }
+      // FI8: Auszug direkt aus Finanzen → Person → Konto: Dateiwahl jetzt (noch im Klick, sonst blockt der Browser), danach zeigt das Konto den Abgleich
+      if('zmAz' in t.dataset){ zmZuBank(z); $('bk-az-datei')?.click(); return }
       if('zmEdit' in t.dataset){ zmForm = { id: zid }; zmRender(); setTimeout(() => $('zm-f-name')?.focus(), 0); return }
       if('zmStd' in t.dataset){ if(z.standard || z.aktiv === false) return; zmSenden('PATCH', { id: zid, standard: true }, `„${z.name}“ ist jetzt Standard.`); return }
       if('zmDel' in t.dataset){
@@ -63565,7 +63605,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2374'
+  const OS_TAB_BUILD = '2026-09-22.2375'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

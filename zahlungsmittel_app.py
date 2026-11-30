@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from flask import request, jsonify
 
 import kapital_app as K
+import bank_auszug
 
 A = {}            # Namensraum von app.py — gefüllt in registrieren()
 B = None          # bank_app (Gruppen-, Mitglieder-, Namens-Helfer)
@@ -264,8 +265,9 @@ def _bank_daten(konto_ids):
     konten = A["_sb_all"]("bank_konten", {"select": "id,start_saldo,bank,zweck,waehrung,angelegt_von", "id": K._in(konto_ids), "order": "id.asc"}) or []
     buch = A["_sb_all"]("bank_buchungen", {"select": "id,konto_id,datum,betrag", "konto_id": K._in(konto_ids), "order": "id.asc"}) or []
     s = B.saldo_rechnen(konten, buch)
+    az = bank_auszug.letzte_je_konto(konto_ids)   # FI8: „zuletzt abgeglichen bis“ je Konto (Finanzen-Übersicht)
     return {str(k["id"]): dict(s.get(str(k["id"])) or {}, bank=k.get("bank"), zweck=k.get("zweck"), waehrung=k.get("waehrung"),
-                                 von_zm=k.get("angelegt_von") == KONTO_MARKE) for k in konten}
+                                 von_zm=k.get("angelegt_von") == KONTO_MARKE, auszug=az.get(str(k["id"]))) for k in konten}
 
 
 def _wallet_saldo(paare):
@@ -424,7 +426,7 @@ def registrieren(app, ns, bank_app):
                 w = wal.get((str(z["user_id"]), str(z.get("wallet_adresse") or "")))
                 z["quelle"] = ({"art": "bank", "text": f"Bankkonto {b.get('bank') or ''} · {b.get('zweck') or ''}".replace("  ", " "),
                                 "saldo": b.get("saldo") if (b.get("anzahl") or 0) else None, "waehrung": b.get("waehrung"),
-                                "anzahl": b.get("anzahl") or 0} if b else
+                                "anzahl": b.get("anzahl") or 0, "auszug": b.get("auszug")} if b else
                                {"art": "wallet", "text": "Wallet " + kennung_kurz(z.get("wallet_adresse")),
                                 "saldo": (w or {}).get("usdt"), "waehrung": "USDT", "stand": (w or {}).get("stand")} if z.get("wallet_adresse") else None)
                 z["buchungen"] = (tx.get(str(z["id"])) or 0) + ((b or {}).get("anzahl") or 0)
