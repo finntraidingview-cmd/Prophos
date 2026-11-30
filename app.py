@@ -52671,6 +52671,19 @@ def rtp_notiz(r, auto_k):
             f"{_liq_de(r['balance'] - b)} $ · Ziel {_liq_de(r['ziel'] - b)} $ · Liq {_liq_de(r['liq'] - b)} $)")
 
 
+def fdp_an_ids(an, firmen, uid):
+    """AP4 (Finn 30.11.2026: „Bei den Funded-Planern, Marco, kannst du bei Apex wieder einschalten.“ — dann „Chris auch einschalten.“). REIN RECHNEND
+    (testbar): eingeschaltete Firmen einer ID + Firmen mit an=false, deren Regel diese ID in `an_ids` freigibt (Liste von user_id-Texten). So bleibt
+    eine pausierte Firma für alle anderen IDs aus, ohne Gruppen-Umbau und ohne ID im Code. Ohne `an_ids` in keiner Firma = genau `an` wie bisher."""
+    u = str(uid or "")
+    extra = [f for f in (firmen or []) if isinstance(f, dict) and not f.get("an") and u
+             and u in {str(x) for x in (f.get("an_ids") if isinstance(f.get("an_ids"), list) else [])}]
+    if not extra:
+        return an
+    da = {id(f) for f in (an or [])}
+    return list(an or []) + [f for f in extra if id(f) not in da]
+
+
 def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     """Ein Lauf des Funded-Planers. trocken=True: nur rechnen (Vorschau, Route GET /admin/funded-plan), sonst Pläne anlegen und Ziel-Konten
     auf Winning Days stellen. → {ok, geplant[], ziel[], ausgelassen[], fenster, …}. Seit 30.10.2026 (FUNDED-PLANER JE GRUPPE) für die user_ids
@@ -52728,7 +52741,8 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     if rtp_uids:
         _aus_r = _fdp_ids_aus()
         rtp_uids = frozenset(u for u in rtp_uids if u not in _aus_r and (nur_ids is None or u in nur_ids))
-    if (not uids or not (an or any(fd_unt_an(reg, "futures", u, None, True) for u in uids))) and not sk_uids and not rtp_uids:   # UNT4: auch Firmen, die nur ein Unternehmen einschaltet
+    _an_ids_da = any(f.get("an_ids") for f in firmen)   # AP4: eine pausierte Firma, die einzelne IDs freigibt, zählt wie „an“ für das Gate
+    if (not uids or not (an or _an_ids_da or any(fd_unt_an(reg, "futures", u, None, True) for u in uids))) and not sk_uids and not rtp_uids:   # UNT4: auch Firmen, die nur ein Unternehmen einschaltet
         erg["msg"] = "keine ID bzw. keine Firma an"
         return erg
     if datetime.strptime(cme_heute, "%Y-%m-%d").weekday() >= 5:
@@ -52762,7 +52776,8 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     rtp_cfg = rtp_mod.rtp_cfg(rtp_regel) if (rtp_ids and rtp_mod is not None) else None
     uids_abstand = list(dict.fromkeys(list(uids) + sorted(sk_uids) + sorted(rtp_uids)))   # SK1/TS1: Firmen-Abstand/Big Trades auch über die Pläne der Add-on-IDs
     _ktx = ap_unt_kontext()   # UNT4: eingeschaltete Firmen + Werte je Unternehmen der ID (Standard + Abweichung), ohne Abweichung = an
-    an_von = lambda u: an if fd_unt_reg(reg, "futures", u, _ktx, True) is reg else fd_unt_an(reg, "futures", u, _ktx, True)   # noqa: E731 — streng (S2)
+    # AP4: + Firmen mit an=false, die diese ID über an_ids freigeben (fdp_an_ids) — gilt für Auswahl, nicht_im_planer und Startwert-Filter gleich
+    an_von = lambda u: fdp_an_ids(an if fd_unt_reg(reg, "futures", u, _ktx, True) is reg else fd_unt_an(reg, "futures", u, _ktx, True), firmen, u)   # noqa: E731 — streng (S2)
     _alle_k = ap_deaktiviert_anwenden(konten) or []
     konten = [a for a in _alle_k if str(a.get("id")) in sk_ids or str(a.get("id")) in rtp_ids   # SK1/TS1: Add-on-Konten am Firmen-/Größen-Schalter vorbei
               or (ap_regel_finden(an_von(a.get("user_id")), a.get("firm"))
@@ -53372,8 +53387,9 @@ def fdp_pump_tick(jetzt=None, rnd=None):
         _ktx = ap_unt_kontext()
     except Exception:
         _ktx = None
-    an = [f for f in (reg.get("firmen") or []) if isinstance(f, dict) and f.get("an")]
-    an_von = lambda u: an if fd_unt_reg(reg, "futures", u, _ktx, True) is reg else fd_unt_an(reg, "futures", u, _ktx, True)   # noqa: E731 — wie fdp_planen
+    _firmen = [f for f in (reg.get("firmen") or []) if isinstance(f, dict)]
+    an = [f for f in _firmen if f.get("an")]
+    an_von = lambda u: fdp_an_ids(an if fd_unt_reg(reg, "futures", u, _ktx, True) is reg else fd_unt_an(reg, "futures", u, _ktx, True), _firmen, u)   # noqa: E731 — wie fdp_planen (AP4: an_ids)
     ids = sorted({str(p.get("master_account_id")) for p in rows if p.get("master_account_id")})
     konten = {str(a["id"]): a for a in (sb_select("accounts", {"select": "id,user_id,name,firm,account_type,max_drawdown,starting_balance,tv_balance,tv_balance_at",
                                                               "id": "in.(" + ",".join(ids) + ")"}) or [])}
