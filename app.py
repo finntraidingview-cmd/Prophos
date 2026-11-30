@@ -52680,6 +52680,114 @@ def rtp_notiz(r, auto_k):
             f"{_liq_de(r['balance'] - b)} $ · Ziel {_liq_de(r['ziel'] - b)} $ · Liq {_liq_de(r['liq'] - b)} $)")
 
 
+# ══ TRADEIFY LIVE (Elite Live, TR1, Finn 30.11.2026: „Tradeify Special Program wie ein Add-on … dann Trade-Planer laufen lassen und Winning Days
+# dafür bauen. Wie Apex Challenge: alles hochpumpen in einem Trade, aber nicht alles an einem Tag riskieren, sondern auf 2 Tage. SL 2.000–2.500, TP
+# bis zum Ziel. Ziel zwischen 4.000 und 6.000, Zufall … Lots 1–2 NQ. Hedge 1.500 € auf 4,5K.“) ═════════════════════════════════════════════════
+# Live-Add-on = accounts.echtgeld (TL1, Tradeify Elite Live). Gilt NUR für Tradeify-Futures-Konten mit echtgeld = true und account_type funded; der
+# Funded-Planer plant sie auf einem eigenen Weg wie RTP/Striking (fdp_planen → tl_konto_rechnen, Rechnung in tradeify_live.py, 0-basiert in Profit-$):
+# Ziel je Konto × Kalendermonat fest gewürfelt 4.000–6.000 $ ab dem Stand am Monatsanfang, 1 Trade/Tag, TP = Rest + Puffer (nach Verlust größer,
+# Ziel bleibt), SL 2.000–2.500 $ nie hinter den Trailing-Boden (EOD 4.500, ab 4.600 fest bei +100), 1–2 NQ, Fusion-Hedge 1.500 € je 4.500 $ Abstand
+# zum Boden; Route tvv2 (Orbit V3). Ziel erreicht → NIE auf Winning Days umstellen (der Reward zählt je Monat am selben Konto). EIGENES GATE:
+# tl_regeln.aktiv (Not-Aus) + echtgeld + Tradeify; alle anderen Konten und Planer bitgleich. Einstellungen in tl_regeln.tradeify (SQL
+# sql/2026-11-30_tr1_tradeify_live.sql), Standard in tradeify_live.TL_STANDARD.
+try:
+    import tradeify_live as tl_mod   # eigenes Modul wie rtp_topstep (Selbsttest tools/selftest_tl1_tradeify_live.py)
+except Exception as _tl_e:
+    tl_mod = None
+    print(f"[tradeify-live] ⚠️ tradeify_live nicht ladbar: {type(_tl_e).__name__}: {_tl_e}", flush=True)
+TL_CACHE_S = 60
+TL_FIRMA_KEY = "tradeify"   # = namen[0] der Tradeify-Regel — Schlüssel des Firmen-Abstands
+TL_GRUND_AUS = "Tradeify Live aus (tl_regeln.aktiv = false, Not-Aus) — Konto plant nicht"
+_tl_cache = {"at": 0.0, "regel": None, "aktiv": False}
+
+
+def _tl_lesen(frisch=False):
+    """→ (tl_regeln.tradeify | None, aktiv), 60 s gemerkt. Tabelle fehlt / nicht lesbar → (None, False) = Tradeify-Live-Konten planen nicht
+    (fail-closed, nie über den normalen Tradeify-Weg)."""
+    if not frisch and time.time() - _tl_cache["at"] < TL_CACHE_S:
+        return _tl_cache["regel"], _tl_cache["aktiv"]
+    try:
+        z1 = (sb_select("tl_regeln", {"select": "tradeify,aktiv", "id": "eq.1"}) or [{}])[0] or {}
+        regel, aktiv = z1.get("tradeify"), z1.get("aktiv") is True
+    except Exception as e:
+        if time.time() - (_tl_cache.get("fehler_at") or 0) > 3600:
+            _tl_cache["fehler_at"] = time.time()
+            print(f"[tradeify-live] tl_regeln nicht lesbar ({type(e).__name__}: {str(e)[:120]}) — Tradeify Live plant nicht (SQL eingespielt?)", flush=True)
+        regel, aktiv = None, False
+    _tl_cache.update(at=time.time(), regel=regel if isinstance(regel, dict) else None, aktiv=aktiv)
+    return _tl_cache["regel"], _tl_cache["aktiv"]
+
+
+def tl_ist_konto(konto):
+    """REIN (testbar): Tradeify-Futures-Konto (nie Tradeify CFD) mit Live-Add-on (accounts.echtgeld = true), account_type funded."""
+    k = konto or {}
+    f = str(k.get("firm") or "").lower()
+    return (k.get("echtgeld") is True and "tradeify" in f and "cfd" not in f and str(k.get("account_type") or "").lower() == "funded")
+
+
+def tl_monat_start(pl, monat, netto, start, groesse):
+    """REIN (testbar): Profit-Stand am Monatsanfang → Stand vor dem ersten Trade dieses Monats (bal_start des frühesten Plans mit started_at im Monat),
+    sonst der heutige Stand (noch kein Trade im Monat — der erste Trade legt ihn fest)."""
+    im = sorted((str(p.get("started_at")), p.get("bal_start")) for p in pl or () if p.get("started_at")
+                and str(_cme_handelstag(p.get("started_at")) or "")[:7] == monat   # CME-Monat wie cme_tag (Gegenblick: nicht der UTC-Monat)
+                and _wd_num(p.get("bal_start")) is not None)
+    if im:
+        v = tl_mod.tl_netto(im[0][1], start, groesse) if tl_mod is not None else None
+        if v is not None:
+            return v
+    return netto
+
+
+def tl_hoch_eod(verlauf, konto_id, netto, start, groesse):
+    """REIN (testbar): höchster belegter Stand (Profit) für den Trailing-Boden — Start- und End-Balance der eigenen Pläne (1 Trade je Tag → End =
+    Tagesschluss) und der heutige Stand vor dem Trade (= letzter Tagesschluss), nie unter 0 (das Konto startet bei 0). liq_peak taugt hier nicht:
+    es verwirft Werte ≤ 0 (0-basiert)."""
+    werte = [netto or 0.0, 0.0]
+    for z in verlauf or ():
+        if str(z.get("master_account_id")) != str(konto_id):
+            continue
+        for k in ("bal_start", "bal_end"):
+            v = tl_mod.tl_netto(z.get(k), start, groesse) if tl_mod is not None else None
+            if v is not None:
+                werte.append(v)
+    return max(werte)
+
+
+def tl_konto_rechnen(cfg, a, balance, groesse, pl, verlauf, cme_tag, rnd, sppl=None):
+    """Tradeify-Live-Trade des Tages → dict wie fdp_konto_rechnen (aktion planen | ziel | aus, tp, sl, kontrakte, Hedge-Felder, liq, ziel, start, tp_art)
+    + tl {…} für die Plan-Kennung. Alles in Profit-$ (0-basiert): balance/liq/ziel/start im Ergebnis sind Profit."""
+    if tl_mod is None:
+        return {"aktion": "aus", "grund": "Tradeify Live: Modul tradeify_live fehlt"}
+    sb = a.get("starting_balance")
+    netto = tl_mod.tl_netto(balance, sb, groesse)
+    if netto is None:
+        return {"aktion": "aus", "grund": "Tradeify Live: Balance fehlt — ↻ Balance lesen"}
+    monat = str(cme_tag or "")[:7]
+    m0 = tl_monat_start(pl, monat, netto, sb, groesse)
+    z = tl_mod.tl_ziel(cfg, a.get("id"), monat)
+    hoch = tl_hoch_eod(verlauf, a.get("id"), netto, sb, groesse)
+    boden = tl_mod.tl_boden(cfg, hoch)
+    t = tl_mod.tl_pump(cfg, z, round(netto - m0, 2), netto, boden, rnd)
+    basis_r = {"ziel": round(m0 + z, 2), "start": m0, "liq": boden, "stufe": None, "dll": None, "minis": None, "balance": netto, "grund": t.get("grund", ""),
+               "tl": {"phase": "pump", "monat": monat, "z": z, "monat_start": m0, "monat_profit": t.get("monat_profit"), "rest": t.get("rest"),
+                      "hoch_eod": hoch, "boden": boden, "luft": t.get("luft")}}
+    if t["aktion"] != "planen":
+        return dict(basis_r, aktion=t["aktion"])
+    offen = tl_mod.tl_hedge_basis(cfg, t["luft"])
+    h = fdp_hedge(offen, netto, boden, t["tp"], t["sl"], t["kontrakte"], ppl=FDP_NQ_PPL, sppl=sppl or FDP_SLAVE_PPL) if offen else None
+    if not h:
+        return dict(basis_r, aktion="aus", grund="Tradeify Live: Hedge nicht rechenbar (Abstand zum Boden)")
+    return dict(basis_r, **h, aktion="planen", tp=t["tp"], sl=t["sl"], kontrakte=t["kontrakte"], instr="nq", offen_eur=offen, tp_art="tl_pump")
+
+
+def tl_notiz(r, auto_k):
+    """Plan-Notiz eines Tradeify-Live-Trades (Anzeige), Werte 0-basiert wie in TradingView."""
+    s = r.get("tl") or {}
+    return (f"Tradeify Live{'' if auto_k else ' · Vorschlag'} · Pump · Monatsziel +{_liq_de(s.get('z'))} $ ({s.get('monat')}, ab {_liq_de(s.get('monat_start'))} $) · "
+            f"Rest {_liq_de(s.get('rest'))} $ · SL {_liq_de(r.get('sl'))} $ · {r.get('kontrakte')} NQ · Boden {_liq_de(s.get('boden'))} $ (Hoch {_liq_de(s.get('hoch_eod'))} $) · "
+            f"Hedge {_liq_de(r.get('offen_eur'))} € ({_ap_de(r.get('verhaeltnis'), 3)} € je $ Abstand)")
+
+
 def fdp_an_ids(an, firmen, uid):
     """AP4 (Finn 30.11.2026: „Bei den Funded-Planern, Marco, kannst du bei Apex wieder einschalten.“ — dann „Chris auch einschalten.“). REIN RECHNEND
     (testbar): eingeschaltete Firmen einer ID + Firmen mit an=false, deren Regel diese ID in `an_ids` freigibt (Liste von user_id-Texten). So bleibt
@@ -52758,7 +52866,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         erg["msg"] = "Wochenende — kein CME-Handelstag"
         return erg
     _k_sel = ("id,user_id,name,firm,external_id,account_type,auto_planer,tv_balance,tv_balance_at,max_drawdown,waiting_payout_since,starting_balance,created_at,"
-              "account_size,topstep_balance,topstep_last_check,meta_api_balance,meta_api_last_check")   # SB1: Startwert-Prüfung (Lese-Felder, Größe)
+              "account_size,topstep_balance,topstep_last_check,meta_api_balance,meta_api_last_check,echtgeld")   # SB1: Startwert-Prüfung (Lese-Felder, Größe); TR1: echtgeld
     konten = _sb_all("accounts", {"select": _k_sel, "user_id": "in.(" + ",".join(uids) + ")", "account_type": "eq.funded"}) if uids else []
     if sk_uids:
         # SK1: Apex-Konten (funded UND winning_days) der Striking-IDs dazu — auch, wenn die ID nicht in der Funded-Planer-Liste steht
@@ -52778,17 +52886,31 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                                        if str(a.get("id")) not in _da]
         except Exception as e:
             print(f"[rtp] ⚠️ RTP-Konten nicht lesbar ({type(e).__name__}: {e}) — nur die schon gelesenen in diesem Lauf", flush=True)
+    # TR1 TRADEIFY LIVE: Konten mit echtgeld (Live-Add-on) dazu — auch, wenn die ID nicht in der Funded-Planer-Liste steht; ids_aus nie
+    tl_regel, tl_aktiv = _tl_lesen()
+    try:
+        _da = {str(a.get("id")) for a in konten or []}
+        _aus_t = _fdp_ids_aus()
+        konten = (konten or []) + [a for a in (_sb_all("accounts", {"select": _k_sel, "echtgeld": "is.true", "account_type": "eq.funded",
+                                                                    "firm": "ilike.*tradeify*"}) or [])
+                                   if str(a.get("id")) not in _da and str(a.get("user_id")) not in _aus_t and (nur_ids is None or str(a.get("user_id")) in nur_ids)]
+    except Exception as e:
+        print(f"[tradeify-live] ⚠️ Live-Konten nicht lesbar ({type(e).__name__}: {e}) — nur die schon gelesenen in diesem Lauf", flush=True)
     sk_ids = {str(a["id"]) for a in konten or [] if sk_ist_konto(a, sk_uids)}
     sk_cfg = sk_apex.sk_cfg(sk_regel) if (sk_ids and sk_apex is not None) else None
     sk_zfeld = (_sk_zyklus_felder(sorted(sk_ids)) if sk_ids else {}) or {}
     rtp_ids = {str(a["id"]) for a in konten or [] if rtp_ist_konto(a, rtp_uids)} - sk_ids
     rtp_cfg = rtp_mod.rtp_cfg(rtp_regel) if (rtp_ids and rtp_mod is not None) else None
-    uids_abstand = list(dict.fromkeys(list(uids) + sorted(sk_uids) + sorted(rtp_uids)))   # SK1/TS1: Firmen-Abstand/Big Trades auch über die Pläne der Add-on-IDs
+    # TR1: Tradeify-Live-Konten (echtgeld) — nie Striking/RTP; nie über den normalen Tradeify-Weg (Pump2)
+    tl_ids = {str(a["id"]) for a in konten or [] if tl_ist_konto(a)} - sk_ids - rtp_ids
+    tl_cfg = tl_mod.tl_cfg(tl_regel) if (tl_ids and tl_mod is not None) else None
+    uids_abstand = list(dict.fromkeys(list(uids) + sorted(sk_uids) + sorted(rtp_uids)
+                                      + sorted({str(a.get("user_id")) for a in konten or [] if str(a.get("id")) in tl_ids})))   # SK1/TS1/TR1: Firmen-Abstand/Big Trades auch über die Pläne der Add-on-IDs
     _ktx = ap_unt_kontext()   # UNT4: eingeschaltete Firmen + Werte je Unternehmen der ID (Standard + Abweichung), ohne Abweichung = an
     # AP4: + Firmen mit an=false, die diese ID über an_ids freigeben (fdp_an_ids) — gilt für Auswahl, nicht_im_planer und Startwert-Filter gleich
     an_von = lambda u: fdp_an_ids(an if fd_unt_reg(reg, "futures", u, _ktx, True) is reg else fd_unt_an(reg, "futures", u, _ktx, True), firmen, u)   # noqa: E731 — streng (S2)
     _alle_k = ap_deaktiviert_anwenden(konten) or []
-    konten = [a for a in _alle_k if str(a.get("id")) in sk_ids or str(a.get("id")) in rtp_ids   # SK1/TS1: Add-on-Konten am Firmen-/Größen-Schalter vorbei
+    konten = [a for a in _alle_k if str(a.get("id")) in sk_ids or str(a.get("id")) in rtp_ids or str(a.get("id")) in tl_ids   # SK1/TS1/TR1: Add-on-Konten am Firmen-/Größen-Schalter vorbei
               or (ap_regel_finden(an_von(a.get("user_id")), a.get("firm"))
                   and fdp_groesse_an(ap_regel_finden(an_von(a.get("user_id")), a.get("firm")), a))]   # LF1: Größe mit an: false wie Firma aus
     archiv = _ap_archiviert()
@@ -52799,7 +52921,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                                    "balance": (lambda v, bs: None if v is None else round(v + bs, 2))(_wd_num(a.get("tv_balance")), fdp_express_basis(a, _wd_konto_groesse(a))),   # Express absolut wie der Hauptweg (Prüfer)
                                    "grund": FDP_GRUND_FIRMA_AUS if not ap_regel_finden(an_von(a.get("user_id")), a.get("firm")) else FDP_GRUND_GROESSE_AUS}
                                   for a in _alle_k if str(a.get("id")) not in archiv and _ap_norm(a.get("firm")) not in AP_STILL_FIRMEN
-                                  and str(a.get("id")) not in sk_ids and str(a.get("id")) not in rtp_ids   # SK1/TS1: eigener Grund in ausgelassen[]
+                                  and str(a.get("id")) not in sk_ids and str(a.get("id")) not in rtp_ids and str(a.get("id")) not in tl_ids   # SK1/TS1/TR1: eigener Grund in ausgelassen[]
                                   and not (ap_regel_finden(an_von(a.get("user_id")), a.get("firm"))
                                            and fdp_groesse_an(ap_regel_finden(an_von(a.get("user_id")), a.get("firm")), a))]   # LF1
     except Exception as _e:
@@ -52825,6 +52947,13 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     offen_alle = _sb_all("trade_plans", {"select": "user_id,master_firm,start_um,started_at,status,route,orbit_v3,hedge_eur,winning_day,"
                                                    "fp_start:mt5_baseline->funded_plan->>start_um",
                                          "user_id": "in.(" + ",".join(uids_abstand) + ")", "status": "in.(planned,open)"}) if ids else []
+    tl_verlauf_fehler = False
+    if tl_ids:   # TR1 (Gegenblick): der Trailing-Boden der Live-Konten hängt am Verlauf — Lesefehler → kein Trade (fail-closed), nie ein stilles []
+        try:
+            _liq_verlauf_laden(sorted(tl_ids), streng=True)
+        except Exception as e:
+            tl_verlauf_fehler = True
+            print(f"[tradeify-live] Verlauf nicht lesbar ({type(e).__name__}: {str(e)[:120]}) — Live-Konten planen nicht", flush=True)
     verlauf = _liq_verlauf_laden(ids)
     lregeln = _liq_regeln_laden()
     je_plan = {}
@@ -52888,6 +53017,11 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         kosten = rtp_kosten.get(aid) if isinstance(rtp_kosten, dict) else None
         return rtp_konto_rechnen(rtp_cfg, a, balance, basis, g, fdp_tage(pl), liq, _tv, kosten, rnd, sppl=sppl, payouts=payouts.get(aid)), \
             {"nr": 1, "ab": None, "start": basis}
+
+    def tl_rechnen(a, pl, balance, g):
+        """TR1: Tradeify-Live-Trade des Tages (tl_konto_rechnen) — Profit-$, Boden aus den eigenen Plan-Balancen, Monat = Plan-Tag."""
+        sppl = fusion_sppl(None, a.get("user_id")) if "fusion_sppl" in globals() else None
+        return tl_konto_rechnen(tl_cfg, a, balance, g, pl, verlauf, cme_heute, rnd, sppl=sppl), {"nr": 1, "ab": None, "start": 0.0}
 
     def konto_rechnen(a, pl, balance, g, regel, jg, kt_fest=None):
         zy = fdp_zyklus(g, payouts.get(str(a["id"])), pl)
@@ -52960,15 +53094,24 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                 erg["ausgelassen"].append(dict(zeile, grund=RTP_GRUND_AUS)); continue
             if rtp_cfg is None:
                 erg["ausgelassen"].append(dict(zeile, grund="RTP: Modul rtp_topstep fehlt")); continue
-        if not jg and not ist_sk and not ist_rtp:
+        ist_tl = aid in tl_ids   # TR1: Tradeify Live (echtgeld) — eigener Rechenweg wie RTP
+        if ist_tl:
+            zeile["tl_konto"] = True   # eigener Schlüssel (r["tl"] ist das Dict aus tl_konto_rechnen)
+            if not tl_aktiv:
+                erg["ausgelassen"].append(dict(zeile, grund=TL_GRUND_AUS)); continue
+            if tl_cfg is None:
+                erg["ausgelassen"].append(dict(zeile, grund="Tradeify Live: Modul tradeify_live fehlt")); continue
+            if tl_verlauf_fehler:
+                erg["ausgelassen"].append(dict(zeile, grund="Tradeify Live: Verlauf nicht lesbar — Trailing-Boden unsicher, kein Trade")); continue
+        if not jg and not ist_sk and not ist_rtp and not ist_tl:
             erg["ausgelassen"].append(dict(zeile, grund=f"keine Werte für {int(g / 1000) if g else '?'}k im Funded-Planer")); continue
         try:   # Kontoliste im Reiter (E2d, 05.11.2026): Ziel-Fortschritt auch für Konten, die heute nicht gerechnet werden — ohne Würfel, ändert keinen Plan
-            if not ist_sk and not ist_rtp:
+            if not ist_sk and not ist_rtp and not ist_tl:
                 zeile["anzeige"] = fdp_konto_anzeige(g, jg, zeile["balance"], fdp_zyklus(g, payouts.get(aid), pl), fdp_tage, pl, aid)
         except Exception as e:
             print(f"[funded-plan] ⚠️ Anzeige {a.get('name')}: {type(e).__name__}: {e}", flush=True)
         lauf = [p for p in pl if p.get("status") in ("planned", "open", "review")]
-        if lauf and (ist_sk or ist_rtp):   # SK1/TS1: Add-on-Vorschläge nie über den normalen Weg nachrechnen (andere Rechnung)
+        if lauf and (ist_sk or ist_rtp or ist_tl):   # SK1/TS1/TR1: Add-on-Vorschläge nie über den normalen Weg nachrechnen (andere Rechnung)
             erg["ausgelassen"].append(dict(zeile, grund={"planned": "schon geplant", "open": "läuft gerade", "review": "wartet auf Nachlesung"}
                                            .get(lauf[0].get("status"), "Plan offen"), plan_id=lauf[0].get("id"))); continue
         if lauf:
@@ -53017,16 +53160,18 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             erg["ausgelassen"].append(dict(zeile, grund="Balance nicht live — ↻ Balance lesen")); continue
         try:
             r, zy = (sk_rechnen(a, pl, zeile["balance"], g) if ist_sk else rtp_rechnen(a, pl, zeile["balance"], g, _basis) if ist_rtp
+                     else tl_rechnen(a, pl, zeile["balance"], g) if ist_tl
                      else konto_rechnen(a, pl, zeile["balance"], g, regel, jg))
         except Exception as e:
             # S9-Stopp zu b8e6dc2b (03.11.2026): ein Konto mit kaputter Regel (z. B. neue Felder vor dem Code) bricht nie mehr den ganzen Lauf ab
             print(f"[funded-plan] ⚠️ Konto {a.get('name')} nicht rechenbar: {type(e).__name__}: {e}", flush=True)
             erg["ausgelassen"].append(dict(zeile, grund=f"nicht rechenbar ({type(e).__name__}) — Regel prüfen")); continue
         # SK1/TS1: Apex- bzw. Topstep-Regel kann aus sein — Firmen-Schlüssel dann aus der Konstante
-        r.update(zeile, zyklus=zy["nr"], groesse=g, firma_key=((regel or {}).get("namen") or [SK_FIRMA_KEY if ist_sk else RTP_FIRMA_KEY if ist_rtp else ""])[0])
-        if ist_sk and r["aktion"] == "ziel":
+        r.update(zeile, zyklus=zy["nr"], groesse=g, firma_key=((regel or {}).get("namen") or [SK_FIRMA_KEY if ist_sk else RTP_FIRMA_KEY if ist_rtp else TL_FIRMA_KEY if ist_tl else ""])[0])
+        if (ist_sk or ist_tl) and r["aktion"] == "ziel":
             # SK1: Ziel erreicht → nichts mehr planen, Konto wartet auf Payout (macht Finn) — NIE auf Winning Days umstellen wie der normale Weg
-            erg["ausgelassen"].append(dict(r, aktion="aus"))
+            # TR1: Monatsziel erreicht → Konto bleibt funded (der Reward zählt je Monat am selben Konto); Winning-Day-Phase = Stufe b
+            erg["ausgelassen"].append(dict(r, aktion="aus", grund=r.get("grund") or "Ziel erreicht"))
         elif r["aktion"] == "ziel":
             erg["ziel"].append(r)
         elif r["aktion"] != "planen":
@@ -53069,6 +53214,9 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         elif sk_ids and "apex" in str(b.get("master_firm") or "").lower():
             # SK1 (Prüfer 2): Apex-Regel aus (Apex-Pause) — bestehende Apex-Pläne belegen trotzdem den Firmen-Abstand der Striking-Starts
             belegt_firma.setdefault(gk(b.get("user_id"), SK_FIRMA_KEY), []).append(m)
+        elif tl_ids and "tradeify" in str(b.get("master_firm") or "").lower() and "cfd" not in str(b.get("master_firm") or "").lower():
+            # TR1: Tradeify-Regel aus — bestehende Tradeify-Pläne belegen trotzdem den Firmen-Abstand der Live-Starts
+            belegt_firma.setdefault(gk(b.get("user_id"), TL_FIRMA_KEY), []).append(m)
         elif rtp_ids and "topstep" in str(b.get("master_firm") or "").lower():
             # TS1: Topstep-Regel aus (an=false) — bestehende Topstep-Pläne (WD, Hand) belegen trotzdem den Firmen-Abstand der RTP-Starts
             belegt_firma.setdefault(gk(b.get("user_id"), RTP_FIRMA_KEY), []).append(m)
@@ -53113,7 +53261,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         start = mitternacht + timedelta(minutes=m)
         richtung = rnd.choice(("buy", "sell"))          # Apex ohne Waage (AP_WAAGE_OHNE_FIRMEN), Gegenrichtung sperrt die DB
         _pz = fdp_ziel_puffer_text(r.get("ziel_puffer"))   # FP-PUF: „ (TP = Rest … + Puffer …[, gedeckelt …])“ hinter dem Ziel, vor dem Hedge-Ende (fdp_notiz_basis)
-        notiz = "" if r.get("pump") else (f"Funded-Planer{'' if auto_k else ' · Vorschlag'} · Zyklus {r['zyklus']} · Ziel {_liq_de(r['ziel'])} ${_pz} · Liq {_liq_de(r['liq'])} $ · Stufe {r['stufe']} "
+        notiz = "" if (r.get("pump") or r.get("tl")) else (f"Funded-Planer{'' if auto_k else ' · Vorschlag'} · Zyklus {r['zyklus']} · Ziel {_liq_de(r['ziel'])} ${_pz} · Liq {_liq_de(r['liq'])} $ · Stufe {r['stufe']} "
                  f"(Daily Loss {_liq_de(r['dll'])} $) · " + (f"offene Kosten {_liq_de(r['offen_eur'])} €" if not r.get("hedge_quelle") else
                  # FH1 B (10.11.2026) / HB1 (16.11.2026): Hedge-Basis = theoretische Kosten eines frischen Kontos (Satz × Abstand), echte offene Kosten daneben
                  f"Hedge-Basis {_liq_de(r['offen_eur'])} € = theoretische Kosten (frisches Konto) · echt {_liq_de(r.get('offen_kosten_eur'))} €" if r.get("hedge_basis") == "pump_b" else
@@ -53146,6 +53294,8 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             notiz = sk_notiz(r, auto_k)   # SK1: eigene Notiz (kleiner / Pump / letzter Trade, Rest, Deckel, Tage)
         if r.get("rtp"):
             notiz = rtp_notiz(r, auto_k)  # TS1: eigene Notiz (Tag 1 / Pump / Rest, Ziel, DLL, Nova 0-basiert)
+        if r.get("tl"):
+            notiz = tl_notiz(r, auto_k)   # TR1: eigene Notiz (Monatsziel, Rest, Boden, Hedge — 0-basiert wie TradingView)
         if r.get("startwert"):
             notiz += f" · {AP_STARTWERT_TEXT}"   # SB1: Plan aus dem Startwert, nicht aus einer Lesung
         zeilen.append({
@@ -53163,6 +53313,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                                                  **({"pump": mb_pump["pump"]} if mb_pump.get("pump") else {}),   # FF2
                                                  **({"striking": dict(r["striking"], instr=r.get("instr"))} if r.get("striking") else {}),   # SK1: Kennung + Stand
                                                  **({"rtp": dict(r["rtp"], tag_verlust=r.get("tag_verlust") or 0.0)} if r.get("rtp") else {}),   # TS1: Kennung + Stand
+                                                 **({"tradeify_live": dict(r["tl"])} if r.get("tl") else {}),   # TR1: Kennung + Stand (Phase, Monat, Ziel, Boden)
                                                  start_um=start.astimezone(timezone.utc).isoformat()),
                              **({"kette": mb_pump["kette"]} if mb_pump.get("kette") else {})}})
         erg["geplant"].append(dict(r, start=start.strftime("%H:%M"), start_um=start.astimezone(timezone.utc).isoformat(), richtung=richtung,
