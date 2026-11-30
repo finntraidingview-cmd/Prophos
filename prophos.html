@@ -1793,6 +1793,11 @@
   #adm-pane-zm .zm-payouts-kopf{font-size:12px;font-weight:600;color:var(--ink-2);margin:16px 4px 4px;padding-top:12px;border-top:1px solid var(--border-soft)} #adm-pane-zm .zm-payouts-kopf span{font-weight:400;color:var(--sub)}
   #adm-pane-zm .zm-payout{display:grid;grid-template-columns:minmax(0,1.2fr) 120px minmax(0,1.6fr) auto;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--border-soft)}
   #adm-pane-zm .zm-payout:last-child{border-bottom:0}
+  #adm-pane-zm .zm-firma-zeile{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;gap:12px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--border-soft)}   /* FI7 */
+  #adm-pane-zm .zm-chips{display:flex;flex-wrap:wrap;gap:6px}
+  #adm-pane-zm .zm-chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 4px 2px 9px;border-radius:999px;background:var(--surface-tint);color:var(--ink-2)}
+  #adm-pane-zm .zm-chip button{border:0;background:none;color:var(--sub-2);cursor:pointer;font-size:12px;padding:0 4px;border-radius:999px} #adm-pane-zm .zm-chip button:hover{color:var(--danger)}
+  @media (max-width:820px){ #adm-pane-zm .zm-firma-zeile{grid-template-columns:minmax(0,1fr) auto} #adm-pane-zm .zm-firma-zeile .zm-chips{grid-column:1 / -1;order:3} }
   #adm-pane-zm .zm-psel{border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:12.5px;padding:4px 6px;max-width:170px}
   @media (max-width:820px){ #adm-pane-zm .zm-payout{grid-template-columns:minmax(0,1fr) auto} #adm-pane-zm .zm-payout .zm-q,#adm-pane-zm .zm-payout .zm-akt{grid-column:1 / -1;justify-content:flex-start} }
   #adm-pane-zm .zm-auf .zm-auf-titel{font-size:11.5px;color:var(--sub);margin:12px 0 4px;font-weight:600}   /* FI4: Käufe je Zahlungsmittel */
@@ -15207,6 +15212,7 @@
               </div>
               <div id="zm-form-box"></div>
               <div id="zm-ids"></div>
+              <div id="zm-firmen"></div>
               <div id="zm-payouts"></div>
             </div>
             <p style="font-size:11.5px;color:var(--sub-2);margin:14px 2px 0;line-height:1.6">
@@ -16249,7 +16255,7 @@
         </div>
         <!-- FI4 (30.11.2026): „bezahlt mit“ — Zahlungsmittel der ID, vorausgewählt Standard; ohne Zahlungsmittel bleibt das Feld weg (Kauf wie bisher) -->
         <div class="field" id="ac-zm-feld" hidden>
-          <label>Bezahlt mit</label>
+          <label>Bezahlt mit <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
           <select class="input" id="ac-zm"></select>
         </div>
         <div class="field">
@@ -16677,7 +16683,7 @@
           <input class="input mono" id="bulk-cost" type="number" step="0.01" placeholder="z.B. 149" autocomplete="off">
         </div>
         <div class="field" id="bulk-zm-feld" hidden>
-          <label>Bezahlt mit (alle Accounts)</label>
+          <label>Bezahlt mit (alle Accounts) <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
           <select class="input" id="bulk-zm"></select>
         </div>
         <div class="field">
@@ -25300,6 +25306,27 @@
     /* FI6 PAYOUT „AUF DER BANK“ (Finn: „wenn ich einen Payout abhake bei Apex … dass ich einzeln sehe ‚es kam jetzt auf die Bank‘“; nur Firmen mit
      * Auszahlungsweg Bank — Tabelle payout_wege, heute Apex + Topstep). Erhaltene Payouts der ID: unterwegs → Konto wählen (Standard-Konto vorausgewählt)
      * + „Auf der Bank ✓“; angekommen → Tag + Konto, „zurück“. Daten aus /admin/zahlungsmittel (payouts), Klick PATCH …/payout-bank. */
+    /* FI7 STANDARD JE FIRMA (Finn: „… für jede einzelne Propfirma eine Standardzahlungsmethode, weil manche brauchen es halt eh — und die gruppieren“):
+     * je aktives Zahlungsmittel eine Zeile mit den Firmen-Chips, die es als Standard nutzen (× entfernt), „+ Firma“ wählt aus den Firmen der ID
+     * (eine schon anders belegte Firma zieht um). Beim Kauf gilt: gewählt > Firmen-Standard > ★ Standard (Trigger, sql/…_fi7_…). PATCH /admin/zahlungsmittel/firma. */
+    function zmFirmenHtml(uid){
+      if(!zmDaten?.firmen_std_da) return ''
+      const zms = (zmDaten.zahlungsmittel || []).filter(z => String(z.user_id) === uid && z.aktiv !== false)
+      if(!zms.length) return ''
+      const std = (zmDaten.firmen_std || {})[uid] || [], firmen = (zmDaten.firmen || {})[uid] || []
+      const norm = f => String(f || '').trim().toLowerCase()
+      const belegt = new Map(std.map(r => [norm(r.firma), r]))
+      const allg = zms.find(z => z.standard)
+      return `<div class="zm-payouts-kopf">Standard je Firma <span>· sonst gilt ★ ${zmEsc(allg ? allg.name : 'der allgemeine Standard')} · beim Kauf von Hand umwählbar</span></div>` + zms.map(z => {
+        const chips = std.filter(r => String(r.zahlungsmittel_id) === String(z.id)).sort((a, b) => String(a.firma).localeCompare(String(b.firma), 'de'))
+        const opts = firmen.filter(f => String(belegt.get(norm(f))?.zahlungsmittel_id || '') !== String(z.id))
+        return `<div class="zm-firma-zeile" data-zm-fz="${zmEsc(z.id)}">
+          <div class="zm-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}</div>
+          <div class="zm-chips">${chips.length ? chips.map(r => `<span class="zm-chip">${zmEsc(r.firma)}<button type="button" data-zm-fweg="${zmEsc(r.firma)}" title="${zmEsc(r.firma)} wieder über den allgemeinen Standard">×</button></span>`).join('') : '<span class="zm-q">–</span>'}</div>
+          <div class="zm-akt">${`<select class="zm-psel" data-zm-fneu><option value="">+ Firma</option>${opts.map(f => { const b = belegt.get(norm(f)); const bei = b ? zms.find(x => String(x.id) === String(b.zahlungsmittel_id)) : null
+            return `<option value="${zmEsc(f)}">${zmEsc(f)}${bei ? ' (jetzt ' + zmEsc(bei.name) + ')' : ''}</option>` }).join('')}<option value="__andere">Andere Firma …</option></select>`}</div>
+        </div>` }).join('')
+    }
     const zmHeute = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
     function zmPayoutsHtml(uid){
       const l = (zmDaten?.payouts || []).filter(p => String(p.user_id) === uid)
@@ -25371,6 +25398,7 @@
         + kp('davon Konten', zmEsc(fsEur.format(eurK)), `${nK} ${nK === 1 ? 'Konto' : 'Konten'}`, 'fs-bank')
         + kp('Standard', std ? '★' : '–', std ? zmEsc(std.name) : 'noch keins — ☆ in der Liste setzen')
       if($('zm-payouts')) $('zm-payouts').innerHTML = zmPayoutsHtml(uid)   // FI6
+      if($('zm-firmen')) $('zm-firmen').innerHTML = zmFirmenHtml(uid)      // FI7
       const box = $('zm-ids'); box.innerHTML = ''
       if(zmDaten && !l.length) box.innerHTML = '<div class="zm-leer-id">Noch kein Zahlungsmittel — „+ Zahlungsmittel“ (Wallet oder Konto).</div>'
       for(const { z, sd, eur } of zeilen){
@@ -25483,6 +25511,28 @@
     $('zm-archiv')?.addEventListener('change', () => zmRender())
     $('zm-form-box')?.addEventListener('click', ev => zmKlick(ev))
     $('zm-ids')?.addEventListener('click', ev => zmKlick(ev))
+    // FI7: eigene Verdrahtung „Standard je Firma“
+    async function zmFirmaSetzen(firma, zid){
+      const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
+      try{
+        await rgApi('/admin/zahlungsmittel/firma?ansicht=admin', { method: 'PATCH', body: JSON.stringify({ user_id: zmDetail, firma, zahlungsmittel_id: zid || null }) })
+        await zmLaden()
+        m.className = 'zm-msgzeile gut'; m.textContent = zid ? `${firma}: Standard gesetzt.` : `${firma}: wieder über den allgemeinen Standard.`
+      }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); try{ await zmLaden() }catch(_){ zmRender() } }   // Stand aus der DB zeigen
+    }
+    $('zm-firmen')?.addEventListener('change', ev => {
+      const sel = ev.target.closest('[data-zm-fneu]'); if(!sel || !sel.value) return
+      const zid = sel.closest('[data-zm-fz]')?.dataset.zmFz
+      // Gegenblick FI7: auch eine Firma, bei der die ID noch kein Konto hat (erster Kauf steht bevor) — Name wie im Feld „Firma“ beim Kauf
+      const firma = sel.value === '__andere' ? String(prompt('Firma (wie beim Konto-Kauf geschrieben):') || '').trim() : sel.value
+      if(!firma){ sel.value = ''; return }
+      sel.disabled = true
+      zmFirmaSetzen(firma, zid)
+    })
+    $('zm-firmen')?.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-zm-fweg]'); if(!b) return
+      b.disabled = true; zmFirmaSetzen(b.dataset.zmFweg, null)
+    })
     // FI6: eigene Verdrahtung der Payout-Zeilen
     $('zm-payouts')?.addEventListener('click', async ev => {
       const t = ev.target.closest('[data-zm-pbank],[data-zm-pzurueck]'); if(!t) return
@@ -53950,7 +54000,7 @@
       if(String(id).startsWith('z:')){
         const v = bulkZentral.find(x => 'z:' + x.id === String(id)); if(!v) return
         const w = x => x != null ? x : ''
-        bEl.firm.value = v.firm || ''; bEl.type.value = v.account_type || 'challenge'
+        bEl.firm.value = v.firm || ''; bEl.firm.dispatchEvent(new Event('zm-firma')); bEl.type.value = v.account_type || 'challenge'
         bEl.size.value = v.account_size || v.starting_balance || BULK_STD_GROESSE; bEl.balance.value = v.starting_balance || v.account_size || BULK_STD_GROESSE; bEl.cost.value = w(v.purchase_cost); bEl.maxdd.value = w(v.max_drawdown)
         if(bEl.maxDailyDd) bEl.maxDailyDd.value = w(v.max_daily_drawdown)
         if(bEl.maxLossTrade) bEl.maxLossTrade.value = w(v.max_loss_per_trade)
@@ -53963,7 +54013,7 @@
       }
       const t = bulkTemplates.find(x => String(x.id) === String(id))
       if(!t) return
-      bEl.firm.value     = t.firm || ''
+      bEl.firm.value     = t.firm || ''; bEl.firm.dispatchEvent(new Event('zm-firma'))   // FI7: Firmen-Standard im Feld „Bezahlt mit“
       bEl.type.value     = t.account_type || 'phase1'
       bEl.size.value     = t.account_size != null ? t.account_size : BULK_STD_GROESSE
       bEl.cost.value     = t.purchase_cost != null ? t.purchase_cost : ''
@@ -63515,7 +63565,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2373'
+  const OS_TAB_BUILD = '2026-09-22.2374'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -86560,11 +86610,21 @@
    * der Ziel-ID laden (GET /zahlungsmittel/auswahl; eigene ID immer, fremde nur mit Admin-Gate), Standard vorausgewählt. Kein Zahlungsmittel,
    * Fehler oder langsames Netz → Feld bleibt weg und der Kauf läuft wie bisher (Trigger setzt den Standard) — das Anlegen wartet nie hierauf. */
   const _zmAuswahlStand = {}   // select-id → user_id, für die zuletzt gefüllt wurde
-  window._zmGewaehlt = selId => { const el = document.getElementById(selId); return el && !el.closest('[hidden]') && /^[0-9a-f-]{36}$/i.test(el.value) ? el.value : '' }
+  // FI7: nur eine von Hand geänderte Wahl wird mitgeschickt — sonst entscheidet der Trigger je Konto: Firmen-Standard der ID > allgemeiner Standard
+  // (im Bulk kann jede Zeile eine andere Firma haben; die Vorauswahl im Feld zeigt nur, was der Trigger nehmen wird)
+  window._zmGewaehlt = selId => { const el = document.getElementById(selId); return el && !el.closest('[hidden]') && el.dataset.manuell === '1' && /^[0-9a-f-]{36}$/i.test(el.value) ? el.value : '' }
+  // Vorauswahl nach Firma: Firmen-Standard (firmen_std aus /zahlungsmittel/auswahl), sonst der allgemeine Standard — nie über eine Hand-Wahl
+  function zmVorauswahl(sel, firma){
+    if(!sel || sel.dataset.manuell === '1' || !sel._zm) return
+    const f = String(firma || '').trim().toLowerCase(), ziel = (f && sel._zm.fstd[f]) || sel._zm.std
+    if(ziel && [...sel.options].some(o => o.value === ziel)) sel.value = ziel
+    const hinw = sel.parentElement?.querySelector('.zm-firma-hinweis')
+    if(hinw) hinw.textContent = f && sel._zm.fstd[f] ? `Standard für ${String(firma).trim()}` : ''
+  }
   async function zmAuswahlFuellen(selId, feldId, uid){
     const sel = document.getElementById(selId), feld = document.getElementById(feldId)
     if(!sel || !feld) return
-    feld.hidden = true; sel.innerHTML = ''; _zmAuswahlStand[selId] = uid
+    feld.hidden = true; sel.innerHTML = ''; _zmAuswahlStand[selId] = uid; sel.dataset.manuell = ''; sel._zm = null
     if(!uid || typeof WATCHER_HOME === 'undefined') return
     try{
       const { data: { session } } = await supabase.auth.getSession()
@@ -86574,13 +86634,19 @@
       const d = await r.json().catch(() => ({}))
       if(_zmAuswahlStand[selId] !== uid || !r.ok || !d.ok || !Array.isArray(d.zahlungsmittel) || !d.zahlungsmittel.length) return   // inzwischen andere ID / nichts da
       sel.innerHTML = d.zahlungsmittel.map(z => `<option value="${escapeHtml(z.id)}"${z.standard ? ' selected' : ''}>${escapeHtml(z.name)} · ${z.art === 'wallet' ? 'Wallet' : 'Konto'}${z.standard ? ' (Standard)' : ''}</option>`).join('')
+      sel._zm = { std: (d.zahlungsmittel.find(z => z.standard) || {}).id || '', fstd: (d.firmen_std && typeof d.firmen_std === 'object') ? d.firmen_std : {} }
       feld.hidden = false
+      zmVorauswahl(sel, document.getElementById(feld.dataset.firmaFeld || '')?.value)   // Firma steht evtl. schon (Vorbefüllen / Vorlage)
     }catch(_){ /* Feld bleibt weg — Kauf geht über den Standard */ }
   }
-  for(const [modalId, selId, feldId, ziel] of [['addAccountModal', 'ac-zm', 'ac-zm-feld', () => window._kontoFuer?.uid || currentUserId],
-                                                ['bulkAddModal', 'bulk-zm', 'bulk-zm-feld', () => window._bulkZielUid?.() || currentUserId]]){
+  for(const [modalId, selId, feldId, ziel, firmaId] of [['addAccountModal', 'ac-zm', 'ac-zm-feld', () => window._kontoFuer?.uid || currentUserId, 'ac-firm'],
+                                                         ['bulkAddModal', 'bulk-zm', 'bulk-zm-feld', () => window._bulkZielUid?.() || currentUserId, 'bulk-firm']]){
     const m = document.getElementById(modalId)
     if(!m) continue
+    const sel = document.getElementById(selId), fEl = document.getElementById(firmaId)
+    if(document.getElementById(feldId)) document.getElementById(feldId).dataset.firmaFeld = firmaId
+    sel?.addEventListener('change', () => { sel.dataset.manuell = '1'; const h = sel.parentElement?.querySelector('.zm-firma-hinweis'); if(h) h.textContent = 'von Hand gewählt' })   // FI7
+    for(const ev of ['input', 'change', 'zm-firma']) fEl?.addEventListener(ev, () => zmVorauswahl(sel, fEl.value))   // FI7: Firma getippt/gewählt → Firmen-Standard zeigen
     // eigene Verdrahtung je Fenster: beim Öffnen (Klasse open) einen Takt warten — Ziel-ID (_kontoFuer / Kaufliste) wird direkt danach gesetzt
     let warOffen = m.classList.contains('open')   // nur beim Übergang zu → offen füllen (sonst setzte ein späterer Klassenwechsel die Wahl zurück)
     new MutationObserver(() => { const offen = m.classList.contains('open'); if(offen && !warOffen) setTimeout(() => zmAuswahlFuellen(selId, feldId, ziel()), 0); warOffen = offen })
@@ -88542,7 +88608,7 @@
     openAccountModal(z.typ || 'challenge')
     const E = typeof accEls === 'object' ? accEls : null
     if(!E) return
-    if(E.firm) E.firm.value = z.firma && z.firma !== '?' ? z.firma : ''
+    if(E.firm){ E.firm.value = z.firma && z.firma !== '?' ? z.firma : ''; E.firm.dispatchEvent(new Event('zm-firma')) }   // FI7
     if(E.groesse) E.groesse.value = z.groesse || ''
     if(E.extId) E.extId.value = z.ext || ''
     if(E.type && z.typ) E.type.value = z.typ

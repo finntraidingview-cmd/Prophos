@@ -226,6 +226,21 @@ def _payouts_der_ids(uids, wege):
         return []
 
 
+def firma_norm(f):
+    """REIN RECHNEND (Selbsttest), FI7: Firmenname zum Vergleichen — wie der Trigger lower(btrim(firma))."""
+    return str(f or "").strip().lower()
+
+
+def _firmen_std(uids):
+    """zahlungsmittel_firma der IDs — Tabelle fehlt (SQL FI7 nicht eingespielt) → [] (dann gibt es den Bereich nicht)."""
+    if not uids:
+        return []
+    try:
+        return A["_sb_all"]("zahlungsmittel_firma", {"select": "user_id,firma,zahlungsmittel_id", "user_id": K._in(uids), "order": "user_id.asc,firma.asc"}) or []
+    except Exception:
+        return []
+
+
 def _tx_anzahl(ids):
     """Buchungen je Zahlungsmittel aus transactions. Fehlt die Spalte noch (SQL nicht eingespielt) → {} und ok=False."""
     if not ids:
@@ -331,6 +346,28 @@ def _verknuepfung(body, uid):
     return f, None
 
 
+def _firmen_daten(uids):
+    """FI7: Firmen-Standards je ID ({uid: [{firma, zahlungsmittel_id}]}) + die Firmen, die die ID hat ({uid: [firma]}, aus accounts) — für den
+    Bereich „Standard je Firma“. Ohne Tabelle: firmen_std_da false (Bereich bleibt weg)."""
+    try:
+        K._sb("GET", "zahlungsmittel_firma", {"select": "firma", "limit": "1"})
+        da = True
+    except Exception:
+        return {"firmen_std_da": False, "firmen_std": {}, "firmen": {}}
+    std = {}
+    for r in _firmen_std(uids):
+        std.setdefault(str(r["user_id"]), []).append({"firma": r.get("firma"), "zahlungsmittel_id": str(r.get("zahlungsmittel_id"))})
+    firmen = {}
+    try:
+        for a in A["_sb_all"]("accounts", {"select": "id,user_id,firm", "user_id": K._in(uids), "order": "id.asc"}) or [] if uids else []:
+            f = str(a.get("firm") or "").strip()
+            if f:
+                firmen.setdefault(str(a["user_id"]), {})[firma_norm(f)] = f
+    except Exception as e:
+        print(f"[zm] ⚠️ Firmen: {type(e).__name__}", flush=True)
+    return {"firmen_std_da": da, "firmen_std": std, "firmen": {u: sorted(v.values(), key=str.lower) for u, v in firmen.items()}}
+
+
 def _fehler(wo, e):
     print(f"[zm] ⚠️ {wo}: {type(e).__name__}", flush=True)   # nur der Typ — PostgREST-Fehler können Zeilenwerte tragen
     return jsonify({"ok": False, "error": f"Speichern/Lesen fehlgeschlagen ({type(e).__name__})"}), 502
@@ -425,7 +462,8 @@ def registrieren(app, ns, bank_app):
         except Exception as e:
             return _fehler("GET", e)
         return jsonify({"ok": True, "gruppe": next(x for x in gruppen if x["id"] == gid), "gruppen": gruppen, "personen": personen,
-                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts})
+                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts,
+                        **_firmen_daten(uids)})
 
     @app.route("/admin/zahlungsmittel/payout-bank", methods=["PATCH", "OPTIONS"])
     def admin_zahlungsmittel_payout_bank():
@@ -483,6 +521,50 @@ def registrieren(app, ns, bank_app):
         except Exception as e:
             return _fehler("payout-bank", e)
 
+    @app.route("/admin/zahlungsmittel/firma", methods=["PATCH", "OPTIONS"])
+    def admin_zahlungsmittel_firma():
+        """FI7: Firmen-Standard setzen/entfernen. PATCH {user_id, firma, zahlungsmittel_id} (gleiche ID, aktiv; ersetzt einen vorhandenen
+        Standard dieser Firma auch in anderer Schreibweise) | {user_id, firma, zahlungsmittel_id: null} = entfernen. Gate wie /admin/zahlungsmittel."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        uid = K._uuid(body.get("user_id"))
+        firma = re.sub(r"\s+", " ", str(body.get("firma") or "")).strip()[:80]
+        if not uid or not firma:
+            return jsonify({"ok": False, "error": "user_id und firma nötig"}), 400
+        if not B._uid_gruppe(uid) or not K._darf(erlaubt, B._uid_gruppe(uid)):
+            return jsonify({"ok": False, "error": "ID nicht freigegeben"}), 403
+        try:
+            zid = K._uuid(body.get("zahlungsmittel_id")) if body.get("zahlungsmittel_id") else ""
+            # Gegenblick FI7: erst prüfen, dann löschen — ein ungültiges Zahlungsmittel darf den bisherigen Firmen-Standard nicht wegnehmen
+            if zid:
+                z = K._sb("GET", "zahlungsmittel", {"select": "id,user_id,aktiv", "id": f"eq.{zid}"}) or []
+                if not z or str(z[0].get("user_id")) != uid or z[0].get("aktiv") is False:
+                    return jsonify({"ok": False, "error": "Zahlungsmittel gehört nicht zu dieser ID"}), 400
+            # alte Zeile(n) dieser Firma — auch andere Schreibweise — weg (Index auf lower(btrim(firma)) ließe sonst kein Upsert zu)
+            alte = [r for r in _firmen_std({uid}) if firma_norm(r.get("firma")) == firma_norm(firma)]
+            for r in alte:
+                K._sb("DELETE", "zahlungsmittel_firma", {"user_id": f"eq.{uid}", "firma": f"eq.{r['firma']}"}, prefer="return=minimal")
+            if not zid:
+                return jsonify({"ok": True, "entfernt": True})
+            try:
+                A["sb_insert"]("zahlungsmittel_firma", {"user_id": uid, "firma": firma, "zahlungsmittel_id": zid,
+                                                         "updated_at": datetime.now(timezone.utc).isoformat()})
+            except Exception:
+                for r in alte:                                   # Einfügen gescheitert → bisherigen Standard zurücklegen
+                    try:
+                        A["sb_insert"]("zahlungsmittel_firma", {"user_id": uid, "firma": r["firma"], "zahlungsmittel_id": r["zahlungsmittel_id"],
+                                                                 "updated_at": datetime.now(timezone.utc).isoformat()})
+                    except Exception:
+                        pass
+                raise
+            return jsonify({"ok": True, "firma": firma, "zahlungsmittel_id": zid})
+        except Exception as e:
+            return _fehler("firma", e)
+
     @app.route("/zahlungsmittel/auswahl", methods=["GET", "OPTIONS"])
     def zahlungsmittel_auswahl():
         """FI4: aktive Zahlungsmittel EINER ID für das Feld „bezahlt mit“ beim Konto-Kauf → {ok, zahlungsmittel:[{id,name,art,waehrung,standard}]}.
@@ -507,8 +589,12 @@ def registrieren(app, ns, bank_app):
                                                    "order": "standard.desc,created_at.asc,id.asc"}) or []
         except Exception as e:
             return _fehler("auswahl", e)
+        # FI7: Firmen-Standards dieser ID ({firma klein: zm_id}) — das Feld „Bezahlt mit“ zeigt sie vorausgewählt, sobald die Firma feststeht
+        ids = {str(z["id"]) for z in rows}
+        fstd = {firma_norm(r.get("firma")): str(r.get("zahlungsmittel_id")) for r in _firmen_std({ziel}) if str(r.get("zahlungsmittel_id")) in ids}
         return jsonify({"ok": True, "zahlungsmittel": [{"id": str(z["id"]), "name": z.get("name") or "", "art": art_von(z),
-                                                        "waehrung": z.get("waehrung"), "standard": bool(z.get("standard"))} for z in rows]})
+                                                        "waehrung": z.get("waehrung"), "standard": bool(z.get("standard"))} for z in rows],
+                        "firmen_std": fstd})
 
     @app.route("/admin/zahlungsmittel/eintrag", methods=["POST", "PATCH", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_eintrag():
@@ -580,11 +666,17 @@ def registrieren(app, ns, bank_app):
                     return jsonify({"ok": False, "error": "Buchungen nicht lesbar — lieber archivieren (✎ → Archivieren)"}), 409
                 ist_belegt = belegt(z, {str(z.get("bank_konto_id")): (b.get(str(z.get("bank_konto_id"))) or {}).get("anzahl") or 0}, tx)
                 nachf = standard_nachfolger(_liste_der_id(uid), zid) if z.get("standard") else None
+                if not ist_belegt:
+                    # Prüfer FI6: andere Verweise (z. B. pending_payouts.bank_zahlungsmittel_id) zählt _tx_anzahl nicht — scheitert das Löschen
+                    # am Fremdschlüssel, wird archiviert statt mit 502 abzubrechen
+                    try:
+                        K._sb("DELETE", "zahlungsmittel", {"id": f"eq.{zid}"}, prefer="return=minimal")
+                    except Exception:
+                        ist_belegt = True
                 if ist_belegt:
                     A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"},
                                    {"aktiv": False, "standard": False, "updated_at": datetime.now(timezone.utc).isoformat()})
                 else:
-                    K._sb("DELETE", "zahlungsmittel", {"id": f"eq.{zid}"}, prefer="return=minimal")
                     # FI3: ein hier angelegtes, leeres Bankkonto geht mit (keine Buchung — sonst wäre es belegt —, Auszüge zuerst wie bank_app)
                     bk = b.get(str(z.get("bank_konto_id") or "")) or {}
                     auszuege = (K._sb("GET", "bank_auszuege", {"select": "id", "konto_id": f"eq.{z['bank_konto_id']}", "limit": "1"}) or []) if bk.get("von_zm") else [1]
