@@ -25330,8 +25330,9 @@
       // FI9: Konten nur mit gesetztem Stand — sagen, wie viele fehlen (nie still weglassen)
       let standDa = false; try{ standDa = !!zmDaten?.stand_da }catch(_){}
       const nFehlt = sum('nFehlt'), pFehlt = alle.filter(g => g.nFehlt).length, nGes = sum('nGesetzt')
-      if(standDa && bkDaten) $('fs-k-bank-sub').textContent = `${nGes} mit Stand${nFehlt ? ` · ${nFehlt} ohne Stand (nicht in der Summe)` : ''}${bankUsd ? ` · davon ${fsUsd.format(bankUsd)}` : ''}`
-      $('fs-stand-hinweis').hidden = !(standDa && nFehlt)
+      if(standDa && bkDaten) $('fs-k-bank-sub').textContent = `${nGes} ${nGes === 1 ? 'Konto' : 'Konten'}${bankUsd ? ` · davon ${fsUsd.format(bankUsd)}` : ''}`
+      // FI12-Nachtrag 4 (Finn: „das mit ‚2 Stand fehlt‘ kannst du weglassen“): kein Band, kein Chip — Konten ohne Stichtag-Stand rechnen ab ihrem Startsaldo
+      $('fs-stand-hinweis').hidden = true
       $('fs-stand-text').textContent = nFehlt ? `Konten zählen nur mit gesetztem Kontostand — ${nFehlt} ${nFehlt === 1 ? 'Zahlungsmittel' : 'Zahlungsmittel'} bei ${pFehlt} ${pFehlt === 1 ? 'Person' : 'Personen'} ohne Stand.` : ''
       fsAbfrage = alle.filter(g => !g.ohne && g.nFehlt).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
       if(!$('fs-abfrage-box').hidden) fsAbfrageFuellen()
@@ -25352,7 +25353,7 @@
           `<div class="adm-fill" style="width:${pos > 0 ? (100 * b / pos).toFixed(1) : 0}%;background:var(--teal)"></div></div></div>` +
           `<div class="adm-val${g.eur < 0 ? ' bk-minus' : ''}">${fsEur.format(g.eur)}</div><div class="adm-pct">${g.ohne ? '' : (zmAlle.length ? (zmJe.get(g.key) || 0) : g.nWal + g.nKto) + '×'}</div>`
         el.querySelector('.adm-row-name').textContent = g.ohne ? (fsOhneAuf ? '▾ ' : '▸ ') + g.name : g.name
-        if(!g.ohne && standDa && (g.nFehlt || g.nGesetzt)){   // FI9: Punkt je Person — grün alles gesetzt, orange „N Stand fehlt“
+        if(false){   // FI12-Nachtrag 4: Punkt „N Stand fehlt“ je Person weggelassen (Finn)
           const t = document.createElement('span'); t.className = 'fs-stand ' + (g.nFehlt ? 'offen' : 'ok')
           t.innerHTML = '<i></i>'; t.append(g.nFehlt ? `${g.nFehlt} Stand fehlt` : 'Stand gesetzt')
           el.querySelector('.adm-row-name').appendChild(t)
@@ -25566,7 +25567,8 @@
       if(!zmStandDa() || z.aktiv === false) return ''
       const az = zmAzStand(z)   // FI8: Monats-Abgleich als kleiner Punkt (Text im Tooltip)
       const azPunkt = az ? `<span class="zm-azp ${/class="zm-az ok"/.test(az) ? 'ok' : 'offen'}" title="${zmEsc(az.replace(/<[^>]+>/g, '').replace(/^ · /, ''))}"></span>` : ''
-      return (z.stand ? `<span class="zm-st ok" title="${zmEsc(z.stand.notiz || '')}"><i></i>Stand ${zmEsc(zmTag(z.stand.stichtag))}</span>` : '<span class="zm-st offen"><i></i>Stand fehlt</span>') + azPunkt
+      return (z.stand ? (z.stand.aus_start ? '<span class="zm-st ok" title="Startsaldo beim Anlegen — ab dann zählt jede Bewegung"><i></i>Startsaldo</span>'
+        : `<span class="zm-st ok" title="${zmEsc(z.stand.notiz || '')}"><i></i>Stand ${zmEsc(zmTag(z.stand.stichtag))}</span>`) : '<span class="zm-st offen"><i></i>Stand fehlt</span>') + azPunkt
     }
     function zmMenueHtml(z, sd){
       const k = z.art === 'konto'
@@ -26140,7 +26142,7 @@
       const f = zmD.form, a = zmD.art
       const el = zmPopupDom('zmd-popup', `<div class="zmp breit" role="dialog" aria-modal="true" aria-labelledby="zmd-name">
         <div class="zmp-kopf"><div><b id="zmd-name">${zmEsc(z.name)}</b><div class="zmp-sub"><span class="zm-wchip" style="margin-left:0">${zmEsc(zmWChip(z.waehrung))}</span>
-          ${z.stand ? ` Stand gesetzt am ${zmEsc(zmTag(z.stand.stichtag))}` : (zmStandDa() ? ' <span class="zm-st offen"><i></i>Stand fehlt</span>' : '')}</div></div>
+          ${z.stand ? (z.stand.aus_start ? ' ab Startsaldo beim Anlegen' : ` Stand gesetzt am ${zmEsc(zmTag(z.stand.stichtag))}`) : (zmStandDa() ? ' <span class="zm-st offen"><i></i>Stand fehlt</span>' : '')}</div></div>
           <div class="zmp-saldo">${eur == null || ohne ? '<span class="zm-strich">–</span>' : zmEurUsd(eur)}</div>
           <button type="button" class="zmp-x" data-zmd-zu aria-label="Schließen">×</button></div>
         <div class="zmp-leiste"><b>Transaktionen</b><span class="zmp-sub">${l.length ? '· ' + l.length : ''}</span>
@@ -64378,7 +64380,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2383'
+  const OS_TAB_BUILD = '2026-09-22.2384'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

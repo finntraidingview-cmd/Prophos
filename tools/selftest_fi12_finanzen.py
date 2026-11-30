@@ -153,5 +153,23 @@ pruef("Konto-Detail: Umbuchung beim Ziel sichtbar, löschbar", d["ok"] and d["bu
 r = c.delete("/admin/bank/buchung", json={"id": paar[1]["id"]})
 pruef("Umbuchung löschen nimmt beide Seiten", r.status_code == 200 and r.get_json().get("paar") and not [x for x in DB["bank_buchungen"] if x.get("umbuchung_id") == paar[0]["umbuchung_id"]])
 
+# ── Nachtrag 4: Startsaldo beim Anlegen zählt als Stand, wenn kein Stichtag-Stand da ist (nichts geschrieben) ──
+st = ZM.start_stand({"start_saldo": 3687, "waehrung": "USD", "created_at": "2026-11-30T09:15:00+00:00"}, "USD")
+pruef("Startsaldo → Stand am Vortag des Anlegens (Dubai), Währung des Bankkontos", st["betrag"] == 3687.0 and st["waehrung"] == "USD"
+      and st["stichtag"] == "2026-11-29" and st["aus_start"] and st["id"] is None)
+st2 = ZM.start_stand({"start_saldo": 0, "waehrung": "EUR", "created_at": "2026-11-29T21:30:00Z"}, "EUR")
+pruef("Anlegen 01:30 Dubai am 30.11. → Stichtag 29.11.", st2["stichtag"] == "2026-11-29")
+Z_S, K_S = "aaaaaaaa-0000-0000-0000-0000000000f1", "aaaaaaaa-0000-0000-0000-0000000000f2"
+DB["zahlungsmittel"].append({"id": Z_S, "user_id": U, "name": "Revolut USD alt", "waehrung": "USD", "art": "konto", "bank_konto_id": K_S, "aktiv": True, "standard": False, "created_at": "9"})
+DB["bank_konten"].append({"id": K_S, "user_id": U, "waehrung": "USD", "start_saldo": 3687, "created_at": "2026-11-30T08:00:00+00:00"})
+DB["bank_buchungen"].append({"id": "dddddddd-0000-0000-0000-0000000000f3", "konto_id": K_S, "datum": "2026-11-30", "betrag": -87, "art": "Zahlung an HT", "quelle": "hand"})
+anzahl_staende = len(DB["zahlungsmittel_stand"])
+d = c.get("/admin/zahlungsmittel?gruppe=g-ht").get_json()
+zs = next(z for z in d["zahlungsmittel"] if z["id"] == Z_S)
+pruef("Konto ohne Stand: Startsaldo 3.687 $ + Buchung am Anlege-Tag −87 = 3.600 $, nichts geschrieben",
+      zs["stand"] and zs["stand"]["aus_start"] and zs["stand_saldo"]["saldo"] == 3600.0 and len(DB["zahlungsmittel_stand"]) == anzahl_staende)
+ze = next(z for z in d["zahlungsmittel"] if z["id"] == Z_EUR)
+pruef("Konto mit echtem Stand bleibt beim Stand", ze["stand"] is None or not ze["stand"].get("aus_start") or ze["stand_saldo"] is not None)
+
 print("ALLES GRÜN" if not fehler else f"{len(fehler)} FEHLER: {fehler}")
 sys.exit(1 if fehler else 0)

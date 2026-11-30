@@ -230,6 +230,23 @@ def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, wa
             "bank_ab": bank_ab, "n_ab": len(nach), "vorgemerkt_kaeufe": vk, "vorgemerkt_eingaenge": ve, "ab": eff, "kaeufe": k, "eingaenge": e}
 
 
+def start_stand(konto, zm_waehrung=None):
+    """REIN RECHNEND (Selbsttest), FI12-Nachtrag 4 (Finn: „das mit ‚Stand fehlt‘ kannst du weglassen“ — Konten mit Startsaldo beim Anlegen zählen):
+    Bankkonto-Kopf {start_saldo, waehrung, created_at} → ein gedachter Stand {betrag, waehrung, stichtag, aus_start: True}. Stichtag = Tag VOR dem
+    Anlegen (Dubai), damit Buchungen ab dem Anlege-Tag mitzählen; nichts wird geschrieben. Ohne created_at → None."""
+    roh = str(konto.get("created_at") or "")
+    try:
+        t = datetime.fromisoformat(roh.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    tag = (t.astimezone(timezone(timedelta(hours=4))).date() - timedelta(days=1)).isoformat()
+    w = str(konto.get("waehrung") or "").upper() or bank_waehrung(str(zm_waehrung or "EUR").upper())
+    return {"id": None, "betrag": round(K._num(konto.get("start_saldo")), 2), "waehrung": w, "stichtag": tag, "notiz": "Startsaldo beim Anlegen",
+            "created_at": roh, "aus_start": True}
+
+
 def kurs_heute():
     """FI12: Tageskurs {fx: € je $, quelle, stand} — EZB-Referenzkurs (kapital_app.tageskurs, stündlich gemerkt, Rückfall Prophos-Einstellung)."""
     try:
@@ -552,7 +569,15 @@ def registrieren(app, ns, bank_app):
             da_alle = [p for p in p_roh if p.get("bank_angekommen_at") and p.get("bank_zahlungsmittel_id")]
             stich = _stichtage([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")], bank)
             staende, stand_da = _staende([str(z["id"]) for z in zm])                     # FI9
-            buch_je = _buch_je_konto([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id") and staende.get(str(z["id"]))])
+            # FI12-Nachtrag 4: Konten ohne Stichtag-Stand rechnen ab ihrem Startsaldo (Anlege-Tag) — dafür auch deren Buchungen + Bankkonto-Kopf
+            start_je = {}
+            if stand_da:
+                ohne = [str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id") and art_von(z) == "konto" and not staende.get(str(z["id"]))]
+                if ohne:
+                    start_je = {str(k["id"]): k for k in (A["_sb_all"]("bank_konten", {"select": "id,start_saldo,waehrung,created_at", "id": K._in(ohne),
+                                                                                       "order": "id.asc"}) or [])}
+            buch_je = _buch_je_konto([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")
+                                      and (staende.get(str(z["id"])) or str(z["bank_konto_id"]) in start_je)])
             # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
             # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
             drin = {}
@@ -591,6 +616,8 @@ def registrieren(app, ns, bank_app):
                     st_usd = stand_aktiv([r for r in verlauf if str(r.get("waehrung") or "").upper() == "USD"])
                     if not st and st_usd:
                         st = dict(st_usd, betrag=0, waehrung="EUR")
+                if not st and not st_usd and str(z.get("bank_konto_id") or "") in start_je:
+                    st = start_stand(start_je[str(z["bank_konto_id"])], z.get("waehrung"))   # Startsaldo beim Anlegen = Stand
                 z["stand"], z["staende"], z["stand_saldo"] = st, verlauf[:STAND_VERLAUF], None
                 if st:
                     k_roh = kaeufe.get(str(z["id"])) or []
