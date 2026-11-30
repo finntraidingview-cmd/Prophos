@@ -50,7 +50,7 @@ def jsc(code):
 
 # ── 1 WD-Übersicht ──
 wd = stueck("  const wdEndlesungDa = ", "  window._wdUebersichtDaten = ")
-js1 = ("const WD_UE_UEBERFAELLIG_MS = 10 * 60000; const wdSichtOk = () => true; const wdAktiv = k => !k.aus; const wdHhmm = s => String(s).slice(11, 16);\n"
+js1 = ("const WD_UE_UEBERFAELLIG_MS = 10 * 60000; const WD_UE_LESUNG_MAX_MS = 6 * 3600e3, WD_UE_LESUNG_MAX_START_MS = 10 * 3600e3; const wdSichtOk = () => true; const wdAktiv = k => !k.aus; const wdHhmm = s => String(s).slice(11, 16);\n"
        "const wdPlanLive = k => k.p || null;\n" + wd + """
 const jetzt = Date.now(), iso = ms => new Date(ms).toISOString()
 const P = (id, d) => Object.assign({ id, status: 'review', start_um: iso(jetzt - 3600e3) }, d)
@@ -64,7 +64,11 @@ const rows = [{ user_id: 'u1', name: 'Simon', konten: [
   { id: 'k6', name: 'spaet', p: P('p6', { status: 'planned', start_um: iso(jetzt - 30 * 60e3) }) },
   { id: 'k7', name: 'bald', p: P('p7', { status: 'planned', start_um: iso(jetzt + 30 * 60e3) }) },
   { id: 'k8', name: 'hinweis', hinweis: 'External ID fehlt' },
-  { id: 'k9', name: 'aus', aus: true, hinweis: 'egal' } ] }]
+  { id: 'k9', name: 'aus', aus: true, hinweis: 'egal' },
+  { id: 'k10', name: 'alt', p: P('p10', { anz_final: null, ended_at: iso(jetzt - 7 * 3600e3) }) },
+  { id: 'k11', name: 'altStart', p: P('p11', { anz_final: null, started_at: iso(jetzt - 11 * 3600e3) }) },
+  { id: 'k12', name: 'altGelesen', p: P('p12', { anz_final: { quelle: 'puls', balance_end: 1 }, ended_at: iso(jetzt - 20 * 3600e3) }) },
+  { id: 'k13', name: 'frisch', p: P('p13', { anz_final: null, ended_at: iso(jetzt - 2 * 3600e3) }) } ] }]
 const d = wdUebersichtDaten(rows), ids = l => l.map(e => e.k.id), gr = l => l.map(e => e.grund)
 print(JSON.stringify({ braucht: ids(d.braucht), brauchtG: gr(d.braucht), wartet: ids(d.wartet), wartetG: gr(d.wartet), laeuft: ids(d.laeuft), warten: ids(d.warten) }))
 """)
@@ -79,7 +83,10 @@ if o:
     check("k6" in o["braucht"] and "überfällig" in o["brauchtG"][o["braucht"].index("k6")], "Start überfällig → Braucht dich (unverändert)")
     check("k8" in o["braucht"] and "k9" not in o["braucht"], "Hinweis am aktiven Konto → Braucht dich, inaktives nicht (unverändert)")
     check(o["laeuft"] == ["k5"] and o["warten"] == ["k7"], "Läuft / Wartet auf Start unverändert")
-    check(sorted(o["braucht"]) == ["k4", "k6", "k8"], f"Braucht dich nur technische Fälle ({o['braucht']})")
+    check("k10" in o["braucht"] and "6 h" in o["brauchtG"][o["braucht"].index("k10")] and "k11" in o["braucht"],
+          "Endlesung fehlt > 6 h nach Ende (ohne Endzeit > 10 h nach Start) → Braucht dich (Prüfer b)")
+    check("k12" in o["wartet"] and "k13" in o["wartet"], "gelesen (auch alt) bzw. frisch ohne Lesung → wartet")
+    check(sorted(o["braucht"]) == ["k10", "k11", "k4", "k6", "k8"], f"Braucht dich nur technische Fälle ({o['braucht']})")
 
 # ── 2 tplBalBotLiest ──
 bl = stueck("  function tplBalBotLiest(kid){", "  function tplBalTun(")
@@ -98,8 +105,8 @@ _ap.info = null; r.push(tplBalBotLiest('a'))
 print(JSON.stringify(r))
 """
 o = jsc(js2)
-check(o == [True, True, False, False, False, False, False, False, False],
-      f"tplBalBotLiest: Kandidat/heute gelesen → wartet; Deckel voll, übersprungen, ausgeschlossen, Planer aus, unbekannt → Fall ({o})")
+check(o == [True, False, False, False, False, False, False, False, False],
+      f"tplBalBotLiest: nur Kandidat im Takt → wartet (heute versucht ohne Lesegrund = Fall, Prüfer a); Deckel voll, übersprungen, ausgeschlossen, Planer aus, unbekannt → Fall ({o})")
 
 # ── 3 tplBrauchtHtml ──
 bh = stueck("  const TPL_BD_LEISE = ", "  function tplBdLabel(z){") + stueck("  function tplBrauchtHtml(liste){", "  /* LISTE „GEPLANT“") if "  /* LISTE „GEPLANT“" in HTML else None

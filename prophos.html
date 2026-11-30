@@ -64392,7 +64392,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2385'
+  const OS_TAB_BUILD = '2026-09-22.2386'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -74420,7 +74420,7 @@
     if((ba.uebersprungen || []).some(z => String(z.konto_id) === kid) || (ba.nicht && ba.nicht[kid]) || ba.aktiv === false) return false
     const v = (ba.versuche || {})[kid] || [], max = ba.max_tag || 3
     if(v.length >= max) return false
-    return !!(ba.kandidaten && ba.kandidaten[kid]) || v.length > 0
+    return !!(ba.kandidaten && ba.kandidaten[kid])   // Prüfer BD1 (a): nur Kandidat im Takt — „heute schon versucht, jetzt kein Lesegrund“ liest nicht mehr → Fall
   }
   function tplBalTun(a, b, fremd, wer){
     if(fremd) return `Am PC von ${wer || 'der ID'}: Prophos → Accounts → ↻ Balance.`
@@ -82967,6 +82967,7 @@
    * Block „Hedge-Freigabe" (window._ahfWdZeilen, dieselbe Zeile + derselbe ✓ → POST /admin/auto-plan/hedge-freigabe). WD-Pläne selbst
    * brauchen kein ✓. Karten-Optik wie im Planer (ap-adm-karte/-kopf/-grp). */
   const WD_UE_UEBERFAELLIG_MS = 10 * 60000
+  const WD_UE_LESUNG_MAX_MS = 6 * 3600e3, WD_UE_LESUNG_MAX_START_MS = 10 * 3600e3   // BD1 (b): ab dann ist fehlende Endlesung ein Fehler
   const WD_UE_BRAUCHT_UNTER = 'nur technische Fehler: überfällig, Endlesung aufgegeben, Hinweis am Konto'   // BD1
   // Lesung da? (Befund 30.10.2026: alle 8 Trades unter „wartet auf Nachlesung" waren längst nachgelesen, standen nur bis zum Abhaken in review)
   const wdEndlesungDa = p => { const f = p && p.anz_final; return !!f && typeof f === 'object' && (f.balance_end != null || ['puls', 'reader_leer', 'plattform'].includes(String(f.quelle || ''))) }
@@ -82977,7 +82978,7 @@
    * (anz_final.puls_aufgegeben) bleibt „Braucht dich“. Konstrukt Zustand → Block:
    *   open → Läuft · planned, Start in der Zukunft/≤ 10 min vorbei → Wartet auf Start · planned, Start > 10 min vorbei, nie gestartet → Braucht dich
    *   review, Endlesung fehlt (Puls liest noch) → Wartet auf Lesung · review, Endlesung da (wartet aufs Abhaken) → Wartet auf Lesung
-   *   review, Endlesung aufgegeben → Braucht dich · kein Plan + Hinweis am aktiven Konto → Braucht dich
+   *   review, Endlesung aufgegeben oder > 6 h nach dem Ende (ohne Endzeit > 10 h nach Start) noch keine → Braucht dich · kein Plan + Hinweis am aktiven Konto → Braucht dich
    * Nur Anzeige: Selbstheiler, Neuladen, Alarme lesen diese Listen nicht. */
   function wdUebersichtDaten(rows){
     const jetzt = Date.now(), out = { laeuft: [], braucht: [], warten: [], wartet: [] }
@@ -82990,7 +82991,11 @@
         if(st === 'open') out.laeuft.push(e)
         else if(st === 'review'){   // BD1: Warten auf Lesung/Abhaken ist kein Fehler — nur eine aufgegebene Endlesung braucht Finn
           const f = p.anz_final && typeof p.anz_final === 'object' ? p.anz_final : null
+          // Prüfer BD1 (b): Endlesung fehlt zu lange (Ende > 6 h, ohne Endzeit Start > 10 h) → Puls liest offenbar nicht mehr, auch ohne puls_aufgegeben
+          const ende = Date.parse(p.ended_at || '') || 0, ab = ende || Date.parse(p.anz_started_at || p.started_at || p.start_um || '') || 0
+          const zuLange = !wdEndlesungDa(p) && ab > 0 && jetzt - ab > (ende ? WD_UE_LESUNG_MAX_MS : WD_UE_LESUNG_MAX_START_MS)
           if(f && f.puls_aufgegeben) out.braucht.push({ ...e, grund: 'Endlesung aufgegeben — ' + String(f.puls_fehler || 'ohne Grund').slice(0, 120) })
+          else if(zuLange) out.braucht.push({ ...e, grund: `Endlesung fehlt seit über ${ende ? 6 : 10} h — Puls liest nicht nach` })
           else out.wartet.push({ ...e, grund: wdEndlesungDa(p) ? 'zu Ende — wartet aufs Abhaken' : 'zu Ende — wartet auf Nachlesung' })
         }
         else if(st === 'planned' && !p.start_um_gestartet_at && su && su < jetzt - WD_UE_UEBERFAELLIG_MS) out.braucht.push({ ...e, grund: `Start ${wdHhmm(p.start_um)} überfällig — nicht gestartet` })
