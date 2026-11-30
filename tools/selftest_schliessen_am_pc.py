@@ -298,7 +298,7 @@ for n in ast.parse(BOT).body:
     if isinstance(n, ast.FunctionDef) and n.name in ("kein_neustart_grund",):
         exec(ast.get_source_segment(BOT, n), bns)
 check(bns["kein_neustart_grund"]({"kein_neustart": True}) and bns["kein_neustart_grund"]({}) is None and bns["kein_neustart_grund"]("x") is None, "kein_neustart_grund")
-w2 = BOT[BOT.index("def _puls_mit_neustart("):BOT.index("def _puls_mit_neustart(") + 2500]
+w2 = BOT[BOT.index("def _puls_mit_neustart("):BOT.index("def _puls_mit_neustart(") + 5000]   # PF1: Vorab-Neustart-Block davor
 check('if verboten and art != "nein":' in w2 and BOT.count("verboten=kein_neustart_grund(") == 2, "Neustart-Wrapper: verboten → kein Neustart (Orbit und Topstep)")
 # Tab
 check("scharf: scharfOpen" in HTML and "plan.route !== 'tvv2'" in HTML, "Tab schickt scharf nur bei TradingView-Trades (tvv2) mit dem Hedge-Open")

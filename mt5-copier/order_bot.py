@@ -33014,8 +33014,69 @@ def _puls_neustart_ablegen(cmd, res):
         pass
 
 
+# PF1 NEUSTART VORMERKEN (Master 30.11.2026, Puls-Fehler pc-7ftp5l: 9× „TopstepX-Lesen abgebrochen: TimeoutError" 23:40–03:25 UTC, drei
+# Topstep-Pläne). Spur jedes Mal gleich: TopstepX-Seite nach 25 s nicht fertig geladen, dann CDP-Timeout (~44 s), „chrome_neustart: nein — zu
+# wenig Zeit (84 s übrig, nötig 100 s)". Der hängende Puls-Chrome wurde so NIE neu gestartet, jeder Neuversuch lief in dieselbe Wand.
+# Jetzt: würde der Neustart nur an der Zeit scheitern (sonst 'direkt' = Fehler vor dem Klick, nichts gesendet), merkt sich der Bot das in
+# einer Datei neben sich; der NÄCHSTE Puls-Lauf (Orbit oder Topstep, ≤ 45 min) startet das Puls-Chrome dann ZUERST neu — mit vollem
+# Zeitbudget (TopstepX-Lauf ok: Median 54 s, max 106 s + ~25 s Neustart < 160 s) — und zählt das als den einen Neustart dieses Laufs.
+# Dieselben Riegel wie beim Neustart nach dem Fehler: kein Neustart bei offenem TV-Trade mit Hedge (verboten), nach dem Tab-Deckel, nach
+# einem Klick ohne Beweis ('lesung' merkt nichts vor). Der Merker gilt genau einmal (vor dem Neustart gelöscht); scheitert der Lauf nach
+# einem Vorab-Neustart wieder an der Zeit, wird nicht erneut vorgemerkt (keine Neustart-Schleife alle 20 min).
+PULS_NEUSTART_MERKER_DATEI = os.path.join(_AUGEN_HIER, "puls_neustart_merker.json")
+PULS_NEUSTART_MERKER_MAX_S = 45 * 60
+
+
+def neustart_vormerken(res, weg, art, grund):
+    """REIN RECHNEND (testbar): Soll der nächste Lauf vorab neu starten? → Merker-dict | None. Nur wenn die Entscheidung allein an der Zeit
+    scheiterte ('nein' + „zu wenig Zeit") und derselbe Fehler mit voller Zeit ein 'direkt' gewesen wäre (Fehler vor dem Klick, nichts gesendet)."""
+    if art != "nein" or not str(grund or "").startswith("zu wenig Zeit"):
+        return None
+    a2, g2, _ = neustart_entscheid(res, weg, 0.0, budget_s=1e9, min_rest_s=0.0)
+    if a2 != "direkt":
+        return None
+    r = res if isinstance(res, dict) else {}
+    return {"weg": str(weg), "at": time.time(), "code": str(r.get("code") or ""), "schritt": str(r.get("schritt") or ""),
+            "grund": str(r.get("msg") or g2)[:160]}
+
+
+def neustart_vorab_faellig(merker, jetzt):
+    """REIN RECHNEND (testbar): gilt ein gelesener Merker noch? → True nur bei dict mit Zeitstempel ≤ 45 min alt (nicht aus der Zukunft)."""
+    if not isinstance(merker, dict):
+        return False
+    try:
+        alt = float(jetzt) - float(merker.get("at"))
+    except (TypeError, ValueError):
+        return False
+    return 0.0 <= alt <= PULS_NEUSTART_MERKER_MAX_S
+
+
+def _neustart_merker_lesen(pfad):
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _neustart_merker_schreiben(pfad, merker):
+    try:
+        with open(pfad, "w", encoding="utf-8") as f:
+            json.dump(merker, f)
+        return True
+    except Exception:
+        return False
+
+
+def _neustart_merker_loeschen(pfad):
+    try:
+        os.remove(pfad)
+    except OSError:
+        pass
+
+
 def _puls_mit_neustart(weg, erster, zweiter, lesung, url, neustart=None, jetzt=None, t0=None, ausgeben=None, diagnose=None,
-                       neustart_sanft=None, verboten=None, foto=None, ablage=None):
+                       neustart_sanft=None, verboten=None, foto=None, ablage=None, merker=None):
     """Kern des Neustart-Wrappers (testbar mit Attrappen). erster() und zweiter(frist_s) → (roh, res); lesung(spur) → dict für
     neustart_beleg_leer oder None (Weg ohne Order-Lesung, Topstep). Gibt GENAU EINE Antwort aus — die des letzten Versuchs; ein
     unveränderter erster Versuch geht so raus, wie er war. Genau ein Neustart, nie zwei. -> res des ausgegebenen Versuchs
@@ -33027,13 +33088,42 @@ def _puls_mit_neustart(weg, erster, zweiter, lesung, url, neustart=None, jetzt=N
     ausgeben = ausgeben or _puls_antwort_drucken
     diagnose = diagnose or _puls_diagnose_senden
     budget = PULS_NEUSTART_BUDGET_S.get(weg, 0.0)
+    # PF1: vorgemerkter Neustart (merker = Pfad der Merker-Datei, nur die echten Aufrufer geben ihn) — vor dem ersten Versuch, genau einmal
+    vorab = ""
+    if merker is not None:
+        m = _neustart_merker_lesen(merker)
+        if m is not None:
+            _neustart_merker_loeschen(merker)
+            if not neustart_vorab_faellig(m, time.time()):
+                vorab = "vorgemerkter Neustart verfallen (> 45 min) — keiner"
+            elif verboten:
+                vorab = f"vorgemerkter Neustart nicht gemacht — {verboten}"
+            elif _TAB_DECKEL_ZU[0]:
+                vorab = "vorgemerkter Neustart nicht gemacht — Tab-Deckel"
+            else:
+                vs = _StempelSpur()
+                try:
+                    ok_v = bool(neustart(vs, url))
+                except Exception as e_:
+                    vs.append(f"Neustart warf {type(e_).__name__}")
+                    ok_v = False
+                vorab = (f"vorgemerkter Neustart ({str(m.get('weg') or '?')}, {int((time.time() - float(m.get('at') or 0)) // 60)} min alt: "
+                         f"{str(m.get('grund') or '-')[:80]}) → {'Puls-Chrome frisch' if ok_v else 'fehlgeschlagen'}: " + " > ".join(vs)[-400:])
+                vorab = "VORAB " + vorab
     roh1, r1 = erster()
-    art, grund, rest = neustart_entscheid(r1, weg, jetzt() - t0, lesung_moeglich=lesung is not None)
+    if vorab and isinstance(r1, dict) and r1:
+        r1["trail"] = f"{vorab} || " + str(r1.get("trail") or "")
+        _z = str(roh1 or "").splitlines()                 # auch die unveränderte Ausgabe (Erfolg) trägt den Vorab-Vermerk in der letzten Zeile
+        roh1 = "\n".join(_z[:-1] + [json.dumps(r1, ensure_ascii=False)])
+    art, grund, rest = neustart_entscheid(r1, weg, jetzt() - t0, schon=vorab.startswith("VORAB "), lesung_moeglich=lesung is not None)
     if verboten and art != "nein":                       # 02.11.2026: offener TV-Trade mit Hedge → kein Neustart, der erste Versuch bleibt die Antwort
         art, grund = "nein", str(verboten)
     if art != "nein" and _TAB_DECKEL_ZU[0]:            # TX3 (Prüfer): der Tab-Deckel hat einen Tab verweigert — ein harter Neustart (Chrome mit URL) liefe am Deckel vorbei
         art, grund = "nein", f"Tab-Deckel ({PULS_TAB_DECKEL_N} neue Tabs in {int(PULS_TAB_DECKEL_S // 60)} min) — kein Chrome-Neustart, nichts gesendet"
     if art == "nein":
+        vm = neustart_vormerken(r1, weg, art, grund) if (merker is not None and not vorab.startswith("VORAB ")) else None
+        if vm and _neustart_merker_schreiben(merker, vm):
+            grund = f"{grund} → für den nächsten Puls-Lauf vorgemerkt (startet das Puls-Chrome dann zuerst neu)"
         if isinstance(r1, dict) and r1 and not r1.get("ok"):
             r1["trail"] = str(r1.get("trail") or "") + f" | chrome_neustart: nein — {grund}"
             ausgeben(r1)
@@ -33215,7 +33305,7 @@ def modus_tvkette_cdp_mit_neustart(cmd):
                               neustart_sanft=lambda spur: _puls_verbindung_neu_anhaengen(spur, AUGEN_TV_URL),   # Abriss 10053 (08.10.2026)
                               verboten=kein_neustart_grund(c),
                               foto=lambda r: _fehlerfoto_sofort_begrenzt("tvkette", "tv", (r or {}).get("code") or (r or {}).get("schritt")),
-                              ablage=lambda r: _puls_neustart_ablegen(c, r))
+                              ablage=lambda r: _puls_neustart_ablegen(c, r), merker=PULS_NEUSTART_MERKER_DATEI)
 
 
 def _tsx_order_cdp_mit_neustart(befehl, cmd):
@@ -33226,7 +33316,7 @@ def _tsx_order_cdp_mit_neustart(befehl, cmd):
                               lambda frist: _puls_lauf_abfangen(modus_tsxlesen_cdp, lese_cmd, order=befehl, order_cmd=cmd, frist_s=frist),
                               None, TSX_URL, verboten=kein_neustart_grund(cmd),
                               foto=lambda r: _fehlerfoto_sofort_begrenzt("tsxorder", "tsx", (r or {}).get("code") or (r or {}).get("schritt")),
-                              ablage=lambda r: _puls_neustart_ablegen(cmd, r))
+                              ablage=lambda r: _puls_neustart_ablegen(cmd, r), merker=PULS_NEUSTART_MERKER_DATEI)
 
 
 def loginok_lage(prozesse, pfad):
