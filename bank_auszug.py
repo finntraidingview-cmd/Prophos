@@ -186,7 +186,7 @@ def _tag(s):
     return date.fromisoformat(str(s)[:10])
 
 
-def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=None, tol=TOLERANZ_TAGE, auszug_id=None, prophos=None):
+def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=None, tol=TOLERANZ_TAGE, auszug_id=None, prophos=None, stand=None):
     """Auszug ↔ Buchungen eines Kontos. passt = gleicher Betrag (auf Cent) und Datum ±tol Tage, je Buchung höchstens einmal (nächstes
     Datum gewinnt). fehlt = Auszug-Zeilen ohne Partner (mit Art-Vorschlag), nur = Buchungen im Zeitraum von..bis ohne Partner,
     differenz = Endsaldo − Saldo Prophos am Tag „bis". → dict"""
@@ -273,12 +273,23 @@ def abgleich(zeilen, buchungen, start_saldo=0.0, von=None, bis=None, endsaldo=No
                 f["art"] = p["art_vorschlag"]
     # Gegenblick FI8: alle Posten, die im Saldo bis „bis“ zählen (auch vor „von“, nach dem Stichtag) — sonst Differenz ohne sichtbare Zeile
     nur_prophos = [p for p in frei_p.values() if not bis or str(p["datum"])[:10] <= bis]
-    saldo_bank = round(float(start_saldo or 0) + sum(float(b["betrag"]) for b in frei if not bis or str(b["datum"])[:10] <= bis), 2)
     vorgemerkt = round(sum(float(p["betrag"]) for p in posten if not bis or str(p["datum"])[:10] <= bis), 2)
-    saldo_prophos = round(saldo_bank + vorgemerkt, 2)
-    differenz = round(float(endsaldo) - saldo_prophos, 2) if endsaldo is not None else None
+    st_tag = str((stand or {}).get("stichtag") or "")[:10]
+    if st_tag:
+        # FI9 (Finn: „ab diesem Datum jede einzelne Transaktion damit tracken“): Saldo = gesetzter Stand + Bank-Buchungen NACH dem Stichtag bis
+        # „bis“ (+ vorgemerkt, die Posten rechnen schon ab dem Stichtag). Endet der Auszug vor dem Stichtag, gibt es keinen Prophos-Saldo dazu.
+        if bis and bis < st_tag:
+            saldo_bank = None
+        else:
+            saldo_bank = round(float(stand.get("betrag") or 0) + sum(float(b["betrag"]) for b in frei
+                                                                       if st_tag < str(b["datum"])[:10] and (not bis or str(b["datum"])[:10] <= bis)), 2)
+    else:
+        saldo_bank = round(float(start_saldo or 0) + sum(float(b["betrag"]) for b in frei if not bis or str(b["datum"])[:10] <= bis), 2)
+    saldo_prophos = round(saldo_bank + vorgemerkt, 2) if saldo_bank is not None else None
+    differenz = round(float(endsaldo) - saldo_prophos, 2) if endsaldo is not None and saldo_prophos is not None else None
     return {"passt": passt, "fehlt": fehlt, "nur": nur, "abweichend": abweichend, "nur_prophos": nur_prophos, "von": von, "bis": bis,
-            "saldo_bank": saldo_bank, "vorgemerkt": vorgemerkt, "saldo_prophos": saldo_prophos, "differenz": differenz}
+            "saldo_bank": saldo_bank, "vorgemerkt": vorgemerkt, "saldo_prophos": saldo_prophos, "differenz": differenz,
+            "stand": {"betrag": stand.get("betrag"), "stichtag": st_tag} if st_tag else None}
 
 
 ABWEICHUNG_MAX = 0.10           # FI8: „Betrag weicht ab“ höchstens 10 % des größeren Betrags auseinander, sonst zwei verschiedene Umsätze
@@ -529,11 +540,21 @@ def _posten_fuer(konto_id, buch, waehrung, user_id=None):
     """FI8: Prophos-Posten des Zahlungsmittels, das dieses Bankkonto trägt. Fehler/kein Zahlungsmittel → ([], 0, stichtag) — der Abgleich
     läuft dann wie BK6 nur gegen die Bank-Buchungen."""
     stichtag = max((str(b.get("datum"))[:10] for b in buch if b.get("quelle") in ("auszug", "sheet") and b.get("datum")), default=None)
+    stand = None
     try:
         zm = K._sb("GET", "zahlungsmittel", {"select": "id", "bank_konto_id": f"eq.{konto_id}"}) or []
         if not zm:
-            return [], 0, stichtag
+            return [], 0, stichtag, None
         ids = K._in([str(z["id"]) for z in zm])
+        # FI9: gesetzter Stichtag-Stand des Zahlungsmittels — vorgemerkt zählt erst ab max(Stand-Stichtag, letzte Auszug-/Sheet-Buchung)
+        try:
+            st = K._sb("GET", "zahlungsmittel_stand", {"select": "betrag,stichtag,created_at", "zahlungsmittel_id": ids,
+                                                       "order": "stichtag.desc,created_at.desc", "limit": "1"}) or []
+            stand = st[0] if st else None
+        except Exception:
+            stand = None                     # Tabelle aus FI9 fehlt noch
+        if stand and (not stichtag or str(stand["stichtag"])[:10] > stichtag):
+            stichtag = str(stand["stichtag"])[:10]
         kaeufe = A["_sb_all"]("transactions", {"select": "id,kind,amount,currency,occurred_at,account_firm,account_name,notes",
                                                "zahlungsmittel_id": ids, "kind": "in.(account_purchase,manual)", "order": "id.asc"}) or []
         try:
@@ -545,9 +566,9 @@ def _posten_fuer(konto_id, buch, waehrung, user_id=None):
             payouts = []                     # Spalten aus FI6 fehlen noch
     except Exception as e:
         print(f"[bank-auszug] ⚠️ Posten: {type(e).__name__}", flush=True)
-        return [], 0, stichtag
+        return [], 0, stichtag, stand
     posten, andere = prophos_posten(kaeufe, payouts, stichtag, waehrung)
-    return posten, andere, stichtag
+    return posten, andere, stichtag, stand
 
 
 def _abgleich_fuer(a):
@@ -556,9 +577,9 @@ def _abgleich_fuer(a):
                                            "order": "datum.asc,created_at.asc,id.asc"}) or []
     if a.get("status") != "gelesen":
         return None, buch
-    posten, andere, stichtag = _posten_fuer(a["konto_id"], buch, konto.get("waehrung") or "EUR", konto.get("user_id"))
+    posten, andere, stichtag, stand = _posten_fuer(a["konto_id"], buch, konto.get("waehrung") or "EUR", konto.get("user_id"))
     erg = abgleich(a.get("zeilen") or [], buch, K._num(konto.get("start_saldo")), a.get("von"), a.get("bis"),
-                   K._num(a["endsaldo"]) if a.get("endsaldo") is not None else None, auszug_id=a.get("id"), prophos=posten)
+                   K._num(a["endsaldo"]) if a.get("endsaldo") is not None else None, auszug_id=a.get("id"), prophos=posten, stand=stand)
     erg["stichtag"], erg["posten_andere_waehrung"] = stichtag, andere
     w_konto, w_auszug = str(konto.get("waehrung") or "EUR").upper(), str(a.get("waehrung") or "").upper()
     erg["waehrung_passt"] = not w_auszug or w_auszug == w_konto

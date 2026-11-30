@@ -169,6 +169,64 @@ def _stichtage(konto_ids, bank=None):
     return out
 
 
+# ── FI9 (30.11.2026): Stichtag-Kontostand je Zahlungsmittel ──────────────────────────────────────────────────────────────────────
+# Finn: „jeden einzelnen Kunden einmal fragen … wie viel Geld ganz genau gerade auf seinem Konto drauf ist. Dann ab diesem Datum jede einzelne
+# Transaktion damit tracken.“ Es gilt der Stand mit dem jüngsten Stichtag (gleicher Tag: zuletzt gesetzt); ältere = Verlauf.
+STAND_VERLAUF = 5
+
+
+def stand_aktiv(rows):
+    """REIN RECHNEND: Stände EINES Zahlungsmittels → der geltende (jüngster Stichtag, dann jüngstes created_at) oder None."""
+    rows = [r for r in rows or [] if r.get("stichtag")]
+    return max(rows, key=lambda r: (str(r["stichtag"])[:10], str(r.get("created_at") or "")), default=None)
+
+
+def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, waehrung="EUR"):
+    """REIN RECHNEND (Selbsttest), FI9: Saldo eines Zahlungsmittels ab seinem Stand = Stand + Bank-Buchungen NACH dem Stichtag (Sheet, Hand,
+    übernommene Auszug-Zeilen) − vorgemerkte Käufe + vorgemerkte Payout-Eingänge. Vorgemerkt wie FI4/FI6, aber frühestens ab dem Stand:
+    eff = max(Stand-Stichtag, jüngste Auszug-/Sheet-Buchung) — so zählt nichts doppelt. Vorgemerkt nur auf EUR-Zahlungsmitteln (wie bisher).
+    Alles vor dem Stichtag zählt nicht (bleibt in den Listen sichtbar). → dict"""
+    tag = str(stand["stichtag"])[:10]
+    eff = max(tag, str(bank_stichtag or "")[:10])
+    nach = [b for b in buchungen or [] if str(b.get("datum") or "")[:10] > tag]
+    bank_ab = round(sum(K._num(b.get("betrag")) for b in nach), 2)
+    k = kaeufe_rechnen(kaeufe_rows, eff)
+    e = kaeufe_rechnen(eingaenge_rows, eff)
+    eur = str(waehrung or "EUR").upper() == "EUR"
+    vk, ve = (k["vorgemerkt"], e["vorgemerkt"]) if eur else (0.0, 0.0)
+    return {"saldo": round(K._num(stand.get("betrag")) + bank_ab - vk + ve, 2), "stand": round(K._num(stand.get("betrag")), 2), "stichtag": tag,
+            "bank_ab": bank_ab, "n_ab": len(nach), "vorgemerkt_kaeufe": vk, "vorgemerkt_eingaenge": ve, "ab": eff, "kaeufe": k, "eingaenge": e}
+
+
+def _staende(zm_ids):
+    """{zm_id: [stände, neuester zuerst]} und ob die Tabelle da ist (SQL FI9) — Fehler → ({}, False)."""
+    if not zm_ids:
+        return {}, True
+    try:
+        rows = A["_sb_all"]("zahlungsmittel_stand", {"select": "id,zahlungsmittel_id,betrag,waehrung,stichtag,notiz,created_at",
+                                                     "zahlungsmittel_id": K._in(zm_ids), "order": "id.asc"}) or []
+    except Exception:
+        return {}, False
+    out = {}
+    for r in rows:
+        out.setdefault(str(r["zahlungsmittel_id"]), []).append(r)
+    for k in out:
+        out[k].sort(key=lambda r: (str(r["stichtag"])[:10], str(r.get("created_at") or "")), reverse=True)
+    return out, True
+
+
+def _buch_je_konto(konto_ids):
+    """Bank-Buchungen (datum, betrag) je Konto für die Stand-Rechnung. Gegenblick FI9: Lesefehler gehen nach oben (GET → 502) — nie still einen
+    Stand-Saldo ohne Bank-Buchungen als gültige Zahl zeigen."""
+    if not konto_ids:
+        return {}
+    rows = A["_sb_all"]("bank_buchungen", {"select": "id,konto_id,datum,betrag", "konto_id": K._in(konto_ids), "order": "id.asc"}) or []
+    out = {}
+    for b in rows:
+        out.setdefault(str(b["konto_id"]), []).append(b)
+    return out
+
+
 PAYOUT_UNTERWEGS_TAGE = 21   # FI6 (Standard): erhaltene Bank-Payouts der letzten 21 Tage ohne Eingang gelten als „unterwegs“ — ältere als längst da
 PAYOUT_DA_ZEIGEN_TAGE = 30   # angekommene Payouts so lange in der Liste zeigen
 
@@ -412,6 +470,8 @@ def registrieren(app, ns, bank_app):
             # Kontoauszug still aus dem Vorgemerkten heraus — wie die Käufe, die auch ohne Zeitgrenze zählen
             da_alle = [p for p in p_roh if p.get("bank_angekommen_at") and p.get("bank_zahlungsmittel_id")]
             stich = _stichtage([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")], bank)
+            staende, stand_da = _staende([str(z["id"]) for z in zm])                     # FI9
+            buch_je = _buch_je_konto([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id") and staende.get(str(z["id"]))])
             # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
             # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
             drin = {}
@@ -441,6 +501,24 @@ def registrieren(app, ns, bank_app):
                                                   "account_firm": p.get("account_firm")}
                                                  for p in da_alle if str(p.get("bank_zahlungsmittel_id")) == str(z["id"]) and str(p.get("user_id")) == str(z["user_id"])],
                                                 stich.get(str(z.get("bank_konto_id") or "")) if z["art"] == "konto" else None)
+                # FI9: gesetzter Stichtag-Stand → Saldo ab dort (Stand + Bewegungen danach); vorgemerkt rechnet dann ab max(Stand, Bank-Stichtag)
+                verlauf = staende.get(str(z["id"])) or []
+                st = stand_aktiv(verlauf)
+                z["stand"], z["staende"], z["stand_saldo"] = st, verlauf[:STAND_VERLAUF], None
+                if st:
+                    k_roh = kaeufe.get(str(z["id"])) or []
+                    e_roh = [{"id": p["id"], "amount": p.get("amount"), "currency": p.get("currency") or "EUR",
+                              "occurred_at": str(p.get("bank_angekommen_at"))[:10], "account_name": p.get("account_name"), "account_firm": p.get("account_firm")}
+                             for p in da_alle if str(p.get("bank_zahlungsmittel_id")) == str(z["id"]) and str(p.get("user_id")) == str(z["user_id"])]
+                    if z["art"] == "wallet":
+                        z["stand_saldo"] = {"saldo": round(K._num(st.get("betrag")), 2), "stand": round(K._num(st.get("betrag")), 2),
+                                            "stichtag": str(st["stichtag"])[:10], "bank_ab": 0.0, "n_ab": 0, "vorgemerkt_kaeufe": 0.0,
+                                            "vorgemerkt_eingaenge": 0.0, "ab": str(st["stichtag"])[:10]}
+                    else:
+                        ss = stand_saldo(st, buch_je.get(str(z.get("bank_konto_id") or "")) or [], stich.get(str(z.get("bank_konto_id") or "")),
+                                         k_roh, e_roh, st.get("waehrung") or z.get("waehrung") or "EUR")
+                        z["kaeufe"], z["eingaenge"] = ss.pop("kaeufe"), ss.pop("eingaenge")
+                        z["stand_saldo"] = ss
                 # FI3: die Adresse bleibt in der Antwort — das ID-Detail ordnet darüber die Wallet-Zeilen (id_wallets, live Bestände) zu;
                 # dieselben Admins sehen sie in der Meta-Wallet-Ansicht ohnehin voll
                 z["wallet"] = z["art"] == "wallet"
@@ -464,7 +542,7 @@ def registrieren(app, ns, bank_app):
         except Exception as e:
             return _fehler("GET", e)
         return jsonify({"ok": True, "gruppe": next(x for x in gruppen if x["id"] == gid), "gruppen": gruppen, "personen": personen,
-                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts,
+                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts, "stand_da": stand_da,
                         **_firmen_daten(uids)})
 
     @app.route("/admin/zahlungsmittel/payout-bank", methods=["PATCH", "OPTIONS"])
@@ -522,6 +600,50 @@ def registrieren(app, ns, bank_app):
             return jsonify({"ok": True, "angekommen_am": am, "hinweis": hinweis})
         except Exception as e:
             return _fehler("payout-bank", e)
+
+    @app.route("/admin/zahlungsmittel/stand", methods=["POST", "DELETE", "OPTIONS"])
+    def admin_zahlungsmittel_stand():
+        """FI9: POST {zahlungsmittel_id, betrag, stichtag JJJJ-MM-TT, notiz?} → neuer Stichtag-Stand (ersetzt den alten für die Rechnung, der
+        Verlauf bleibt) · DELETE {id} → einen falsch eingetragenen Stand entfernen. Gate + Gruppe wie /admin/zahlungsmittel."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        try:
+            if request.method == "DELETE":
+                sid = K._uuid(body.get("id"))
+                rows = (K._sb("GET", "zahlungsmittel_stand", {"select": "id,zahlungsmittel_id", "id": f"eq.{sid}"}) or []) if sid else []
+                if not rows or not _zm_erlaubt(str(rows[0]["zahlungsmittel_id"]), erlaubt):
+                    return jsonify({"ok": False, "error": "Stand nicht gefunden"}), 404
+                K._sb("DELETE", "zahlungsmittel_stand", {"id": f"eq.{sid}"}, prefer="return=minimal")
+                return jsonify({"ok": True})
+            zid = K._uuid(body.get("zahlungsmittel_id"))
+            z = _zm_erlaubt(zid, erlaubt) if zid else None
+            if not z:
+                return jsonify({"ok": False, "error": "Zahlungsmittel nicht gefunden"}), 404
+            roh = body.get("betrag")
+            if roh is None or str(roh).strip() == "":
+                return jsonify({"ok": False, "error": "Betrag fehlt (0 ist erlaubt)"}), 400
+            try:
+                betrag = round(float(str(roh).replace(",", ".")), 2)
+            except ValueError:
+                betrag = None
+            if betrag is None or betrag != betrag or abs(betrag) > 1e11:   # nan/inf (Gegenblick)
+                return jsonify({"ok": False, "error": "Betrag ist keine Zahl"}), 400
+            tag = K._datum(body.get("stichtag"))
+            heute = datetime.now(timezone.utc).date()
+            if not tag or not ("2020-01-01" <= tag <= (heute + timedelta(days=1)).isoformat()):
+                return jsonify({"ok": False, "error": "Stichtag JJJJ-MM-TT, nicht in der Zukunft"}), 400
+            neu = A["sb_insert"]("zahlungsmittel_stand", {"zahlungsmittel_id": zid, "user_id": str(z["user_id"]), "betrag": betrag,
+                                                          "waehrung": str(z.get("waehrung") or "EUR").upper()[:10], "stichtag": tag,
+                                                          "notiz": _txt(body.get("notiz"), 300), "gesetzt_von": K._admin_uid() or None})
+            return jsonify({"ok": True, "stand": neu})
+        except Exception as e:
+            if "zahlungsmittel_stand" in str(getattr(getattr(e, "response", None), "text", "") or ""):
+                return jsonify({"ok": False, "error": "Stand setzen ist noch nicht eingerichtet (SQL FI9 fehlt)"}), 503
+            return _fehler("stand", e)
 
     @app.route("/admin/zahlungsmittel/firma", methods=["PATCH", "OPTIONS"])
     def admin_zahlungsmittel_firma():

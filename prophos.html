@@ -1236,6 +1236,10 @@
     :is(#fs-person-dist,#bk-person-dist,#wal-person-dist) .adm-val{min-width:64px}
   }
   #fs-person-dist .fs-ohne .adm-row-name{color:var(--sub);font-weight:500}   /* BK3: Sammelzeile „ohne ID" */
+  #fs-person-dist .fs-stand{font-size:11px;font-weight:500;margin-left:8px;white-space:nowrap} #fs-person-dist .fs-stand i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px;vertical-align:1px}
+  #fs-person-dist .fs-stand.ok{color:var(--sub)} #fs-person-dist .fs-stand.ok i{background:var(--good)} #fs-person-dist .fs-stand.offen{color:var(--warn-ink)} #fs-person-dist .fs-stand.offen i{background:var(--warn)}
+  .fs-stand-hinweis{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12.5px;color:var(--warn-ink);background:var(--warn-bg);border-radius:10px;padding:8px 12px;margin:0 0 12px}
+  .fs-abfrage-box{margin-bottom:12px} .fs-abfrage-text{width:100%;box-sizing:border-box;font:12.5px/1.5 var(--mono, ui-monospace, monospace);border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--surface-tint);color:var(--ink);resize:vertical}
   #fs-person-dist .fs-ohne-zeile{display:grid;grid-template-columns:minmax(0,1fr) 44px auto;gap:12px;align-items:center;padding:6px 0 6px 18px;font-size:12.5px;color:var(--sub);border-bottom:1px solid var(--border-soft)}
   #fs-person-dist .fs-ohne-zeile .adm-val{font-weight:500;color:var(--ink-2)} #fs-person-dist .fs-ohne-chain{font-size:11px;color:var(--sub-2)}
   #dashboard-view .fin-legende{display:flex;gap:14px;font-size:11.5px;color:var(--sub);white-space:nowrap}
@@ -1740,6 +1744,15 @@
   #adm-pane-zm .zm-name{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #adm-pane-zm .zm-name small{display:block;font-weight:400;font-size:11.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis}
   #adm-pane-zm .zm-tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;margin-left:6px;vertical-align:1px}
+  #adm-pane-zm .zm-stand{white-space:nowrap} #adm-pane-zm .zm-stand i{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 4px 0 1px;vertical-align:1px}
+  #adm-pane-zm .zm-stand.ok i{background:var(--good)} #adm-pane-zm .zm-stand.offen i{background:var(--warn)} #adm-pane-zm .zm-stand.offen{color:var(--warn-ink)}
+  #adm-pane-zm .zm-stand-knopf{width:auto;padding:0 8px;font-size:11.5px;font-weight:600}
+  #adm-pane-zm .zm-stand-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;margin:4px 0 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface-tint);font-size:12.5px}
+  #adm-pane-zm .zm-stand-form input[data-sf="betrag"]{width:120px} #adm-pane-zm .zm-stand-form input[data-sf="notiz"]{flex:1;min-width:180px}
+  #adm-pane-zm .zm-sf-info{flex-basis:100%;color:var(--sub);font-size:11.5px}
+  #adm-pane-zm .zm-staende{margin:0 0 10px;font-size:12.5px} #adm-pane-zm .zm-staende b{display:block;margin-bottom:4px}
+  #adm-pane-zm .zm-stand-zeile{display:grid;grid-template-columns:90px 120px minmax(0,1fr) 28px;gap:8px;align-items:center;padding:3px 0} #adm-pane-zm .zm-stand-zeile.alt{color:var(--sub)}
+  #adm-pane-zm .zm-stand-zeile .r{text-align:right;font-variant-numeric:tabular-nums} #adm-pane-zm .zm-stand-zeile .g{color:var(--sub)}
   #adm-pane-zm .zm-az{white-space:nowrap} #adm-pane-zm .zm-az i{display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 4px 0 1px;vertical-align:1px}
   #adm-pane-zm .zm-az.ok i{background:var(--good)} #adm-pane-zm .zm-az.offen i{background:var(--warn)} #adm-pane-zm .zm-az.offen{color:var(--warn-ink)}
   #adm-pane-zm .zm-tag.std{color:var(--violet);background:var(--violet-tint)} #adm-pane-zm .zm-tag.arch{color:var(--sub);background:var(--surface-tint)}
@@ -15181,6 +15194,19 @@
               <div class="kpi-delta delta-neutral" id="fs-k-zm-sub">–</div>
             </div>
           </div>
+          <!-- FI9 (30.11.2026, Finn: „jeden Kunden einmal fragen … wie viel Geld ganz genau gerade auf seinem Konto drauf ist“): Konten zählen nur mit
+               gesetztem Stichtag-Stand; Hinweis, wie viele fehlen, + Liste zum Abfragen (Pascal fragt die Kunden) — ohne Kontonummern -->
+          <div class="fs-stand-hinweis" id="fs-stand-hinweis" hidden>
+            <span id="fs-stand-text"></span>
+            <button type="button" class="btn btn-ghost" id="fs-abfrage" style="padding:6px 11px">Liste für Kunden-Abfrage</button>
+          </div>
+          <div class="panel fs-abfrage-box" id="fs-abfrage-box" hidden>
+            <div class="panel-head"><div><div class="panel-title">Kunden-Abfrage: Kontostand fehlt</div>
+              <div class="panel-sub">Je Person die Zahlungsmittel ohne Stand — Name, Art, Währung. Keine Kontonummern.</div></div>
+              <div style="display:flex;gap:8px"><button type="button" class="btn btn-primary" id="fs-abfrage-kopie" style="padding:6px 11px">Kopieren</button>
+              <button type="button" class="btn btn-ghost" id="fs-abfrage-zu" style="padding:6px 11px">Schließen</button></div></div>
+            <textarea id="fs-abfrage-text" class="fs-abfrage-text" readonly rows="10"></textarea>
+          </div>
           <div class="panel">
             <div class="panel-head">
               <div>
@@ -24960,7 +24986,7 @@
         kach('Betrag weicht ab', abw.length, abw.length ? 'bk-minus' : '') +
         kach('nur in Prophos', nNur, nNur ? 'bk-minus' : '') +
         kach('Saldo Auszug', a.endsaldo == null ? '–' : bkGeld(a.endsaldo, k.waehrung)) +
-        kach('Saldo Prophos', g.saldo_prophos == null ? '–' : bkGeld(g.saldo_prophos, k.waehrung)) +
+        kach(g.stand ? `Saldo Prophos (ab Stand ${bkTag(g.stand.stichtag)})` : 'Saldo Prophos', g.saldo_prophos == null ? (g.stand ? 'Auszug vor dem Stand' : '–') : bkGeld(g.saldo_prophos, k.waehrung)) +   // FI9
         kach('Differenz', g.differenz == null ? '–' : (g.differenz > 0 ? '+' : '') + bkGeld(g.differenz, k.waehrung), g.differenz ? 'bk-minus' : 'bk-plus')
       $('bk-az-kpis').title = g.vorgemerkt ? `Saldo Prophos = Bank-Buchungen ${bkGeld(g.saldo_bank, k.waehrung)} ${g.vorgemerkt < 0 ? '−' : '+'} vorgemerkt ${bkGeld(Math.abs(g.vorgemerkt), k.waehrung)} (Käufe/Payouts nach ${bkTag(g.stichtag)})` : ''
       const buch = new Map((bkDaten.buchungen || []).filter(b => String(b.konto_id) === bkKonto).map(b => [String(b.id), b]))
@@ -25081,18 +25107,41 @@
         g.nWal++
         if(!uid) ohne.wallets.push({ name: w.label ? `${w.person_name} · ${w.label}` : w.person_name, chain: w.chain, wert })
       }
+      // FI9: sobald Stände eingerichtet sind (SQL), zählt ein Konto nur mit gesetztem Stichtag-Stand (Saldo = Stand + Bewegungen danach);
+      // Konten ohne Stand zählen nicht und landen in „Stand fehlt“ (g.nFehlt) — Wallets (live von der Chain) bleiben wie sie sind
+      let zmStand = null; try{ if(zmDaten?.stand_da) zmStand = zmDaten.zahlungsmittel || [] }catch(_){}
+      const zmZuKonto = new Map((zmStand || []).filter(z => z.bank_konto_id).map(z => [String(z.bank_konto_id), z]))
       for(const k of (bank?.konten || [])){
         const g = neu(String(k.user_id), idName.get(String(k.user_id)) || k.name || '–')
         g.nKto++
+        if(zmStand){
+          const z = zmZuKonto.get(String(k.id))
+          if(z && z.aktiv === false) continue
+          if(!z?.stand_saldo){ g.nFehlt = (g.nFehlt || 0) + 1; g.fehlt = [...(g.fehlt || []), z || { name: ([k.bank, k.zweck].filter(Boolean).join(' · ') || 'Bankkonto') + ' — erst als Zahlungsmittel anlegen', art: 'konto', waehrung: k.waehrung }]; continue }
+          if((z.stand?.waehrung || k.waehrung) === 'USD') g.bankUsd += Number(z.stand_saldo.saldo) || 0; else g.bankEur += Number(z.stand_saldo.saldo) || 0
+          g.bankDa = true; g.nGesetzt = (g.nGesetzt || 0) + 1
+          continue
+        }
         if(!bkHatSaldo(k)) continue
         if(k.waehrung === 'USD') g.bankUsd += Number(k.saldo) || 0; else g.bankEur += Number(k.saldo) || 0
         g.bankDa = true
+      }
+      // FI9: Konto-Zahlungsmittel ohne Bankkonto (Revolut, OKX …) zählen mit Stand genauso; ohne Stand = fehlt
+      for(const z of (zmStand || [])){
+        if(z.aktiv === false || z.art !== 'konto' || z.bank_konto_id) continue
+        const g = neu(String(z.user_id), idName.get(String(z.user_id)) || String(z.user_id).slice(0, 8))
+        if(!z.stand_saldo){ g.nFehlt = (g.nFehlt || 0) + 1; g.fehlt = [...(g.fehlt || []), z]; continue }
+        const w = String(z.stand?.waehrung || z.waehrung || 'EUR').toUpperCase()
+        if(w === 'USD' || w === 'USDT' || w === 'USDC') g.bankUsd += Number(z.stand_saldo.saldo) || 0
+        else if(w === 'EUR') g.bankEur += Number(z.stand_saldo.saldo) || 0
+        else continue   // andere Währung (GBP, AED …) ohne Kurs — nicht als EUR zählen (Gegenblick)
+        g.bankDa = true; g.nGesetzt = (g.nGesetzt || 0) + 1
       }
       // FI3 (Finn: „alle IDs“): jede ID der Gruppe als Zeile, auch ohne Wallet/Konto — Liste aus Bankkonto- bzw. Zahlungsmittel-Antwort
       let zmP = []; try{ zmP = zmDaten?.personen || [] }catch(_){}   // try: zmDaten steht weiter unten im Modul (TDZ beim allerersten Zeichnen)
       for(const p of [...(bank?.personen || []), ...zmP]) if(p?.user_id) neu(String(p.user_id), idName.get(String(p.user_id)) || p.name || String(p.user_id).slice(0, 8))
       // FI4: Prophos-Käufe nach dem letzten Kontoauszug sind noch nicht in den Bank-Buchungen — wie im ID-Detail als „vorgemerkt“ abziehen (EUR)
-      if(bank){ let zmV = []; try{ zmV = zmDaten?.zahlungsmittel || [] }catch(_){}
+      if(bank && !zmStand){ let zmV = []; try{ zmV = zmDaten?.zahlungsmittel || [] }catch(_){}   // FI9: mit Ständen steckt „vorgemerkt“ schon im Stand-Saldo
         for(const z of zmV){ const v = (Number(z?.kaeufe?.vorgemerkt) || 0) - (Number(z?.eingaenge?.vorgemerkt) || 0), k = (bank.konten || []).find(x => String(x.id) === String(z.bank_konto_id))   // FI6: Payout-Eingänge gegenrechnen
           if(v !== 0 && z.aktiv !== false && k && (k.waehrung || 'EUR') === 'EUR' && map.has(String(z.user_id))){ const g = map.get(String(z.user_id)); g.bankEur -= v; g.bankDa = true } } }
       if(ohne.nWal){ ohne.name = `ohne ID (${ohne.nWal} ${ohne.nWal === 1 ? 'Wallet' : 'Wallets'})`; map.set('ohne', ohne) }
@@ -25100,6 +25149,21 @@
       return [...map.values()]
     }
     let fsOhneAuf = false   // Sammelzeile „ohne ID" aufgeklappt
+    // FI9 (Finn: „jeden einzelnen Kunden einmal fragen“ — Pascal fragt, Rollen HT): Text je Person mit den Zahlungsmitteln ohne Stand zum Kopieren.
+    // Nur Name, Art, Währung — keine Kontonummer, IBAN oder Kennung
+    let fsAbfrage = []
+    function fsAbfrageFuellen(){
+      const art = z => z.art === 'wallet' ? 'Wallet' : 'Konto'
+      const t = fsAbfrage.map(g => `${g.name}\n` + (g.fehlt || []).map(z => `– ${z.name || 'Zahlungsmittel'} (${art(z)}, ${z.stand?.waehrung || z.waehrung || 'EUR'}): Kontostand heute = ?`).join('\n')).join('\n\n')
+      $('fs-abfrage-text').value = t ? `Bitte den aktuellen Kontostand (Betrag + Datum, gern Screenshot) nennen:\n\n${t}` : 'Alle Zahlungsmittel haben einen Stand.'
+    }
+    $('fs-abfrage')?.addEventListener('click', () => { $('fs-abfrage-box').hidden = false; fsAbfrageFuellen(); $('fs-abfrage-box').scrollIntoView({ block: 'nearest', behavior: 'smooth' }) })
+    $('fs-abfrage-zu')?.addEventListener('click', () => { $('fs-abfrage-box').hidden = true })
+    $('fs-abfrage-kopie')?.addEventListener('click', ev => {
+      const b = ev.currentTarget
+      navigator.clipboard?.writeText($('fs-abfrage-text').value).then(() => { b.textContent = 'Kopiert ✓'; setTimeout(() => { b.textContent = 'Kopieren' }, 1600) })
+        .catch(() => { $('fs-abfrage-text').select() })
+    })
     function fsRender(){
       if(!$('fs-person-dist')) return
       // FI3-Nachtrag (Finn am Vorbild Admin → Statistik „Käufe nach Person“: „Wenn ich auf Finanzen gehe, erstmal einen groben Finanzüberblick
@@ -25138,6 +25202,14 @@
       $('fs-k-zm').textContent = zmAlle.length ? String(zmAlle.length) : (bankOk ? '–' : 'kein Zugriff')
       $('fs-k-zm-sub').textContent = zmAlle.length ? `${zmW} Wallets · ${zmAlle.length - zmW} Konten${ohneStd ? ` · ${ohneStd} ${ohneStd === 1 ? 'ID' : 'IDs'} ohne Standard` : ''}` : 'lädt …'
       $('fs-info').textContent = `Kurs 1 $ = ${String(fx).replace('.', ',')} € (${quelle})`
+      // FI9: Konten nur mit gesetztem Stand — sagen, wie viele fehlen (nie still weglassen)
+      let standDa = false; try{ standDa = !!zmDaten?.stand_da }catch(_){}
+      const nFehlt = sum('nFehlt'), pFehlt = alle.filter(g => g.nFehlt).length, nGes = sum('nGesetzt')
+      if(standDa && bkDaten) $('fs-k-bank-sub').textContent = `${nGes} mit Stand${nFehlt ? ` · ${nFehlt} ohne Stand (nicht in der Summe)` : ''}${bankUsd ? ` · davon ${fsUsd.format(bankUsd)}` : ''}`
+      $('fs-stand-hinweis').hidden = !(standDa && nFehlt)
+      $('fs-stand-text').textContent = nFehlt ? `Konten zählen nur mit gesetztem Kontostand — ${nFehlt} ${nFehlt === 1 ? 'Zahlungsmittel' : 'Zahlungsmittel'} bei ${pFehlt} ${pFehlt === 1 ? 'Person' : 'Personen'} ohne Stand.` : ''
+      fsAbfrage = alle.filter(g => !g.ohne && g.nFehlt).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
+      if(!$('fs-abfrage-box').hidden) fsAbfrageFuellen()
 
       const dist = $('fs-person-dist'); dist.innerHTML = ''
       const grand = alle.reduce((a, g) => a + Math.max(0, g.eur), 0)
@@ -25155,6 +25227,11 @@
           `<div class="adm-fill" style="width:${pos > 0 ? (100 * b / pos).toFixed(1) : 0}%;background:var(--teal)"></div></div></div>` +
           `<div class="adm-val${g.eur < 0 ? ' bk-minus' : ''}">${fsEur.format(g.eur)}</div><div class="adm-pct">${g.ohne ? '' : (zmAlle.length ? (zmJe.get(g.key) || 0) : g.nWal + g.nKto) + '×'}</div>`
         el.querySelector('.adm-row-name').textContent = g.ohne ? (fsOhneAuf ? '▾ ' : '▸ ') + g.name : g.name
+        if(!g.ohne && standDa && (g.nFehlt || g.nGesetzt)){   // FI9: Punkt je Person — grün alles gesetzt, orange „N Stand fehlt“
+          const t = document.createElement('span'); t.className = 'fs-stand ' + (g.nFehlt ? 'offen' : 'ok')
+          t.innerHTML = '<i></i>'; t.append(g.nFehlt ? `${g.nFehlt} Stand fehlt` : 'Stand gesetzt')
+          el.querySelector('.adm-row-name').appendChild(t)
+        }
         if(g.ohne){
           el.classList.add('fs-ohne')
           el.title = 'Wallets ohne Prophos-ID — klicken klappt auf · zuordnen unter „Alle Wallets →“'
@@ -25179,7 +25256,7 @@
       if(pane){
         pane.hidden = !det
         // Review FI3: Hintergrund-Laden (Bestände, Bank, Zahlungsmittel) baut ein offenes Formular nicht neu — sonst wären die Eingaben weg
-        if(det){ offenZeile.after(pane); let formOffen = false; try{ formOffen = !!zmForm && !!pane.querySelector('[data-zm-form]') }catch(_){} if(!formOffen) zmRender() }
+        if(det){ offenZeile.after(pane); let formOffen = false; try{ formOffen = (!!zmForm && !!pane.querySelector('[data-zm-form]')) || (!!zmStandForm && !!pane.querySelector('[data-zm-stand-form]')) }catch(_){} if(!formOffen) zmRender() }
       }
     }
     window._fsRender = () => { if(!$('adm-pane-finsum')?.hidden || !$('adm-pane-zmtab')?.hidden) fsRender() }   // FI5: auch im Reiter „Zahlungsmittel“ (fsRender biegt dort in zmTabRender ab)
@@ -25210,7 +25287,7 @@
       sel.value = zmDetail || ''
       if(pane.parentElement !== host) host.appendChild(pane)
       pane.hidden = !zmDetail
-      let formOffen = false; try{ formOffen = !!zmForm && !!pane.querySelector('[data-zm-form]') }catch(_){}
+      let formOffen = false; try{ formOffen = (!!zmForm && !!pane.querySelector('[data-zm-form]')) || (!!zmStandForm && !!pane.querySelector('[data-zm-stand-form]')) }catch(_){}
       if(zmDetail && !formOffen) zmRender()
     }
     window._zmTabZeigen = an => { const war = zmTabAn; zmTabAn = !!an; if(zmTabAn) zmTabRender(); else if(war) fsRender() }
@@ -25227,6 +25304,7 @@
     let zmDaten = null, zmLaeuft = false, zmNochmal = false, zmFehler = ''
     let zmDetail = ''          // user_id der offenen ID ('' = Übersicht)
     let zmForm = null          // { art: '' | 'wallet' | 'konto', id? } — offenes Formular (Hinzufügen bzw. Ändern)
+    let zmStandForm = ''       // FI9: Zahlungsmittel-ID mit offenem „Stand setzen“
     const zmAuf = new Set()    // aufgeklappte Zahlungsmittel-IDs
     const zmEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
     const zmNf = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -25274,9 +25352,14 @@
       if(z.art === 'wallet'){
         const ws = zmWallets(z), werte = ws.map(zmWalWert).filter(v => v != null)
         if(werte.length) return { wert: werte.reduce((a, v) => a + v, 0), w: 'USDT', text: 'live' }
+        if(z.stand_saldo) return { wert: z.stand_saldo.saldo, w: z.stand?.waehrung || 'USDT', text: `Stand ${zmTag(z.stand_saldo.stichtag)}` }   // FI9: nicht lesbare Wallet
         if(z.quelle && z.quelle.saldo != null) return { wert: z.quelle.saldo, w: 'USDT', text: z.quelle.stand ? 'Stand ' + zmTag(z.quelle.stand) : 'Stand' }
         return { wert: null, w: 'USDT', text: ws.length ? 'lädt …' : 'Wallet nicht sichtbar' }
       }
+      // FI9: gesetzter Stichtag-Stand → Saldo = Stand + Bewegungen danach (Server rechnet; vorgemerkt ab max(Stand, Bank-Stichtag))
+      if(z.stand_saldo){ const ss = z.stand_saldo, w = z.stand?.waehrung || z.waehrung
+        return { wert: ss.saldo, w, text: `Stand ${zmGeld(ss.stand, w)} am ${zmTag(ss.stichtag)}` + (ss.n_ab ? ` · ${ss.n_ab} ${ss.n_ab === 1 ? 'Buchung' : 'Buchungen'} danach` : '') +
+          (ss.vorgemerkt_kaeufe ? ` · −${zmGeld(ss.vorgemerkt_kaeufe, 'EUR')} vorgemerkt` : '') + (ss.vorgemerkt_eingaenge ? ` · +${zmGeld(ss.vorgemerkt_eingaenge, 'EUR')} Payout vorgemerkt` : '') } }
       const k = zmKonto(z)
       // FI4: Prophos-Käufe nach dem letzten Kontoauszug bzw. der letzten Bank-Buchung sind noch nicht in den Bank-Buchungen → als „vorgemerkt“
       // abziehen (nur EUR-Konten; die Bank-Buchungen bleiben die Wahrheit, es wird nichts doppelt gebucht)
@@ -25332,7 +25415,46 @@
         <table>${l.map(t => `<tr><td class="g">${zmTag(t.datum)}</td><td class="g">${zmEsc(t.firma)}</td><td>${zmEsc(t.konto)}</td>
           <td class="r minus">${zmEsc(zmGeld(t.betrag, t.waehrung))}</td></tr>`).join('')}</table>`
     }
-    function zmAufHtml(z){ return zmAufInnen(z) + zmKaeufeHtml(z) + zmEingaengeHtml(z) }
+    function zmAufHtml(z){ return zmStaendeHtml(z) + zmAufInnen(z) + zmKaeufeHtml(z) + zmEingaengeHtml(z) }
+    // FI9 (30.11.2026, Finn: „jeden Kunden einmal fragen … wie viel Geld gerade auf seinem Konto drauf ist. Dann ab diesem Datum jede einzelne
+    // Transaktion damit tracken.“): Stichtag-Stand je Zahlungsmittel. Punkt in der Zeile, „Stand“-Knopf, Verlauf im Aufgeklappten
+    const zmStandDa = () => { try{ return !!zmDaten?.stand_da }catch(_){ return false } }
+    // lesbare Wallet braucht keinen; solange ihre Bestände noch laden, nicht „Stand fehlt“ zeigen (Gegenblick)
+    const zmStandNoetig = (z, sd) => zmStandDa() && z.aktiv !== false && !(z.art === 'wallet' && (!sd || sd.text === 'live' || sd.text === 'lädt …' || (sd.wert != null && !z.stand_saldo)))
+    function zmStandTag(z, sd){
+      if(!zmStandNoetig(z, sd)) return ''
+      return z.stand ? ` · <span class="zm-stand ok" title="Saldo = Stand + alle Bewegungen danach${z.stand.notiz ? ' · ' + zmEsc(z.stand.notiz) : ''}"><i></i>Stand gesetzt am ${zmEsc(zmTag(z.stand.stichtag))}</span>`
+        : ' · <span class="zm-stand offen" title="Noch kein Kontostand — zählt nicht in der Summe"><i></i>Stand fehlt</span>'
+    }
+    function zmStaendeHtml(z){
+      const l = z.staende || []
+      if(!l.length) return ''
+      const w = z.stand?.waehrung || z.waehrung
+      return `<div class="zm-staende"><b>Kontostände</b>${l.map((r, n) => `<div class="zm-stand-zeile${n ? ' alt' : ''}"><span>${zmEsc(zmTag(r.stichtag))}</span>` +
+        `<span class="r">${zmEsc(zmGeld(r.betrag, r.waehrung || w))}</span><span class="g">${n ? 'Verlauf' : 'gilt'}${r.notiz ? ' · ' + zmEsc(r.notiz) : ''}</span>` +
+        `<button type="button" class="zm-knopf" data-zm-stand-del="${zmEsc(r.id)}" title="Falsch eingetragen — diesen Stand entfernen">×</button></div>`).join('')}</div>`
+    }
+    function zmStandFormHtml(z){
+      const w = z.stand?.waehrung || z.waehrung || 'EUR', d = new Date(), heute = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      return `<div class="zm-stand-form" data-zm-stand-form="${zmEsc(z.id)}">
+        <label>Kontostand <input type="number" step="0.01" data-sf="betrag" placeholder="0,00"> ${zmEsc(w)}</label>
+        <label>am <input type="date" data-sf="stichtag" value="${heute}" max="${heute}"></label>
+        <input data-sf="notiz" maxlength="300" placeholder="Notiz, z. B. laut Kunde · Screenshot">
+        <button type="button" class="btn btn-primary" data-zm-stand-ok style="padding:6px 11px">Stand setzen</button>
+        <button type="button" class="btn btn-ghost" data-zm-stand-ab style="padding:6px 11px">Abbrechen</button>
+        <div class="zm-sf-info">Stand = Kontostand am ENDE dieses Tages — alles an diesem Tag steckt schon drin, gerechnet wird ab dem Folgetag: Saldo = Stand + alle Bewegungen danach (Käufe, Payouts, Bank-Buchungen, Auszug-Zeilen). Mitten am Tag abgefragt und heute kommt noch etwas? Dann den Vortag mit dem Stand von gestern Abend nehmen. Ältere Buchungen bleiben sichtbar, zählen aber nicht. Ein neuer Stand ersetzt den alten für die Rechnung.</div>
+      </div>`
+    }
+    async function zmStandSenden(methode, body, gutText){
+      const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
+      try{
+        await rgApi('/admin/zahlungsmittel/stand?ansicht=admin', { method: methode, body: JSON.stringify(body) })
+        zmStandForm = ''
+        await zmLaden()
+        m.className = 'zm-msgzeile gut'; m.textContent = gutText
+        return true
+      }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); return false }
+    }
     // FI6: Bank-Payouts, die auf diesem Zahlungsmittel angekommen sind (letzte 30 Tage)
     function zmEingaengeHtml(z){
       const e = z.eingaenge || {}, l = Array.isArray(e.letzte) ? e.letzte : []
@@ -25426,14 +25548,17 @@
       // Balkenzeile (Name · Balken · Betrag · Anteil) wie „Geld nach Person“, rechts ★ = Standard. Anteil in € zum Kurs der Übersicht.
       const { fx } = fsKurs()
       const inEur = sd => sd.wert == null ? null : /^EUR$/i.test(sd.w || '') ? sd.wert : /^(USD|USDT|USDC)$/i.test(sd.w || '') ? sd.wert * fx : null
-      const zeilen = l.map(z => { const sd = zmSaldo(z); return { z, sd, eur: z.aktiv === false ? null : inEur(sd) } })
+      // FI9: Konten ohne gesetzten Stand zählen (wie in der Übersicht) nicht in Summe und Balken — die Zeile zeigt den alten Wert weiter
+      const ohneStand = z => zmStandDa() && z.art !== 'wallet' && !z.stand_saldo
+      const zeilen = l.map(z => { const sd = zmSaldo(z); return { z, sd, eur: z.aktiv === false || ohneStand(z) ? null : inEur(sd) } })
+      const nOhne = l.filter(z => z.aktiv !== false && ohneStand(z)).length
       const pos = zeilen.reduce((a, r) => a + Math.max(0, r.eur || 0), 0)
       const std = alle.find(z => z.standard && z.aktiv !== false)
       const eurW = zeilen.filter(r => r.z.art === 'wallet').reduce((a, r) => a + (r.eur || 0), 0), eurK = zeilen.filter(r => r.z.art !== 'wallet').reduce((a, r) => a + (r.eur || 0), 0)
       const kp = (label, wert, sub, punkt) => `<div class="kpi"><div class="kpi-label">${punkt ? `<span class="fs-punkt ${punkt}"></span>` : ''}${label}</div><div class="kpi-value">${wert}</div><div class="kpi-delta delta-neutral">${sub}</div></div>`
       $('zm-kpis').innerHTML = !zmDaten ? '' : kp('Gesamt (€)', zmEsc(fsEur.format(eurW + eurK)), zmEsc(`≈ ${fsUsd.format((eurW + eurK) / fx)}`))
         + kp('davon Wallets', zmEsc(fsEur.format(eurW)), `${nW} ${nW === 1 ? 'Wallet' : 'Wallets'}`, 'fs-meta')
-        + kp('davon Konten', zmEsc(fsEur.format(eurK)), `${nK} ${nK === 1 ? 'Konto' : 'Konten'}`, 'fs-bank')
+        + kp('davon Konten', zmEsc(fsEur.format(eurK)), `${nK} ${nK === 1 ? 'Konto' : 'Konten'}${nOhne ? ` · ${nOhne} ohne Stand` : ''}`, 'fs-bank')
         + kp('Standard', std ? '★' : '–', std ? zmEsc(std.name) : 'noch keins — ☆ in der Liste setzen')
       if($('zm-payouts')) $('zm-payouts').innerHTML = zmPayoutsHtml(uid)   // FI6
       if($('zm-firmen')) $('zm-firmen').innerHTML = zmFirmenHtml(uid)      // FI7
@@ -25452,13 +25577,13 @@
           : '<button type="button" class="zm-stern" data-zm-std title="Als Standard dieser ID setzen">☆</button>'
         box.insertAdjacentHTML('beforeend', `<div class="zm-bar${z.aktiv === false ? ' is-archiv' : ''}" data-zm-id="${zmEsc(z.id)}">
           <button type="button" class="adm-row adm-row-btn${auf ? ' is-on' : ''}" data-zm-auf title="${auf ? 'Transaktionen zuklappen' : 'Transaktionen zeigen'}">
-            <div class="adm-row-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}<small>${zmEsc(q)}${sd.text ? ' · ' + zmEsc(sd.text) : ''}${z.kennung ? ' · ' + zmEsc(z.kennung) : ''}${zmAzStand(z)}</small></div>
+            <div class="adm-row-name"><span class="fs-punkt ${z.art === 'wallet' ? 'fs-meta' : 'fs-bank'}"></span>${zmEsc(z.name)}${z.aktiv === false ? '<span class="zm-tag arch">archiviert</span>' : ''}<small>${zmEsc(q)}${sd.text ? ' · ' + zmEsc(sd.text) : ''}${z.kennung ? ' · ' + zmEsc(z.kennung) : ''}${zmAzStand(z)}${zmStandTag(z, sd)}</small></div>
             <div class="adm-track"><div class="adm-fill" style="width:${anteil.toFixed(1)}%;background:${farbe}"></div></div>
             <div class="adm-val${sd.wert != null && sd.wert < 0 ? ' bk-minus' : ''}">${sd.wert == null ? '–' : zmEsc(zmGeld(sd.wert, sd.w))}</div>
             <div class="adm-pct">${eur != null && eur > 0 && pos > 0 ? Math.round(anteil) + ' %' : ''}</div>
           </button>
-          <div class="zm-akt">${stern}<button type="button" class="zm-knopf" data-zm-edit title="Ändern">✎</button><button type="button" class="zm-knopf" data-zm-del title="${z.belegt ? 'Hat Buchungen — wird archiviert' : 'Entfernen'}">×</button></div>
-        </div>` + (auf ? `<div class="zm-auf" data-zm-auf-von="${zmEsc(z.id)}">${zmAufHtml(z)}</div>` : ''))
+          <div class="zm-akt">${stern}${zmStandNoetig(z, sd) ? `<button type="button" class="zm-knopf zm-stand-knopf" data-zm-stand title="Kontostand zu einem Stichtag setzen (laut Kunde / Screenshot)">Stand</button>` : ''}<button type="button" class="zm-knopf" data-zm-edit title="Ändern">✎</button><button type="button" class="zm-knopf" data-zm-del title="${z.belegt ? 'Hat Buchungen — wird archiviert' : 'Entfernen'}">×</button></div>
+        </div>` + (zmStandForm === String(z.id) ? zmStandFormHtml(z) : '') + (auf ? `<div class="zm-auf" data-zm-auf-von="${zmEsc(z.id)}">${zmAufHtml(z)}</div>` : ''))
       }
       zmTxFuellen()
     }
@@ -25587,10 +25712,10 @@
       }catch(e){ m.className = 'zm-msgzeile'; m.textContent = 'Fehler: ' + (e.message || e); t.disabled = false }
     })
     function zmKlick(ev){
-      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx]')
+      const t = ev.target.closest('[data-zm-art],[data-zm-ok],[data-zm-abbruch],[data-zm-aktiv],[data-zm-auf],[data-zm-std],[data-zm-edit],[data-zm-del],[data-zm-bank],[data-zm-az],[data-zm-tx],[data-zm-stand],[data-zm-stand-ok],[data-zm-stand-ab],[data-zm-stand-del]')
       if(!t) return
-      const zeile = t.closest('[data-zm-id]') || t.closest('[data-zm-auf-von]')
-      const zid = zeile?.dataset.zmId || zeile?.dataset.zmAufVon
+      const zeile = t.closest('[data-zm-id]') || t.closest('[data-zm-auf-von]') || t.closest('[data-zm-stand-form]')
+      const zid = zeile?.dataset.zmId || zeile?.dataset.zmAufVon || zeile?.dataset.zmStandForm
       const z = zid ? (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zid) : null
       if('zmArt' in t.dataset){ zmForm = { art: t.dataset.zmArt }; zmRender(); setTimeout(() => $('zm-f-name')?.focus(), 0); return }
       if('zmAbbruch' in t.dataset){ zmForm = null; $('zm-l-msg').textContent = ''; zmRender(); return }
@@ -25599,6 +25724,20 @@
       if('zmTx' in t.dataset){ const w = wallets.find(x => String(x.id) === t.dataset.zmTx); if(w) zmZuWallet(w); return }
       if(!z) return
       if('zmAuf' in t.dataset){ zmAuf.has(zid) ? zmAuf.delete(zid) : zmAuf.add(zid); zmRender(); return }
+      // FI9: Stand setzen / abbrechen / falsch eingetragenen entfernen
+      if('zmStand' in t.dataset){ zmStandForm = zmStandForm === zid ? '' : zid; zmRender(); setTimeout(() => $('zm-ids')?.querySelector('[data-zm-stand-form] [data-sf="betrag"]')?.focus(), 0); return }
+      if('zmStandAb' in t.dataset){ zmStandForm = ''; zmRender(); return }
+      if('zmStandOk' in t.dataset){
+        const f = t.closest('[data-zm-stand-form]'), v = k => f.querySelector(`[data-sf="${k}"]`).value
+        if(v('betrag') === ''){ $('zm-l-msg').className = 'zm-msgzeile'; $('zm-l-msg').textContent = 'Kontostand eintragen (0 ist erlaubt)'; return }
+        t.disabled = true
+        zmStandSenden('POST', { zahlungsmittel_id: zid, betrag: v('betrag'), stichtag: v('stichtag'), notiz: v('notiz') }, `„${z.name}“: Stand gesetzt.`).then(ok => { if(!ok) t.disabled = false })
+        return
+      }
+      if('zmStandDel' in t.dataset){
+        if(!confirm('Diesen Kontostand entfernen? (Nur für falsch eingetragene — der Saldo rechnet dann ab dem vorigen Stand.)')) return
+        zmStandSenden('DELETE', { id: t.dataset.zmStandDel }, 'Stand entfernt.'); return
+      }
       if('zmBank' in t.dataset){ zmZuBank(z); return }
       // FI8: Auszug direkt aus Finanzen → Person → Konto: Dateiwahl jetzt (noch im Klick, sonst blockt der Browser), danach zeigt das Konto den Abgleich
       if('zmAz' in t.dataset){ zmZuBank(z); $('bk-az-datei')?.click(); return }
@@ -63611,7 +63750,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2376'
+  const OS_TAB_BUILD = '2026-09-22.2377'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
