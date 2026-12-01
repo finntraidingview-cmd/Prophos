@@ -34436,6 +34436,8 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
         _zwillinge = _ap_login_zwillinge([a for a in konten if str(a["id"]) in set(map(str, _ohne_bal))])
         _gehandelt = None if _zwillinge is None else (_gehandelt | _zwillinge)
     sperren = _ap_sperren()
+    # PA3 (Finn 02.12.2026): IDs mit ausgeschaltetem PC einmal je Lauf lesen — nicht im Probelauf über alle IDs; Lesefehler → None = kein Filter
+    pc_aus = None if (trocken and ids == "alle") or "ap_pc_aus_ids" not in globals() else ap_pc_aus_ids()   # globals: Selbsttest-Lader ohne PA3 = ohne Filter
     ausgelassen, kandidaten = [], []
     for a in konten:
         aid, wer = str(a["id"]), namen.get(str(a["user_id"]), str(a["user_id"])[:8])
@@ -34451,6 +34453,9 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
             continue                                   # Topstep Express/XFA (Finn 07.10.2026: nur Combine im Auto-Plan), keine Meldung
         if a.get("auto_planer") is False:              # Haken im Konto aus (Finn 08.10.2026, accounts.auto_planer) — sichtbar ausgelassen
             ausgelassen.append(dict(zeile, grund=AP_GRUND_DEAKTIVIERT if a.get("deaktiviert") else "vom Auto-Planer ausgenommen (Haken im Konto aus)"))
+            continue
+        if pc_aus and str(a["user_id"]) in pc_aus:     # PA3: PC der ID aus — vor Paar-/Waage-Bildung (die Waage rechnet ohne diese ID)
+            ausgelassen.append(dict(zeile, grund=AP_GRUND_PC_AUS))
             continue
         if ap_firma_gesperrt(a, sperren):              # Muster-Portfolio (16.10.2026): Firma bei der ID gesperrt — sichtbar ausgelassen
             ausgelassen.append(dict(zeile, grund=AP_GRUND_GESPERRT))
@@ -42671,6 +42676,41 @@ def _ap_pc_stand_je():
         return None
 
 
+# PA3 PC AUS → NICHT PLANEN (Finn 02.12.2026, Anlass PC von Ina (pc-xc5c52) nach Bluescreen aus, der Nachtlauf legte trotzdem 27 Pläne an: „einfach keine Trades
+# planen, so lange — nur wenn der PC wieder erreichbar ist, einfach wieder weitermachen.“). Stufe 1: Challenge-Planer (ap_planen inkl. Nachtlauf/Hand/Nachplanen/
+# Gruppe) und der Nachplan-Takt lassen IDs aus, deren jüngster PC-Tab-Herzschlag (mt5_live.updated_at) ≥ PC_AUS_S alt ist. Kommt der PC zurück, ist das Konto im
+# nächsten Nachplan-Takt wieder Kandidat (Grund nicht in AP_NACHPLAN_FEST_GRUENDE). Schon angelegte Pläne ruhen und werden vom Nachholen des Tabs aufgegriffen.
+AP_GRUND_PC_AUS = "PC aus — plant wieder, sobald der PC erreichbar ist"
+AP_PC_AUS_FENSTER_TAGE = 7     # so weit zurück lesen — ohne das 400er-Limit der anderen Leser (ein lange stiller PC fiele sonst heraus und gälte als „unbekannt“)
+
+
+def ap_pc_aus_aus_zeilen(rows, jetzt):
+    """REIN RECHNEND (testbar, PA3): mt5_live-Zeilen → Set der user_ids, deren jüngster Herzschlag ≥ PC_AUS_S alt ist (pc_stand_zusammenfassen). IDs ohne Zeile
+    sind nie „aus“ (kein Filter, wie bisher)."""
+    return {u for u, v in pc_stand_zusammenfassen(rows, jetzt).items() if int(v.get("alt_s") or 0) >= PC_AUS_S}
+
+
+def ap_pc_aus_ids(jetzt=None):
+    """PA3: Set der IDs mit ausgeschaltetem PC (≥ PC_AUS_S ohne Herzschlag) aus mt5_live der letzten AP_PC_AUS_FENSTER_TAGE, ohne Zeilen-Limit, nur nötige Spalten.
+    Lesefehler → None = kein Filter (planen wie bisher)."""
+    j = jetzt or datetime.now(timezone.utc)
+    try:
+        rows = _sb_all("mt5_live", {"select": "pc_name,updated_at,user_id:status->>user_id",
+                                    "updated_at": "gte." + (j - timedelta(days=AP_PC_AUS_FENSTER_TAGE)).isoformat()}) or []
+        return ap_pc_aus_aus_zeilen(rows, j)
+    except Exception as e:
+        print(f"[auto-plan] ⚠️ PC-aus nicht lesbar ({type(e).__name__}) — Planer ohne PC-Filter", flush=True)
+        return None
+
+
+def ap_pc_aus_kandidaten(kand, konten, pc_aus):
+    """REIN (testbar, PA3): Nachplan-Kandidaten (Konto-IDs) ohne die Konten von IDs mit ausgeschaltetem PC. pc_aus None/leer → Liste unverändert."""
+    if not pc_aus or not kand:
+        return kand
+    uid = {str(a.get("id")): str(a.get("user_id")) for a in konten or ()}
+    return [k for k in kand if uid.get(str(k)) not in pc_aus]
+
+
 def pc_aus_dauer(alt_s):
     """REIN: Sekunden ohne Herzschlag → „12 min" / „5 h" / „2 T"."""
     alt = max(0, int(alt_s or 0))
@@ -48721,6 +48761,10 @@ def _ap_nachplan_rechnen(tag, jetzt, zustand, reg, tz, gruppe=None):
     # TW1 HANDELS-WÜRFEL (Prüfer S4 11.11.2026): Pause-Tag-Konten vorab raus — derselbe feste Wurf wie in ap_planen (Klasse über die Route der Firmen-Regel des Standards),
     # sonst wären sie in jedem 5-min-Takt Kandidat und lösten ein volles ap_planen aus, das nichts anlegt. Hebt Finn den Wert, sind sie im nächsten Takt dabei
     kand = tw_nachplan_filter(kand, konten, tag, (reg.get("regeln") or {}).get("firmen") if isinstance(reg.get("regeln"), dict) else None)
+    # PA3 (Finn 02.12.2026): Konten von IDs mit ausgeschaltetem PC vorab raus — sonst rechnete jeder 5-min-Takt ein volles ap_planen für sie. Der Grund steht NICHT in
+    # AP_NACHPLAN_FEST_GRUENDE: ist der PC zurück, sind sie im nächsten Takt wieder Kandidat
+    if kand and "ap_pc_aus_kandidaten" in globals() and "ap_pc_aus_ids" in globals():   # globals: Selbsttest-Lader ohne PA3 = ohne Filter
+        kand = ap_pc_aus_kandidaten(kand, konten, ap_pc_aus_ids(jetzt))
     if not kand:
         ap_nachplan_regeln_merken(merker, tag, regeln_at)
         return None, kand
