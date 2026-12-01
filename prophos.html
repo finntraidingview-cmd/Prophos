@@ -65072,7 +65072,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2407'
+  const OS_TAB_BUILD = '2026-09-22.2408'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -85796,21 +85796,46 @@
     if(firma.includes('apex')){ const m = String((a && a.name) || '').match(/(\d{2,3})\s*k\b/i); return m && Number(m[1]) === 100 ? 300 : 350 }
     return null
   }
+  /* HD1-F ZUSAMMENGELEGTE CME-SITZUNGEN (Finn 02.12.2026, Apex-Support: Do 26.11.2026 wurde mit Fr 27.11.2026 zu EINEM Handelstag zusammengelegt —
+   * Thanksgiving, CME-Reporting). Spiegel von app.py HD_SITZUNGEN_ZUSAMMEN / hd_zaehl_tag (HD1/HD1b): dieselbe Liste, dieselbe Firmen-Regel (ohne „firmen“
+   * nur apex, Teilwort, Groß/Klein egal; Firma leer → unverändert), Ketten bis 5 Schritte. Nur fürs ZÄHLEN der Winning Days (zielWdAuto) — tvV2Handelstag
+   * selbst bleibt (Planer, Peaks, Tagesschluss). Gehoben (function + Liste darin), weil renderAccounts vor dem Modul-Ende rechnet (TDZ, s. zielDotsHtml). */
+  function hdZaehlTag(tag, firma, liste){
+    if(!tag) return tag
+    const f = String(firma || '').trim().toLowerCase()
+    if(!f) return tag
+    const L = liste === undefined || liste === null
+      ? [{ tag: '2026-11-26', zaehlt_als: '2026-11-27', firmen: ['apex'], anlass: 'Thanksgiving 2026 — CME Trade-Datum Fr 27.11. (Apex-Support 02.12.2026)' }]
+      : (Array.isArray(liste) ? liste : [])
+    const m = {}
+    for(const e of L){
+      if(!e || typeof e !== 'object' || !e.tag || !e.zaehlt_als) continue
+      const fs = Array.isArray(e.firmen) && e.firmen.length ? e.firmen : ['apex']
+      if(fs.some(x => { const s = String(x || '').trim().toLowerCase(); return s && f.includes(s) })) m[String(e.tag).slice(0, 10)] = String(e.zaehlt_als).slice(0, 10)
+    }
+    let t = String(tag).slice(0, 10)
+    for(let i = 0; i < 5; i++){ if(!(t in m) || m[t] === t) break; t = m[t] }
+    return t
+  }
+  window._hdZaehlTag = hdZaehlTag   // Test-Haken
   // → { count, tage[] } — eigene Konten aus tradePlans (Master, completed/review, Trade-Ende ab goal_wd_seit bzw. Anlage, je CME-Tag summiert),
   // fremde (Admin) aus dem Railway-Stand goalWdStand
   function zielWdAuto(a){
     if(a.goalWdStand != null) return { count: Math.max(0, Number(a.goalWdStand) || 0), tage: a.goalWdTage || [] }
     const seit = Date.parse(a.goalWdSeit || a.createdAt || '') || 0, minP = zielWdMin(a), je = {}
+    const fi = a.firm   // HD1-F: Zähl-Tag je Firma wie app.py _zaehl_handelstag (nur apex fasst 26.11. → 27.11. zusammen)
     for(const p of (tradePlans || [])){
       if(String(p.masterAccountId) !== String(a.id) || (p.status !== 'completed' && p.status !== 'review')) continue
       const pl = p.masterPl, ende = p.endedAt || p.completedAt
       if(pl == null || !isFinite(Number(pl)) || !ende) continue
       const ts = Date.parse(ende); if(!ts || (seit && ts < seit)) continue
-      const tag = tvV2Handelstag(ende); je[tag] = (je[tag] || 0) + Number(pl)
+      const tag = hdZaehlTag(tvV2Handelstag(ende), fi); je[tag] = (je[tag] || 0) + Number(pl)
     }
     // Hand-Tage (Haken) als Menge dazu — ein Tag zählt nie zweimal (Stopp S9 zu b140ad39); Hand-Tage vor dem Zyklus-Start nicht
-    const seitTag = seit ? tvV2Handelstag(seit) : null
-    const tage = [...new Set([...Object.keys(je).filter(t => minP ? je[t] >= minP : je[t] > 0), ...(a.goalWdHandTage || []).filter(t => !seitTag || t >= seitTag)])].sort()
+    // HD1-F: Hand-Tage durch denselben Zähl-Tag (Haken am 26.11. und am 27.11. = ein Tag), wie app.py wd_gezaehlte_tage
+    const seitTag = seit ? hdZaehlTag(tvV2Handelstag(seit), fi) : null
+    const hand = (a.goalWdHandTage || []).map(t => hdZaehlTag(String(t).slice(0, 10), fi)).filter(t => !seitTag || t >= seitTag)
+    const tage = [...new Set([...Object.keys(je).filter(t => minP ? je[t] >= minP : je[t] > 0), ...hand])].sort()
     return { count: Math.max(0, tage.length + (Number(a.goalWdKorrektur) || 0)), tage }
   }
   window._zielWdAuto = zielWdAuto   // Test-Haken
