@@ -51763,7 +51763,26 @@ def _fdp_pump_kt(kt, rnd):
     return z[-1][0]
 
 
-def fdp_pump_tag_wurf(jg, konto_id, zyklus, tag):
+# ── ID1 „DECKEL JE ID“ (Finn 01.12.2026: „Das overall maximale Ziel, was eine ID bei Topstep bei Winning Days haben kann … der nächste Big Trade darf nur geplant
+# werden, wenn es die ID nicht darüber katapultiert“; „ein Big Trade wird im Minimum +13.000 gemacht. Wenn eine ID 20.000 hat, wird kein Big Trade gemacht. Bei
+# 16.500 wird ein Big Trade gemacht, mit so viel, dass die ID auf [den Deckel] kommt … mach Deckel bei 29.000“). Einstellung je Größe id_deckel_usd (funded_plan_regeln,
+# Pump-Modell; fehlt = kein Deckel, alles bitgleich). Stand der ID = Summe „Plus über dem Start“ aller nicht archivierten Konten dieser Firma (Funded + Winning Days,
+# Topstep Express zählt 0-basiert, Minus zählt 0) plus der offene TP eines schon geplanten/laufenden Funded-Trades. Frei = Deckel − Stand der ANDEREN Konten;
+# das Ziel-Niveau des Kontos ist min(Würfel, frei), unter der Untergrenze des Ziel-Gewinns gibt es keinen Pump. Der TP (samt Ziel-Puffer) endet am Deckel.
+def fdp_id_deckel_stand(konten, eigen_id, offen_tp=None):
+    """REIN RECHNEND (testbar, ID1): Stand der ANDEREN Konten einer ID × Firma in $ → Σ max(0, Plus über dem Start + offener TP). konten = Konten der ID bei dieser
+    Firma (funded + winning_days, ohne Archiv), offen_tp = {konto_id: TP $ eines geplanten/laufenden/noch nicht nachgelesenen Funded-Trades}."""
+    s = 0.0
+    for k in konten or []:
+        if str(k.get("id")) == str(eigen_id):
+            continue
+        bal, g = _wd_num(k.get("tv_balance")), _wd_konto_groesse(k)
+        plus = 0.0 if bal is None else (bal if ist_topstep_express(k) else (bal - g if g else 0.0))
+        s += max(0.0, plus + float(_wd_num((offen_tp or {}).get(str(k.get("id")))) or 0.0))
+    return round(s, 2)
+
+
+def fdp_pump_tag_wurf(jg, konto_id, zyklus, tag, ziel_max=None):
     """REIN RECHNEND (testbar): Weg und Ziel eines Pump-Tags → {weg: ein|zwei, ziel_gewinn}. Weg fest je Konto × Zyklus × CME-Tag (jeden Tag neu 70/30).
     ZIELNIVEAU fest je Konto × Payout-Zyklus (FF2b, Finn 11.11.2026 07:15: „Am dritten Tag bleibt das Hedge-Verhältnis trotzdem gleich, und dann pumpen wir trotzdem
     insgesamt auf dieses 13.000 bis 18.000 hoch. Nur wird dann das Ziel … gefühlt höher, weil wir erst mal 2,5K rauskommen müssen“): das Gesamtziel über dem
@@ -51775,7 +51794,15 @@ def fdp_pump_tag_wurf(jg, konto_id, zyklus, tag):
     zg = _fdp_pump_spanne((jg or {}).get("ziel_gewinn"), _fdp_pump_u("pump-ziel", konto_id, zyklus))   # FF2b: ohne Tag — Niveau je Zyklus
     if zg is None:
         zg = _wd_num((jg or {}).get("ziel_gewinn")) or 0.0
+    if ziel_max is not None:   # ID1: Deckel je ID — Niveau höchstens so hoch, wie die ID noch frei hat (nie unter der Untergrenze; die sperrt fdp_pump_konto)
+        zg = max(fdp_pump_ziel_min(jg), min(zg, float(ziel_max)))
     return {"weg": weg, "ziel_gewinn": float(round(zg))}
+
+
+def fdp_pump_ziel_min(jg):
+    """REIN (testbar, ID1): Untergrenze des Ziel-Gewinns (Spanne → von, Zahl → die Zahl, fehlt → 0)."""
+    sp = (jg or {}).get("ziel_gewinn")
+    return float(_wd_num(sp[0] if isinstance(sp, (list, tuple)) and sp else sp) or 0.0)
 
 
 def fdp_pump_hedge(jg, risiko):
@@ -51966,10 +51993,11 @@ def fdp_pump_minute(hhmm, mitternacht):
     return (dt - mitternacht).total_seconds() / 60.0
 
 
-def fdp_pump_konto(regel, jg, balance, peak_eod, start, groesse, konto_id, zyklus, tag, rnd, sppl=None, tag_verlust=0.0, liq_fest=None):
+def fdp_pump_konto(regel, jg, balance, peak_eod, start, groesse, konto_id, zyklus, tag, rnd, sppl=None, tag_verlust=0.0, liq_fest=None, id_deckel=None):
     """REIN RECHNEND (testbar): nächster Trade eines Kontos im Pump-Modell → dict wie fdp_konto_rechnen (aktion planen|ziel|aus, Plan-Felder aus fdp_hedge) plus
     pump {weg, nr, ziel_gewinn, tag} und kette. Liq aus dem Tagesend-Höchststand (peak_eod), Ziel = Zyklus-Start + Ziel-Gewinn (Niveau fest je Konto × Zyklus, FF2b).
-    liq_fest (TS2, Topstep Express) = (liq | None, text) aus fdp_express_liq statt fdp_liq — liq None → aus mit dem Grund; Balance nicht über der Liq → aus."""
+    liq_fest (TS2, Topstep Express) = (liq | None, text) aus fdp_express_liq statt fdp_liq — liq None → aus mit dem Grund; Balance nicht über der Liq → aus.
+    id_deckel (ID1) = {bal_max, deckel, stand} aus fdp_planen (Deckel je ID, s. fdp_id_deckel_stand) | None = ohne Deckel (bitgleich)."""
     g = float(groesse or 0)
     dd = _wd_num((jg or {}).get("dd"))
     if not jg or not g or not dd:
@@ -51987,16 +52015,32 @@ def fdp_pump_konto(regel, jg, balance, peak_eod, start, groesse, konto_id, zyklu
     if liq is None:
         return {"aktion": "aus", "grund": "Balance nicht über der Liquidation — geblowt? (" + liq_text + ")", "liq_text": liq_text}
     start = float(start) if start else g
-    w = fdp_pump_tag_wurf(jg, konto_id, zyklus, tag)
+    # ID1: Deckel je ID — bal_max = höchste Balance, die dieses Konto erreichen darf (Größe + Deckel − Stand der anderen Konten), frei = Platz für das Ziel-Niveau
+    bal_max = _wd_num((id_deckel or {}).get("bal_max")) if isinstance(id_deckel, dict) else None
+    frei = round(bal_max - start, 2) if bal_max is not None else None
+    w = fdp_pump_tag_wurf(jg, konto_id, zyklus, tag, ziel_max=frei)
     ziel = start + w["ziel_gewinn"]
     basis = {"balance": round(balance, 2), "start": round(start, 2), "ziel": round(ziel, 2), "liq": round(liq, 2), "liq_text": liq_text, "gewinn": round(balance - start, 2),
-             "pump": {"weg": w["weg"], "ziel_gewinn": w["ziel_gewinn"], "tag": tag}}
+             "pump": dict({"weg": w["weg"], "ziel_gewinn": w["ziel_gewinn"], "tag": tag},
+                          **({"id_deckel": {"deckel": id_deckel.get("deckel"), "stand": id_deckel.get("stand"), "frei": frei}} if frei is not None else {}))}
     if balance > ziel + dd:
         return dict(basis, aktion="aus", grund=f"Balance {_liq_de(balance)} $ unplausibel für {int(g / 1000)}k (Ziel {_liq_de(ziel)} $) — ↻ Balance lesen")
+    # ID1: weniger frei als der kleinste Big Trade → kein Pump. Ein Konto, das sein Niveau schon hat, geht unten trotzdem auf „ziel“ (→ Winning Days)
+    if frei is not None and frei < fdp_pump_ziel_min(jg) - 0.005 and ziel - balance >= FDP_PUMP_TP_TOL_USD and not fdp_ziel_tol_erreicht(jg, balance, start):
+        return dict(basis, aktion="aus", grund=f"Deckel je ID {_liq_de(id_deckel.get('deckel'))} $: die anderen Konten der ID stehen bei {_liq_de(id_deckel.get('stand'))} $, "
+                                                f"frei {_liq_de(max(frei, 0.0))} $ — unter dem kleinsten Big Trade ({_liq_de(fdp_pump_ziel_min(jg))} $), kein Pump")
     # FF2b: Zielniveau fest je Zyklus — erreicht erst, wenn die Balance das Niveau erreicht (fdp_pump_trade1 → „ziel“); die Untergrenzen-Regel von FF2 ist raus
     t = fdp_pump_trade1(jg, w["weg"], balance, start, liq, ziel, rnd, tag_verlust, puffer=fdp_ziel_puffer_cfg(regel))   # FP-PUF
     if t["aktion"] != "planen":
         return dict(basis, **t)
+    if bal_max is not None and t["tp"] > bal_max - balance + 0.005:
+        # ID1: der Ziel-Puffer (TP = Rest + Puffer) darf die ID nie über den Deckel heben — TP endet am Deckel, nie unter dem Rest zum Niveau
+        _rest = round(ziel - balance, 2)
+        _tp = round(max(_rest, bal_max - balance), 2)
+        _dt = f"Deckel je ID {_liq_de(id_deckel.get('deckel'))} $"
+        if t.get("ziel_puffer"):
+            t["ziel_puffer"] = dict(t["ziel_puffer"], puffer=round(_tp - _rest, 2), deckel=_dt)
+        t["tp"] = _tp
     he, auf = _wd_num(jg.get("hedge_eur")), _wd_num(jg.get("hedge_auf_usd"))
     h = fdp_hedge(he / auf * (balance - liq), balance, liq, t["tp"], t["sl"] if t["sl"] is not None else min(balance - liq, t["risiko"]), t["kontrakte"],
                   sppl=sppl or FDP_SLAVE_PPL)
@@ -53087,6 +53131,26 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         sppl = fusion_sppl(None, a.get("user_id")) if "fusion_sppl" in globals() else None
         return tl_konto_rechnen(tl_cfg, a, balance, g, pl, verlauf, cme_heute, rnd, sppl=sppl), {"nr": 1, "ab": None, "start": 0.0}
 
+    # ID1 DECKEL JE ID: offene TPs (geplant/läuft/wartet auf Nachlesung) der Funded-Trades je Konto, Pläne dieses Laufs je ID, Konten der ID je Firma (einmal je ID gelesen)
+    idd_offen, idd_lauf, _idd_cache = {}, {}, {}
+    for _kid, _pl in je_plan.items():
+        for _p in _pl:
+            if _p.get("status") in ("planned", "open", "review") and not _p.get("winning_day") and isinstance(_p.get("funded_plan"), dict):
+                idd_offen[_kid] = max(idd_offen.get(_kid, 0.0), _wd_num(_p.get("master_tp")) or 0.0)
+
+    def idd_konten(a, regel):
+        """ID1: nicht archivierte Konten der ID bei der Firma dieser Regel (funded + winning_days) | None = nicht lesbar."""
+        u = str(a.get("user_id"))
+        if u not in _idd_cache:
+            try:
+                _idd_cache[u] = _sb_all("accounts", {"select": _k_sel, "user_id": f"eq.{u}", "account_type": "in.(funded,winning_days)"}) or []
+            except Exception as e:
+                print(f"[funded-plan] ⚠️ Deckel je ID: Konten nicht lesbar ({type(e).__name__}: {e})", flush=True)
+                _idd_cache[u] = None
+        if _idd_cache[u] is None:
+            return None
+        return [k for k in _idd_cache[u] if str(k.get("id")) not in archiv and ap_regel_finden([regel], k.get("firm"))]
+
     def konto_rechnen(a, pl, balance, g, regel, jg, kt_fest=None):
         zy = fdp_zyklus(g, payouts.get(str(a["id"])), pl)
         start, ab = (zy["start"] if zy["start"] is not None else balance), zy["ab"]
@@ -53109,9 +53173,18 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             # LP1 (3): heutiger Verlust mindert den Daily-Loss-Rest (nur Firmen mit daily_usd, Lucid) — auch ein Hand-Trade ohne Plan (balance ist live)
             _tv, _tvq = fdp_tag_verlust(balance, cme_heute, _cme_handelstag(jetzt.isoformat()), verlauf, str(a["id"]), basis, payout_ab=ab) \
                 if _wd_num((jg or {}).get("daily_usd")) else (0.0, None)
+            # ID1 (Finn 01.12.2026): Deckel je ID — nur wo id_deckel_usd an der Größe steht; Stand nicht lesbar → kein Pump (nie ohne Deckel planen)
+            _idd, _dk = None, _wd_num((jg or {}).get("id_deckel_usd"))
+            if _dk and _dk > 0:
+                _ik = idd_konten(a, regel)
+                if _ik is None:
+                    return {"aktion": "aus", "grund": "Deckel je ID nicht prüfbar (Konten der ID nicht lesbar) — kein Pump"}, zy
+                _st = fdp_id_deckel_stand(_ik, a["id"], dict(idd_offen, **idd_lauf.get(str(a.get("user_id")), {})))
+                _idd = {"bal_max": round(g + _dk - _st, 2), "deckel": _dk, "stand": _st}
             r_p = fdp_pump_konto(regel, jg, balance, peak_e, start, g, str(a["id"]), zy.get("nr"), cme_heute, rnd,
                                  sppl=(konst or {}).get("sppl") if isinstance(konst, dict) else None, tag_verlust=_tv,
-                                 liq_fest=fdp_express_liq(a, verlauf, balance - basis, basis, (jg or {}).get("dd"), frisch_ok=not pl) if basis else None)
+                                 liq_fest=fdp_express_liq(a, verlauf, balance - basis, basis, (jg or {}).get("dd"), frisch_ok=not pl) if basis else None,
+                                 id_deckel=_idd)
             if _tv > 0 and r_p.get("aktion") == "planen":
                 r_p["tag_verlust"], r_p["tag_verlust_quelle"] = _tv, _tvq   # LP1: in die Plan-Notiz
                 if isinstance(r_p.get("pump"), dict):
@@ -53250,6 +53323,8 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             r["letzter_trade"] = max([str(p.get("started_at")) for p in pl if p.get("started_at")] or [str(a.get("created_at") or "")]) or None
             rech[aid] = (a, r)
             kand.append((str(a.get("user_id")), aid))
+            if (r.get("pump") or {}).get("id_deckel"):   # ID1: das nächste Konto derselben ID rechnet diesen TP schon mit (zwei Pumps in einem Lauf)
+                idd_lauf.setdefault(str(a.get("user_id")), {})[aid] = _wd_num(r.get("tp")) or 0.0
     # Tagesdeckel je ID (längste Pause zuerst), dann Startzeiten zufällig im Fenster (Minuten ab Mitternacht der Fenster-Zone)
     letzt_je = {aid: r.get("letzter_trade") for aid, (_a, r) in rech.items()}
     gewaehlt, ueber = fdp_auswahl(kand, schon, max_je_id, rnd, letzt_je)   # FE1b: max_je_id 0 → ueber leer
@@ -53346,6 +53421,9 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             if _eb:   # TS2: Nova in TopstepX — dort steht das Konto 0-basiert, die Werte auch so zeigen
                 notiz += (f" · Nova (TopstepX, Express ab 0: Balance {_liq_de(r['balance'] - _eb)} $ · Ziel {_liq_de(r['ziel'] - _eb)} $ · "
                           f"Liq {_liq_de(r['liq'] - _eb)} $)")
+            if pm.get("id_deckel"):   # ID1: Deckel je ID in der Notiz
+                _d = pm["id_deckel"]
+                notiz += f" · Deckel je ID {_liq_de(_d.get('deckel'))} $ (andere Konten {_liq_de(_d.get('stand'))} $, frei {_liq_de(_d.get('frei'))} $)"
             if r.get("hinweis"):
                 notiz += " · " + r["hinweis"]   # TS2: 40-%-Consistency (Topstep RTP), nur Hinweis
             if r.get("tag_verlust"):   # LP1 (3): Daily-Loss-Rest heute schon gemindert
@@ -54204,6 +54282,7 @@ _FDP_ZEIT_FELDER = {"max_je_id_tag": (0, 6, True),   # FE1b: 0 = Tagesdeckel je 
                      "abstand_id_min": (1, 600, False), "vorlauf_min": (1, 120, False)}
 _FDP_GR_FELDER = {"ziel_gewinn": (1, 50000), "max_trade": (1, 50000), "kosten_eur": (0, 5000), "dd": (1, 20000), "daily_usd": (1, 20000),
                   "hedge_eur": (0, 10000), "sl": (1, 20000), "ziel_toleranz_pct": (0, 50),   # FE1b: Ziel-Toleranz in % (0 = genau das Ziel)
+                  "id_deckel_usd": (1, 500000),   # ID1: Deckel je ID (Summe Plus aller Konten der Firma), nur wo der Schlüssel per SQL steht
                   # FF2 Pump-Modell (Grenzen wie prophos.html E2_P2): Zahlen bzw. Spannen [von, bis]
                   "pump2_pct": (0, 100), "sl_kein_pct": (0, 100), "t2_sl_be_pct": (0, 100), "t2_min_fenster_min": (0, 240), "hedge_auf_usd": (1, 20000),
                   "ein_sl": (1, 20000), "t1_sl": (1, 20000), "t1_tp": (1, 50000), "t2_abstand_min": (0, 120)}

@@ -98471,7 +98471,9 @@ ${stBlock}
     dd: ['Max Drawdown', '$', 'Abstand Start → Liquidation'], daily_usd: ['Daily Loss', '$', 'SL höchstens Daily Loss − Puffer'], hedge_eur: ['Hedge auf den Max DD', '€', 'Fusion-Betrag je voller DD'],
     sl: ['Stop-Loss je Trade', '$', 'je Trade gewürfelt'],
     // FE1b (Finn 11.11.2026 20:45: „Wenn ein Account bei Tradeify auf 12.000 geht, ist er auch durch“): erreicht ab Untergrenze des Ziels × (1 − %), 0 = genau das Ziel
-    ziel_toleranz_pct: ['Ziel-Toleranz', '%', 'erreicht ab der Untergrenze des Ziel-Gewinns minus so viel % (0 = genau das Ziel)'] }
+    ziel_toleranz_pct: ['Ziel-Toleranz', '%', 'erreicht ab der Untergrenze des Ziel-Gewinns minus so viel % (0 = genau das Ziel)'],
+    // ID1 (Finn 01.12.2026, Topstep: „mach Deckel bei 29.000“): Summe Plus aller Konten der ID bei dieser Firma (Funded + Winning Days) — app.py fdp_id_deckel_stand
+    id_deckel_usd: ['Deckel je ID', '$', 'alle Konten der ID bei dieser Firma zusammen höchstens so viel Plus — ist weniger frei als der kleinste Ziel-Gewinn, kein Big Trade'] }
   /* FF2 MODELL „PUMP IN 2 TRADES“ (Finn 11.11.2026, Tradeify 150k: „Hochpumpen in einem einzigen Tag, weil danach das End of Day Draw anzieht … zu 70 % ein einziger
    * Trade, zu 30 % zwei Trades“; Konstrukt side-session-notes 2026-11-11_FF2_tradeify_pump_konstrukt.md, FINAL). SCHNITTSTELLE ZUM BACKEND (1:1 so übernehmen):
    * funded_plan_regeln.firmen[Tradeify] = { …, tp_modus: 'pump2', symbol: 'NQ', lock_usd: 100, je_groesse: { '150000': { ziel_gewinn, dd, kosten_eur, hedge_eur, + die Schlüssel
@@ -98734,7 +98736,7 @@ ${stBlock}
       const p2Titel = t => t === 'Ein Trade' && p2P != null ? `Ein Trade · ${e2De(100 - p2P)} %` : t === 'Trade 1' && p2P != null ? `Trade 1 · ${e2De(p2P)} %` : t
       // LF1: Abschnitt „Größe im Planer“ nur, wo der Schalter per SQL steht (sonst bleibt die Karte wie bisher)
       const pumpT = !pump ? '' : E2_P2_ABS.filter(([titel, ks]) => titel !== 'Größe im Planer' || ks.some(k => w[k] !== undefined)).map(([titel, ks]) => `<div class="wd-abl-abschnitt">${escapeHtml(p2Titel(titel))}</div><div class="wd-felder">${ks.map(p2Feld).join('')}</div>${ks.map(p2Rest).join('')}`).join('')
-        + `<div class="wd-abl-abschnitt">Konto</div><div class="wd-felder">${['dd', 'daily_usd'].filter(k => w[k] != null).map(k => feld(k)).join('')}</div>`
+        + `<div class="wd-abl-abschnitt">Konto</div><div class="wd-felder">${['dd', 'daily_usd', 'id_deckel_usd'].filter(k => w[k] != null).map(k => feld(k)).join('')}</div>`
       const pille = grs.length > 1 ? `<div class="apg-zeitraum e2-gr" role="tablist" aria-label="Kontogröße">${grs.map(x => `<button type="button" class="${x === g ? 'on' : ''}" data-e2-gr="${fi}:${escapeHtml(x)}" role="tab" aria-selected="${x === g}">${escapeHtml(fcfdGroesse(x))}</button>`).join('')}</div>` : ''
       zielT = `<div class="e2-fdetail">
         ${pille ? `<div class="e2-fedit-kopf">${pille}</div>` : ''}
