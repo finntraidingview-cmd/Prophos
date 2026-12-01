@@ -261,13 +261,20 @@ check(H(u("2026-11-30T22:56:49"), 42) == u("2026-11-30T23:05:42"), "(8) mp2_hint
 check(H("kaputt") is None, "(8) mp2_hinter_pause: nicht rechenbar → None (fail-closed)")
 # Hedge-Freigabe: Mo 30.11. 16:57 New York (21:57 UTC), Start 21:50 UTC überfällig, gleicher CME-Tag → früher jetzt + 3–6 min = mitten in der Spanne
 HF = ns["hedge_freigabe_start"]
-ok_mp2, n_mp2 = True, 0
+# MP2b (Prüfer-Stopp zu d26e4227): hinter 18:00 New York beginnt der nächste CME-Handelstag → dann NICHT verschieben, sondern stehen lassen
+ok_mp2 = True
 for s in range(40):
     st, g = HF("2026-11-30T21:50:00+00:00", u("2026-11-30T21:57:00"), random.Random(s), {"auto_bestaetigt_at": "x"})
+    ok_mp2 &= st is None and "anderer Handelstag" in str(g)
+check(ok_mp2, "(8) hedge_freigabe_start: Freigabe 16:57 New York → 18:05 läge am nächsten CME-Tag → kein Neustart, Grund „anderer Handelstag“ (nie in der Pause)")
+# Freigabe 18:01 New York (Mo 23:01 UTC, CME-Tag 01.12.), Start 18:00:30 überfällig → jetzt + 3–6 min trifft teils 18:04 → hinter 18:05, gleicher Tag
+ok_mp2, n_mp2 = True, 0
+for s in range(40):
+    st, g = HF("2026-11-30T23:00:30+00:00", u("2026-11-30T23:01:00"), random.Random(s), {"auto_bestaetigt_at": "x"})
     t = datetime.fromisoformat(st) if st else None
-    ok_mp2 &= bool(t) and not P(t) and u("2026-11-30T23:05:00") <= t <= u("2026-11-30T23:08:00") and g is None
-    n_mp2 += bool(t) and t > u("2026-11-30T23:05:30")
-check(ok_mp2 and n_mp2 > 20, "(8) hedge_freigabe_start: Freigabe 16:57 New York → Start 18:05–18:08 New York statt in der Pause, gestreut")
+    ok_mp2 &= bool(t) and not P(t) and u("2026-11-30T23:05:00") <= t <= u("2026-11-30T23:08:00") and g is None and ns["_cme_handelstag"](st) == "2026-12-01"
+    n_mp2 += bool(t) and t < u("2026-11-30T23:06:00")
+check(ok_mp2 and n_mp2 > 0, "(8) hedge_freigabe_start: Freigabe 18:01 New York → Start 18:05–18:08 (gleicher CME-Tag), nie in der Spanne")
 st, g = HF("2026-12-01T12:00:00+00:00", u("2026-12-01T12:05:00"), random.Random(1), {"auto_bestaetigt_at": "x"})
 check(st and u("2026-12-01T12:08:00") <= datetime.fromisoformat(st) <= u("2026-12-01T12:11:00"), "(8) hedge_freigabe_start: offener Markt unverändert jetzt + 3–6 min")
 st, g = HF("2026-12-04T21:50:00+00:00", u("2026-12-04T21:57:00"), random.Random(1), {"auto_bestaetigt_at": "x"})
@@ -287,23 +294,34 @@ ns_fd = dict(ns, fd_nachplan_urteil=lambda p, j: (True, ""), fd_nachplan_riegel=
              _sb_anfrage=lambda *a, **k: None, _ap_ts=lambda r: datetime.fromisoformat(str(r).replace("Z", "+00:00")) if r else None,
              sb_update=lambda tab, f, w: GESCHRIEBEN.append(w) or [{"id": "p-1"}])
 ANDERE = []
-ns_fd["sb_select"] = lambda tab, q: ([{"id": "p-1", "user_id": "u-1", "status": "planned", "updated_at": "z", "start_um_gestartet_at": None}]
+ALT_START = [None]   # start_um des Plans, den der Doktor nachplant
+ns_fd["sb_select"] = lambda tab, q: ([{"id": "p-1", "user_id": "u-1", "status": "planned", "updated_at": "z", "start_um_gestartet_at": None, "start_um": ALT_START[0]}]
                                      if q.get("id") == "eq.p-1" else ANDERE)
 exec(block("fd_nachplanen"), ns_fd)
+ok_fd = True
+for s in range(40):
+    GESCHRIEBEN.clear()
+    ALT_START[0] = "2026-11-30T21:20:00+00:00"   # Plan vom CME-Tag 30.11.
+    txt = ns_fd["fd_nachplanen"]("p-1", u("2026-11-30T21:45:00"), random.Random(s))   # 16:45 New York + 15–30 min = 17:00–17:15 → Pause → läge am 01.12.
+    ok_fd &= not GESCHRIEBEN and "anderer Handelstag" in str(txt)
+check(ok_fd, "(8) fd_nachplanen: Doktor 16:45 New York → 18:05+ läge am nächsten CME-Tag → nicht nachgeplant, nichts geschrieben, Grund genannt")
 ok_fd, n_fd = True, 0
 for s in range(40):
     GESCHRIEBEN.clear()
-    txt = ns_fd["fd_nachplanen"]("p-1", u("2026-11-30T21:45:00"), random.Random(s))   # 16:45 New York + 15–30 min = 17:00–17:15 → Pause
+    ALT_START[0] = "2026-11-30T23:00:00+00:00"   # Plan vom CME-Tag 01.12. (18:00 New York)
+    txt = ns_fd["fd_nachplanen"]("p-1", u("2026-11-30T22:46:00"), random.Random(s))   # + 15–30 min = 18:01–18:16 New York → teils in 18:00–18:05
     t = datetime.fromisoformat(GESCHRIEBEN[-1]["start_um"]) if GESCHRIEBEN else None
     ok_fd &= bool(t) and not P(t) and u("2026-11-30T23:05:00") <= t <= u("2026-11-30T23:20:00") and str(txt).startswith("nachgeplant auf 03:")
     n_fd += bool(t) and t > u("2026-11-30T23:06:00")
-check(ok_fd and n_fd > 20, "(8) fd_nachplanen: Doktor 16:45 New York → neuer Start 18:05–18:20 New York (03:05–03:20 Dubai) statt in der Pause, gestreut")
+check(ok_fd and n_fd > 20, "(8) fd_nachplanen: Doktor 17:46 New York, Plan vom selben CME-Tag → Start 18:05–18:20 New York statt in der Spanne, gestreut")
 GESCHRIEBEN.clear()
-ANDERE[:] = [{"start_um": "2026-11-30T21:52:00+00:00"}]   # anderer Start der ID: Schritt +5–8 min landet in der Spanne → wieder dahinter
-txt = ns_fd["fd_nachplanen"]("p-1", u("2026-11-30T21:30:00"), random.Random(7))
+ALT_START[0] = "2026-11-30T23:00:00+00:00"
+ANDERE[:] = [{"start_um": "2026-11-30T23:03:00+00:00"}]   # anderer Start der ID: Schritt +5–8 min, Ergebnis nie in der Spanne
+txt = ns_fd["fd_nachplanen"]("p-1", u("2026-11-30T22:46:00"), random.Random(7))
 t = datetime.fromisoformat(GESCHRIEBEN[-1]["start_um"]) if GESCHRIEBEN else None
 check(t is not None and not P(t), f"(8) fd_nachplanen: auch nach dem 5-min-Abstandsschritt nie in der Spanne ({t})")
 ANDERE[:] = []
+ALT_START[0] = None
 GESCHRIEBEN.clear()
 txt = ns_fd["fd_nachplanen"]("p-1", u("2026-12-04T21:45:00"), random.Random(1))
 check(not GESCHRIEBEN and "Wochenende" in str(txt), "(8) fd_nachplanen: Freitag 16:45 New York → nicht nachgeplant (Markt-Wochenende), nichts geschrieben")
@@ -318,16 +336,24 @@ ns_ap = dict(ns_fd, datetime=_FakeDt, jsonify=lambda d: d, _ap_pc_aus_text=lambd
 ns_ap["sb_select"] = lambda tab, q: [{"id": "p-1", "user_id": "u-1", "status": "planned", "auto_plan": True}]
 ns_ap["sb_update"] = lambda tab, f, w: GESCHRIEBEN.append(w) or [{"id": "p-1", "mt5_baseline": {}}]
 exec(block("_ap_neu_starten"), ns_ap)
+ok_ap = True
+for s in range(40):
+    GESCHRIEBEN.clear()
+    ns_ap["random"] = random.Random(s)
+    _FakeDt.JETZT = u("2026-11-30T21:54:00")   # 22:54 Berlin + 1–3 min → Spanne; dahinter (00:05 Berlin) wäre morgen
+    out = ns_ap["_ap_neu_starten"]("p-1")
+    ok_ap &= not GESCHRIEBEN and isinstance(out, tuple) and out[1] == 409 and "Mitternacht" in out[0]["msg"]
+check(ok_ap, "(8) _ap_neu_starten: „Neu starten“ 22:54 Berlin → 00:05+ wäre morgen → 409, nichts geschrieben (nie in der Pause)")
 ok_ap, n_ap = True, 0
 for s in range(40):
     GESCHRIEBEN.clear()
     ns_ap["random"] = random.Random(s)
-    _FakeDt.JETZT = u("2026-11-30T21:54:00")   # 16:54 New York + 1–3 min → 16:55–16:57 → Spanne
+    _FakeDt.JETZT = u("2026-11-30T23:00:00")   # 00:00 Berlin (18:00 New York) + 1–3 min → 00:01–00:03 → Spanne bis 00:05, gleicher Tag
     out = ns_ap["_ap_neu_starten"]("p-1")
     t = datetime.fromisoformat(GESCHRIEBEN[-1]["start_um"]) if GESCHRIEBEN else None
     ok_ap &= bool(t) and isinstance(out, dict) and out.get("ok") is True and not P(t) and u("2026-11-30T23:05:00") <= t <= u("2026-11-30T23:07:00")
     n_ap += bool(t) and t > u("2026-11-30T23:05:30")
-check(ok_ap and n_ap > 10, "(8) _ap_neu_starten: „Neu starten“ 16:54 New York → Start 18:05–18:07 New York statt in der Pause, gestreut")
+check(ok_ap and n_ap > 10, "(8) _ap_neu_starten: „Neu starten“ 00:00 Berlin → Start 00:05–00:07 Berlin (gleicher Tag) statt in der Spanne, gestreut")
 GESCHRIEBEN.clear()
 _FakeDt.JETZT = u("2026-12-04T22:30:00")
 out = ns_ap["_ap_neu_starten"]("p-1")

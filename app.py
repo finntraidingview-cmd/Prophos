@@ -37676,6 +37676,10 @@ def hedge_freigabe_start(start_um, jetzt, rnd=None, plan=None):
         return None, "nicht neu gestartet (Marktpause nicht rechenbar)"
     if (neu - jetzt).total_seconds() > 3 * 3600:   # Freitag nach 16:55 New York: kein Überraschungs-Start am Sonntagabend (wie Prüfer S2)
         return None, "zu alt, nicht neu gestartet (Markt-Wochenende)"
+    # MP2b (Prüfer-Stopp zu d26e4227): hinter 18:00 New York beginnt der nächste CME-Handelstag — verschoben nur innerhalb desselben Tages (18:00–18:05),
+    # sonst bleibt der Start stehen wie bei „anderer Handelstag“ (kein Start des Tages D am Tag D+1)
+    if _cme_handelstag(neu.isoformat()) != tag:
+        return None, "zu alt, nicht neu gestartet (Marktpause, danach anderer Handelstag)"
     return neu.astimezone(timezone.utc).isoformat(), None
 
 
@@ -45377,6 +45381,10 @@ def _ap_neu_starten(pid):
         return jsonify({"ok": False, "msg": "Marktpause nicht rechenbar — nicht neu eingeplant"}), 409
     if (neu - datetime.now(timezone.utc)).total_seconds() > 3 * 3600:   # kein Überraschungs-Start am Sonntagabend
         return jsonify({"ok": False, "msg": "Markt-Wochenende — nicht neu eingeplant (frühestens So 18:05 New York)"}), 409
+    # MP2b (Prüfer-Stopp): verschoben über die deutsche Mitternacht (Pause 22:55–00:05) läge der Plan von heute neben dem Plan, den der Nachtlauf für
+    # morgen anlegt — dann nicht neu einplanen (derselbe Tagesbegriff wie ap_plan_verfallen oben)
+    if neu.astimezone(_tz).date() != _h.date():
+        return jsonify({"ok": False, "msg": "Marktpause bis nach Mitternacht — nicht neu eingeplant (der Nachtlauf plant das Konto für morgen)"}), 409
     rows = sb_update("trade_plans", {"id": f"eq.{pid}", "status": "eq.planned", "started_at": "is.null", "orbit_gesendet_at": "is.null"},
                      {"start_um": neu.isoformat(), "start_um_gestartet_at": None})
     if not rows:
@@ -51583,11 +51591,15 @@ def fd_nachplanen(plan_id, jetzt, rnd=None):
     for _ in range(8):
         # MP2 (Finn 02.12.2026): nie in die Marktpause / ins Wochenende — sonst hinter die Spanne mit derselben Streuung (0–15 min), wie MP1;
         # auch nach jedem 5–8-min-Schritt neu geprüft. Wochenende (> 3 h weiter) → nicht nachplanen, kein Start am Sonntagabend.
-        neu = mp2_hinter_pause(neu, (d - 15) * 60)
+        vorher, neu = neu, mp2_hinter_pause(neu, (d - 15) * 60)
         if neu is None:
             return "nicht nachgeplant: Marktpause nicht rechenbar"
         if (neu - jetzt).total_seconds() > 3 * 3600:
             return "nicht nachgeplant: Markt-Wochenende"
+        # MP2b (Prüfer-Stopp): verschoben nur innerhalb des CME-Handelstags des alten Starts — hinter 18:00 New York läge der Plan neben dem Plan,
+        # den der Nachtlauf für den Folgetag schon angelegt hat (zwei Trades auf einem Konto)
+        if neu != vorher and _cme_handelstag(neu.isoformat()) != _cme_handelstag(str(p.get("start_um") or jetzt.isoformat())):
+            return "nicht nachgeplant: Marktpause, danach anderer Handelstag"
         if all(a is None or abs((a - neu).total_seconds()) >= 300 for a in andere):
             break
         neu += timedelta(minutes=rnd.uniform(5, 8))
