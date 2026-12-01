@@ -57,6 +57,9 @@ update public.trade_plans p
    and p.status = 'planned' and p.winning_day is true
    and p.start_um_gestartet_at is null and p.started_at is null and p.orbit_gesendet_at is null
    and p.hand_werte_at is null
+   -- LS1c (2. Prüfer, 01.12.2026): ein Hand-/Fern-Start ohne Claim schreibt vor dem Senden die Sperr-Marke sl_lauf_at (wdSlStartSperre) — so ein Plan läuft
+   -- womöglich gerade an (Order mit dem alten SL unterwegs), nie anfassen. Eine ältere Marke (abgebrochener Start) bleibt ebenfalls stehen: von Hand klären.
+   and (p.mt5_baseline->>'sl_lauf_at') is null
    and p.notes like 'Winning-Day-Farmer%'
    and p.start_um >= now() + interval '5 minutes'
    and a.firm ilike '%tradeify%' and a.firm not ilike '%cfd%' and a.echtgeld is not true
