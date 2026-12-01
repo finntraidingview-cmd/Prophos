@@ -519,7 +519,9 @@ def post_lauf(schutz, regel, fest, kontext_ok=True):
     A._liq_regeln_laden = lambda: LIQ
     A.alarm_senden = lambda *a, **k: None
     if kontext_ok:
-        A._wd_sl_kontext = lambda mids, mit_fest=False: (regel, {k: dict(v) for k, v in konten.items()} if (regel or mit_fest) else {}, LIQ if (regel or mit_fest) else [],
+        # TL4: das Live-Konto trägt seinen Plan-Verlauf wie aus _wd_sl_konten_select (hier leer = frisches Konto, Boden = Stand − 4.500)
+        A._wd_sl_kontext = lambda mids, mit_fest=False: (regel, {k: dict(v, **({"_live_verlauf": []} if v.get("echtgeld") is True else {})) for k, v in konten.items()}
+                                                          if (regel or mit_fest) else {}, LIQ if (regel or mit_fest) else [],
                                                           [dict(f, master_account_id=kid("kx")) for f in FR_X] if (regel or mit_fest) else [])
     else:
         def _wirft(mids, mit_fest=False):
@@ -554,7 +556,10 @@ try:
     check((an.get("tn") or {}).get("master_sl") in range(2400, 2701) and "recovery" not in wsb("tn"), "(8b) POST: normaler Tradeify-WD weiter LS1")
     check(wsb("an").get("regel") == "sl_wuerfel" and an["an"].get("master_sl") is None, "(8b) POST R4: normaler Apex-WD weiter über den Würfel")
     # TL2 (01.12.2026): der normale WD-Farmer plant Live-Konten (echtgeld) gar nicht mehr — übersprungen mit TL_GRUND_WD (vorher „wie vor LS2“ angelegt)
-    check("k5" in ueb and "k5" not in an and ueb["k5"] == A.TL_GRUND_WD, f"(8b) POST: Live-Konto wird vom WD-Farmer übersprungen ({ueb.get('k5')})")
+    # TL4 (Finn 02.12.2026: Live bleibt Winning Days): der WD-Farmer plant das Live-Konto wieder — Ausgleich 1 NQ über den Recovery-Liq-Schutz nach der Live-Regel,
+    # IMMER mit SL (Vorfall 01.12.2026: 2 MNQ ohne SL)
+    check((an.get("k5") or {}).get("master_sl") in range(4000, 4301) and wsb("k5").get("regel") == "liq_schutz" and wsb("k5").get("recovery") is True,
+          f"(8b) POST TL4: Live-Konto wird MIT SL angelegt ({(an.get('k5') or {}).get('master_sl')} $ = 4.500 − 200…500), regel liq_schutz ({ueb.get('k5')})")
     check(wsb("f1").get("regel") == "sl_fest" and (an.get("f1") or {}).get("master_sl") in range(750, 851), "(8b) POST: fester SL (FTMO Futures) behält Vorrang")
     check((an.get("kx") or {}).get("master_sl") in range(2400, 2701) and wsb("kx").get("liq_balance") == 2100.0, "(8b) POST: Topstep-Express-Recovery über die 0-basierte Rechnung")
     # Einstellung fehlt → wie vor LS2
@@ -566,8 +571,8 @@ try:
           "(8b) POST, Eintrag fehlt: Recoverer/Ausgleich genau die alten „kein Würfel“-Einträge ohne SL")
     # Einstellung nicht lesbar → Recovery-Trades ohne Plan in diesem Lauf
     an1, ueb1, _d = post_lauf(None, WUERFEL_OHNE, FEST)
-    check(all(k in ueb1 and k not in an1 and ueb1[k] == A.WD_GRUND_SL_DATEN for k in ("a7", "a4", "ap", "l1", "kx", "t1", "t3", "tn")) and "an" in an1 and ueb1.get("k5") == A.TL_GRUND_WD and "f1" in an1,
-          "(8b) POST, Einstellung nicht lesbar: Recovery-Trades aller Firmen (und Tradeify) bekommen keinen Plan; normale WDs und fester SL laufen, Live bleibt übersprungen (TL2)")
+    check(all(k in ueb1 and k not in an1 and ueb1[k] == A.WD_GRUND_SL_DATEN for k in ("a7", "a4", "ap", "l1", "kx", "t1", "t3", "tn")) and "an" in an1 and ueb1.get("k5") == A.WD_GRUND_SL_DATEN and "k5" not in an1 and "f1" in an1,
+          "(8b) POST, Einstellung nicht lesbar: Recovery-Trades aller Firmen, Tradeify und Tradeify Live (TL4) bekommen keinen Plan; normale WDs und fester SL laufen")
     # SL-Kontext nicht lesbar → fail-closed
     an2, ueb2, _d = post_lauf(AN, WUERFEL_OHNE, FEST, kontext_ok=False)
     check(all(k in ueb2 and k not in an2 for k in ("a7", "a4", "ap", "l1", "kx", "t1", "t3")), "(8b) POST, Konten/Liq/Trades nicht lesbar: kein Recovery-Plan (fail-closed)")

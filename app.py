@@ -18900,10 +18900,8 @@ def wd_erl_konto_umstellen_upd(konto, ziel, jetzt_iso, heute_de):
             return None, "steht schon auf Waiting for Payout"
         return {"waiting_payout_since": jetzt_iso}, ""
     if ziel == "winning_days":
-        # TL2 (01.12.2026, Jacob · Tradeify 150k …2403 · Elite Live stand nach dem Abhaken am 30.11. auf Winning Days → der normale WD-Farmer plante das
-        # Echtgeld-Konto mit 2 MNQ ohne SL): ein Live-Konto bleibt Funded, der Funded-Planer (TR1) fährt die Winning-Day-Phase selbst
-        if konto.get("echtgeld") is True:
-            return None, "Tradeify Live (Echtgeld) bleibt Funded — der Funded-Planer (TR1) fährt die Winning-Day-Phase selbst"
+        # TL4 (Finn 02.12.2026: Tradeify Live „soll weiterhin bei Winning Days bleiben“): die TL2-Sperre „Live bleibt Funded“ ist raus — der WD-Farmer plant
+        # Live seit TL4 mit Liq-Schutz nach der Live-Regel (SL Pflicht vor dem Lock)
         if typ != "funded" or ap_klasse(None, konto.get("firm")) != "futures":
             return None, "nur bei Funded einer Futures-Firma"
         alt = [z for z in str(konto.get("notes") or "").split("\n") if not z.strip().startswith("Winning Days seit ")]
@@ -19819,8 +19817,7 @@ def admin_wd_plaene():
                     raise
                 accs = _sb_all("accounts", {"select": _felder})
             deakt_uid = {str(a["id"]): str(a.get("user_id")) for a in accs if str(a.get("id")) in deakt}   # DK1: Besitzer je deaktiviertem Konto (Sicht-Filter unten)
-            _wd_live_ids = _tl_live_ids()   # TL2: Echtgeld-Konten (60 s gemerkt)
-            konten = []
+            konten = []   # TL4 (02.12.2026): Tradeify Live (Echtgeld) steht wieder in der Liste — die TL2-Ausblendung (_wd_live_ids) ist raus
             for a in accs:
                 typ = (a.get("account_type") or "").lower()
                 firm = (a.get("firm") or "").strip()
@@ -19829,8 +19826,6 @@ def admin_wd_plaene():
                 if typ != "winning_days" or not any(k in firm.lower() for k in WD_FUTURES_FIRMEN) or _ist_tradeify_cfd(firm):   # Tradeify CFD (23.10.2026) ist CFD
                     continue
                 if str(a["id"]) in archiv or uid in excluded:
-                    continue
-                if str(a["id"]) in _wd_live_ids:   # TL2 (01.12.2026): Tradeify Live (Echtgeld) ist kein Farmer-Konto — der Tab trägt es gar nicht erst ein
                     continue
                 konten.append({
                     "id": str(a["id"]), "user_id": uid, "person": disp.get(uid, uid[:8]),
@@ -20080,10 +20075,8 @@ def admin_wd_plaene():
                     uebersprungen.append({"master_account_id": mid, "grund": WD_GRUND_DEAKTIVIERT}); continue
                 if sk_ist_konto(acc[0], _sk_u):
                     uebersprungen.append({"master_account_id": mid, "grund": SK_GRUND_WD}); continue
-                if acc[0].get("echtgeld") is True:
-                    # TL2 (01.12.2026, Plan c2e01009: Farmer-WD auf Jacobs Tradeify Live …2403 — 2 MNQ, „gewürfelt: ohne SL“, Hedge ohne Liq-Level): ein
-                    # Echtgeld-Konto bekommt NIE einen Plan des normalen WD-Farmers, egal welche Kontoart am Konto steht und was die Tageszeile sagt
-                    uebersprungen.append({"master_account_id": mid, "grund": TL_GRUND_WD}); continue
+                # TL4 (Finn 02.12.2026: „Der soll weiterhin bei Winning Days bleiben … dass er wieder im Planer geplant wird“): die TL2-Sperre für Echtgeld-Konten ist
+                # raus — Tradeify Live läuft unten durch den Liq-Schutz nach der Live-Regel (SL Pflicht vor dem Lock), ohne Eintrag/Daten kein Plan (wd_sl_live_ohne_schutz)
                 if ap_firma_gesperrt(acc[0], sperren):
                     uebersprungen.append({"master_account_id": mid, "grund": AP_GRUND_GESPERRT}); continue
                 if po_fehler:
@@ -53882,8 +53875,6 @@ def tl_monat_tage(verlauf, konto_id, monat, start, groesse):
 # am Konto steht. Fehlen Balance oder Verlauf → Status 'unbekannt' (kein Level, kein Urteil), NIE geblowt. Aufrufer: _lt_liq_balance/_lt_liq, liq_regel_felder
 # (Radar /admin/live-trades, Heim-Wache), liq_konto_boden, hf_wd_master_verlust, Konto-Ziele. Alle anderen Konten bitgleich. ══
 TL_LIVE_UNBEKANNT = "Tradeify Live: Trailing-Boden unbekannt (Balance oder Verlauf fehlt) — kein Liq-Level, kein Blow-Urteil"
-TL_GRUND_WD = "Tradeify Live (Echtgeld): fährt nie im Winning-Day-Farmer — eigener Weg im Funded-Planer (TR1), Konto bleibt Funded"   # Übersprungen-Grund POST /admin/wd-plaene
-TL_GRUND_UMSTELLEN = "Tradeify Live (Echtgeld) bleibt Funded — der Funded-Planer (TR1) fährt die Winning-Day-Phase selbst"
 TL_LIVE_IDS_CACHE_S = 60
 _tl_live_ids_cache = {"at": 0.0, "ids": None}
 
@@ -54479,9 +54470,9 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             erg["ausgelassen"].append(dict(zeile, grund=f"nicht rechenbar ({type(e).__name__}) — Regel prüfen")); continue
         # SK1/TS1: Apex- bzw. Topstep-Regel kann aus sein — Firmen-Schlüssel dann aus der Konstante
         r.update(zeile, zyklus=zy["nr"], groesse=g, firma_key=((regel or {}).get("namen") or [SK_FIRMA_KEY if ist_sk else RTP_FIRMA_KEY if ist_rtp else TL_FIRMA_KEY if ist_tl else ""])[0])
-        if (ist_sk or ist_tl) and r["aktion"] == "ziel":
+        if ist_sk and r["aktion"] == "ziel":
             # SK1: Ziel erreicht → nichts mehr planen, Konto wartet auf Payout (macht Finn) — NIE auf Winning Days umstellen wie der normale Weg
-            # TR1: Monatsziel erreicht → Konto bleibt funded (der Reward zählt je Monat am selben Konto); Winning-Day-Phase = Stufe b
+            # TL4 (A11, Finn 02.12.2026: Live „soll bei Winning Days bleiben“): Tradeify Live stellt wie Tradeify auf Winning Days um (bis TL4 blieb es Funded)
             erg["ausgelassen"].append(dict(r, aktion="aus", grund=r.get("grund") or "Ziel erreicht"))
         elif r["aktion"] == "ziel":
             erg["ziel"].append(r)
@@ -54654,8 +54645,6 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         for r in erg["ziel"]:
             # Ziel erreicht → Winning Days wie bisher von Hand (Finn 27.10.2026): Kontoart + Farmer-Haken, Name „→ Funded" → „→ Winning Days"
             try:
-                if tl_ist_live(next((a for a in konten if str(a.get("id")) == str(r.get("konto_id"))), None)):
-                    continue   # TL2 (01.12.2026, Gürtel zum Hosenträger): ein Echtgeld-Konto stellt dieser Weg nie um — TR1 legt „Ziel“ ohnehin nach ausgelassen[]
                 neu = {"account_type": "winning_days", "wd_farm": True}
                 if "→ Funded" in str(r.get("konto") or ""):
                     neu["name"] = str(r["konto"]).replace("→ Funded", "→ Winning Days")

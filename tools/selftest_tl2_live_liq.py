@@ -154,13 +154,19 @@ check(ruf("wd_start_balance", P_B, {"balance_start": 0.0}, LIVE, None)[0] == 0.0
       and ruf("wd_start_balance", {"id": "Q"}, {"balance_start": 0.0}, NORMAL, None)[0] is None, "(3) Start-Balance 0 / negativ gilt bei Live (0-basiert), bei normalen Konten weiter nicht")
 check(ruf("konto_basis_balance", LIVE) == 0.0 and ruf("konto_basis_balance", NORMAL) == 150000.0, "(3) Basis-Balance: Live 0 $, normal die Kontogröße")
 mv = ruf("hf_wd_master_verlust", REGELN, LIVE, {"konto_typ": "winning_days"}, None, [])
-check(set(mv) == {"grund"} and "Tradeify Live" in mv["grund"], "(3) hf_wd_master_verlust Live: nur Grund, kein „unter der Liq 150.100“")
+check(set(mv) == {"grund"} and "Tradeify Live" in mv["grund"], "(3) hf_wd_master_verlust Live ohne Verlauf: nur Grund (unbekannt), kein „unter der Liq 150.100“")
+# TL4 (02.12.2026): mit Verlauf am Konto rechnet der WD-Puffer nach der Live-Regel (selftest_tl4_live_wd)
+ns["_tl_lesen"] = lambda: ({"dd": 4500, "lock_eod": 4600, "lock_boden": 100}, None)
+ns["_liq_verlauf_fehler"] = {}
+lade("tl_live_fuer")   # hf_wd_master_verlust_live fragt globals() — der Lader lädt sonst erst bei NameError
+mvl = ruf("hf_wd_master_verlust", REGELN, dict(LIVE, _live_verlauf=VERLAUF), {"konto_typ": "winning_days", "master_account_id": "L1"}, None, [])
+check(mvl.get("usd") == 4500.0 and mvl.get("liq") == -573.62, f"(3) TL4: hf_wd_master_verlust Live mit Verlauf: Puffer = Luft 4.500, Liq −573,62 → {mvl}")
 mvn = ruf("hf_wd_master_verlust", REGELN, NORMAL, {"konto_typ": "winning_days"}, None, [])
 check(mvn.get("usd") == 2900.0, f"(3) hf_wd_master_verlust normal unverändert: 153.000 − 150.100 = 2.900 → {mvn}")
 
 # ── (4) Konto bleibt Funded, Farmer lässt es aus ─────────────────────────────────────────────────────────────────────────────────────────────
 upd, grund = ruf("wd_erl_konto_umstellen_upd", {"id": "L1", "name": LIVE["name"], "firm": "Tradeify", "account_type": "funded", "echtgeld": True}, "winning_days", "2026-12-01T00:00:00Z", "01.12.2026")
-check(upd is None and "bleibt Funded" in grund, f"(4) Radar-Abhaken „→ Winning Days“ auf einem Live-Konto abgewiesen: {grund}")
+check(isinstance(upd, dict) and upd.get("account_type") == "winning_days", f"(4) TL4 (Finn 02.12.2026: Live bleibt Winning Days): Radar-Abhaken „→ Winning Days“ stellt ein Live-Konto um ({grund})")
 upd_n, _g = ruf("wd_erl_konto_umstellen_upd", {"id": "N2", "name": "150k T1 → Funded", "firm": "Tradeify", "account_type": "funded"}, "winning_days", "2026-12-01T00:00:00Z", "01.12.2026")
 check(isinstance(upd_n, dict) and upd_n.get("account_type") == "winning_days" and upd_n.get("name") == "150k T1 → Winning Days", "(4) normales Tradeify-Funded stellt wie bisher um")
 JG = {"regel": {"tp_modus": "pump2", "je_groesse": {"150000": {"dd": 4500, "ziel_gewinn": [13000, 19000], "t1_tp": [4000, 8000], "ziel_toleranz_pct": 10}}}, "pay": []}
@@ -172,13 +178,12 @@ except Exception as e:   # der Vergleichslauf hängt an vielen Planer-Funktionen
     check(False, f"(4) kz_fdp_abhak normal nicht ladbar ({type(e).__name__}: {e})")
 i_post = app.index('if sk_ist_konto(acc[0], _sk_u):\n                    uebersprungen.append({"master_account_id": mid, "grund": SK_GRUND_WD}); continue')
 post = app[i_post:i_post + 1400]
-check('if acc[0].get("echtgeld") is True:' in post and '"grund": TL_GRUND_WD}); continue' in post and post.index("TL_GRUND_WD") < post.index("ap_firma_gesperrt"),
-      "(4) POST /admin/wd-plaene: Echtgeld-Konto wird übersprungen (TL_GRUND_WD), vor allen anderen Prüfungen nach Besitz/Striking")
+check("TL_GRUND_WD" not in app and 'if acc[0].get("echtgeld") is True:' not in post and "wd_sl_live_ohne_schutz(" in app[i_post:],
+      "(4) TL4: POST /admin/wd-plaene überspringt Echtgeld-Konten nicht mehr pauschal — ohne Liq-Schutz-Eintrag kein Plan (wd_sl_live_ohne_schutz)")
 check('"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at", "id": f"eq.{mid}"' in app, "(4) … das Konto dafür wird mit echtgeld gelesen")
-i_get = app.index("_wd_live_ids = _tl_live_ids()")
-check('if str(a["id"]) in _wd_live_ids:' in app[i_get:i_get + 1200], "(4) GET /admin/wd-plaene: Echtgeld-Konten stehen nicht in der Farmer-Kontoliste")
+check("_wd_live_ids = _tl_live_ids()" not in app and 'if str(a["id"]) in _wd_live_ids:' not in app, "(4) TL4: GET /admin/wd-plaene: Echtgeld-Konten stehen wieder in der Farmer-Kontoliste")
 i_fz = app.index("# Ziel erreicht → Winning Days wie bisher von Hand (Finn 27.10.2026)")
-check("if tl_ist_live(next((a for a in konten" in app[i_fz:i_fz + 500], "(4) fdp_planen: „Ziel erreicht → Winning Days“ stellt nie ein Echtgeld-Konto um")
+check("if tl_ist_live(next((a for a in konten" not in app[i_fz:i_fz + 500], "(4) TL4: fdp_planen „Ziel erreicht → Winning Days“ stellt auch ein Echtgeld-Konto um")
 i_z = app.index("def _lt_zeile(")
 zs = app[i_z:app.index("\n# ══ ECHO IM RADAR", i_z)]
 check("live_liq = tl_live_fuer(acc, p, start_bal, verlauf)" in zs and zs.count("live=live_liq") == 3 and 'z["konto_live"] = True' in zs and 'z["boden_usd"] = None' in zs,
@@ -360,8 +365,8 @@ i_um = app.index("def _umstellen():")
 um = app[i_um:app.index("wd_erl_konto_umstellen_upd(", i_um)]
 check('"select": "id,name,account_type,firm,notes,waiting_payout_since,echtgeld"' in um and "tl_live_markieren(kr)" in um,
       "(6c) Abhaken → Umstellen liest echtgeld mit (kein fail-open über tl_live_markieren)")
-check(ruf("wd_erl_konto_umstellen_upd", dict(LIVE, account_type="funded"), "winning_days", "2026-12-02T10:00:00+00:00", "02.12.2026")[0] is None,
-      "(6c) mit echtgeld aus dem Select: Live-Konto wird nie auf Winning Days umgestellt")
+check((ruf("wd_erl_konto_umstellen_upd", dict(LIVE, account_type="funded"), "winning_days", "2026-12-02T10:00:00+00:00", "02.12.2026")[0] or {}).get("account_type") == "winning_days",
+      "(6c) TL4: mit echtgeld aus dem Select stellt das Live-Konto wie Tradeify auf Winning Days um (Liq-Schutz nach der Live-Regel)")
 
 print()
 if fehler:

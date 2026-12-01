@@ -242,8 +242,10 @@ e = lauf(NEU, [NORMAL, fertig])
 JETZT = JETZT_ALT
 VERLAUF[:] = []
 gp, aus = je_konto(e)
-check(fertig["id"] not in gp and "Monat fertig" in (aus.get(fertig["id"]) or "") and not any(z.get("konto_id") == fertig["id"] for z in e.get("ziel") or []),
-      f"5 Tage ≥ 250 $ + Profit ≥ soll → halten, kein Trade ({aus.get(fertig['id'])})")
+# TL4 (A11, Finn 02.12.2026: Live „soll bei Winning Days bleiben“): Monat fertig → kein Trade mehr hier, Konto geht wie Tradeify in ziel[] (Umstellung auf
+# Winning Days, danach plant der WD-Farmer mit Liq-Schutz nach der Live-Regel); bis TL4 blieb es Funded (nie in ziel[])
+check(fertig["id"] not in gp and any(z.get("konto_id") == fertig["id"] and "Monat fertig" in str(z.get("grund") or "") for z in e.get("ziel") or []),
+      f"5 Tage ≥ 250 $ + Profit ≥ soll → kein Trade, seit TL4 in ziel[] (→ Winning Days) ({[z.get('grund') for z in e.get('ziel') or [] if z.get('konto_id') == fertig['id']]})")
 PLAENE[:] = []
 gp, aus = je_konto(lauf(NEU, [NORMAL, dict(LIVE, auto_planer=False)]))
 check(LIVE["id"] not in gp and "Auto-Planer" in (aus.get(LIVE["id"]) or ""), "Haken „Auto-Planer“ aus → wie jedes Konto ausgelassen")
