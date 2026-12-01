@@ -283,9 +283,9 @@ f8 = rc_sl(p0, dict(k0, tv_balance=150050.0))
 check(f7.get("sperre") is True and f7.get("sperre_art") == "puffer" and f8.get("sperre") is True and f8.get("sperre_art") == "puffer",
       f"(6) nur 250 $ bis zur Liquidation bzw. Balance unter der Liquidation → Sperre puffer = heute kein Trade ({f7.get('grund')})")
 live = konto("Tradeify", 3642.0, 0, kid="k5", name="150k TDFY-LIVE-1", echtgeld=True)
-check(A.wd_sl_recovery_konto(RC, p0, k0) is True and A.wd_sl_recovery_konto(RC, p0, live) is False and A.wd_sl_recovery_konto({}, p0, k0) is False
+check(A.wd_sl_recovery_konto(RC, p0, k0) is True and A.wd_sl_recovery_konto(RC, p0, live) is True and A.wd_sl_recovery_konto({}, p0, k0) is False
       and A.wd_sl_recovery_konto(None, p0, k0) is False and A.wd_sl_recovery_konto(RC, plan(marke=None), k0) is False and A.wd_sl_recovery_konto(RC, p0, None) is False,
-      "(6) gilt für: eingerichtet + Recovery-Trade + kein Live-Konto (echtgeld) — sonst nicht")
+      "(6) gilt für: eingerichtet + Recovery-Trade — seit TL4 auch Live-Konto (echtgeld); sonst nicht")
 
 # ══ (7) R3 Tradeify ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 C_T = A.wd_sl_schutz_cfg({"tradeify": {"vor_liq": [300, 300], "ohne_ab_plus": 9000}})["tradeify"]   # absichtlich andere Werte als der Recovery-Eintrag
@@ -338,8 +338,10 @@ def takt(M, schutz, regel, fest, seed=11):
         if tab == "pending_payouts":
             return list(PP)
         return []
-    alt = {n: getattr(M, n) for n in ("sb_select", "sb_update", "_liq_regeln_laden", "_wd_fruehere_trades", "_wd_sl_wuerfel_lesen", "_wd_sl_fest_lesen", "_wd_sl_schutz_lesen")}
+    alt = {n: getattr(M, n) for n in ("sb_select", "sb_update", "_liq_regeln_laden", "_wd_fruehere_trades", "_wd_sl_wuerfel_lesen", "_wd_sl_fest_lesen", "_wd_sl_schutz_lesen",
+                                      "_liq_verlauf_laden")}
     M.sb_select = _fake
+    M._liq_verlauf_laden = lambda ids, streng=False: []   # TL4: Live-Verlauf ohne Netz (frisches Live-Konto: Boden = Stand − 4.500)
     M.sb_update = lambda tab, filt, upd: (geschrieben.append((filt["id"].split(".")[1], upd)) or [{"id": 1}])
     M._liq_regeln_laden = lambda: LIQ
     M._wd_fruehere_trades = lambda mids, streng=False: [dict(f) for f in FR_X]
@@ -379,7 +381,9 @@ try:
     u = schr.get("p-tn") or {}
     check(2400 <= (u.get("master_sl") or 0) <= 2700 and "recovery" not in ws("p-tn"), "(8) Takt: normaler Tradeify-WD weiter LS1 (SL, keine Recovery-Felder)")
     check(ws("p-an").get("regel") == "sl_wuerfel" and ws("p-an").get("grund") == "gewürfelt: ohne SL", "(8) Takt R4: normaler Apex-WD weiter über den Würfel")
-    check(ws("p-k5").get("grund") == "Ausgleich — kein Würfel" and ws("p-k5").get("regel") == "sl_wuerfel", "(8) Takt: Live-Konto (echtgeld) mit Ausgleich-Marke → wie vor LS2 („kein Würfel“)")
+    u = schr.get("p-k5") or {}
+    check(4000 <= (u.get("master_sl") or 0) <= 4300 and ws("p-k5").get("regel") == "liq_schutz" and ws("p-k5").get("recovery") is True,
+          f"(8) Takt TL4: Live-Konto (echtgeld) mit Ausgleich-Marke, 1 NQ → Recovery-Liq-Schutz nach der Live-Regel, SL {u.get('master_sl')} $ (4.500 − 200…500)")
     u = schr.get("p-f1") or {}
     check(ws("p-f1").get("regel") == "sl_fest" and 750 <= (u.get("master_sl") or 0) <= 850, f"(8) Takt: Firma mit festem SL (FTMO Futures) behält Vorrang auch bei Recovery-Marke → SL {u.get('master_sl')} $")
     u = schr.get("p-kx") or {}
@@ -391,8 +395,8 @@ try:
     NUR = A.WdSlSchutz({})
     NUR.rc = RC
     schr, ueb, erg = takt(A, NUR, None, {})
-    check(not erg.get("aus") and "master_sl" in (schr.get("p-a7") or {}) and "p-an" not in schr and "p-tn" not in schr and "p-k5" not in schr,
-          "(8) Takt bei Würfel aus + nur Recovery-Eintrag: Recovery-Trades werden gerechnet, normale WDs und Live bleiben unangetastet")
+    check(not erg.get("aus") and "master_sl" in (schr.get("p-a7") or {}) and "p-an" not in schr and "p-tn" not in schr and "master_sl" in (schr.get("p-k5") or {}),
+          "(8) Takt bei Würfel aus + nur Recovery-Eintrag: Recovery-Trades (seit TL4 auch Live) werden gerechnet, normale WDs bleiben unangetastet")
     check("master_sl" in (schr.get("p-t1") or {}), "(8) … Tradeify-Recovery ohne Firmen-Eintrag: Werte aus dem Recovery-Eintrag")
 
     # Einstellung NICHT LESBAR
@@ -400,8 +404,8 @@ try:
     rec = ("p-a7", "p-a4", "p-ap", "p-l1", "p-kx")
     check(all(pid in ueb and "nicht lesbar" in ueb[pid] and pid not in schr for pid in rec) and all(pid in ueb and pid not in schr for pid in ("p-t1", "p-t3", "p-tn")),
           "(8) Takt, Einstellung nicht lesbar: Recovery-Trades ALLER Firmen und Tradeify übersprungen (Rückfall-Marke bleibt) — nicht still ohne SL")
-    check((schr.get("p-an") or {}).get("mt5_baseline", {}).get("wd_sl", {}).get("regel") == "sl_wuerfel" and "p-k5" in schr and "p-f1" in schr,
-          "(8) … normale WDs, Live-Konto und fester SL laufen dabei weiter")
+    check((schr.get("p-an") or {}).get("mt5_baseline", {}).get("wd_sl", {}).get("regel") == "sl_wuerfel" and "p-f1" in schr and "p-k5" in ueb and "p-k5" not in schr,
+          "(8) … normale WDs und fester SL laufen dabei weiter; Live-Konto (TL4) wird wie Tradeify übersprungen, nie ohne SL")
 
     # Einstellung FEHLT → wie vor LS2, belegt gegen app.py des Stands BASIS (git)
     schr_n, ueb_n, _e = takt(A, A.WdSlSchutz(CFG_T), WUERFEL_STD, FEST)
@@ -422,6 +426,10 @@ try:
             open(p_alt, "w", encoding="utf-8").write(alt_src.stdout)
             ALT = modul_laden("app_ls2_alt", p_alt)
         gleich, abw = True, []
+        # TL4 (02.12.2026): das Live-Konto p-k5 rechnet seit TL4 gewollt anders (Liq-Schutz nach der Live-Regel, eigener Test oben) und zieht dabei Zufallszahlen,
+        # die sonst den Plänen danach (p-f1) gehörten — für diesen Vergleich mit dem Stand vor LS2 läuft der Takt ohne p-k5
+        _pl_voll = list(PLAENE)
+        PLAENE[:] = [z for z in PLAENE if z[0] != "p-k5"]
         for regel_ab, fest_ab, sch in ((WUERFEL_STD, FEST, CFG_T), (WUERFEL_OHNE, {}, CFG_T), (None, {}, CFG_T), (WUERFEL_STD, FEST, {}), (WUERFEL_STD, {}, None)):
             for seed in (1, 2, 3, 11, 42):
                 neu = takt(A, (A.WdSlSchutz(sch) if isinstance(sch, dict) else sch), regel_ab, fest_ab, seed)
@@ -436,6 +444,7 @@ try:
                 elif neu[0] != altes[0] or neu[1] != altes[1]:
                     gleich = False
                     abw.append((seed, [k for k in set(neu[0]) | set(altes[0]) if neu[0].get(k) != altes[0].get(k)], [k for k in set(neu[1]) | set(altes[1]) if neu[1].get(k) != altes[1].get(k)]))
+        PLAENE[:] = _pl_voll
         check(gleich, f"(8) Eintrag fehlt: 20 Takt-Läufe (Würfel Standard/ohne/aus, mit/ohne festen SL und Tradeify-Eintrag, 5 Zufalls-Saaten) schreiben BIT-GLEICH dasselbe wie app.py {BASIS}; "
                       f"bei „nicht lesbar“ weicht nur ab, dass Recovery-Trades stehen bleiben statt „kein Würfel“ zu bekommen {abw[:2]}")
         # die reinen Funktionen, die LS2 angefasst hat: gleiche Eingaben → gleiche Ergebnisse

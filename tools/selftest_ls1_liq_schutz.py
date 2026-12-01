@@ -192,13 +192,13 @@ try:
     mv = A.hf_wd_master_verlust(LIQ, dict(frisch, tv_balance=150100.0), dict(PLAN, konto_typ="winning_days", winning_day=True), None, [])
     check(mv.get("unter_liq") is True and mv.get("liq") == 150100.0 and "usd" not in mv, "hf_wd_master_verlust meldet unter_liq + liq (usd weiter nicht gesetzt)")
 
-    # Befund 2 — Tradeify Live (echtgeld) nie im Liq-Schutz
+    # Befund 2 — Tradeify Live (echtgeld): bis TL4 nie im Liq-Schutz, seit TL4 (Finn 02.12.2026: Live bleibt Winning Days) IM Liq-Schutz (Eintrag tradeify)
     live = {"id": "k5", "name": "150k TDFY-LIVE-1", "firm": "Tradeify", "account_type": "winning_days", "starting_balance": 0, "echtgeld": True, "tv_balance": 3642.0}
-    check(A.wd_sl_schutz_konto(CFG, live) is None and A.wd_sl_schutz_konto(CFG, acc) == C and A.wd_sl_schutz_konto(CFG, dict(acc, firm="Tradeify CFD")) is None
-          and A.wd_sl_schutz_konto({}, acc) is None and A.wd_sl_schutz_konto(None, acc) is None, "Liq-Schutz: Tradeify ja, Tradeify Live (echtgeld) nein, Tradeify CFD nein")
+    check(A.wd_sl_schutz_konto(CFG, live) == C and A.wd_sl_schutz_konto(CFG, acc) == C and A.wd_sl_schutz_konto(CFG, dict(acc, firm="Tradeify CFD")) is None
+          and A.wd_sl_schutz_konto({}, acc) is None and A.wd_sl_schutz_konto(None, acc) is None, "Liq-Schutz: Tradeify ja, Tradeify Live (echtgeld) seit TL4 ja, Tradeify CFD nein")
     # Befund 7 — nicht lesbar ≠ nicht eingerichtet
-    check(A.wd_sl_schutz_unlesbar(None, acc) is True and A.wd_sl_schutz_unlesbar(None, live) is False and A.wd_sl_schutz_unlesbar(None, dict(acc, firm="Lucid")) is False
-          and A.wd_sl_schutz_unlesbar({}, acc) is False and A.wd_sl_schutz_unlesbar(CFG, acc) is False, "Einstellung nicht lesbar: nur Tradeify (ohne Live) wird ausgelassen")
+    check(A.wd_sl_schutz_unlesbar(None, acc) is True and A.wd_sl_schutz_unlesbar(None, live) is True and A.wd_sl_schutz_unlesbar(None, dict(acc, firm="Lucid")) is False
+          and A.wd_sl_schutz_unlesbar({}, acc) is False and A.wd_sl_schutz_unlesbar(CFG, acc) is False, "Einstellung nicht lesbar: Tradeify (seit TL4 auch Live) wird ausgelassen")
     _sel = A.sb_select
 
     def _kaputt(*a, **k):
@@ -248,11 +248,13 @@ try:
     A._wd_sl_wuerfel_lesen = lambda: (None, "aus")
     A._wd_sl_fest_lesen = lambda: {}
     A._wd_sl_schutz_lesen = lambda: CFG
+    A._liq_verlauf_laden = lambda ids, streng=False: []   # TL4: Live-Verlauf ohne Netz
     erg = A.wd_sl_nach_tick(JETZT, Fest(0.0))
     ueb = {u["id"]: u["grund"] for u in erg.get("uebersprungen", [])}
     schr = dict((a.split(".")[1], b) for a, b in geschrieben)
     check("p-k1" in ueb and "vor dem letzten Payout" in ueb["p-k1"] and "p-k1" not in schr, f"Takt: Balance vor dem Payout → nichts geschrieben, nächster Takt ({ueb.get('p-k1')})")
-    check("p-k5" not in schr and "p-k5" not in ueb, "Takt: Tradeify Live nicht im Liq-Schutz (Würfel aus → unangetastet wie vor LS1)")
+    check("p-k5" not in schr and "p-k5" in ueb and "Balance" in ueb["p-k5"],
+          f"Takt TL4: Tradeify Live im Liq-Schutz — ohne gelesene Balance (0-basiert) gesperrt, nichts geschrieben, nie ohne SL ({ueb.get('p-k5')})")
     u6 = schr.get("p-k6") or {}
     check(u6.get("start_claim_art") == "verbrauch" and "master_sl" not in u6 and u6.get("mt5_baseline", {}).get("wd_sl", {}).get("sperre_art") == "puffer",
           "Takt: Balance ≤ Liq → Plan verbraucht (kein Trade heute), kein master_sl")
@@ -270,8 +272,8 @@ try:
         erg = A.wd_sl_nach_tick(JETZT, Fest(0.0))
         ueb = {u["id"]: u["grund"] for u in erg.get("uebersprungen", [])}
         schr = dict((a.split(".")[1], b) for a, b in geschrieben)
-        check("p-k1" in ueb and "nicht lesbar" in ueb["p-k1"] and "p-k1" not in schr and "p-k6" not in schr and "p-k5" not in ueb,
-              "Takt: Einstellung nicht lesbar → Tradeify nicht gewürfelt (übersprungen), Tradeify Live läuft den alten Weg")
+        check("p-k1" in ueb and "nicht lesbar" in ueb["p-k1"] and "p-k1" not in schr and "p-k6" not in schr and "p-k5" in ueb and "p-k5" not in schr,
+              "Takt: Einstellung nicht lesbar → Tradeify nicht gewürfelt (übersprungen), seit TL4 auch Tradeify Live (nie ohne SL)")
     except Exception as e:
         check(False, f"Takt mit unlesbarer Einstellung: {type(e).__name__}: {e}")
 
@@ -287,8 +289,8 @@ try:
     A.sb_select = _fake2
     basis = {"k1": A._ap_ts("2026-11-20T06:52:13+00:00"), "k5": A._ap_ts("2026-11-20T06:52:13+00:00")}
     neu = A._wd_sl_schutz_bal_payout([dict(KONTEN["k1"], id="k1"), dict(live), {"id": "k7", "name": "150k LUCID-1", "firm": "Lucid"}], dict(basis))
-    check(neu["k1"] == A._ap_ts("2026-11-21T11:27:29+00:00") and neu["k5"] == basis["k5"] and "k7" not in neu,
-          "Balance-Takt: Tradeify-Konto liest nach dem jüngsten Ereignis (Erhalten 21.11.) nach, Tradeify Live und andere Firmen unverändert")
+    check(neu["k1"] == A._ap_ts("2026-11-21T11:27:29+00:00") and neu["k5"] == A._ap_ts("2026-11-21T11:27:29+00:00") and "k7" not in neu,
+          "Balance-Takt: Tradeify-Konto und seit TL4 auch Tradeify Live lesen nach dem jüngsten Ereignis (Erhalten 21.11.) nach, andere Firmen unverändert")
     A.sb_select = _kaputt
     check(A._wd_sl_schutz_bal_payout([dict(KONTEN["k1"], id="k1")], dict(basis)) == basis, "Balance-Takt: Lesefehler → Ereignisse unverändert (Takt wie bisher)")
     A._wd_sl_schutz_lesen = lambda: None

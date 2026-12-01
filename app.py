@@ -14239,9 +14239,9 @@ def wd_ist_recovery_plan(p):
 
 
 def wd_sl_recovery_konto(rc, plan, acc):
-    """REIN (testbar, LS2): gilt der Recovery-Liq-Schutz für diesen Plan? Eingerichtet, Recovery-Trade, kein Live-Konto (accounts.echtgeld — wie LS1b:
-    0-basiert, Kontogröße + 100 gilt dort nicht; läuft weiter wie vor LS2)."""
-    return bool(rc) and bool(acc) and acc.get("echtgeld") is not True and wd_ist_recovery_plan(plan)
+    """REIN (testbar, LS2): gilt der Recovery-Liq-Schutz für diesen Plan? Eingerichtet, Recovery-Trade. TL4 (02.12.2026): auch Tradeify Live — Puffer aus der
+    Live-Regel (bis TL4 ausgenommen)."""
+    return bool(rc) and bool(acc) and wd_ist_recovery_plan(plan)
 
 
 def wd_sl_recovery_fuer_plan(cfg_firma, rc, plan, acc, liq_regeln, fruehere, rnd=None):
@@ -14284,20 +14284,30 @@ def _wd_sl_schutz_lesen():
 
 
 def wd_sl_schutz_konto(schutz, acc):
-    """REIN (testbar, LS1b): Liq-Schutz-Eintrag für dieses Konto oder None — Schlüssel wie der Farmer (wd_sl_fest_schluessel). Tradeify Live (accounts.echtgeld,
-    Elite Live, 0-basierte Balance z. B. 3.642 $; fdp_wd_schluessel macht daraus ebenfalls „tradeify“) ist NIE im Liq-Schutz: Kontogröße + 100 als Liq gilt dort
-    nicht, das Konto läuft weiter genau wie vor LS1."""
-    if not schutz or not acc or acc.get("echtgeld") is True:
+    """REIN (testbar, LS1b): Liq-Schutz-Eintrag für dieses Konto oder None — Schlüssel wie der Farmer (wd_sl_fest_schluessel).
+    TL4 (Finn 02.12.2026: Tradeify Live bleibt Winning Days): Tradeify Live (accounts.echtgeld, fdp_wd_schluessel → „tradeify“) ist jetzt IM Liq-Schutz — Puffer
+    aus der Live-Regel (hf_wd_master_verlust_live), Plus = die 0-basierte Balance; bis TL4 nie (Kontogröße + 100 als Liq galt dort nicht)."""
+    if not schutz or not acc:
         return None
     return wd_sl_fest_schluessel(schutz, acc)
 
 
 def wd_sl_schutz_unlesbar(schutz, acc):
     """REIN (testbar, LS1b): True = die Einstellung war nicht lesbar (schutz None) UND das Konto gehört zu einer Firma, die im Liq-Schutz stehen kann
-    (WD_SL_SCHUTZ_UNLESBAR_FIRMEN, kein Tradeify Live) → in diesem Lauf kein Plan / kein Nachwürfeln. Andere Firmen bleiben unberührt."""
-    if schutz is not None or not acc or acc.get("echtgeld") is True:
+    (WD_SL_SCHUTZ_UNLESBAR_FIRMEN, seit TL4 auch Tradeify Live) → in diesem Lauf kein Plan / kein Nachwürfeln. Andere Firmen bleiben unberührt."""
+    if schutz is not None or not acc:
         return False
     return fdp_wd_schluessel(acc.get("firm"), _wd_konto_groesse(acc)) in WD_SL_SCHUTZ_UNLESBAR_FIRMEN
+
+
+TL4_GRUND_LIVE_OHNE_SCHUTZ = "Tradeify Live: Liq-Schutz (sl_wuerfel.liq_schutz.tradeify) nicht eingerichtet — kein Plan ohne SL auf Echtgeld"
+
+
+def wd_sl_live_ohne_schutz(schutz, acc):
+    """REIN (testbar, TL4): True = Tradeify-Live-Konto (accounts.echtgeld), für das KEIN Liq-Schutz-Eintrag greift (eingerichtet, aber ohne Tradeify; der Fall
+    „nicht lesbar“ läuft über wd_sl_schutz_unlesbar) → kein Plan / nicht nachwürfeln. Ein Echtgeld-Konto fällt nie in Würfel oder „kein Würfel“ = ohne SL
+    (Vorfall 01.12.2026, Plan c2e01009: 2 MNQ „gewürfelt: ohne SL“)."""
+    return bool(acc) and acc.get("echtgeld") is True and schutz is not None and not wd_sl_schutz_konto(schutz, acc)
 
 
 def wd_sl_balance_at(acc, fruehere):
@@ -14430,7 +14440,8 @@ def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None, immer
             return zu(ex.get("grund") or "Topstep Express — Abstand unbekannt")
         bal = ex["bal"]
     else:
-        bal, bal_grund = wd_sl_balance(acc, fruehere)
+        # TL4: Tradeify Live zählt 0-basiert — 0 und negative Stände sind echt (wie Topstep Express in wd_sl_balance)
+        bal, bal_grund = wd_sl_balance(acc, fruehere, null_basiert=acc.get("echtgeld") is True)
         if bal is None:
             return zu(bal_grund or "keine Balance")
     if "payout_zuletzt" not in acc:
@@ -14456,8 +14467,12 @@ def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None, immer
     liq = round(bal - puffer, 2) if puffer is not None else None
     g = _wd_konto_groesse(acc)
     pn = acc.get("payouts_n")
-    return wd_sl_schutz(cfg, puffer, bal, liq, (bal - g) if g else None, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, grund=mv.get("grund"),
-                        immer=immer)
+    # TL4 (A6): Plus über dem Startwert — Tradeify Live startet bei 0 (konto_basis_balance), Plus = die Live-Balance selbst; sonst Balance − Kontogröße wie LS1
+    plus = bal if acc.get("echtgeld") is True else ((bal - g) if g else None)
+    w = wd_sl_schutz(cfg, puffer, bal, liq, plus, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, grund=mv.get("grund"), immer=immer)
+    if acc.get("echtgeld") is True:
+        w["live"] = True
+    return w
 
 
 def _wd_sl_payouts(ids):
@@ -14481,7 +14496,7 @@ def _wd_sl_schutz_bal_payout(konten, payout):
     (wd_sl_payout_stand) anheben → der Takt liest die Balance nach JEDEM Payout-Ereignis nach, das den Liq-Schutz sperrt. Ohne das bliebe ein Konto gesperrt,
     dessen Balance zwar nach dem approved, aber vor dem „Erhalten“-Klick gelesen wurde (der Takt hielte sie für live, der Liq-Schutz nicht). Nur Lesen, Deckel
     und Abstand je Konto wie überall (_ap_bal_auto_senden). Kein Liq-Schutz eingerichtet/lesbar, kein passendes Konto oder irgendein Fehler → payout
-    unverändert (Takt wie vor LS1). Tradeify Live (echtgeld) nie."""
+    unverändert (Takt wie vor LS1). Seit TL4 auch Tradeify Live (echtgeld)."""
     try:
         schutz = _wd_sl_schutz_lesen()
         # LS2 (01.12.2026): ist der Recovery-Liq-Schutz eingerichtet, kann JEDES Konto (jede Firma) einen Recovery-Trade bekommen, den dieselbe Sperre
@@ -14491,11 +14506,8 @@ def _wd_sl_schutz_bal_payout(konten, payout):
         ks = [a for a in konten or () if a and a.get("id") and (rc or (schutz and wd_sl_fest_schluessel(schutz, a)))]
         if not ks:
             return payout
+        # TL4 (02.12.2026): Tradeify Live jetzt mit — sonst sperrte „Balance vor dem letzten Payout gelesen“ ein Live-Konto nach dem ersten Payout für immer
         ids = sorted({str(a["id"]) for a in ks})
-        live = set()
-        for i in range(0, len(ids), 80):
-            live |= {str(z.get("id")) for z in sb_select("accounts", {"select": "id", "echtgeld": "is.true", "id": "in.(" + ",".join(ids[i:i + 80]) + ")"}) or []}
-        ids = [k for k in ids if k not in live]
         stand = _wd_sl_payouts(ids) if ids else None
         if not stand:
             return payout
@@ -14778,6 +14790,19 @@ def _wd_sl_konten_select(params):
             if s:
                 a["payouts_n"] = s["n"]
                 a["payout_zuletzt"] = s["zuletzt"]
+    # TL4 (02.12.2026): Tradeify Live — Plan-Verlauf für den Trailing-Boden (hf_wd_master_verlust_live) aus _liq_verlauf_laden (ohne Zeitgrenze, wie der Radar), NIE
+    # die 14-Tage-Liste fruehere. Lesefehler → None am Konto (= unbekannt → Liq-Schutz sperrt, nie ohne SL); tl_live_fuer prüft zusätzlich _liq_verlauf_fehler
+    live = [a for a in rows or () if a.get("echtgeld") is True and a.get("id")]
+    if live:
+        try:
+            vl = _liq_verlauf_laden([str(a["id"]) for a in live])
+            fehler = globals().get("_liq_verlauf_fehler") or {}
+            for a in live:
+                a[TL4_LIVE_VERLAUF_KEY] = None if str(a["id"]) in fehler else [z for z in vl if str(z.get("master_account_id")) == str(a["id"])]
+        except Exception as e:
+            print(f"[wd-sl-schutz] ⚠️ Live-Verlauf nicht lesbar ({type(e).__name__}) — Tradeify Live sperrt in diesem Lauf", flush=True)
+            for a in live:
+                a[TL4_LIVE_VERLAUF_KEY] = None
     return rows
 
 
@@ -14943,7 +14968,7 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
         elif schutz and wd_sl_schutz_konto(schutz, acc):
             # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026): vor Ausgleich/Würfel, fail-closed wie der feste SL — Daten unklar → nächster Takt; Puffer zu klein →
             # Plan verbrauchen (heute kein Trade auf diesem Konto); „ohne SL“ gibt es nur für Konten ohne Payout über der Plus-Schwelle.
-            # LS1b: wd_sl_schutz_konto nimmt Tradeify Live (echtgeld) aus — die laufen unten weiter wie vor LS1
+            # TL4 (02.12.2026): seit TL4 auch Tradeify Live (echtgeld) — Puffer aus der Live-Regel (bis TL4 ausgenommen)
             # LS2 (R3): Recovery-Trade einer Liq-Schutz-Firma → dieselbe Regel der Firma, dazu „ab immer_ab_mnq MNQ immer SL“ (wd_sl_recovery_fuer_plan)
             try:
                 ws = (wd_sl_recovery_fuer_plan(wd_sl_schutz_konto(schutz, acc), rc, p, acc, liq, frueher, rnd=rnd) if (rc and wd_sl_recovery_konto(rc, p, acc))
@@ -14958,7 +14983,7 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
             usd = None if (ws.get("sperre") or ws.get("ohne")) else ws.get("usd")
             if ws.get("sperre"):
                 ws = dict(ws, verbraucht_at=jetzt_iso)
-        elif rc is None and "wd_ist_recovery_plan" in globals() and wd_ist_recovery_plan(p) and acc.get("echtgeld") is not True:
+        elif rc is None and "wd_ist_recovery_plan" in globals() and wd_ist_recovery_plan(p):   # TL4: auch Tradeify Live (bis TL4 ausgenommen)
             # LS2: Einstellung nicht lesbar → ein Recovery-Trade (jede Firma) fällt NICHT still auf „kein Würfel“ = ohne SL zurück; die Rückfall-Marke bleibt
             # (der Tab startet ihn so nicht, wdSlFestPflicht), nächster Takt. Kostet auch vor dem Einspielen der Einstellung nur diesen einen Takt.
             out["uebersprungen"].append({"id": pid, "grund": WD_SL_RC_GRUND_UNLESBAR + " (nächster Takt)"})
@@ -14979,6 +15004,11 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
             usd = None if (ws.get("sperre") or ws.get("ohne")) else ws.get("usd")
             if ws.get("sperre"):
                 ws = dict(ws, verbraucht_at=jetzt_iso)
+        elif "wd_sl_live_ohne_schutz" in globals() and wd_sl_live_ohne_schutz(schutz, acc):
+            # TL4: Tradeify Live ohne Liq-Schutz-Eintrag (und kein Recovery-Liq-Schutz oben) → nie Würfel / „kein Würfel“ = ohne SL; die Rückfall-Marke bleibt
+            # (der Tab startet so nicht), nächster Takt
+            out["uebersprungen"].append({"id": pid, "grund": TL4_GRUND_LIVE_OHNE_SCHUTZ + " (nächster Takt)"})
+            continue
         elif not regel:
             continue
         else:
@@ -20151,7 +20181,7 @@ def admin_wd_plaene():
                 elif sl_schutz and wd_sl_schutz_konto(sl_schutz, sl_konten.get(mid) or acc[0]):
                     # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026: „dass Funded Accounts nicht mehr geblowt werden können … auf allen Winning-Day-Konten“): vor
                     # Ausgleich und Würfel, unabhängig vom globalen Schalter. Jede Unsicherheit = kein Plan mit Grund (nächster Lauf), Puffer zu klein = heute kein Trade.
-                    # LS1b: wd_sl_schutz_konto nimmt Tradeify Live (echtgeld) aus
+                    # TL4 (02.12.2026): seit TL4 auch Tradeify Live (echtgeld) — Puffer aus der Live-Regel (bis TL4 ausgenommen)
                     # LS2 (R3): Recovery-Trade (Ausgleich) einer Liq-Schutz-Firma → dieselbe Regel, dazu „ab immer_ab_mnq MNQ immer SL“
                     try:
                         if sl_fest_fehler:
@@ -20169,7 +20199,7 @@ def admin_wd_plaene():
                     body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl=wd_sl)
                     if not wd_sl.get("ohne") and wd_sl.get("usd"):
                         body["master_sl"] = wd_sl["usd"]
-                elif sl_rc is None and "wd_ist_recovery_plan" in globals() and wd_ist_recovery_plan(body) and (sl_konten.get(mid) or acc[0]).get("echtgeld") is not True:
+                elif sl_rc is None and "wd_ist_recovery_plan" in globals() and wd_ist_recovery_plan(body):   # TL4: auch Tradeify Live (bis TL4 ausgenommen)
                     # LS2: Einstellung nicht lesbar (≠ nicht eingerichtet) → für einen Recovery-Trade (jede Firma) KEIN Plan in diesem Lauf, statt still
                     # „Recoverer/Ausgleich — kein Würfel“ = ohne SL; normale WDs und Live-Konten laufen weiter
                     print(f"[wd-sl-schutz] {mid[:8]}: {WD_SL_RC_GRUND_UNLESBAR}", flush=True)
@@ -20191,6 +20221,10 @@ def admin_wd_plaene():
                     body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl=wd_sl)
                     if not wd_sl.get("ohne") and wd_sl.get("usd"):
                         body["master_sl"] = wd_sl["usd"]
+                elif "wd_sl_live_ohne_schutz" in globals() and wd_sl_live_ohne_schutz(sl_schutz, sl_konten.get(mid) or acc[0]):
+                    # TL4: Tradeify Live ohne Liq-Schutz-Eintrag (und kein Recovery-Liq-Schutz oben) → kein Plan (nie Würfel oder „kein Würfel“ = ohne SL auf Echtgeld)
+                    print(f"[wd-sl-schutz] {mid[:8]}: {TL4_GRUND_LIVE_OHNE_SCHUTZ}", flush=True)
+                    uebersprungen.append({"master_account_id": mid, "grund": TL4_GRUND_LIVE_OHNE_SCHUTZ}); continue
                 elif sl_regel and (wd_ist_recoverer_plan(body) or (r or {}).get("wd_ausgleich") is True):
                     body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl={
                         "ohne": True, "stufe": None, "pct": None, "usd": None, "puffer": None, "balance": None, "liq_balance": None, "regel": "sl_wuerfel",
@@ -37583,13 +37617,37 @@ def liq_dll_schutz(regel):
     return regel.get("art") == "tagesstart"
 
 
+TL4_LIVE_VERLAUF_KEY = "_live_verlauf"   # TL4: Plan-Verlauf (_liq_verlauf_laden) am Konto-Dict eines Live-Kontos, gesetzt von _wd_sl_konten_select; fehlt/None = unbekannt
+
+
+def hf_wd_master_verlust_live(acc, plan):
+    """REIN RECHNEND bis auf tl_live_fuer (Regel 60 s gemerkt) — TL4 (Finn 02.12.2026 zu Jacob · Tradeify 150k …2403 · Elite Live: „Der soll weiterhin bei Winning
+    Days bleiben … liquidiert erst, wenn er vom End-of-Day-Höchststand −4.500 macht“): Master-Verlust bis zur Liquidation eines Tradeify-Live-Kontos nach der
+    Live-Regel (tl_live_fuer: EOD-Trailing, Lock) statt „Größe + 100“. acc.tv_balance = Balance vor dem Trade (0-basiert), acc[_live_verlauf] = Plan-Verlauf aus
+    _liq_verlauf_laden (NIE fruehere/[]: ein leerer Verlauf legte den Boden zu tief = zu viel Luft). → {usd, art liq, liq, text} | {grund} (Verlauf/Balance/Regel
+    unbekannt — die Aufrufer sperren dann, nie „ohne SL“) | {grund, unter_liq, liq} (Balance an/unter dem Boden). Tradeify hat kein Tageslimit."""
+    a = acc or {}
+    bal = _wd_num(a.get("tv_balance"))
+    if bal is None:
+        return {"grund": "Tradeify Live: keine Balance am Konto"}
+    verlauf = a.get(TL4_LIVE_VERLAUF_KEY)
+    lv = tl_live_fuer(a, plan, bal, verlauf) if ("tl_live_fuer" in globals() and verlauf is not None) else None
+    if not isinstance(lv, dict) or lv.get("status") not in ("ok", "geblowt") or _wd_num(lv.get("boden")) is None:
+        return {"grund": (lv or {}).get("text") or TL_LIVE_UNBEKANNT}
+    liq = round(float(lv["boden"]), 2)
+    usd = round(bal - liq, 2)
+    if usd <= 0 or lv.get("status") == "geblowt":
+        return {"grund": f"Tradeify Live: Balance {bal:.2f} $ liegt nicht über dem Trailing-Boden {liq:.2f} $", "unter_liq": True, "liq": liq}
+    return {"usd": usd, "art": "liq", "liq": liq, "tagesstart": None, "tagesstart_quelle": None, "text": lv.get("text"), "dll_schutz": False, "live": True}
+
+
 def hf_wd_master_verlust(regeln, acc, plan, kw_firmen=None, fruehere=None):
     """REIN RECHNEND (testbar, Finn 02.11.2026: „wenn der Master in Stop Loss geht, quasi sein Daily Ding hittet“): WD-Pläne haben keinen SL, darum Master-Verlust = Abstand zur Liq wie im Radar (liq_regel_felder), dazu
     Größe + 100 wie der WD-Hedge (hedgeLiqLevel). → {usd, art: daily_loss | liq, tagesstart, tagesstart_quelle, text} oder {grund}. Die engere Grenze gilt: fällt die Liq früher als der Daily Loss, dann die. Verlust ab der
     Balance jetzt bis zur Liq; das Daily Loss zählt ab Tagesstart (fruehere = _wd_fruehere_trades, liq_tagesstart)."""
     a = acc or {}
-    if a.get("echtgeld") is True:   # TL2 (01.12.2026): nie „Größe + 100“ gegen eine 0-basierte Live-Balance (3.926 $ „nicht über der Liq 150.100 $“) — Live-Konten fahren nicht im WD-Farmer
-        return {"grund": "Tradeify Live (Echtgeld): Liq nur nach der Live-Regel (Funded-Planer TR1) — kein Winning-Day-Puffer"}
+    if a.get("echtgeld") is True:   # TL2 (01.12.2026): nie „Größe + 100“ gegen eine 0-basierte Live-Balance (3.926 $ „nicht über der Liq 150.100 $“)
+        return hf_wd_master_verlust_live(a, plan)
     bal = _wd_num(a.get("tv_balance"))
     if not bal or bal <= 0:
         return {"grund": "keine Balance am Konto"}
