@@ -42306,6 +42306,30 @@
   }
   window._cmeWochenende = cmeWochenende   // Test-Haken
   const WOCHENENDE_GRUND = 'Markt-Wochenende (CME zu bis So 17:00 Chicago) — kein Start, der Plan bleibt geplant'
+  /* MARKTPAUSE AM START FÜR PLÄNE MIT GEGENHEDGE (MP1, Finn 01.12.2026 — Vorfall 30.11.2026: Marco Apex …6850100000005 → Funded, Start 02:56 Dubai in der
+   * täglichen Pause; Fusion-Gegenhedge abgelehnt „retcode 10018 Market closed", die Master-Order füllte bei der Öffnung, der Trade lief 3 h 45 min ohne Hedge,
+   * −1.601,20 $). Gesperrte Spanne = 5 min vor dem Schluss bis 5 min nach der Öffnung: 16:55–18:05 America/New_York (= CME 15:55–17:05 Chicago; Winter
+   * 01:55–03:05 Dubai, Sommer 00:55–02:05 Dubai) und das Wochenende Fr 16:55 – So 18:05 New York. Gleiche Regel wie app.py mp1_marktpause (Planer legen dort
+   * keinen Start hin); hier das Netz am Start: tpStartUmTick schiebt einen fälligen Plan mit Gegenhedge hinter die Spanne (cfdIndexPauseVerschieben).
+   * REIN RECHNEND (testbar über window._marktPauseHedge); nicht rechenbar → false (dann gilt wie bisher nur der Wochenend-Riegel). */
+  const MP1_VOR_SCHLUSS_MIN = 5, MP1_NACH_OEFFNUNG_MIN = 5
+  function marktPauseHedge(ms){
+    try{
+      const teile = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date(ms == null ? Date.now() : ms))
+      const w = (teile.find(t => t.type === 'weekday') || {}).value
+      const zahl = typ => Number((teile.find(t => t.type === typ) || {}).value)
+      const m = zahl('hour') * 60 + zahl('minute') + zahl('second') / 60
+      const zu = 17 * 60 - MP1_VOR_SCHLUSS_MIN, auf = 18 * 60 + MP1_NACH_OEFFNUNG_MIN
+      if(!isFinite(m)) return false
+      if(w === 'Sat') return true
+      if(w === 'Fri') return m >= zu
+      if(w === 'Sun') return m < auf
+      return m >= zu && m < auf
+    }catch(_){ return false }
+  }
+  window._marktPauseHedge = marktPauseHedge   // Test-Haken
+  const MARKTPAUSE_GRUND = 'Marktpause (Gegenhedge NAS100 zu, 16:55–18:05 New York) — kein Start mit Hedge, der Plan bleibt geplant'
   // REIN RECHNEND (testbar über window._feedLuecken): je = {wurzel: [{t: Minuten-Start ms, ticks}] oder [ms]}. Zwei Arten Ausfall:
   // 'luecke' = zwischen zwei Kerzen fehlen ≥ minFehlend Minuten der Handelszeit; 'aussetzer' = Minuten mit ticks < minTicks
   // (Pakete des Readers je Minute, voll = 240 bei 4/s) — gezählt erst AB der ersten Minute mit ticks > 0 dieser Wurzel (ältere
@@ -65406,6 +65430,13 @@
       if(typeof atToast === 'function') atToast('⏳ ' + t, 'end')
       return t
     }
+    // MP1 (Finn 01.12.2026, Vorfall Marco Apex …0005 — Hedge „Market closed"): Hand-/Fern-Start (noch kein Claim) eines Plans mit Gegenhedge nie in der
+    // Marktpause (16:55–18:05 New York) — der Plan bleibt geplant. Den Start zur Startzeit schiebt tpStartUmTick schon vor dem Claim hinter die Pause.
+    if(!plan.startUmGestartetAt && mpHedgePlan(plan) && marktPauseHedge()){
+      const t = `„${plan.masterName || '—'}": ${MARKTPAUSE_GRUND}`
+      if(typeof atToast === 'function') atToast('⏳ ' + t, 'end')
+      return t
+    }
     if(planKontoDeaktiviert(plan)){   // Hand-Start (kein Claim): 30.10.2026, Konto deaktiviert
       const t = `„${plan.masterName || '—'}": Konto ist deaktiviert — erst unter Accounts am Stift ausschalten`
       if(typeof atToast === 'function') atToast('⏳ ' + t, 'end')
@@ -70524,12 +70555,18 @@
   const CFD_PAUSE_PUFFER_MS = 15 * 60000
   const cfdIndexRoute = p => !!p && (p.route === 'mt5' || p.route === 'mt5v2')
   const cfdIndexOffen = ms => cmeMarktOffen(ms) && cmeMarktOffen(ms - CFD_PAUSE_PUFFER_MS)
+  // MP1 (01.12.2026): Plan, bei dem der PC-Tab einen Gegenhedge im Hedge-Terminal eröffnet — Orbit/Nova (orbit_v3) oder Puls-V2 mit Hedge-Betrag (wie vorcheckNoetig)
+  // Funktionsdeklaration (gehoben): faVorStart steht weiter oben im Modul
+  function mpHedgePlan(p){ return !!p && (p.route === 'tvv2' || p.route === 'tsv2') && (!!p.orbitV3 || Number(p.hedgeEur) > 0) }
+  window._mpHedgePlan = mpHedgePlan   // Test-Haken
   // REIN RECHNEND (testbar über window._cfdIndexPauseZiel): null = jetzt offen; sonst { ziel } oder { aufgeben, frei }; zufall ∈ [0, 1)
-  function cfdIndexPauseZiel(nowMs, endeMs, zufall){
-    if(cfdIndexOffen(nowMs)) return null
+  // offen (MP1, 01.12.2026): eigene Markt-Regel des Aufrufers (Plan mit Gegenhedge: ms => !marktPauseHedge(ms)); ohne = cfdIndexOffen wie bisher
+  function cfdIndexPauseZiel(nowMs, endeMs, zufall, offen){
+    const istOffen = typeof offen === 'function' ? offen : cfdIndexOffen
+    if(istOffen(nowMs)) return null
     let m = Math.ceil(nowMs / 60000) * 60000
-    for(let i = 0; i < 4 * 24 * 60 && !cfdIndexOffen(m); i++) m += 60000
-    if(!cfdIndexOffen(m)) return { aufgeben: true, frei: null }
+    for(let i = 0; i < 4 * 24 * 60 && !istOffen(m); i++) m += 60000
+    if(!istOffen(m)) return { aufgeben: true, frei: null }
     const z = m + Math.floor((zufall == null ? Math.random() : zufall) * 3 * 60000)
     if(endeMs != null && z > endeMs) return { aufgeben: true, frei: m }
     return { ziel: z, frei: m }
@@ -70553,13 +70590,17 @@
     const ss = p && p.mt5Baseline && p.mt5Baseline.start_sperre
     return !!(ss && ss.status === 'aufgegeben' && (ss.art === 'richtung' || ss.art === 'index_pause') && ss.start && p.startUm && Date.parse(ss.start) === Date.parse(p.startUm)) }
   window._cfdAufgegeben = cfdAufgegeben
-  async function cfdIndexPauseVerschieben(plan){
-    const nowMs = Date.now(), z = cfdIndexPauseZiel(nowMs, cfdPauseEnde(plan, nowMs))
+  // hedge (MP1, Finn 01.12.2026): Plan mit Gegenhedge (Orbit/Nova/Winning Day, mpHedgePlan) — dieselbe Verschiebung mit der Spanne von marktPauseHedge
+  // (5 min vor dem Schluss bis 5 min nach der Öffnung) statt Pause + 15 min; Marke, Protokoll und Aufgeben wie bei CFD (start_sperre art index_pause)
+  async function cfdIndexPauseVerschieben(plan, hedge){
+    const nowMs = Date.now(), z = cfdIndexPauseZiel(nowMs, cfdPauseEnde(plan, nowMs), null, hedge ? (ms => !marktPauseHedge(ms)) : null)
     if(!z) return false
+    const pufMs = hedge ? MP1_NACH_OEFFNUNG_MIN * 60000 : CFD_PAUSE_PUFFER_MS, pufTxt = `${Math.round(pufMs / 60000)} min`
+    const was = hedge ? 'Marktpause (Gegenhedge NAS100 zu)' : 'Index-Pause (NAS100 zu)'
     const name = plan.masterName || 'Plan', uhr = ms => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })
     const alt = plan.mt5Baseline && plan.mt5Baseline.start_sperre, n = ((alt && alt.art === 'index_pause' && Number(alt.versuche)) || 0) + 1
     if(z.aufgeben){
-      const text = `Index-Pause (NAS100 zu)${z.frei ? ` bis ${uhr(z.frei - CFD_PAUSE_PUFFER_MS)} Dubai + 15 min` : ''} — danach ist das Startfenster zu Ende, nicht gestartet`
+      const text = `${was}${z.frei ? ` bis ${uhr(z.frei - pufMs)} Dubai + ${pufTxt}` : ''} — danach ist das Startfenster zu Ende, nicht gestartet`
       try{ await baselinePatch(plan.id, { start_sperre: { art: 'index_pause', status: 'aufgegeben', text, at: new Date().toISOString(), versuche: n, start: plan.startUm } }, 'planned') }catch(_){}
       const { data: dv } = await suClaimSetzen(plan.id, 'verbrauch', false, plan.startUm || null)   // Verbrauch: nie in der Pause starten (R4b); SA1: nur diese Startzeit
       if(dv && dv.length){ const iv = tradePlans.findIndex(x => String(x.id) === String(plan.id)); if(iv >= 0) tradePlans[iv] = rowToPlan(dv[0])
@@ -70569,7 +70610,7 @@
       else await suClaimFehlgriff(plan, null)
       return true
     }
-    const ziel = new Date(z.ziel).toISOString(), text = `Index-Pause (NAS100 zu) — Start auf ${uhr(z.ziel)} Dubai verschoben (Pause-Ende + 15 min)`
+    const ziel = new Date(z.ziel).toISOString(), text = `${was} — Start auf ${uhr(z.ziel)} Dubai verschoben (Pause-Ende + ${pufTxt})`
     const { data, error } = await supabase.from('trade_plans').update({ start_um: ziel }).eq('id', plan.id).eq('status', 'planned')
       .is('start_um_gestartet_at', null).eq('start_um', plan.startUm).select('*')
     if(error || !data || !data.length){ await suClaimFehlgriff(plan, error || null); return true }
@@ -72503,6 +72544,11 @@
         }
         if(verspaetet <= fenster && await cfdIndexPauseVerschieben(plan)) return
       }
+      // MP1 (Finn 01.12.2026, Vorfall Marco Apex …0005: Start 02:56 Dubai, Fusion-Hedge „retcode 10018 Market closed", 3 h 45 min ohne Hedge): ein Plan MIT
+      // Gegenhedge (mpHedgePlan — derselbe Entscheid wie die Slave-Vorprüfung) startet nie in der Marktpause (marktPauseHedge: 16:55–18:05 New York). Vor
+      // Vorprüfung und Claim: Start hinter die Spanne schieben (+ 0–3 min Zufall), Marke start_sperre index_pause — der Takt startet ihn dann von selbst.
+      // Pläne ohne Hedge und alle anderen Riegel unverändert.
+      else if(mpHedgePlan(plan) && verspaetet <= fenster && await cfdIndexPauseVerschieben(plan, true)) return
       // RICHTUNG AM START (07.10.2026): frisch prüfen, VOR Slave-Vorprüfung und Claim — Auto-Plan dreht, sonst verschieben
       if(verspaetet <= fenster){
         const rk = await rkVorStart(plan)

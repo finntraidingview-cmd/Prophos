@@ -29704,7 +29704,15 @@ def _ap_zeiten_verteilen_einmal(tranchen, zeiten, rnd, frueheste_min=0, info=Non
             if b.get("fkey"):
                 je_firma.setdefault(str(b["fkey"]), []).append((str(b["user"]), float(b["start"])))
 
+    # MP1 (Finn 01.12.2026, Vorfall Marco Apex Funded 02:56 Dubai → Hedge „Market closed“): nie ein Start in der gesperrten Spanne um die
+    # Marktpause (16:55–18:05 New York). Das Futures-Fenster beginnt um 00:00 dt = genau die Öffnung — die ersten 5 min fallen damit weg
+    # (Beleg: Starts 23:01–23:03 UTC am 02./17./30.11.2026). Hart auf jeder Abstands-Stufe; der Würfel nimmt eine andere Minute des Fensters.
+    _mp1 = globals().get("mp1_minute_gesperrt")   # globals: Selbsttest-Lader ziehen die Funktion einzeln
+    _mp1_tag = ap_zeiten_heute(zeiten)
+
     def frei(t, start, f=1.0):
+        if _mp1 and _mp1(_mp1_tag, start)[0]:
+            return False
         for o, s in je_id.get(str(t["user"]), ()):
             if start < s + o["dauer_min"] + abst_id and s < start + t["dauer_min"] + abst_id:
                 return False              # alte harte Regel: nie zwei Puls-Starts gleichzeitig auf demselben PC
@@ -44646,9 +44654,20 @@ def ap_nachhol_minute(p, plaene, starts, id_fest, jetzt_min, zeiten=None, laufze
     if ab_min is not None:
         m = max(m, float(ab_min) + rnd.random())       # frühester Start von außen (Topstep-Kette Trade 2, 08.10.2026)
     letzter = None
+    # MP1 (Finn 01.12.2026): Nachholen, Topstep-Kette Trade 2 und Tagesteilung (alle über diese Funktion) legen nie einen Start in die gesperrte
+    # Spanne um die Marktpause (mp1_marktpause) — der Start rückt hinter sie (+ Streuung), reicht das Fenster nicht, der übliche Klartext
+    _mp1 = globals().get("mp1_minute_gesperrt")   # globals: Selbsttest-Lader ziehen die Funktion einzeln
+    _mp1_tag = ap_zeiten_heute(zeiten)
     for _ in range(4000):
         if m >= bis:
             return None, f"kein regelkonformer Start mehr bis {_ap_hhmm_txt(bis)} dt" + (f" ({letzter})" if letzter else "")
+        if _mp1:
+            _zu, _ab = _mp1(_mp1_tag, m)
+            if _zu:
+                if _ab is None:
+                    return None, "kein regelkonformer Start gefunden (Marktpause)"
+                letzter, m = "Marktpause", max(float(_ab), int(m) + 1.0) + rnd.random()
+                continue
         g, vors = ap_start_hand_pruefen(p, m, plaene, starts, id_fest, jm, laufzeit_min, zeiten.get("abstand_firma_min"))
         if g:
             if vors is None:
@@ -51698,6 +51717,71 @@ def fd_gruppen_schluessel(uid, daten):
     return g[0] if g else "ohne"
 
 
+# MP1 MARKTPAUSE — KEIN GEPLANTER START (Finn 01.12.2026 — Vorfall 30.11.2026: Marco Apex …6850100000005 → Funded, Funded-Planer-Lauf 20:00:37 UTC
+# (00:00 Dubai) würfelte den Start auf 22:56:49 UTC = 02:56 Dubai, mitten in die tägliche Pause; auto-bestätigt, PC-Tab startete 22:57:21, der
+# Fusion-Gegenhedge wurde abgelehnt (retcode 10018 Market closed), der Master füllte bei der Öffnung, lief 3 h 45 min ohne Hedge und endete bei
+# −1.601,20 $. Zweiter Plan desselben Laufs: Apex …6687940000009, Start 22:12:52 UTC; schon am 10.11.2026 Apex …6850100000003 um 22:44 UTC — jedes
+# Mal Hedge „Market closed“.) Ursache: nach 00:00 Dubai und vor dem Nachtlauf (01:30 Dubai) ist der Plan-Tag noch der alte CME-Tag, vom Fenster
+# 02:00–20:00 Dubai bleibt für ihn im Winter nur 02:00–03:00 Dubai übrig — genau die Pause (im_tag ließ sie durch, s. fdp_planen).
+# Pause = 17:00–18:00 America/New_York (= CME 16:00–17:00 Chicago wie _cme_offen_seit_s; Sommer/Winter über die Zone), gesperrt für geplante Starts
+# von MP1_VOR_SCHLUSS_MIN vor dem Schluss bis MP1_NACH_OEFFNUNG_MIN nach der Öffnung, also 16:55–18:05 New York (Winter 01:55–03:05 Dubai, Sommer
+# 00:55–02:05 Dubai), dazu das Wochenende Fr 16:55 – So 18:05 New York. Feiertage kennt die Regel nicht (wie cme_markt_offen).
+# Steht hier im Funded-Planer-Block, damit die Selbsttest-Lader dieses Abschnitts (FDP_TAKT_S … Route) die Regel mitladen; der Challenge-Planer
+# (_ap_zeiten_verteilen_einmal, ap_nachhol_minute) und fdp_pump_t2_platz holen sie zur Laufzeit über globals().
+MP1_TZ = "America/New_York"
+MP1_VOR_SCHLUSS_MIN = 5       # Puls braucht vom Start bis zur Order Sekunden bis Minuten — wie der Puffer vor dem Freitagsschluss (WE1)
+MP1_NACH_OEFFNUNG_MIN = 5     # die ersten Minuten nach der Öffnung: Hedge-Terminal (NAS100) nimmt noch nicht sicher Orders an
+
+
+def mp1_marktpause(t_utc, vor_min=MP1_VOR_SCHLUSS_MIN, nach_min=MP1_NACH_OEFFNUNG_MIN):
+    """REIN RECHNEND (testbar): liegt t_utc (aware datetime oder Unix-Sekunden) in der gesperrten Spanne um die tägliche Marktpause bzw. im
+    Markt-Wochenende? → bool. Nicht rechenbar → True (nie dorthin planen, fail-closed). Gleiche Regel wie marktPauseHedge im PC-Tab."""
+    try:
+        if isinstance(t_utc, (int, float)):
+            t_utc = datetime.fromtimestamp(float(t_utc), timezone.utc)
+        ny = t_utc.astimezone(_ap_tz(MP1_TZ))
+        wt, hm = ny.weekday(), ny.hour * 60 + ny.minute + ny.second / 60.0      # Mo=0 … So=6
+        zu, auf = 17 * 60 - float(vor_min), 18 * 60 + float(nach_min)
+        if wt == 5:                                          # Samstag
+            return True
+        if wt == 4:                                          # Freitag ab 16:55 — bis Sonntag
+            return hm >= zu
+        if wt == 6:                                          # Sonntag bis 18:05
+            return hm < auf
+        return zu <= hm < auf
+    except Exception:
+        return True
+
+
+def mp1_frei_ab(t_utc, vor_min=MP1_VOR_SCHLUSS_MIN, nach_min=MP1_NACH_OEFFNUNG_MIN):
+    """REIN RECHNEND (testbar): frühester Zeitpunkt ≥ t_utc außerhalb der gesperrten Spanne (mp1_marktpause) → aware datetime (UTC); t_utc selbst,
+    wenn dort gestartet werden darf. Minutenschritte ab der nächsten vollen Minute, höchstens 4 Tage (Wochenende ≈ 49 h); nichts gefunden → None."""
+    if isinstance(t_utc, (int, float)):
+        t_utc = datetime.fromtimestamp(float(t_utc), timezone.utc)
+    if not mp1_marktpause(t_utc, vor_min, nach_min):
+        return t_utc
+    x = t_utc.astimezone(timezone.utc).replace(second=0, microsecond=0)
+    for _ in range(4 * 24 * 60):
+        x = x + timedelta(minutes=1)
+        if not mp1_marktpause(x, vor_min, nach_min):
+            return x
+    return None
+
+
+def mp1_minute_gesperrt(tag, minute, tz=None):
+    """REIN RECHNEND (testbar): Startminute (ab 00:00 des Tags `tag` in der Zone tz, Standard deutsche Zeit wie der Challenge-Planer) in der
+    gesperrten Spanne? → (bool, erste freie Minute danach | None). tag = date oder None (= heute in tz). Wanduhr-Rechnung wie stand['mitternacht']
+    + timedelta(minutes=m) in den Planern."""
+    z = tz or _ap_tz(AP_TZ_TAG)
+    d = tag or datetime.now(timezone.utc).astimezone(z).date()
+    mn = datetime(d.year, d.month, d.day, tzinfo=z)
+    t = (mn + timedelta(minutes=float(minute))).astimezone(timezone.utc)
+    if not mp1_marktpause(t):
+        return False, None
+    frei = mp1_frei_ab(t)
+    return True, (None if frei is None else (frei - mn.astimezone(timezone.utc)).total_seconds() / 60.0)
+
+
 def fd_plan_tag(jetzt, cme_fenster, ap_zeiten):
     """Planungstag der Funded-Planer (Apex/FTMO Futures fdp_planen, Funded CFD fcp_planen) → 'YYYY-MM-DD'. Vorfall 03.11.2026 (Finn ~02:30 Dubai: „heute ist der 3.
     schon … jetzt wurde quasi schon der nächste Tag geplant"): Nachtlauf 1105 um 21:30 UTC plante den 03.11., der Funded-Lauf 1119 um 22:11 UTC rechnete mit dem
@@ -53721,7 +53805,12 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                 and (b.get("orbit_v3") or (_wd_num(b.get("hedge_eur")) or 0) > 0)):
             belegt_id.setdefault(str(b.get("user_id")), []).append(m)
     # nur Startzeiten im Plan-Handelstag (Winterzeit: 02:00–03:00 Dubai ist noch der alte CME-Tag bzw. die Pause)
-    im_tag = lambda m: _cme_handelstag((mitternacht + timedelta(minutes=m)).astimezone(timezone.utc).isoformat()) == cme_heute
+    # MP1 (Finn 01.12.2026, Vorfall Marco Apex …0005 Start 02:56 Dubai → Hedge „Market closed“): die Pause selbst gehört im Winter noch zum alten
+    # CME-Tag (17:00 Chicago = 03:00 Dubai) — zwischen 00:00 Dubai und dem Nachtlauf war sie der EINZIGE Rest des Fensters 02:00–20:00 Dubai und
+    # jeder Start landete darin. Jetzt zusätzlich nie in der gesperrten Spanne um die Marktpause (mp1_marktpause, 16:55–18:05 New York + Wochenende);
+    # fdp_zeiten würfelt dann neu — passt bis zum Fensterende nichts, „kein freier Slot“ (der Lauf nach dem Nachtlauf plant den neuen Tag).
+    im_tag = lambda m: (_cme_handelstag((mitternacht + timedelta(minutes=m)).astimezone(timezone.utc).isoformat()) == cme_heute
+                        and not mp1_marktpause((mitternacht + timedelta(minutes=m)).astimezone(timezone.utc)))   # noqa: E731
     # FF2: Pump-Konten zuerst, je Fenster t1_von–t1_bis (Dubai; Finn: „3:00 Dubai … bis 16:00“) statt des Planer-Fensters; ihre Minuten belegen danach Firmen- und
     # ID-Abstand für die übrigen Konten (fdp_zeiten arbeitet auf Kopien). Ohne Pump-Konten bitgleich wie bisher.
     minuten, ohne = {}, []
@@ -53902,7 +53991,8 @@ def fdp_pump_t2_platz(jg, t1_ende_utc, belegt, rnd, abstand_firma_min=15, abstan
         s = fdp_pump_t2_start(jg, t1_ende_utc, rnd)
         if s is None:
             return None
-        ok = True
+        _mp = globals().get("mp1_marktpause")   # globals: Selbsttest-Lader ziehen die Funktion einzeln
+        ok = not (_mp and _mp(s))               # MP1 (Finn 01.12.2026): Trade 2 nie in die Marktpause (greift erst, wenn t2_bis dorthin verlegt wird) — neu würfeln
         for b, art in belegt or ():
             d = abs((s - b).total_seconds()) / 60.0
             if (art in ("firma", "beides") and d < abstand_firma_min) or (art in ("big", "beides") and d < abstand_id_min):
@@ -54393,7 +54483,8 @@ def fdp_start_verteilen(plaene, belegt, jetzt, abstand_firma_s, abstand_id_s, rn
     Abstände hält (abstand_firma_s zu jedem Start derselben Firma, abstand_id_s zu jedem Big Trade derselben ID); sonst ab frühestens
     jetzt + Vorlauf + Zufall und hinter jeden Konflikt geschoben (+ Zufall) — der Reihe nach, auch gegeneinander.
     erlaubt(datetime) → bool (M1, 05.11.2026, nur Funded CFD: fcp_cfd_offen — Index-Pause): ist die Zeit nicht erlaubt, rückt sie in
-    Schritten FDP_BESTAETIGEN_SCHRITT_S + Zufall (Jitter-Regel) nach hinten, bis Markt und Abstände passen. None = wie bisher (Funded Futures)."""
+    Schritten FDP_BESTAETIGEN_SCHRITT_S + Zufall (Jitter-Regel) nach hinten, bis Markt und Abstände passen. None = ohne Markt-Prüfung.
+    MP1 (Finn 01.12.2026): Funded Futures übergibt jetzt „nicht mp1_marktpause“ — auch dort nie ein Start in der täglichen Pause."""
     rnd = rnd or random.Random()
     frueh = jetzt + timedelta(seconds=vorlauf_s)   # vorlauf_s/streu_s: Futures aus konst (E2b-Nachtrag), Funded CFD wie bisher die Konstanten
     bel = list(belegt or ())
@@ -54489,8 +54580,12 @@ def _fdp_eingriff(aktion):
             kb = fdp_konst(reg)   # Vorlauf + Streuung beim Bestätigen (E2b-Nachtrag 05.11.2026), Rückfall die Konstanten
             vl_s, st_s = 60 * kb["bestaetigen_vorlauf_min"], 60 * kb["bestaetigen_streu_min"]
             starts = fdp_start_verteilen([dict(p, firma=fkey(p.get("master_firm"), p.get("user_id"))) for p in neu], belegt, jetzt,
-                                         60 * float(zt.get("firma_abstand_min") or 15), 60 * float(zt.get("abstand_id_min") or 90), vorlauf_s=vl_s, streu_s=st_s)
+                                         60 * float(zt.get("firma_abstand_min") or 15), 60 * float(zt.get("abstand_id_min") or 90), vorlauf_s=vl_s, streu_s=st_s,
+                                         erlaubt=lambda x: not mp1_marktpause(x))   # MP1 (Finn 01.12.2026): „jetzt + Vorlauf“ nie in die Marktpause — rückt dahinter
             for p in neu:
+                if str(p["id"]) in starts and starts[str(p["id"])] is None:   # MP1: kein Start außerhalb der Pause gefunden (Wochenende) → bleibt Vorschlag, wie M1 bei Funded CFD
+                    print(f"[funded-plan] ⚠️ Bestätigen {str(p['id'])[:8]}: kein Start außerhalb der Marktpause gefunden — bleibt Vorschlag", flush=True)
+                    continue
                 zeilen += sb_update("trade_plans", dict(params, id=f"eq.{p['id']}"),
                                     {"auto_bestaetigt_at": jetzt.isoformat(), "start_um": starts.get(str(p["id"])) or fdp_start_bestaetigt(p.get("fp_start"), jetzt, vl_s),
                                      "start_um_gestartet_at": None})
