@@ -157,7 +157,7 @@ SRC = open(os.path.join(WURZEL, "app.py"), encoding="utf-8").read()
 i_f, i_rec, i_w, i_ins = (SRC.find("_fest = wd_sl_fest_schluessel(sl_fest, sl_konten.get(mid) or acc[0])"),
                           SRC.find('elif sl_regel and (wd_ist_recoverer_plan(body) or (r or {}).get("wd_ausgleich") is True):'),
                           SRC.find("wd_sl = wd_sl_fuer_plan(sl_regel, body, sl_konten.get(mid), sl_liq, sl_frueher)"), SRC.find('angelegt.append(sb_insert("trade_plans", body))'))
-check(0 < i_f < i_rec < i_w < i_ins and 'if wd_sl.get("sperre") or not wd_sl.get("usd"):' in SRC and "mit_fest=bool(sl_fest)" in SRC
+check(0 < i_f < i_rec < i_w < i_ins and 'if wd_sl.get("sperre") or not wd_sl.get("usd"):' in SRC and "mit_fest=bool(sl_fest or sl_schutz)" in SRC   # LS1 (01.12.2026): Kontext auch für den Liq-Schutz
       and 'sl_fest_fehler = f"Kontext nicht lesbar' in SRC,
       "POST: fester SL vor Recoverer/Ausgleich/Würfel, Kontext auch bei Würfel aus, Kontext-/Rechenfehler sperren, nie ohne SL angelegt")
 check('uebersprungen.append({"master_account_id": mid, "grund": WD_GRUND_WAITING}); continue' in SRC and '"select": "id,user_id,name,firm,waiting_payout_since"' in SRC,

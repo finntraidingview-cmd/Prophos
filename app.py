@@ -14054,6 +14054,125 @@ def wd_sl_fest(spanne, puffer, balance=None, liq_balance=None, rnd=None, grund=N
                 grund=(f"auf {usd} $ gekappt (Puffer {p:,.0f} $ − {WD_SL_FEST_LIQ_PUFFER:.0f} $)".replace(",", ".") if gekappt else None))
 
 
+# ══ LS1 LIQ-SCHUTZ JE FIRMA (Finn 01.12.2026, Tradeify: „einbauen, dass Funded Accounts nicht mehr geblowt werden können“ — im Tradeify-Live-Programm wird jedes
+# Konto, das schon einen Payout hatte, zu einem eigenen Live-Konto, also darf so ein Konto nie mehr blown; „ein Account, der mehr als 7,5k hat, nimmt keinen Stop
+# Loss … aber wenn ein Account schon einen Payout hatte, dann immer ein Stop Loss … 7,5k oder weniger: Stop Loss so, dass er sich [200 bis 500 $ vor Blow]
+# einpendelt … auf allen Winning-Day-Konten“). Einstellung wd_farmer_regeln.sl_wuerfel.liq_schutz = {Farmer-Schlüssel (fdp_wd_schluessel): {vor_liq: [von, bis],
+# ohne_ab_plus: $}} — eigener Schlüssel NEBEN firmen (dort hieße jeder Plan ohne SL „startet nicht“, wdSlFestPflicht), unabhängig von sl_wuerfel.an.
+# Für diese Firma gilt statt Würfel/Ausgleich-Ausnahme:
+#   · Konto hatte ≥ 1 Payout (oder die Payouts sind nicht lesbar) → IMMER SL
+#   · sonst Plus über der Kontogröße > ohne_ab_plus → ohne SL
+#   · sonst → SL
+#   SL $ = Puffer (Balance − Liq, hf_wd_master_verlust) − Zufall aus vor_liq → im Verlustfall landet die Balance vor_liq $ über der Liquidation.
+# FAIL-CLOSED wie der feste SL: Daten unklar → kein Plan in diesem Lauf; Puffer zu klein für einen SL ≥ WD_SL_FEST_MIN_USD → heute kein Trade.
+WD_SL_SCHUTZ_REGEL = "liq_schutz"
+
+
+def wd_sl_schutz_cfg(roh):
+    """REIN RECHNEND (testbar, LS1): sl_wuerfel.liq_schutz → {schlüssel: {vor_liq: [von, bis], ohne_ab_plus: $ | None}} nur gültige Einträge (0 < von ≤ bis)."""
+    out = {}
+    for k, v in (roh.items() if isinstance(roh, dict) else ()):
+        b = v.get("vor_liq") if isinstance(v, dict) else None
+        if not isinstance(b, (list, tuple)) or len(b) != 2 or any(isinstance(x, bool) for x in b):
+            continue
+        lo, hi = _wd_num(b[0]), _wd_num(b[1])
+        if lo is None or hi is None or not (0 < lo <= hi):
+            continue
+        ab = v.get("ohne_ab_plus")
+        ab = None if isinstance(ab, bool) else _wd_num(ab)
+        out[str(k)] = {"vor_liq": [float(lo), float(hi)], "ohne_ab_plus": float(ab) if ab is not None and ab > 0 else None}
+    return out
+
+
+_wd_sl_schutz_cache = {"wert": None, "at": 0.0}
+
+
+def _wd_sl_schutz_lesen():
+    """wd_farmer_regeln.sl_wuerfel.liq_schutz → wd_sl_schutz_cfg, unabhängig von sl_wuerfel.an. Lesefehler → letzter guter Stand (≤ WD_SL_FEST_ALT_S), sonst {}."""
+    try:
+        rows = sb_select("wd_farmer_regeln", {"select": "sl_wuerfel", "id": "eq.1"}) or []
+        roh = rows[0].get("sl_wuerfel") if rows else None
+        if isinstance(roh, str):
+            roh = json.loads(roh)
+        wert = wd_sl_schutz_cfg((roh or {}).get("liq_schutz") if isinstance(roh, dict) else None)
+        _wd_sl_schutz_cache.update(wert=wert, at=time.time())
+        return wert
+    except Exception as e:
+        print(f"[wd-sl-schutz] ⚠️ nicht lesbar ({type(e).__name__}) — letzter Stand", flush=True)
+        if _wd_sl_schutz_cache["wert"] is not None and time.time() - _wd_sl_schutz_cache["at"] <= WD_SL_FEST_ALT_S:
+            return _wd_sl_schutz_cache["wert"]
+        return {}
+
+
+def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts_n=None, rnd=None, grund=None):
+    """REIN RECHNEND (testbar, LS1): Liq-Schutz-SL → mt5_baseline.wd_sl. payouts_n None = unbekannt → wie „hatte Payout“ (SL). plus = Balance − Kontogröße
+    (None = unbekannt → SL). Puffer unbekannt/≤ 0 → sperre (daten); SL nach Abzug von vor_liq < WD_SL_FEST_MIN_USD → sperre (puffer)."""
+    rnd = rnd or random
+    lo, hi = float(cfg["vor_liq"][0]), float(cfg["vor_liq"][1])
+    ab = cfg.get("ohne_ab_plus")
+    p = _wd_num(puffer)
+    out = {"ohne": True, "stufe": None, "pct": None, "usd": None, "puffer": (round(p, 2) if p is not None else None), "balance": _wd_num(balance),
+           "liq_balance": _wd_num(liq_balance), "regel": WD_SL_SCHUTZ_REGEL, "vor_liq_spanne": [lo, hi], "payouts_n": payouts_n,
+           "plus": (round(float(plus), 2) if plus is not None else None)}
+    if p is None or p <= 0:
+        return dict(out, sperre=True, sperre_art="daten" if p is None else "puffer",
+                    grund=f"Liq-Schutz: Abstand zur Liquidation unbekannt bzw. ≤ 0 ({grund or 'kein gültiger Puffer'}) — kein Plan")
+    hat_payout = payouts_n is None or payouts_n > 0
+    if not hat_payout and ab is not None and plus is not None and float(plus) > ab:
+        return dict(out, grund=f"Liq-Schutz: ohne SL — {float(plus):,.0f} $ Plus (über {ab:,.0f} $), noch kein Payout".replace(",", "."))
+    vor = int(lo + rnd.random() * (hi - lo) + 0.5)
+    vor = min(max(vor, int(lo)), int(hi))
+    usd = int(p - vor)
+    if usd < WD_SL_FEST_MIN_USD:
+        return dict(out, sperre=True, sperre_art="puffer",
+                    grund=f"Liq-Schutz: nur {p:,.0f} $ bis zur Liquidation — kein Trade (SL soll {lo:.0f}–{hi:.0f} $ davor liegen)".replace(",", "."))
+    wer = "Payouts nicht lesbar" if payouts_n is None else (f"{int(payouts_n)} Payout(s)" if payouts_n > 0 else "noch kein Payout")
+    return dict(out, ohne=False, usd=usd, vor_liq=vor,
+                grund=f"Liq-Schutz: SL {usd} $ = {p:,.0f} $ bis zur Liquidation − {vor} $ ({wer})".replace(",", "."))
+
+
+def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None):
+    """REIN RECHNEND (testbar, LS1): Liq-Schutz-SL eines WD-Plans — FAIL-CLOSED wie wd_sl_fest_fuer_plan: frühere Trades/Konto/liq_regeln/Balance unklar →
+    sperre (art daten: nächster Lauf). Puffer = hf_wd_master_verlust (Balance − Liq wie Radar und WD-Hedge), Plus = Balance − Kontogröße."""
+    def zu(grund):
+        return {"ohne": True, "sperre": True, "sperre_art": "daten", "stufe": None, "pct": None, "usd": None, "puffer": None, "balance": None, "liq_balance": None,
+                "regel": WD_SL_SCHUTZ_REGEL, "grund": f"Liq-Schutz: {grund} — kein Plan"}
+    if fruehere is None:
+        return zu(WD_SL_GRUND_FRUEHER)
+    if not acc:
+        return zu("Konto-Daten nicht lesbar")
+    if not liq_regeln:
+        return zu("liq_regeln nicht geladen")
+    bal, bal_grund = wd_sl_balance(acc, fruehere)
+    if bal is None:
+        return zu(bal_grund or "keine Balance")
+    mv = hf_wd_master_verlust(liq_regeln, dict(acc, tv_balance=bal), dict(plan or {}, konto_typ="winning_days", winning_day=True), None, fruehere)
+    puffer = _wd_num(mv.get("usd"))
+    liq = round(bal - puffer, 2) if puffer is not None else None
+    g = _wd_konto_groesse(acc)
+    pn = acc.get("payouts_n")
+    return wd_sl_schutz(cfg, puffer, bal, liq, (bal - g) if g else None, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, grund=mv.get("grund"))
+
+
+def _wd_sl_payouts_n(ids):
+    """LS1: {konto_id: Zahl angekommener Payouts} aus transactions (kind payout) + pending_payouts (status received). Lesefehler → {} (dann gilt je Konto
+    „unbekannt“ = SL immer, die sichere Seite)."""
+    out = {}
+    try:
+        for i in range(0, len(ids), 80):
+            teil = ",".join(ids[i:i + 80])
+            n = {k: 0 for k in ids[i:i + 80]}
+            for z in sb_select("transactions", {"select": "account_id", "kind": "eq.payout", "account_id": f"in.({teil})", "limit": "5000"}) or []:
+                n[str(z.get("account_id"))] = n.get(str(z.get("account_id")), 0) + 1
+            for z in sb_select("pending_payouts", {"select": "account_id", "status": "eq.received", "account_id": f"in.({teil})", "limit": "5000"}) or []:
+                n[str(z.get("account_id"))] = max(n.get(str(z.get("account_id")), 0), 1)
+            out.update(n)
+    except Exception as e:
+        print(f"[wd-sl-schutz] ⚠️ Payouts nicht lesbar ({type(e).__name__}) — SL immer", flush=True)
+        return {}
+    return out
+
+
 def wd_sl_wuerfeln(regel, puffer, balance=None, liq_balance=None, rnd=None, grund=None):
     """REIN RECHNEND (testbar, Zufallsquelle rnd mit .random() injizierbar): → mt5_baseline.wd_sl | None (regel None = Würfel aus, nichts schreiben).
     Erst die Stufe nach Anteil, dann — nur bei einer SL-Stufe mit gültigem Puffer (> 0) — pct in [von, bis] zufällig (1 Nachkommastelle),
@@ -14306,11 +14425,18 @@ def _wd_sl_wuerfel_lesen():
 def _wd_sl_konten_select(params):
     """accounts für den WD-SL mit DL2-Konto-Limit dll_usd (11.11.2026); fehlt die Spalte noch (sql/2026-11-11_dl2_konto_dll.sql nicht eingespielt) → ohne sie wie bisher."""
     try:
-        return sb_select("accounts", dict(params, select=params["select"] + ",dll_usd"))
+        rows = sb_select("accounts", dict(params, select=params["select"] + ",dll_usd"))
     except Exception as e:
         if "dll_usd" not in str(getattr(getattr(e, "response", None), "text", "") or e):
             raise
-        return sb_select("accounts", params)
+        rows = sb_select("accounts", params)
+    # LS1 (01.12.2026): Zahl der angekommenen Payouts je Konto für den Liq-Schutz (payouts_n; nicht lesbar → Schlüssel fehlt = unbekannt = SL immer)
+    if rows and "_wd_sl_payouts_n" in globals():
+        pn = _wd_sl_payouts_n([str(a.get("id")) for a in rows if a.get("id")])
+        for a in rows:
+            if str(a.get("id")) in pn:
+                a["payouts_n"] = pn[str(a.get("id"))]
+    return rows
 
 
 def _wd_sl_kontext(mids, mit_fest=False):
@@ -14412,7 +14538,8 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
     jetzt = jetzt or datetime.now(timezone.utc)
     regel, _q = _wd_sl_wuerfel_lesen()
     fest = _wd_sl_fest_lesen() if "_wd_sl_fest_lesen" in globals() else {}   # FT2: feste SL je Firma auch bei Würfel aus; get: ältere Selftest-Lader
-    if not regel and not fest:
+    schutz = _wd_sl_schutz_lesen() if "_wd_sl_schutz_lesen" in globals() else {}   # LS1: Liq-Schutz je Firma (Tradeify), auch bei Würfel aus
+    if not regel and not fest and not schutz:
         return {"aus": True}
     rows = sb_select("trade_plans", {"select": "*", "status": "eq.planned", "mt5_baseline->wd_sl->>grund": f"eq.{WD_SL_RUECKFALL_GRUND}",
                                      "start_um_gestartet_at": "is.null", "started_at": "is.null",
@@ -14460,6 +14587,21 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
             if ws.get("sperre"):
                 # Prüfer 2 SOLLTE 2: Puffer heute zu klein → den Plan VERBRAUCHEN (Claim-Art 'verbrauch' wie „verpasst“) statt ihn ungestartet stehen zu lassen —
                 # er hielte sonst die Kette der ID (suKetteFrei) den ganzen Tag auf; der DB-Riegel lässt Verbrauchs-Claims durch
+                ws = dict(ws, verbraucht_at=jetzt_iso)
+        elif schutz and wd_sl_fest_schluessel(schutz, acc):
+            # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026): vor Ausgleich/Würfel, fail-closed wie der feste SL — Daten unklar → nächster Takt; Puffer zu klein →
+            # Plan verbrauchen (heute kein Trade auf diesem Konto); „ohne SL“ gibt es nur für Konten ohne Payout über der Plus-Schwelle
+            try:
+                ws = wd_sl_schutz_fuer_plan(wd_sl_fest_schluessel(schutz, acc), p, acc, liq, frueher, rnd=rnd)
+            except Exception as e:
+                out["uebersprungen"].append({"id": pid, "grund": f"Liq-Schutz: {type(e).__name__} — nächster Takt"})
+                continue
+            if ws.get("sperre") and ws.get("sperre_art") != "puffer":
+                out["uebersprungen"].append({"id": pid, "grund": ws.get("grund")})
+                continue
+            ws = dict(ws, quelle="nachgewuerfelt", nach_at=jetzt_iso)
+            usd = None if (ws.get("sperre") or ws.get("ohne")) else ws.get("usd")
+            if ws.get("sperre"):
                 ws = dict(ws, verbraucht_at=jetzt_iso)
         elif not regel:
             continue
@@ -19400,10 +19542,11 @@ def admin_wd_plaene():
         # WD-SL-WÜRFEL (WS1a, 09.11.2026): Regel + Konto-/Liq-Daten einmal je Lauf; jeder Fehler hier = Würfel aus für diesen Lauf (wie bisher kein SL)
         # FT2 (11.11.2026): feste SL je Firma (sl_wuerfel.firmen) eigens gelesen — ein Kontext-Fehler sperrt diese Firmen (sl_fest_fehler), statt ohne SL zu planen
         sl_fest = _wd_sl_fest_lesen() if "_wd_sl_fest_lesen" in globals() else {}   # get: ältere Selftest-Lader ziehen admin_wd_plaene ohne die FT2-Helfer (Prüfer S2)
+        sl_schutz = _wd_sl_schutz_lesen() if "_wd_sl_schutz_lesen" in globals() else {}   # LS1: Liq-Schutz je Firma (Tradeify)
         sl_fest_fehler = None
         try:
             sl_regel, sl_konten, sl_liq, sl_frueher = _wd_sl_kontext(
-                sorted({str((r or {}).get("master_account_id") or "") for r in rows[:200]} - {""}), mit_fest=bool(sl_fest))
+                sorted({str((r or {}).get("master_account_id") or "") for r in rows[:200]} - {""}), mit_fest=bool(sl_fest or sl_schutz))
         except Exception as e:
             print(f"[wd-sl-wuerfel] ⚠️ Kontext: {type(e).__name__}: {e} — Würfel in diesem Lauf aus", flush=True)
             sl_regel, sl_konten, sl_liq, sl_frueher = None, {}, [], []
@@ -19514,6 +19657,21 @@ def admin_wd_plaene():
                         uebersprungen.append({"master_account_id": mid, "grund": (wd_sl.get("grund") if wd_sl.get("sperre_art") == "puffer" else WD_GRUND_SL_DATEN)}); continue
                     body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl=wd_sl)
                     body["master_sl"] = wd_sl["usd"]
+                elif sl_schutz and wd_sl_fest_schluessel(sl_schutz, sl_konten.get(mid) or acc[0]):
+                    # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026: „dass Funded Accounts nicht mehr geblowt werden können … auf allen Winning-Day-Konten“): vor
+                    # Ausgleich und Würfel, unabhängig vom globalen Schalter. Jede Unsicherheit = kein Plan mit Grund (nächster Lauf), Puffer zu klein = heute kein Trade
+                    try:
+                        wd_sl = (wd_sl_schutz_fuer_plan(wd_sl_fest_schluessel(sl_schutz, sl_konten.get(mid) or acc[0]), body, sl_konten.get(mid), sl_liq, sl_frueher)
+                                 if not sl_fest_fehler else {"ohne": True, "sperre": True, "grund": f"Liq-Schutz: {sl_fest_fehler} — kein Plan"})
+                    except Exception as e:
+                        wd_sl = {"ohne": True, "sperre": True, "grund": f"Liq-Schutz: Rechenfehler ({type(e).__name__}) — kein Plan"}
+                    if wd_sl.get("sperre"):
+                        if wd_sl.get("sperre_art") != "puffer":
+                            print(f"[wd-sl-schutz] {mid[:8]}: {wd_sl.get('grund')}", flush=True)
+                        uebersprungen.append({"master_account_id": mid, "grund": (wd_sl.get("grund") if wd_sl.get("sperre_art") == "puffer" else WD_GRUND_SL_DATEN)}); continue
+                    body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl=wd_sl)
+                    if not wd_sl.get("ohne") and wd_sl.get("usd"):
+                        body["master_sl"] = wd_sl["usd"]
                 elif sl_regel and (wd_ist_recoverer_plan(body) or (r or {}).get("wd_ausgleich") is True):
                     body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl={
                         "ohne": True, "stufe": None, "pct": None, "usd": None, "puffer": None, "balance": None, "liq_balance": None, "regel": "sl_wuerfel",

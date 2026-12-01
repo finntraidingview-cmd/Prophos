@@ -52451,15 +52451,27 @@
   // FT2: { ok, grund } — WD-Plan ohne SL (sl ≤ 0) einer Firma mit festem SL → nicht senden. Schlüssel wie tpVorplanFirmaKey / app.py fdp_wd_schluessel.
   async function wdSlFestPflicht(plan, sl){
     if(!plan || !(typeof tpIstWdPlan === 'function' && tpIstWdPlan(plan)) || Number(sl) > 0) return { ok: true }
-    let firmen = (typeof _wd !== 'undefined' && _wd && _wd.regeln && _wd.regeln.sl_wuerfel && typeof _wd.regeln.sl_wuerfel === 'object') ? _wd.regeln.sl_wuerfel.firmen : undefined
+    const slwLokal = (typeof _wd !== 'undefined' && _wd && _wd.regeln && _wd.regeln.sl_wuerfel && typeof _wd.regeln.sl_wuerfel === 'object') ? _wd.regeln.sl_wuerfel : undefined
+    let firmen = slwLokal ? slwLokal.firmen : undefined, schutz = slwLokal ? (slwLokal.liq_schutz || null) : null
     if(firmen === undefined){
       try{ const { data, error } = await supabase.from('wd_farmer_regeln').select('sl_wuerfel').eq('id', 1).maybeSingle(); if(error) throw error
-           firmen = (data && data.sl_wuerfel && typeof data.sl_wuerfel === 'object') ? (data.sl_wuerfel.firmen || null) : null }
+           firmen = (data && data.sl_wuerfel && typeof data.sl_wuerfel === 'object') ? (data.sl_wuerfel.firmen || null) : null
+           schutz = (data && data.sl_wuerfel && typeof data.sl_wuerfel === 'object') ? (data.sl_wuerfel.liq_schutz || null) : null }
       catch(e){ return { ok: false, grund: 'Winning Day ohne SL: Einstellung „fester SL je Firma“ nicht lesbar (' + String((e && e.message) || e).slice(0, 60) + ')' } }
     }
     const k = (typeof tpVorplanFirmaKey === 'function') ? tpVorplanFirmaKey(plan.masterFirm, { name: plan.masterName }) : ''
-    const f = firmen && typeof firmen === 'object' ? firmen[(typeof wdBasisKey === 'function') ? wdBasisKey(k) : k] : null   // LF1: fester SL je Firma (50k = Firma)
-    if(!f) return { ok: true }
+    const kb = (typeof wdBasisKey === 'function') ? wdBasisKey(k) : k
+    const f = firmen && typeof firmen === 'object' ? firmen[kb] : null   // LF1: fester SL je Firma (50k = Firma)
+    if(!f){
+      /* LS1 LIQ-SCHUTZ (Finn 01.12.2026, Tradeify: „dass Funded Accounts nicht mehr geblowt werden können“): bei einer Firma mit sl_wuerfel.liq_schutz startet ein
+       * Winning Day OHNE SL nur, wenn Railway ihn ausdrücklich so entschieden hat (wd_sl.regel 'liq_schutz', ohne, keine Sperre = Konto ohne Payout über der
+       * Plus-Schwelle). Steht noch der Tab-Rückfall oder gar kein wd_sl am Plan, hat Railway den SL noch nicht gesetzt → nicht senden. */
+      const s = schutz && typeof schutz === 'object' ? schutz[kb] : null
+      if(!s) return { ok: true }
+      const b0 = plan.mt5Baseline || plan.mt5_baseline, w = b0 && typeof b0 === 'object' ? b0.wd_sl : null
+      if(w && typeof w === 'object' && w.regel === 'liq_schutz' && w.ohne === true && w.sperre !== true) return { ok: true }
+      return { ok: false, grund: `${plan.masterFirm || 'Firma'}: Winning Day ohne SL startet nicht (Liq-Schutz ${(s.vor_liq || [])[0] || '?'}–${(s.vor_liq || [])[1] || '?'} $ vor der Liquidation) — Railway setzt den SL vor dem Start, sonst Plan löschen` }
+    }
     const b = Array.isArray(f.usd) ? f.usd : []
     return { ok: false, grund: `${plan.masterFirm || 'Firma'}: Winning Day ohne SL startet nicht (fester SL ${b[0] || '?'}–${b[1] || '?'} $, Daily Loss = Hard Breach) — Railway setzt den SL vor dem Start, sonst Plan löschen` }
   }
@@ -82989,6 +83001,9 @@
     if(frischFehler) return wdSay('Zufalls-SL nicht gespeichert: aktueller Stand nicht lesbar (' + (frischFehler.message || frischFehler) + ')', 'err')
     const altF = frischSl && frischSl.sl_wuerfel && typeof frischSl.sl_wuerfel === 'object' ? frischSl.sl_wuerfel.firmen : null
     if(altF && typeof altF === 'object') neu.firmen = altF
+    // LS1 (Finn 01.12.2026): Liq-Schutz je Firma (sl_wuerfel.liq_schutz, Tradeify — app.py wd_sl_schutz) genauso frisch mitnehmen, sonst löschte dieses Speichern ihn
+    const altS = frischSl && frischSl.sl_wuerfel && typeof frischSl.sl_wuerfel === 'object' ? frischSl.sl_wuerfel.liq_schutz : null
+    if(altS && typeof altS === 'object') neu.liq_schutz = altS
     const { data: { user } } = await supabase.auth.getUser()
     const { data: getroffen, error } = await supabase.from('wd_farmer_regeln').update({ sl_wuerfel: neu, updated_at: new Date().toISOString(), updated_by: user ? user.id : null }).eq('id', 1).select('id')
     // nur „Spalte unbekannt" heißt SQL fehlt (PostgREST PGRST204 / Postgres 42703) — ein anderer Fehler, der die Spalte nennt, kommt im Wortlaut
