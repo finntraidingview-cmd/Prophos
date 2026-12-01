@@ -37669,7 +37669,14 @@ def hedge_freigabe_start(start_um, jetzt, rnd=None, plan=None):
     if not p.get("auto_bestaetigt_at") and p.get("auto_plan") is not False:
         return None, "nicht neu gestartet (Plan noch unbestätigt)"
     r = rnd or random
-    return (jetzt + timedelta(seconds=r.uniform(*HEDGE_FREIGABE_START_S))).astimezone(timezone.utc).isoformat(), None
+    d = r.uniform(*HEDGE_FREIGABE_START_S)
+    # MP2 (Finn 02.12.2026): nie in die Marktpause / ins Wochenende — sonst hinter die Spanne mit derselben Streuung (0–3 min), wie MP1
+    neu = mp2_hinter_pause(jetzt + timedelta(seconds=d), d - HEDGE_FREIGABE_START_S[0])
+    if neu is None:
+        return None, "nicht neu gestartet (Marktpause nicht rechenbar)"
+    if (neu - jetzt).total_seconds() > 3 * 3600:   # Freitag nach 16:55 New York: kein Überraschungs-Start am Sonntagabend (wie Prüfer S2)
+        return None, "zu alt, nicht neu gestartet (Markt-Wochenende)"
+    return neu.astimezone(timezone.utc).isoformat(), None
 
 
 def _hedge_freigabe_schreiben(ids, basis, uid):
@@ -45363,7 +45370,13 @@ def _ap_neu_starten(pid):
     if alt_p and ap_plan_verfallen(alt_p, datetime(_h.year, _h.month, _h.day, tzinfo=_tz)):
         return jsonify({"ok": False, "verfallen": True,
                         "msg": "verfallen — der Plan war für einen früheren Tag und wurde nie gesendet; der Nachtlauf plant das Konto neu"}), 409
-    neu = datetime.now(timezone.utc) + timedelta(seconds=60 + random.random() * 120)
+    _d = random.random() * 120
+    # MP2 (Finn 02.12.2026): „jetzt + 1–3 min“ nie in die Marktpause / ins Wochenende — sonst hinter die Spanne mit derselben Streuung (0–2 min)
+    neu = mp2_hinter_pause(datetime.now(timezone.utc) + timedelta(seconds=60 + _d), _d)
+    if neu is None:
+        return jsonify({"ok": False, "msg": "Marktpause nicht rechenbar — nicht neu eingeplant"}), 409
+    if (neu - datetime.now(timezone.utc)).total_seconds() > 3 * 3600:   # kein Überraschungs-Start am Sonntagabend
+        return jsonify({"ok": False, "msg": "Markt-Wochenende — nicht neu eingeplant (frühestens So 18:05 New York)"}), 409
     rows = sb_update("trade_plans", {"id": f"eq.{pid}", "status": "eq.planned", "started_at": "is.null", "orbit_gesendet_at": "is.null"},
                      {"start_um": neu.isoformat(), "start_um_gestartet_at": None})
     if not rows:
@@ -51565,8 +51578,16 @@ def fd_nachplanen(plan_id, jetzt, rnd=None):
         return f"nicht nachgeplant: {riegel}"
     andere = [_ap_ts(x.get("start_um")) for x in sb_select("trade_plans", {"select": "start_um", "user_id": f"eq.{p['user_id']}", "status": "eq.planned",
               "id": f"neq.{plan_id}", "start_um": f"gte.{jetzt.isoformat()}"}) or []]
-    neu = jetzt + timedelta(minutes=rnd.uniform(15, 30))
+    d = rnd.uniform(15, 30)
+    neu = jetzt + timedelta(minutes=d)
     for _ in range(8):
+        # MP2 (Finn 02.12.2026): nie in die Marktpause / ins Wochenende — sonst hinter die Spanne mit derselben Streuung (0–15 min), wie MP1;
+        # auch nach jedem 5–8-min-Schritt neu geprüft. Wochenende (> 3 h weiter) → nicht nachplanen, kein Start am Sonntagabend.
+        neu = mp2_hinter_pause(neu, (d - 15) * 60)
+        if neu is None:
+            return "nicht nachgeplant: Marktpause nicht rechenbar"
+        if (neu - jetzt).total_seconds() > 3 * 3600:
+            return "nicht nachgeplant: Markt-Wochenende"
         if all(a is None or abs((a - neu).total_seconds()) >= 300 for a in andere):
             break
         neu += timedelta(minutes=rnd.uniform(5, 8))
@@ -52156,6 +52177,26 @@ def mp1_frei_ab(t_utc, vor_min=MP1_VOR_SCHLUSS_MIN, nach_min=MP1_NACH_OEFFNUNG_M
         if not mp1_marktpause(x, vor_min, nach_min):
             return x
     return None
+
+
+def mp2_hinter_pause(t_utc, streu_s=0.0):
+    """REIN RECHNEND (testbar, MP2 Finn 02.12.2026 — Gegenprüfung zu MP1: Fehlstart-Doktor fd_nachplanen, „Neu starten“ _ap_neu_starten und die
+    Hedge-Freigabe hedge_freigabe_start schrieben start_um ohne die Pausen-Regel; Vorfall 01.12.2026 Marco/Chris Apex-Funded 02:14/02:57 Dubai,
+    Hedge „Market closed“). Neue Startzeit t_utc (aware) → t_utc selbst, wenn frei; sonst mp1_frei_ab + streu_s Sekunden (die schon gewürfelte
+    Streuung des Wegs, Puls-Jitter-Regel — nie genau 18:05:00 New York). Nicht rechenbar → None (Aufrufer startet dann nicht neu, fail-closed)."""
+    if not mp1_marktpause(t_utc):
+        return t_utc
+    try:
+        frei = mp1_frei_ab(t_utc)
+    except Exception:
+        frei = None
+    if frei is None:
+        return None
+    try:
+        s = max(0.0, float(streu_s or 0))
+    except (TypeError, ValueError):
+        s = 0.0
+    return frei + timedelta(seconds=s)
 
 
 def mp1_minute_gesperrt(tag, minute, tz=None):
