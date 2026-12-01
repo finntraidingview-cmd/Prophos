@@ -43495,7 +43495,7 @@
       const d = await r.json().catch(() => ({}))
       if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status))
       wdl.daten = d; wdl.fehler = ''
-      setTimeout(() => { try{ wdlVorgemerktTick() }catch(_){} try{ wdlRestVorgaengerTick() }catch(_){} try{ wdlNieGestartetTick() }catch(_){} }, 0)   // RN1
+      setTimeout(() => { try{ wdlVorgemerktTick() }catch(_){} try{ wdlRestVorgaengerTick() }catch(_){} try{ wdlNieGestartetTick() }catch(_){} try{ wdlKwAutoTick() }catch(_){} }, 0)   // RN1 · KW2
       try{ window._wdZyklusLaden?.({ admin: true }).then(g => { if(g) wdlRender() }).catch(() => {}) }catch(_){}   // Recovery-Chip (Tradeify, 03.11.2026)   // vorgemerkte Pläne mit frischer Lesung abhaken; Vorgänger eines Rest-Trades (02.11.2026)
       wdlLokalAnwenden()   // eben abgehakte/verschobene Zeilen nie mit einem älteren Backend-Stand zurückholen (08.10.2026)
       try{ await wdlPolarLaden() }catch(_){}   // Polar (20.10.2026): Stand je laufendem Polar-Plan (/polar/stand), 404 = Hand-Polar
@@ -45405,6 +45405,56 @@
     }catch(e){ console.warn('[radar] nie gestartet, nicht selbst erledigt', (e && e.message) || e) }
   }
   window._wdlNieGestartetTick = wdlNieGestartetTick   // Test-Haken
+  /* KW2 KONTO WEG + RADAR-AUSGANG = VON SELBST ABHAKEN (Finn 01.12.2026, Radar „Geblowt · archivieren“, Mike · FundedNext Futures …9233 und …0130: „6 abgehakt · 2 nicht —
+   * P&L nur geschätzt (≈) — einzeln prüfen“, Karte „💀 vermutlich liquidiert“: „Wenn der im Radar geblowt wird und nicht mehr im Dropdown angezeigt wird, heißt das: Er wurde
+   * liquidiert. Da muss ich nicht mehr manuell abhaken, und es soll auch, wenn ich ‚Alle archivieren‘ drücke, dann abgehakt werden.“). Beleg trade_plans 01.11.–01.12.2026:
+   * 23 FundedNext-Futures-Trades mit final.konto_weg, 21 davon mit Radar-Ausgang SL/Liq (demo_liq 14, level_sl 6, sl_feed 1) — alle 20 schon abgehakten als geblowt mit
+   * −1.500 $ (= Schätzung Start → Liq), kein Konto je wieder gelesen oder gehandelt; 2 ohne klaren Ausgang (master_ende_reader); KEIN Fall „TP + Konto weg“ (29 TP-Trades,
+   * das Konto blieb jedes Mal lesbar).
+   * wdlKwAusgang → 'blown' | 'passed' | null, nur für Firmen mit dem Schalter liq_regeln.konto_weg_geblowt (KW1, heute FundedNext Futures). ALLE Belege nötig: Trade in
+   * „Überprüfen“, final.konto_weg === true (Bot-Beleg: richtiger Login, Seite neu geladen, Liste zweimal gleich gelesen — nie „vermutet“, nie Login-Fehler/leere Liste),
+   * keine gelesene Balance, und der Radar-Ausgang ist eindeutig: SL/Liq (Demo liquidiert, final.grund demo_liq/demo_sl/level_sl/sl_feed, Hedge level_sl/sl_feed) → 'blown';
+   * TP → 'passed' nur mit der bestehenden Regel wdlTpUndWeg (Start + TP ≥ Ziel). TP und SL zugleich, kein Ausgang oder Ziel schon markiert → null (bleibt von Hand).
+   * Folge: 'blown' hakt der Takt wdlKwAutoTick von selbst ab (derselbe Weg wie „Alle archivieren“: Popup-Vorbelegung → Railway /admin/wd-plaene, nur_review, Konto
+   * archiviert); für 'blown' und 'passed' gilt im Sammel-Lauf der Ausschluss „P&L nur geschätzt (≈)“ nicht mehr — eine Lesung gibt es nie mehr, das Konto ist weg.
+   * 'passed' wird NICHT von selbst gebucht (kein einziger Fall in den Daten), nur von „Alle abhaken“ mitgenommen. REIN RECHNEND */
+  const WDL_KW_SL = new Set(['demo_liq', 'demo_sl', 'level_sl', 'sl_feed']), WDL_KW_TP_HEDGE = new Set(['level_tp', 'tp_feed'])
+  function wdlKwAusgang(t, regeln){
+    if(!t || t.status !== 'review' || t.blown === true || wdlIstPolar(t)) return null
+    if(!kontoWegGeblowtFirma(regeln, (t.konto || {}).firma)) return null
+    const n = v => (v == null || v === '' || !isFinite(Number(v))) ? null : Number(v)
+    const e = (t.endlesung && typeof t.endlesung === 'object') ? t.endlesung : {}
+    if(e.konto_weg !== true) return null
+    if(n(e.balance_end) != null || n(e.today_pnl) != null || n(t.pl_balance) != null) return null
+    const d = (t.demo && typeof t.demo === 'object') ? t.demo : {}, h = (t.hedge && typeof t.hedge === 'object') ? t.hedge : {}
+    const fg = String(e.grund || ''), hg = String(h.grund || '')
+    const tp = d.status === 'tp' || /(^|_)tp$/.test(fg) || WDL_KW_TP_HEDGE.has(hg)
+    const sl = d.status === 'liquidiert' || WDL_KW_SL.has(fg) || hg === 'level_sl' || hg === 'sl_feed'
+    if(tp === sl) return null
+    if(tp) return wdlTpUndWeg(t) ? 'passed' : null
+    return wdlZielMarkiert(t) ? null : 'blown'
+  }
+  window._wdlKwAusgang = wdlKwAusgang   // Test-Haken
+  // Takt: je Plan EIN Versuch je Seitenaufruf (scheitert er, steht die Zeile mit Grund unter dem Knopf — nie eine Schleife). Fremde Pläne nur mit Schreibrecht, wie
+  // wdlNieGestartetTick. Läuft nie neben einem Sammel-Lauf oder offenem Abhak-Popup (geteilte Popup-Felder).
+  const _wdlKwVersuch = new Set()
+  async function wdlKwAutoTick(){
+    const belegt = () => !!_wdlSammel || !!document.getElementById('mwdErledigtModal')?.classList.contains('open')
+    if(belegt()) return
+    let lr = null
+    try{ lr = await liqRegelnLaden() }catch(_){}
+    if(!lr) return
+    const ich = String(currentUserId || '')
+    const kand = ((wdl.daten && wdl.daten.trades) || []).filter(x => !_wdlKwVersuch.has(wdlTid(x)) && wdlKwAusgang(x, lr) === 'blown' && !wdlAbhakenSperre(x) && !wdlManuell(x))
+    if(!kand.length) return
+    let darf = false
+    if(kand.some(x => wdlUid(x) !== ich)){ try{ darf = typeof window._planerSchreiben === 'function' && (await window._planerSchreiben()) === true }catch(_){ darf = false } }
+    const liste = kand.filter(x => wdlUid(x) === ich || darf)
+    if(!liste.length || belegt()) return
+    liste.forEach(x => _wdlKwVersuch.add(wdlTid(x)))
+    await wdlSammelLauf('Geblowt · archivieren', { liste })
+  }
+  window._wdlKwAutoTick = wdlKwAutoTick   // Test-Haken
   function wdlEinKlickGrund(t){
     if(!t || t.status !== 'review') return 'nicht in Überprüfen'
     if(wdlIstPolar(t)) return 'Polar'
@@ -45643,21 +45693,24 @@
     return `<div class="wdl-sammel">${e ? `<small>${e.ok} abgehakt · ${e.stehen.length + e.fehler.length} nicht:</small>` : ''}${knopf}</div>`   // VM1: kein „vorgemerkt“ mehr
       + (e ? `<div class="wdl-sammel-erg">${zeilen}<button type="button" class="wdl-sammel-weg" data-wdl-sammel-weg="1" title="Liste ausblenden">×</button></div>` : '')
   }
-  async function wdlSammelLauf(titel){
+  // KW2 (01.12.2026): auto = { liste } vom Takt wdlKwAutoTick — dieselbe Schleife ohne Rückfrage, nur für dessen Zeilen
+  async function wdlSammelLauf(titel, auto){
     if(_wdlSammel) return
     if(document.getElementById('mwdErledigtModal')?.classList.contains('open')){ if(typeof atToast === 'function') atToast('Erst das offene Abhak-Popup schließen', 'end'); return }
-    const liste = (_wdlSammelListen.get(titel) || []).slice()
+    const liste = ((auto && Array.isArray(auto.liste)) ? auto.liste : (_wdlSammelListen.get(titel) || [])).slice()
     if(!liste.length) return
     const blowGr = titel === 'Geblowt · archivieren'
     const frage = (blowGr ? `${liste.length} Trades abhaken + Konten archivieren?` : `${liste.length} Trades abhaken?`)
       + '\n\nJede Zeile läuft wie ihr Knopf „Abhaken“ mit der Vorbelegung des Popups. Zeilen, die eine Entscheidung brauchen (geschätzter P&L, Ziel-Stand offen, eigener Hand-Plan …), bleiben stehen und werden danach genannt.'
-    if(!confirm(frage)) return
+    if(!auto && !confirm(frage)) return
     const erg = { titel, ok: 0, vm: 0, stehen: [], fehler: [] }
     const name = t => { const k = (t && t.konto) || {}; return `${(t && t.person) || '?'} · ${k.firma || '?'}${k.kontonr_ende ? ' …' + k.kontonr_ende : ''}` }
     const warte = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(() => r('__zeit'), ms))])
     _wdlSammelErg = null
     _wdlSammel = { titel, i: 0, n: liste.length }
     try{
+      let kwRegeln = null   // KW2: Schalter-Firmen (liq_regeln.konto_weg_geblowt) — nicht lesbar → null → ≈-Ausschluss gilt wie bisher
+      try{ kwRegeln = await liqRegelnLaden() }catch(_){}
       for(const t0 of liste){
         _wdlSammel.i++; wdlRender()
         const pid = wdlTid(t0), t = ((wdl.daten && wdl.daten.trades) || []).find(x => wdlTid(x) === pid) || t0   // frischester Stand
@@ -45677,7 +45730,8 @@
           // eigener HAND-Plan: der Einzel-Klick öffnet hier den Trades-Dialog (anderer Weg) — nur der stille Fall bucht über Railway.
           // AB-E1 (20.11.2026): o.eigen ist nur noch bei Hand-Plänen gesetzt; Autoplaner-/Funded-Planer-Pläne der eigenen ID laufen hier wie fremde durch
           if(o.eigen && (grund || o.fcfd)){ _mwdErlId = null; erg.stehen.push([name(t), 'von Hand geplant (nicht vom Planer), eigene ID — im Trades-Dialog abhaken']); continue }
-          if(o.schaetzung){ _mwdErlId = null; erg.stehen.push([name(t), 'P&L nur geschätzt (≈) — einzeln prüfen']); continue }   // nie eine Schätzung endgültig buchen
+          // KW2 (Finn 01.12.2026): Konto weg + eindeutiger Radar-Ausgang bei einer Schalter-Firma — die Schätzung IST der Endwert (keine Lesung mehr möglich)
+          if(o.schaetzung && !wdlKwAusgang(t, kwRegeln)){ _mwdErlId = null; erg.stehen.push([name(t), 'P&L nur geschätzt (≈) — einzeln prüfen']); continue }   // sonst nie eine Schätzung endgültig buchen
           if(o.wp){
             // _wpUrteil löst nach spätestens WP_URTEIL_MS mit null auf (auch bei Fehlern) — ohne Urteil keine Vorwahl, also keine eindeutige Vorbelegung
             const u = await warte(o.wp, 12000)
@@ -45707,7 +45761,7 @@
       _wdlSammel = null; _wdlSammelErg = erg
       wdlRender()
       try{ wdlLaden(true) }catch(_){}
-      if(typeof atToast === 'function') atToast(`${titel}: ${erg.ok} abgehakt${erg.stehen.length ? ` · ${erg.stehen.length} bleiben stehen` : ''}${erg.fehler.length ? ` · ${erg.fehler.length} Fehler` : ''}`, erg.fehler.length ? 'end' : 'ok')
+      if(typeof atToast === 'function' && !(auto && !erg.ok && !erg.fehler.length)) atToast(`${auto ? 'Konto weg + Liquidation (von selbst)' : titel}: ${erg.ok} abgehakt${erg.stehen.length ? ` · ${erg.stehen.length} bleiben stehen` : ''}${erg.fehler.length ? ` · ${erg.fehler.length} Fehler` : ''}`, erg.fehler.length ? 'end' : 'ok')
       try{ if(blowGr && erg.ok && typeof archivCloudAbgleich === 'function'){ await archivCloudAbgleich(); if(typeof renderAccounts === 'function') renderAccounts() } }catch(_){}   // Accounts-Zahl sinkt sofort
     }
   }
