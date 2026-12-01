@@ -26917,6 +26917,39 @@ FK1_FIRMA = "FTMO Futures"
 FK1_ZYKLUS_T = 30
 FK1_ROT_T = 3
 FK1_SQL = "sql/2026-11-25_fk1_ftmo_futures_kuendigen.sql"
+# AK1 „ZU KÜNDIGEN" (Finn 01.12.2026: „den Topstep-Accounts, die man kündigen muss, und den FTMO-Accounts … im Radar eine Spalte, in der alle zu
+# kündigenden sind … erst wenn ich auf ‚gekündigt' drücke, sind sie endgültig verschwunden. Das Gleiche in der Account Overview … ein Timer, mach
+# 25 Tage" · Nachtrag: „Also immer 25 Tage nach dem Accountkauf"). Dieselbe Liste wie FK1, aber die Abo-Firmen stehen als EINSTELLUNG in
+# liq_regeln.abo_kuendigen_tage (sql/2026-12-02_ak1_abo_kuendigen_je_firma.sql, eine Zeile je Firma genügt — Muster konto_weg_geblowt), und jede
+# Zeile trägt die Frist Kaufdatum + n Tage (frist_am, rest_tage, abgelaufen). Radar-Kasten „Zu kündigen" und Accounts lesen dieselbe Route;
+# der FK1-Hinweis in „Braucht dich" bleibt, wie er war (hinweis = nur FTMO Futures). Ohne die Spalte: nur FTMO Futures, 25 Tage.
+AK1_FRIST_T = 25
+AK1_SQL = "sql/2026-12-02_ak1_abo_kuendigen_je_firma.sql"
+
+
+def ak1_firmen(regeln):
+    """REIN RECHNEND: liq_regeln-Zeilen → {firma: frist_tage} für Firmen mit laufendem Abo (abo_kuendigen_tage > 0; mehrere Zeilen einer Firma:
+    die kürzeste Frist). Kaputte Zeilen/Werte zählen nicht."""
+    aus = {}
+    for r in regeln or ():
+        if not isinstance(r, dict) or isinstance(r.get("abo_kuendigen_tage"), bool):
+            continue
+        firma = str(r.get("firma") or "").strip()
+        try:
+            t = int(r.get("abo_kuendigen_tage"))
+        except (TypeError, ValueError):
+            continue
+        if firma and t > 0:
+            aus[firma] = min(aus.get(firma, t), t)
+    return aus
+
+
+def ak1_firmen_laden():
+    """Abo-Firmen aus liq_regeln; Spalte fehlt / nicht lesbar → wie vor AK1 nur FTMO Futures mit 25 Tagen (nichts bricht ohne das SQL)."""
+    try:
+        return ak1_firmen(sb_select("liq_regeln", {"select": "firma,abo_kuendigen_tage", "abo_kuendigen_tage": "not.is.null"}))
+    except Exception:
+        return {FK1_FIRMA: AK1_FRIST_T}
 
 
 def fk1_verlaengerung(kauf, heute):
@@ -26945,15 +26978,19 @@ def fk1_archiv_je_konto(profile, kids):
     return aus
 
 
-def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None):
+def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None, firmen=None):
     """REIN RECHNEND: Konten (accounts-Zeilen) → Hinweis-Zeilen [{konto_id, user_id, person, firma, konto, ende4, kauf, verlaengert_am, tage, rot}],
     nach Verlängerungstag sortiert. Nur FTMO Futures · challenge · Archiv reason 'blown' (archiv_je_konto aus fk1_archiv_je_konto) · ohne
-    abo_gekuendigt_at. kauf_je_konto = {id: date} (erste Kauf-Buchung), sonst created_at (Dubai-Tag)."""
+    abo_gekuendigt_at. kauf_je_konto = {id: date} (erste Kauf-Buchung), sonst created_at (Dubai-Tag).
+    AK1 (02.12.2026): firmen = {firma: frist_tage} aus ak1_firmen (None = nur FTMO Futures, 25 Tage) — je Zeile zusätzlich die Kündigen-Frist
+    frist_am = Kauf + frist_tage (einmal, kein 30-Tage-Zyklus), rest_tage (≤ 0 = abgelaufen), hinweis = Zeile für „Braucht dich" (FK1, nur FTMO Futures)."""
+    firmen = {FK1_FIRMA: AK1_FRIST_T} if firmen is None else firmen
     from zoneinfo import ZoneInfo   # ZI1: kein Modul-Import in app.py — ohne ihn NameError bei Konten ohne Kauf-Buchung
     aus = []
     for a in konten or ():
         kid, uid = str(a.get("id") or ""), str(a.get("user_id") or "")
-        if a.get("firm") != FK1_FIRMA or a.get("account_type") != "challenge" or a.get("abo_gekuendigt_at"):
+        firma = str(a.get("firm") or "")
+        if firma not in firmen or a.get("account_type") != "challenge" or a.get("abo_gekuendigt_at"):
             continue
         e = (archiv_je_konto or {}).get(kid) or {}
         if not (isinstance(e, dict) and e.get("archived") and e.get("reason") == "blown"):
@@ -26966,7 +27003,11 @@ def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None):
         if not v:
             continue
         tage = (v - heute).days
-        aus.append({"konto_id": kid, "user_id": uid, "person": (namen or {}).get(uid) or uid[:8], "firma": FK1_FIRMA, "konto": a.get("name") or "",
+        frist_t = int(firmen[firma])
+        frist = kauf + timedelta(days=frist_t)
+        rest = (frist - heute).days
+        aus.append({"konto_id": kid, "user_id": uid, "person": (namen or {}).get(uid) or uid[:8], "firma": firma, "konto": a.get("name") or "",
+                    "frist_t": frist_t, "frist_am": frist.isoformat(), "rest_tage": rest, "abgelaufen": rest <= 0, "hinweis": firma == FK1_FIRMA,
                     "ende4": re.sub(r"[^0-9]", "", str(a.get("external_id") or ""))[-4:], "kauf": kauf.isoformat(), "verlaengert_am": v.isoformat(),
                     "tage": tage, "rot": tage <= FK1_ROT_T})
     aus.sort(key=lambda z: (z["verlaengert_am"], z["person"]))
@@ -26975,7 +27016,8 @@ def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None):
 
 @app.route("/konto/abo-kuendigen", methods=["GET", "POST", "OPTIONS"])
 def konto_abo_kuendigen():
-    """GET [?alle=1] → {ok, faelle:[…fk1_faelle]} · POST {konto_id} → Marke abo_gekuendigt_at (eigene ID oder Admin-Gate) → {ok}."""
+    """GET [?alle=1] → {ok, faelle:[…fk1_faelle]} · POST {konto_id} → Marke abo_gekuendigt_at (eigene ID oder Admin-Gate) → {ok}.
+    AK1: Firmen aus ak1_firmen_laden (liq_regeln.abo_kuendigen_tage), nicht mehr fest FTMO Futures."""
     if request.method == "OPTIONS":
         return "", 200
     if request.method == "POST":
@@ -26987,8 +27029,8 @@ def konto_abo_kuendigen():
             acc = (sb_select("accounts", {"select": "id,user_id,firm", "id": f"eq.{kid}", "limit": "1"}) or [None])[0]
         except Exception as e:
             return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
-        if not acc or acc.get("firm") != FK1_FIRMA:
-            return jsonify({"ok": False, "msg": "kein FTMO-Futures-Konto"}), 404
+        if not acc or acc.get("firm") not in ak1_firmen_laden():   # AK1: Abo-Firmen aus liq_regeln (vorher fest FTMO Futures)
+            return jsonify({"ok": False, "msg": "kein Konto einer Abo-Firma"}), 404
         _ziel, err = _konto_ziel_uid({"user_id": str(acc.get("user_id"))})
         if err:
             return err
@@ -27008,8 +27050,12 @@ def konto_abo_kuendigen():
         erlaubt, err2 = _admin_konto_gate()
         if not err2:   # kein Admin → still nur die eigene ID
             ids = None if erlaubt is None else sorted(set(erlaubt) | {str(uid)})
+    firmen = ak1_firmen_laden()   # AK1: {firma: frist_tage}
+    if not firmen:
+        return jsonify({"ok": True, "faelle": []})
     try:
-        q = {"select": "id,user_id,name,firm,account_type,external_id,created_at,abo_gekuendigt_at", "firm": f"eq.{FK1_FIRMA}", "account_type": "eq.challenge",
+        firm_in = ",".join('"' + f.replace('"', "") + '"' for f in sorted(firmen))
+        q = {"select": "id,user_id,name,firm,account_type,external_id,created_at,abo_gekuendigt_at", "firm": f"in.({firm_in})", "account_type": "eq.challenge",
              "abo_gekuendigt_at": "is.null"}
         if ids is not None:
             q["user_id"] = f"in.({','.join(ids)})"
@@ -27041,7 +27087,7 @@ def konto_abo_kuendigen():
     # ZI1 (30.11.2026): Import fehlte — seit FK1 warf jeder GET hier NameError → 500, „Abo kündigen“ erschien nie in „Braucht dich“
     from zoneinfo import ZoneInfo
     heute = datetime.now(ZoneInfo("Asia/Dubai")).date()
-    return jsonify({"ok": True, "faelle": fk1_faelle(konten, archiv, kauf, heute, namen)})
+    return jsonify({"ok": True, "faelle": fk1_faelle(konten, archiv, kauf, heute, namen, firmen)})
 
 
 # ══ PA1 „GEKAUFT" → PULS LEGT DIE FUTURES-KONTEN AN (Finn 25.11.2026: „Wenn ich bei Futures gekauft habe, drücke ich nur auf ‚Gekauft'. Dann

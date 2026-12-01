@@ -23,7 +23,7 @@ def check(ok, name):
         FEHLER.append(name)
 
 
-NAMEN = {"pa1_iso", "FK1_FIRMA", "FK1_ZYKLUS_T", "FK1_ROT_T", "fk1_verlaengerung", "fk1_faelle", "fk1_archiv_je_konto"}
+NAMEN = {"pa1_iso", "FK1_FIRMA", "FK1_ZYKLUS_T", "FK1_ROT_T", "AK1_FRIST_T", "fk1_verlaengerung", "fk1_faelle", "fk1_archiv_je_konto"}   # AK1_FRIST_T: Standard-Frist in fk1_faelle
 teile = []
 for n in ast.parse(SRC).body:
     if isinstance(n, ast.FunctionDef) and n.name in NAMEN:
@@ -74,8 +74,8 @@ r = SRC[SRC.index('@app.route("/konto/abo-kuendigen"'):SRC.index("# ══ PA1",
 fk1_block = SRC[SRC.index("# ══ FK1 "):SRC.index("# ══ PA1")]
 check(SRC.index("# ══ FK1 ") < SRC.index("# ══ PA1") and "/konto-suche" not in fk1_block,
       "FK1-Block steht vor dem PA1-Block, nicht zwischen /konto-suche/nachfolger und KONTEN PRÜFEN (dort schneidet der PA1-Test)")
-check('_konto_ziel_uid({"user_id": str(acc.get("user_id"))})' in r and '"abo_gekuendigt_at": "is.null"' in r and 'acc.get("firm") != FK1_FIRMA' in r,
-      "POST: Gate eigene ID/Admin, nur FTMO Futures, Marke einmal (is.null)")
+check('_konto_ziel_uid({"user_id": str(acc.get("user_id"))})' in r and '"abo_gekuendigt_at": "is.null"' in r and 'acc.get("firm") not in ak1_firmen_laden()' in r,
+      "POST: Gate eigene ID/Admin, nur Abo-Firmen (AK1: aus liq_regeln, vorher fest FTMO Futures), Marke einmal (is.null)")
 check('"sql_fehlt": True' in r and "_admin_konto_gate()" in r and '"account_type": "eq.challenge"' in r, "GET: ohne Spalte leer, alle=1 nur mit Admin-Gate, nur Challenges")
 check('"kind": "eq.account_purchase"' in r and 'ZoneInfo("Asia/Dubai")' in r, "Kaufdatum aus account_purchase, heute nach Dubai")
 check('_sb_all("user_settings", {"select": "value", "key": "eq.archive"})' in r and "fk1_archiv_je_konto(" in r, "Route liest das Archiv aller Profile")

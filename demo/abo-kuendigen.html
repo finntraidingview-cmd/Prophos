@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zu kündigen · Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<!--
+  ABO KÜNDIGEN — DEMO (Finn 01.12.2026: geblowte Topstep- und FTMO-Futures-Konten sollen nach dem Abhaken/Archivieren nicht
+  verschwinden, solange das Abo nicht gekündigt ist — eigene Radar-Gruppe „Zu kündigen“ mit Knopf „✓ gekündigt“, dasselbe unter
+  Accounts, dazu ein Timer von 25 Tagen als Puffer vor der Monatsverlängerung. Regel 25.11.2026: erst Demo, nach OK in Prophos).
+  Eigenständig: Tokens und die Radar-/Accounts-Klassen (wdl-og3, wdl-tab, wdl-z, af-z) aus prophos.html kopiert, keine neuen Muster.
+  Kein Login, kein Netz außer Schrift, keine Schreibzugriffe — Beispielkonten, der Knopf nimmt die Zeile nur hier auf der Seite weg.
+  Timer (Finn 01.12.2026, Nachtrag: „Also immer 25 Tage nach dem Accountkauf“) = Kaufdatum + 25 Tage, einmal, ohne Verlängerungs-Zyklus.
+  Kaufdatum = erste Kaufbuchung (transactions account_purchase), sonst Anlegetag des Kontos.
+-->
+<style>
+  :root{
+    --violet:#5447CE; --blue:#2563eb; --ink:#101828; --ink-2:#1D2939; --sub:#667085; --sub-2:#98A2B3;
+    --border:#E5E7EB; --border-soft:#ECEEF2; --surface:#FFFFFF; --surface-tint:#E9EBF0; --bg:#F2F3F7;
+    --danger:#F04438; --danger-ink:#b91c1c; --warn-ink:#b45309; --warn-bg:#FFFBEB;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);font-family:Inter,system-ui,sans-serif;font-size:13px;-webkit-font-smoothing:antialiased}
+  .seite{max-width:1080px;margin:0 auto;padding:22px 20px 60px}
+  .demo-hinweis{font-size:12px;color:var(--sub);margin:0 0 18px}
+  .demo-hinweis b{color:var(--ink-2)}
+  h2.teil{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--sub-2);margin:34px 0 10px}
+  h2.teil:first-of-type{margin-top:0}
+
+  /* ── Radar (kopiert: #dashboard-view .wdl-og3 / .wdl-tab / .wdl-z) ── */
+  .wdl-og3{padding:16px 16px 18px;border-radius:14px;background:var(--bg);border:1px solid var(--border-soft);border-top:3px solid var(--wdl-og)}
+  .wdl-og3-erledigt{--wdl-og:#ea580c}
+  .wdl-og3-kopf{display:flex;align-items:center;gap:10px;margin:0 2px 14px}
+  .wdl-og3-kopf b{font-size:20px;font-weight:800;letter-spacing:-.01em;color:var(--ink)}
+  .wdl-og3-kopf b::before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--wdl-og);margin-right:10px;vertical-align:2px}
+  .wdl-og3-kopf span{font-size:13px;font-weight:700;padding:1px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--border-soft);color:var(--ink-2);font-variant-numeric:tabular-nums}
+  .wdl-og3-kopf small{margin-left:auto;font-size:12px;color:var(--sub)}
+  .wdl-og3-leer{padding:10px 4px;font-size:12.5px;color:var(--sub)}
+  .wdl-tab{border:1px solid var(--border-soft);border-radius:10px;background:var(--surface);overflow:hidden}
+  .wdl-tab + .wdl-tab{margin-top:12px}
+  .wdl-tab[class*="wdl-tab-sek-"]{border-top:3px solid var(--wdl-sek)}
+  .wdl-tab[class*="wdl-tab-sek-"] > .wdl-z-kopf:first-child{background:color-mix(in srgb, var(--wdl-sek) 8%, var(--surface))}
+  .wdl-tab[class*="wdl-tab-sek-"] > .wdl-z-kopf:first-child > .wdl-z-wer{font-size:13.5px;font-weight:700;letter-spacing:0;text-transform:none;color:var(--ink)}
+  .wdl-tab-sek-geblowt{--wdl-sek:#b91c1c}
+  .wdl-tab-sek-kuendigen{--wdl-sek:#B45309}   /* amber wie „Tage sammeln“/„Rest von Hand“: von Hand noch etwas zu tun */
+  .wdl-z{display:grid;grid-template-columns:minmax(150px,1fr) 150px 250px 130px;grid-template-areas:"wer kauf timer mi";align-items:center;column-gap:12px;padding:8px 16px;font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+  .wdl-z + .wdl-z{border-top:1px solid var(--border-soft)}
+  .wdl-z:not(.wdl-z-kopf):hover{background:var(--bg)}
+  .wdl-z-kopf{padding-top:9px;padding-bottom:8px;font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--sub-2)}
+  .wdl-z-wer{grid-area:wer;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wdl-z-wer b{font-weight:600;color:var(--ink)}
+  .wdl-z-wer small{margin-left:8px;font-size:12.5px;color:var(--sub)}
+  .wdl-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:9px}
+  .wdl-z-kauf{grid-area:kauf;color:var(--sub)}
+  .wdl-z-timer{grid-area:timer}
+  .wdl-z-mi{grid-area:mi;text-align:right}
+  .wdl-z.is-blass{color:var(--sub)} .wdl-z.is-blass .wdl-z-wer b{color:var(--sub);font-weight:500}
+  /* Timer: Zahl + schmaler Balken (25 Tage), abgelaufen rot wie .wdl-rot */
+  .abo-t{display:flex;align-items:center;gap:10px}
+  .abo-t b{min-width:92px;font-weight:600;color:var(--ink)}
+  .abo-t i{flex:1;height:5px;border-radius:3px;background:var(--border-soft);overflow:hidden;display:block}
+  .abo-t i u{display:block;height:100%;background:var(--sub-2);border-radius:3px}
+  .abo-t.is-knapp b{color:var(--warn-ink)} .abo-t.is-knapp i u{background:#d97706}
+  .abo-t.is-rot b{color:var(--danger-ink)} .abo-t.is-rot i u{background:var(--danger-ink)}
+  .wdl-rot{display:inline-block;margin:0 0 0 8px;padding:1px 6px;border-radius:4px;background:color-mix(in srgb, var(--danger) 12%, transparent);color:var(--danger-ink);font-size:10px;font-weight:700;letter-spacing:.03em;vertical-align:1px;white-space:nowrap}
+  .wdl-z.is-rot{box-shadow:inset 3px 0 0 var(--danger-ink)}
+  .knopf{border:1px solid var(--border);background:var(--surface);border-radius:7px;height:26px;padding:0 9px;font:inherit;font-size:12px;color:var(--ink-2);cursor:pointer;white-space:nowrap}
+  .knopf:hover{border-color:var(--sub-2)}
+
+  /* ── Accounts (kopiert: #af-view .af-z) ── */
+  .af-karte{border:1px solid var(--border-soft);border-radius:12px;padding:12px 16px 6px}
+  .af-id{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;margin-bottom:6px}
+  .af-id small{font-weight:400;color:var(--sub);font-size:12px}
+  .af-ab{font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--sub-2);margin:10px 0 2px;display:flex;gap:8px;align-items:center}
+  .af-ab.is-kuend{color:var(--warn-ink)}
+  .af-z{display:grid;grid-template-columns:76px minmax(0,1fr) 110px 250px 110px;align-items:center;column-gap:12px;padding:6px 0;border-top:1px solid var(--border-soft);font-variant-numeric:tabular-nums}
+  .af-z.is-arch{color:var(--sub)}
+  .af-z-firma{color:var(--sub)}
+  .af-z-status{text-align:right;color:var(--sub);font-size:12px}
+  .type-badge{display:inline-flex;justify-content:center;padding:2px 4px;border-radius:5px;font-size:10.5px;font-weight:600;background:var(--surface-tint);color:var(--sub)}
+  .af-z.is-arch > .type-badge{opacity:.55}
+  @media (max-width:767px){
+    .wdl-z{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"wer mi" "timer timer";row-gap:5px;padding:10px 12px}
+    .wdl-z-kauf{display:none} .wdl-z-kopf .wdl-z-timer,.wdl-z-kopf .wdl-z-mi{display:none}
+    .af-z{grid-template-columns:minmax(0,1fr) auto;row-gap:4px} .af-z > .type-badge,.af-z-firma{display:none} .af-z .abo-t{grid-column:1 / -1;grid-row:2}
+  }
+</style>
+</head>
+<body>
+<div class="seite">
+  <p class="demo-hinweis"><b>Demo</b> — Beispielkonten, nichts wird gespeichert. „✓ gekündigt“ nimmt die Zeile hier nur von der Seite. Stand der Rechnung: <span id="heute"></span>.</p>
+
+  <h2 class="teil">1 · Radar → Erledigt</h2>
+  <section class="wdl-og3 wdl-og3-erledigt">
+    <div class="wdl-og3-kopf"><b>Erledigt</b><span id="og-n">5</span><small>zu — oben abhaken, was normal lief</small></div>
+
+    <div class="wdl-tab wdl-tab-sek-geblowt">
+      <div class="wdl-z wdl-z-kopf"><span class="wdl-z-wer">Geblowt · archivieren · 1</span><span class="wdl-z-kauf">Ergebnis</span><span class="wdl-z-timer">Konto · Boden</span><span class="wdl-z-mi">Zu</span></div>
+      <div class="wdl-z is-blass"><span class="wdl-z-wer"><span class="wdl-dot" style="background:#0ea5e9"></span><b>Julian</b><small>Topstep 50k …4410</small></span><span class="wdl-z-kauf">SL · −2.000 $</span><span class="wdl-z-timer">nach „geblowt“ abhaken ↓ wandert es nach „Zu kündigen“</span><span class="wdl-z-mi">vor 12 min</span></div>
+    </div>
+
+    <div class="wdl-tab wdl-tab-sek-kuendigen" id="rd-tab">
+      <div class="wdl-z wdl-z-kopf"><span class="wdl-z-wer" id="rd-titel">Zu kündigen · 4</span><span class="wdl-z-kauf">Kauf · Frist</span><span class="wdl-z-timer">Kündigen bis</span><span class="wdl-z-mi"></span></div>
+      <div id="rd-zeilen"></div>
+    </div>
+  </section>
+
+  <h2 class="teil">2 · Accounts → je ID</h2>
+  <div class="af-karte">
+    <div class="af-id"><span class="wdl-dot" style="background:#0ea5e9;margin:0"></span>Julian <small>Hermann Technologies</small></div>
+    <div class="af-z"><span class="type-badge">Challenge</span><span>50k 20418 → Phase 1</span><span class="af-z-firma">Topstep</span><span></span><span class="af-z-status">geplant 16:40</span></div>
+    <div class="af-ab is-kuend" id="af-titel">Zu kündigen · 2</div>
+    <div id="af-zeilen"></div>
+    <div class="af-ab">Archiv · 7</div>
+    <div class="af-z is-arch"><span class="type-badge">Challenge</span><span>50k 19877 → Phase 1</span><span class="af-z-firma">Tradeify</span><span></span><span class="af-z-status">geblowt 21.11.</span></div>
+    <div class="af-z is-arch"><span class="type-badge">Challenge</span><span>50k 18802 → Phase 1</span><span class="af-z-firma">Topstep</span><span></span><span class="af-z-status">geblowt · gekündigt 18.11.</span></div>
+  </div>
+</div>
+
+<script>
+// Rechnung wie später im Backend (rein rechnend): Frist = Kaufdatum + 25 Tage, danach abgelaufen (rot), bis „✓ gekündigt“.
+const FRIST_T = 25, TAG = 86400000
+const heute = new Date(); heute.setHours(0, 0, 0, 0)
+const vor = n => new Date(heute.getTime() - n * TAG)
+const dat = d => String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.'
+document.getElementById('heute').textContent = dat(heute)
+// Beispielkonten: Alter des Kaufs in Tagen
+let konten = [
+  { id: 'a', wer: 'Mike',   farbe: '#f59e0b', konto: 'Topstep 50k …7731',       name: '50k 7731 → Phase 1',  firma: 'Topstep',      alt: 27 },
+  { id: 'b', wer: 'Julian', farbe: '#0ea5e9', konto: 'FTMO Futures 100k …2264', name: '100k 2264 → Phase 1', firma: 'FTMO Futures', alt: 22, af: true },
+  { id: 'c', wer: 'Marc',   farbe: '#10b981', konto: 'Topstep 150k …0915',      name: '150k 0915 → Phase 1', firma: 'Topstep',      alt: 71 },
+  { id: 'd', wer: 'Julian', farbe: '#0ea5e9', konto: 'Topstep 50k …3306',       name: '50k 3306 → Phase 1',  firma: 'Topstep',      alt: 6, af: true },
+]
+function rechne(k){
+  const kauf = vor(k.alt), rest = FRIST_T - k.alt                                   // Tage bis zur Frist (≤ 0 = abgelaufen)
+  return { rest, kauf, frist: new Date(kauf.getTime() + FRIST_T * TAG) }
+}
+function timer(k){
+  const r = rechne(k), rot = r.rest <= 0, knapp = !rot && r.rest <= 5
+  const txt = rot ? 'abgelaufen' : `noch ${r.rest} ${r.rest === 1 ? 'Tag' : 'Tage'}`
+  const zusatz = rot ? `<span class="wdl-rot">${r.rest === 0 ? 'heute' : 'seit ' + (-r.rest) + ' T'}</span>` : ''
+  const voll = Math.max(0, Math.min(100, (FRIST_T - Math.max(0, r.rest)) / FRIST_T * 100))
+  return { rot, html: `<span class="abo-t${rot ? ' is-rot' : knapp ? ' is-knapp' : ''}"><b>${txt}</b>${zusatz || `<i><u style="width:${voll}%"></u></i>`}</span>`, r }
+}
+const knopf = k => `<button type="button" class="knopf" data-abo-gekuendigt="${k.id}" title="Abo bei ${k.firma} gekündigt — das Konto verschwindet endgültig">✓ gekündigt</button>`
+function zeichne(){
+  const reihe = [...konten].sort((a, b) => rechne(a).rest - rechne(b).rest)      // dringendstes oben
+  document.getElementById('rd-zeilen').innerHTML = reihe.map(k => { const t = timer(k)
+    return `<div class="wdl-z${t.rot ? ' is-rot' : ''}"><span class="wdl-z-wer"><span class="wdl-dot" style="background:${k.farbe}"></span><b>${k.wer}</b><small>${k.konto}</small></span>`
+      + `<span class="wdl-z-kauf">${dat(t.r.kauf)} · ${dat(t.r.frist)}</span><span class="wdl-z-timer">${t.html}</span><span class="wdl-z-mi">${knopf(k)}</span></div>` }).join('')
+    || '<div class="wdl-og3-leer" style="padding:10px 16px">Nichts zu kündigen.</div>'
+  document.getElementById('rd-titel').textContent = `Zu kündigen · ${konten.length}`
+  document.getElementById('og-n').textContent = 1 + konten.length
+  const af = reihe.filter(k => k.af)
+  document.getElementById('af-zeilen').innerHTML = af.map(k => `<div class="af-z is-arch"><span class="type-badge">Challenge</span><span>${k.name} <span class="wdl-rot" style="background:var(--warn-bg);color:var(--warn-ink)">geblowt · Abo läuft</span></span><span class="af-z-firma">${k.firma}</span>${timer(k).html}<span class="af-z-status">${knopf(k)}</span></div>`).join('')
+  document.getElementById('af-titel').style.display = af.length ? '' : 'none'
+  document.getElementById('af-titel').textContent = `Zu kündigen · ${af.length}`
+}
+// Eigene Verdrahtung nur für diesen Knopf (kein Sammel-Handler)
+document.querySelector('.seite').addEventListener('click', e => {
+  const b = e.target.closest('[data-abo-gekuendigt]'); if(!b) return
+  konten = konten.filter(k => k.id !== b.getAttribute('data-abo-gekuendigt')); zeichne()
+})
+zeichne()
+</script>
+</body>
+</html>

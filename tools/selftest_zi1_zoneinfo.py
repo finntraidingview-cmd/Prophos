@@ -77,7 +77,7 @@ for z, fn, name in lecks:
 check(not lecks, f"app.py: jede Nutzung von {', '.join(PRUEF)} hat einen Import im Gültigkeitsbereich ({len(lecks)} Lücken)")
 
 # FK1 echt aufrufen — NUR mit dem, was app.py selbst bereitstellt (kein ZoneInfo/timedelta von außen)
-NAMEN = {"pa1_iso", "FK1_FIRMA", "FK1_ZYKLUS_T", "FK1_ROT_T", "fk1_verlaengerung", "fk1_faelle"}
+NAMEN = {"pa1_iso", "FK1_FIRMA", "FK1_ZYKLUS_T", "FK1_ROT_T", "AK1_FRIST_T", "fk1_verlaengerung", "fk1_faelle"}   # AK1_FRIST_T (02.12.2026): Standard-Frist in fk1_faelle
 teile = [ast.get_source_segment(SRC, n) for n in BAUM.body
          if (isinstance(n, ast.FunctionDef) and n.name in NAMEN)
          or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in NAMEN for t in n.targets))]
