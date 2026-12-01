@@ -78,8 +78,17 @@ V_LOCK = VERLAUF + [{"id": "C", "master_account_id": "L1", "started_at": "2026-1
                      "bal_end": 8000.0}]
 a8 = live(tv_balance=8000.0, tv_balance_at="2026-12-01T16:00:00+00:00", **{app.TL4_LIVE_VERLAUF_KEY: V_LOCK})
 w = app.wd_sl_schutz_fuer_plan(CFG, PLAN, a8, LIQ, V_LOCK, rnd=random.Random(2))
-check(w.get("ohne") is True and not w.get("sperre") and w.get("liq_balance") == 100.0 and "ohne SL" in str(w.get("grund")),
-      f"(d) 8.000 $, Hoch ≥ 4.600 (Boden fest +100), kein Payout → ohne SL erlaubt ({w.get('grund')})")
+# TL4b (Finn 02.12.2026, Entscheidung Master): auf Echtgeld nie „ohne SL“ — auch über 7.500 Plus ohne Payout und nach dem Lock
+check(w.get("ohne") is False and not w.get("sperre") and w.get("liq_balance") == 100.0 and 7400 <= (w.get("usd") or 0) <= 7700 and "immer SL" in str(w.get("grund")),
+      f"(d) TL4b: 8.000 $, Hoch ≥ 4.600 (Boden fest +100), kein Payout → trotzdem SL Pflicht ({w.get('usd')} $, {w.get('grund')})")
+rw = app.wd_sl_recovery_fuer_plan(None, {"vor_liq": [200.0, 500.0], "ohne_ab_plus": 7500.0, "immer_ab_mnq": 5.0},
+                                  dict(PLAN, master_contracts=2, master_symbol="MNQZ6", mt5_baseline={"wd_ausgleich": True}), a8, LIQ, V_LOCK, rnd=random.Random(2))
+check(rw.get("ohne") is False and 7400 <= (rw.get("usd") or 0) <= 7700 and rw.get("recovery") is True,
+      f"(d) TL4b: Recovery 2 MNQ (unter 5) auf Live, 8.000 $, kein Payout → trotzdem SL ({rw.get('usd')} $)")
+nw = app.wd_sl_schutz_fuer_plan(CFG, dict(PLAN, master_account_id="N1"), {"id": "N1", "firm": "Tradeify", "name": "150k TDFYSL150 → Winning Days",
+                                "account_type": "winning_days", "starting_balance": 150000, "max_drawdown": 4500, "tv_balance": 158000.0,
+                                "tv_balance_at": "2026-12-01T10:10:00+00:00", "payouts_n": 0, "payout_zuletzt": None}, LIQ, [], rnd=random.Random(2))
+check(nw.get("ohne") is True and not nw.get("sperre"), "(d) normales Tradeify 8.000 Plus ohne Payout → weiter ohne SL (LS1 unverändert)")
 w = app.wd_sl_schutz_fuer_plan(CFG, PLAN, dict(a8, payouts_n=1, payout_zuletzt="2026-12-01T12:00:00+00:00"), LIQ, V_LOCK, rnd=random.Random(2))
 check(w.get("ohne") is False and 7400 <= (w.get("usd") or 0) <= 7700, f"(c) mit Payout → immer SL ({w.get('usd')} $ = 7.900 − 200…500)")
 w = app.wd_sl_schutz_fuer_plan(CFG, PLAN, dict(a8, payouts_n=1, payout_zuletzt="2026-12-01T17:00:00+00:00"), LIQ, V_LOCK, rnd=random.Random(2))

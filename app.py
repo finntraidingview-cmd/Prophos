@@ -14300,7 +14300,8 @@ def wd_sl_schutz_unlesbar(schutz, acc):
     return fdp_wd_schluessel(acc.get("firm"), _wd_konto_groesse(acc)) in WD_SL_SCHUTZ_UNLESBAR_FIRMEN
 
 
-TL4_GRUND_LIVE_OHNE_SCHUTZ = "Tradeify Live: Liq-Schutz (sl_wuerfel.liq_schutz.tradeify) nicht eingerichtet — kein Plan ohne SL auf Echtgeld"
+TL4_LIVE_IMMER_SL = "Tradeify Live (Echtgeld) — immer SL"   # TL4b: im Grund des Liq-Schutz-SL (wd_sl_schutz immer=)
+TL4_GRUND_LIVE_OHNE_SCHUTZ ="Tradeify Live: Liq-Schutz (sl_wuerfel.liq_schutz.tradeify) nicht eingerichtet — kein Plan ohne SL auf Echtgeld"
 
 
 def wd_sl_live_ohne_schutz(schutz, acc):
@@ -14469,6 +14470,10 @@ def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None, immer
     pn = acc.get("payouts_n")
     # TL4 (A6): Plus über dem Startwert — Tradeify Live startet bei 0 (konto_basis_balance), Plus = die Live-Balance selbst; sonst Balance − Kontogröße wie LS1
     plus = bal if acc.get("echtgeld") is True else ((bal - g) if g else None)
+    if acc.get("echtgeld") is True and not immer:
+        # TL4b (Finn 02.12.2026: „Das Drawdown ist trailing End of Day und lockt bei +4.500, also habe ich genau 4.500 Luft“; Entscheidung Master): auf Echtgeld
+        # NIE ohne SL — die Ausnahme „kein Payout und Plus über ohne_ab_plus“ gilt für Live nicht, auch nach dem Lock. SL = Luft − Zufall vor_liq wie gehabt
+        immer = TL4_LIVE_IMMER_SL
     w = wd_sl_schutz(cfg, puffer, bal, liq, plus, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, grund=mv.get("grund"), immer=immer)
     if acc.get("echtgeld") is True:
         w["live"] = True
