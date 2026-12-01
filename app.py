@@ -51598,7 +51598,8 @@ def fd_nachplanen(plan_id, jetzt, rnd=None):
             return "nicht nachgeplant: Markt-Wochenende"
         # MP2b (Prüfer-Stopp): verschoben nur innerhalb des CME-Handelstags des alten Starts — hinter 18:00 New York läge der Plan neben dem Plan,
         # den der Nachtlauf für den Folgetag schon angelegt hat (zwei Trades auf einem Konto)
-        if neu != vorher and _cme_handelstag(neu.isoformat()) != _cme_handelstag(str(p.get("start_um") or jetzt.isoformat())):
+        # MP2c (Prüfer-Stopp zu 9738bab6): immer, nicht nur nach dem Verschieben — auch jetzt + 15–30 min allein kann über 18:00 New York in den Folgetag laufen
+        if _cme_handelstag(neu.isoformat()) != _cme_handelstag(str(p.get("start_um") or jetzt.isoformat())):
             return "nicht nachgeplant: Marktpause, danach anderer Handelstag"
         if all(a is None or abs((a - neu).total_seconds()) >= 300 for a in andere):
             break

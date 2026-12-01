@@ -314,6 +314,21 @@ for s in range(40):
     ok_fd &= bool(t) and not P(t) and u("2026-11-30T23:05:00") <= t <= u("2026-11-30T23:20:00") and str(txt).startswith("nachgeplant auf 03:")
     n_fd += bool(t) and t > u("2026-11-30T23:06:00")
 check(ok_fd and n_fd > 20, "(8) fd_nachplanen: Doktor 17:46 New York, Plan vom selben CME-Tag → Start 18:05–18:20 New York statt in der Spanne, gestreut")
+# MP2c (Prüfer-Stopp zu 9738bab6): Tageswechsel auch OHNE Verschieben → abgelehnt
+ok_fd = True
+for s in range(40):
+    GESCHRIEBEN.clear()
+    ALT_START[0] = "2026-11-30T22:57:00+00:00"   # Plan 17:57 New York = CME-Tag 30.11.
+    txt = ns_fd["fd_nachplanen"]("p-1", u("2026-11-30T23:00:30"), random.Random(s))   # Doktor 18:00:30 New York → 18:15+ = CME-Tag 01.12., nicht in der Pause
+    ok_fd &= not GESCHRIEBEN and "anderer Handelstag" in str(txt)
+check(ok_fd, "(8) fd_nachplanen: Doktor 18:00+ New York auf Plan vom Tag D → 18:15+ läge am Tag D+1 (ohne Verschieben) → abgelehnt")
+ok_fd = True
+for s in range(40):
+    GESCHRIEBEN.clear()
+    ALT_START[0] = "2026-11-30T22:30:00+00:00"   # Plan 17:30 New York = CME-Tag 30.11.
+    txt = ns_fd["fd_nachplanen"]("p-1", u("2026-11-30T22:40:00"), random.Random(s))   # Doktor 17:40 → 17:55–18:10 (verschoben oder nicht) → Tag D+1
+    ok_fd &= not GESCHRIEBEN and "anderer Handelstag" in str(txt)
+check(ok_fd, "(8) fd_nachplanen: Doktor 17:40 New York → 17:55–18:10 läge immer am Tag D+1 → abgelehnt, nichts geschrieben")
 GESCHRIEBEN.clear()
 ALT_START[0] = "2026-11-30T23:00:00+00:00"
 ANDERE[:] = [{"start_um": "2026-11-30T23:03:00+00:00"}]   # anderer Start der ID: Schritt +5–8 min, Ergebnis nie in der Spanne
