@@ -32,11 +32,19 @@ import app  # noqa: E402
 
 # (1) Helfer
 Z = app.hd_zaehl_tag
-check(Z("2026-11-26") == "2026-11-27" and Z("2026-11-27") == "2026-11-27" and Z("2026-11-25") == "2026-11-25", "(1) 26.11.2026 → 27.11.; 25./27.11. bleiben")
-check(Z("2026-11-26", []) == "2026-11-26" and Z(None) is None and Z("") == "", "(1) ohne Liste unverändert; leer bleibt leer")
-check(Z("2027-01-01", [{"tag": "2027-01-01", "zaehlt_als": "2027-01-02"}, {"tag": "2027-01-02", "zaehlt_als": "2027-01-03"}]) == "2027-01-03",
+check(Z("2026-11-26", "Apex") == "2026-11-27" and Z("2026-11-27", "Apex Trader") == "2026-11-27" and Z("2026-11-25", "apex") == "2026-11-25",
+      "(1) Apex: 26.11.2026 → 27.11.; 25./27.11. bleiben")
+# HD1b (Prüfer-Stopp zu c9d82748): nur Firmen mit Beleg — Standard apex
+check(Z("2026-11-26", "Tradeify") == "2026-11-26" and Z("2026-11-26", "Topstep") == "2026-11-26" and Z("2026-11-26", "FTMO Futures") == "2026-11-26"
+      and Z("2026-11-26", "The5%ers") == "2026-11-26", "(1) HD1b: Tradeify, Topstep, FTMO Futures, CFD-Firma unverändert (kein Beleg)")
+check(Z("2026-11-26") == "2026-11-26" and Z("2026-11-26", "") == "2026-11-26", "(1) HD1b: ohne Firma greift kein Eintrag")
+check(Z("2026-11-26", "Tradeify", [{"tag": "2026-11-26", "zaehlt_als": "2026-11-27", "firmen": ["apex", "tradeify"]}]) == "2026-11-27"
+      and Z("2026-11-26", "Tradeify", [{"tag": "2026-11-26", "zaehlt_als": "2026-11-27"}]) == "2026-11-26",
+      "(1) HD1b: Firma per Daten freischaltbar; Eintrag ohne firmen = nur apex")
+check(Z("2026-11-26", "Apex", []) == "2026-11-26" and Z(None, "Apex") is None and Z("", "Apex") == "", "(1) ohne Liste unverändert; leer bleibt leer")
+check(Z("2027-01-01", "Apex", [{"tag": "2027-01-01", "zaehlt_als": "2027-01-02"}, {"tag": "2027-01-02", "zaehlt_als": "2027-01-03"}]) == "2027-01-03",
       "(1) Liste ist Daten: Kette wird verfolgt")
-check(Z("2027-01-01", [{"tag": "2027-01-01", "zaehlt_als": "2027-01-02"}, {"tag": "2027-01-02", "zaehlt_als": "2027-01-01"}]) in ("2027-01-01", "2027-01-02"),
+check(Z("2027-01-01", "Apex", [{"tag": "2027-01-01", "zaehlt_als": "2027-01-02"}, {"tag": "2027-01-02", "zaehlt_als": "2027-01-01"}]) in ("2027-01-01", "2027-01-02"),
       "(1) Kreis in der Liste hängt nicht (höchstens 5 Schritte)")
 check(app._cme_handelstag("2026-11-26T12:41:00+00:00") == "2026-11-26", "(4) _cme_handelstag selbst unverändert (26.11. bleibt 26.11.)")
 
@@ -87,6 +95,19 @@ check(app.wd_gezaehlte_tage(KH, []) == ["2026-11-23", "2026-11-24", "2026-11-25"
 check(app.wd_auto_stand(KH, trades("2026-11-26T12:41:00+00:00")) == 4, "(3) Hand-Tage ∪ Auto-Tage: 4, nicht 5 (nichts doppelt)")
 check(app.wd_gezaehlte_tage(dict(K, goal_wd_seit="2026-11-26T14:00:00+00:00", goal_wd_hand_tage=["2026-11-26"]), []) == ["2026-11-27"],
       "(3) Zyklus-Start am 26.11.: Hand-Tag 26.11. zählt als 27.11. (nicht vor dem Zyklus verworfen)")
+
+# (5) HD1b: andere Firmen unberührt
+T = {"id": KID, "firm": "Tradeify", "name": "150k TDFY1889 → Winning Days", "account_type": "winning_days", "goal_wd_korrektur": 0, "goal_min_profit": 250,
+     "goal_wd_seit": "2026-11-20T00:00:00+00:00", "goal_wd_hand_tage": ["2026-11-26", "2026-11-27"]}
+tt = [{"master_account_id": KID, "status": "completed", "master_pl": 295.0, "ended_at": "2026-11-26T15:00:00+00:00"},
+      {"master_account_id": KID, "status": "completed", "master_pl": 282.0, "ended_at": "2026-11-27T15:00:00+00:00"}]
+check([t for t, _v in app.wd_auto_tage(T, tt)] == ["2026-11-26", "2026-11-27"] and app.wd_auto_stand(T, tt) == 2,
+      "(5) Tradeify-WD mit Trades am 26. + 27.11. bleibt 2 Tage (auch die Hand-Haken)")
+C = {"id": KID, "firm": "The5%ers", "name": "100k CFD", "account_type": "funded", "goal_kind": "winning_days", "goal_manual": True, "goal_wd_korrektur": 0,
+     "goal_wd_seit": "2026-11-20T00:00:00+00:00", "goal_wd_hand_tage": []}
+check([t for t, _v in app.wd_auto_tage(C, tt)] == ["2026-11-26", "2026-11-27"], "(5) CFD-Konto (goal_manual) unberührt: 26. und 27.11. getrennt")
+check(len(app.sk_tage_je_tag(trades("2026-11-26T12:41:00+00:00"), KID, "2026-11-20T00:00:00+00:00", "Tradeify")) == 5,
+      "(5) sk_tage_je_tag mit anderer Firma: 5 Tage (Striking-Standard apex)")
 
 print()
 if FEHLER:
