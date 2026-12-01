@@ -52550,6 +52550,46 @@
     return usd > 0 ? usd : null
   }
   window._planWdSlUsd = planWdSlUsd   // Test-Haken
+  /* LS2 RECOVERY-LIQ-SCHUTZ IM TAB (Finn 01.12.2026, diktiert: „bei Recovery Trades allgemein sowieso immer: Sobald ein Account … weniger als 7.500 hat, dann
+   * Stop Loss. Bei Recovery Trades, wenn es mehr als 5 MNQ sind, dann immer. Ab 5 MNQ immer alles aufwärts, auch bei einem NQ immer SL dann.“). Gerechnet wird
+   * NUR auf Railway (app.py wd_sl_recovery_fuer_plan, Einstellung wd_farmer_regeln.sl_wuerfel.liq_schutz_recovery = {vor_liq, ohne_ab_plus, immer_ab_mnq});
+   * der Tab erkennt nur (a) Recovery-Trade?, (b) ist der Eintrag eingerichtet?, (c) gilt ein „ohne SL“ von Railway noch für die heutige Menge?
+   * Gehoben (function), weil wdSlFestPflicht (hier) und der Recoverer-/Ausgleich-Nachzug (weiter unten) sie brauchen. Fehlt der Eintrag → alles wie vor LS2. */
+  // Recovery-Trade = Apex-Recoverer (planIstRecoverer) oder Ausgleich (Marke mt5_baseline.wd_ausgleich) — wie app.py wd_ist_recovery_plan
+  function wdPlanIstRecovery(p){
+    const bl = p && (p.mt5Baseline || p.mt5_baseline)
+    return !!p && ((!!bl && typeof bl === 'object' && bl.wd_ausgleich === true) || planIstRecoverer(p))
+  }
+  // sl_wuerfel-Objekt → Recovery-Eintrag oder null (kein Objekt / vor_liq ungültig = nicht eingerichtet, wie app.py wd_sl_schutz_rc_cfg)
+  function wdRcSchutz(slw){
+    const r = slw && typeof slw === 'object' ? slw.liq_schutz_recovery : null, v = r && typeof r === 'object' ? r.vor_liq : null
+    return (Array.isArray(v) && v.length === 2 && Number(v[0]) > 0 && Number(v[1]) >= Number(v[0])) ? r : null
+  }
+  // Menge in MNQ-Äquivalent (1 NQ = 10 MNQ) oder null = unbekannt (dann gilt „immer SL“) — wie app.py wd_plan_mnq_aeq, Punktwert aus dem Symbol (hedgePplFuer)
+  function wdPlanMnqAeq(kt, symbol){
+    const n = Number(kt), ppl = (typeof hedgePplFuer === 'function') ? hedgePplFuer(symbol) : 0
+    return (n > 0 && (ppl === 20 || ppl === 2)) ? n * (ppl === 20 ? 10 : 1) : null
+  }
+  // „ohne SL“ von Railway gilt für diesen Recovery-Trade: als Recovery entschieden (wd_sl.recovery) UND die Menge liegt (noch) unter immer_ab_mnq
+  function wdRcOhneGilt(w, rcS, kt, symbol){
+    if(!w || typeof w !== 'object' || w.recovery !== true) return false
+    const ab = rcS ? Number(rcS.immer_ab_mnq) : NaN
+    if(!(ab > 0)) return true
+    const aeq = wdPlanMnqAeq(kt, symbol)
+    return aeq != null && aeq < ab
+  }
+  /* Nachzug zum Recovery-Plan (wdAbgleich): darf das wd_sl des Plans stehen bleiben (true) oder muss Railway neu entscheiden (false → Rückfall-Marke)?
+   * Stehen bleibt: die Rückfall-Marke selbst (Railway rechnet noch), ein Liq-Schutz-SL von Railway (der $-Abstand zur Liquidation hängt nicht an der Menge)
+   * und ein „ohne SL“, das für die NEUE Menge noch gilt (wdRcOhneGilt). Alles andere — Würfel-SL, „gewürfelt: ohne SL“, „… kein Würfel“, ein „ohne“ aus der
+   * Zeit als normaler WD oder mit kleinerer Menge — geht zurück an Railway. */
+  function wdRcSlBleibt(w, rcS, kt, symbol){
+    if(!w || typeof w !== 'object') return false
+    if(w.grund === 'Rückfall ohne Würfel') return true
+    if(w.regel !== 'liq_schutz' || w.sperre === true) return false
+    if(w.ohne !== true) return Number(w.usd) > 0
+    return wdRcOhneGilt(w, rcS, kt, symbol)
+  }
+  window._wdPlanIstRecovery = wdPlanIstRecovery; window._wdRcSchutz = wdRcSchutz; window._wdPlanMnqAeq = wdPlanMnqAeq; window._wdRcOhneGilt = wdRcOhneGilt; window._wdRcSlBleibt = wdRcSlBleibt   // Test-Haken
   /* SL1-NACHZUG (Prüfer S2 10.11.2026): Railway würfelt Rückfall-Pläne der Tabs nach (app.py wd_sl_nach_tick: wd_sl „Rückfall ohne Würfel“, nicht geclaimt).
    * Ein Start OHNE Claim (Karten-Klick, Fern-Signal, „Neu starten“) setzt bis zum Senden keine DB-Marke — würfelte Railway genau dann, schickte Puls die alten
    * Werte (ohne SL), die DB hätte aber master_sl + wd_sl.usd, und der Hedge-Wächter stellte Fusion auf das Würfel-Level (Master ohne SL, Hedge zu).
@@ -52579,15 +52619,22 @@
     if(!plan || !(typeof tpIstWdPlan === 'function' && tpIstWdPlan(plan)) || Number(sl) > 0) return { ok: true }
     const slwLokal = (typeof _wd !== 'undefined' && _wd && _wd.regeln && _wd.regeln.sl_wuerfel && typeof _wd.regeln.sl_wuerfel === 'object') ? _wd.regeln.sl_wuerfel : undefined
     let firmen = slwLokal ? slwLokal.firmen : undefined, schutz = slwLokal ? (slwLokal.liq_schutz || null) : null
+    /* LS2 (Finn 01.12.2026: „bei Recovery Trades allgemein sowieso immer … Ab 5 MNQ immer alles aufwärts, auch bei einem NQ immer SL“): der Recovery-Liq-Schutz
+     * (sl_wuerfel.liq_schutz_recovery, EIN Eintrag für alle Firmen — app.py wd_sl_recovery_fuer_plan) gilt für Recoverer-/Ausgleich-Pläne. Kennt der Stand im
+     * Tab den Eintrag nicht (vor dem Einspielen von sql/2026-12-01_ls2_recovery_liq_schutz.sql geladen ODER wirklich nicht eingerichtet — der Tab kann das
+     * nicht unterscheiden), liest ein Recovery-Start ohne SL ihn EINMAL frisch (rcAlt, wie LS1b unten): eine kleine Abfrage je solchem Start. */
+    let rcRoh = slwLokal ? (slwLokal.liq_schutz_recovery || null) : null
+    const istRc = wdPlanIstRecovery(plan), rcAlt = istRc && !!slwLokal && !(slwLokal.liq_schutz_recovery && typeof slwLokal.liq_schutz_recovery === 'object')
     /* LS1b (Prüfer, 01.12.2026) ALTER TAB-STAND: ein Tab, der _wd.regeln vor dem Einspielen von sql/2026-12-01_ls1_tradeify_liq_schutz.sql geladen hat, kennt
      * liq_schutz nie — er ließe Tradeify-WDs ohne SL weiter durch. Trägt der Stand im Tab kein liq_schutz-Objekt, darum EINMAL je Startversuch frisch aus der
      * DB lesen (wie schon bei fehlendem firmen). Lesefehler → nicht senden wie bisher; weil hier nur das frische Nachlesen scheiterte, darf der Start es
-     * erneut versuchen (retry). Kostet bis zum Einspielen eine kleine Abfrage je WD-Start ohne SL. */
-    const schutzAlt = firmen !== undefined && !(slwLokal.liq_schutz && typeof slwLokal.liq_schutz === 'object')
+     * erneut versuchen (retry). Kostet bis zum Einspielen eine kleine Abfrage je WD-Start ohne SL. LS2: „|| rcAlt“ — && bindet stärker, gemeint (…) || rcAlt */
+    const schutzAlt = firmen !== undefined && !(slwLokal.liq_schutz && typeof slwLokal.liq_schutz === 'object') || rcAlt
     if(firmen === undefined || schutzAlt){
       try{ const { data, error } = await supabase.from('wd_farmer_regeln').select('sl_wuerfel').eq('id', 1).maybeSingle(); if(error) throw error
            firmen = (data && data.sl_wuerfel && typeof data.sl_wuerfel === 'object') ? (data.sl_wuerfel.firmen || null) : null
-           schutz = (data && data.sl_wuerfel && typeof data.sl_wuerfel === 'object') ? (data.sl_wuerfel.liq_schutz || null) : null }
+           schutz = (data && data.sl_wuerfel && typeof data.sl_wuerfel === 'object') ? (data.sl_wuerfel.liq_schutz || null) : null
+           rcRoh = (data && data.sl_wuerfel && typeof data.sl_wuerfel === 'object') ? (data.sl_wuerfel.liq_schutz_recovery || null) : null }
       catch(e){ return { ok: false, retry: schutzAlt, grund: 'Winning Day ohne SL: Einstellung „fester SL je Firma“ nicht lesbar (' + String((e && e.message) || e).slice(0, 60) + ')' } }
     }
     const k = (typeof tpVorplanFirmaKey === 'function') ? tpVorplanFirmaKey(plan.masterFirm, { name: plan.masterName }) : ''
@@ -52597,15 +52644,19 @@
       /* LS1 LIQ-SCHUTZ (Finn 01.12.2026, Tradeify: „dass Funded Accounts nicht mehr geblowt werden können“): bei einer Firma mit sl_wuerfel.liq_schutz startet ein
        * Winning Day OHNE SL nur, wenn Railway ihn ausdrücklich so entschieden hat (wd_sl.regel 'liq_schutz', ohne, keine Sperre = Konto ohne Payout über der
        * Plus-Schwelle). Steht noch der Tab-Rückfall oder gar kein wd_sl am Plan, hat Railway den SL noch nicht gesetzt → nicht senden. */
-      const s = schutz && typeof schutz === 'object' ? schutz[kb] : null
-      if(!s) return { ok: true }
       // LS1b: Tradeify Live (accounts.echtgeld, Elite Live) ist nie im Liq-Schutz (app.py wd_sl_schutz_konto) — k oben kennt nur den Namen, darum das Konto
       // selbst ansehen. Konto im Tab nicht gefunden → gilt als nicht Live (die Pflicht bleibt, sichere Seite)
       const accL = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts.find(a => String(a.id) === String(plan.masterAccountId)) : null
+      // LS2: Recovery-Trade jeder Firma (kein Live-Konto, app.py wd_sl_recovery_konto) steht unter derselben Pflicht — rcS = der Recovery-Eintrag, sonst null
+      const rcS = (istRc && !(accL && accL.echtgeld === true)) ? wdRcSchutz({ liq_schutz_recovery: rcRoh }) : null
+      const s = (schutz && typeof schutz === 'object' ? schutz[kb] : null) || rcS
+      if(!s) return { ok: true }
       if(accL && typeof kontoIstTradeifyLive === 'function' && kontoIstTradeifyLive(accL, plan.masterFirm)) return { ok: true }
       const b0 = plan.mt5Baseline || plan.mt5_baseline, w = b0 && typeof b0 === 'object' ? b0.wd_sl : null
-      if(w && typeof w === 'object' && w.regel === 'liq_schutz' && w.ohne === true && w.sperre !== true) return { ok: true }
-      return { ok: false, grund: `${plan.masterFirm || 'Firma'}: Winning Day ohne SL startet nicht (Liq-Schutz ${(s.vor_liq || [])[0] || '?'}–${(s.vor_liq || [])[1] || '?'} $ vor der Liquidation) — Railway setzt den SL vor dem Start, sonst Plan löschen` }
+      // LS2: bei einem Recovery-Trade zählt „ohne SL“ nur als Railway-Entscheid FÜR DIESEN Recovery-Trade (wd_sl.recovery) und nur unter immer_ab_mnq MNQ —
+      // ein „ohne“ aus der Zeit als normaler WD (oder mit kleinerer Menge) gilt nicht (wdRcOhneGilt)
+      if(w && typeof w === 'object' && w.regel === 'liq_schutz' && w.ohne === true && w.sperre !== true && (!rcS || wdRcOhneGilt(w, rcS, plan.masterContracts, plan.masterSymbol))) return { ok: true }
+      return { ok: false, grund: `${plan.masterFirm || 'Firma'}: ${rcS ? 'Recovery-Trade' : 'Winning Day'} ohne SL startet nicht (Liq-Schutz ${(s.vor_liq || [])[0] || '?'}–${(s.vor_liq || [])[1] || '?'} $ vor der Liquidation) — Railway setzt den SL vor dem Start, sonst Plan löschen` }
     }
     const b = Array.isArray(f.usd) ? f.usd : []
     return { ok: false, grund: `${plan.masterFirm || 'Firma'}: Winning Day ohne SL startet nicht (fester SL ${b[0] || '?'}–${b[1] || '?'} $, Daily Loss = Hard Breach) — Railway setzt den SL vor dem Start, sonst Plan löschen` }
@@ -82354,7 +82405,8 @@
     // (kein SL-Würfel, keine Bestätigung über die Apex-Liste, RC5-Prüfung). Der NQ-Rückfall bleibt nur für Altpläne ohne Marke; der Nachzug setzt true darüber.
     else if(/apex/i.test(String(acc.firm || ''))) row.mt5_baseline = Object.assign({}, row.mt5_baseline || {}, { wd_recoverer: false })
     // Zufalls-SL (WS1b-Nachzug 09.11.2026): Rückfall und Selbstheilung (der alte Plan ist dann gelöscht, seine Würfel-Werte gibt es nirgends mehr) ehrlich ohne SL
-    { const wSl = wdSlwRueckfall(_wd.regeln); if(wSl) row.mt5_baseline = Object.assign({}, row.mt5_baseline || {}, { wd_sl: wSl }) }
+    // LS2 (01.12.2026): Recovery-Plan (Marke eben gesetzt) → Marke auch bei Würfel aus, wenn der Recovery-Liq-Schutz eingerichtet ist (Railway rechnet den SL)
+    { const wSl = wdSlwRueckfall(_wd.regeln, wdPlanIstRecovery(row)); if(wSl) row.mt5_baseline = Object.assign({}, row.mt5_baseline || {}, { wd_sl: wSl }) }
     const { data, error } = await supabase.from('trade_plans').insert(row).select('*')
     if(error){ supabase.from('user_settings').delete().eq('user_id', currentUserId).eq('key', claimKey).then(() => {}, () => {}); return { fehler: error.message } }
     const plan = rowToPlan(data[0]); tradePlans.unshift(plan); renderTradePlans()
@@ -82516,6 +82568,21 @@
                 // (auch der Tab-Rückfall, den Railway noch nachwürfelt) und master_sl unangetastet; die Marke und TP/Menge/Hedge zieht der Nachzug wie bisher.
                 slBleibt = wdLiqSchutzBleibt((frB.mt5_baseline && typeof frB.mt5_baseline === 'object') ? frB.mt5_baseline.wd_sl : null, accAlt, plan.masterFirm)
                 if(slBleibt) delete marke.wd_sl
+                /* LS2 (Finn 01.12.2026: „bei Recovery Trades allgemein sowieso immer … Ab 5 MNQ immer alles aufwärts, auch bei einem NQ immer SL“): ist der
+                 * Recovery-Liq-Schutz eingerichtet (sl_wuerfel.liq_schutz_recovery — FRISCH gelesen: ein vor dem Einspielen geladener Tab kennt ihn nicht und
+                 * schriebe weiter „kein Würfel“ = ohne SL; Lesefehler → dieser Takt schreibt nichts), entscheidet Railway den SL des Recovery-Trades, nicht der
+                 * Tab: statt „Ausgleich/Recoverer — kein Würfel“ kommt die Rückfall-Marke an den Plan (genau die von wdSlwRueckfall), master_sl leer —
+                 * wd_sl_nach_tick (app.py) rechnet ihn im nächsten Takt mit der NEUEN Menge. Stehen bleibt nur, was wdRcSlBleibt nennt. Live-Konten
+                 * (accounts.echtgeld) sind ausgenommen wie auf Railway. Der Takt nimmt nur Pläne mit Start ≥ 120 s entfernt: ein später umgestellter Plan
+                 * behält die Marke und startet nicht (wdSlFestPflicht) — lieber kein Recovery-Trade als einer ohne belegten SL. */
+                const { data: frR, error: frRE } = await supabase.from('wd_farmer_regeln').select('sl_wuerfel').eq('id', 1).maybeSingle()
+                const rcS = frRE ? null : wdRcSchutz(frR && frR.sl_wuerfel)
+                if(frRE) altFrei = false
+                else if(rcS && accAlt.echtgeld !== true){
+                  slBleibt = wdRcSlBleibt((frB.mt5_baseline && typeof frB.mt5_baseline === 'object') ? frB.mt5_baseline.wd_sl : null, rcS, alt.upd.master_contracts, alt.upd.master_symbol)
+                  if(slBleibt) delete marke.wd_sl
+                  else marke.wd_sl = Object.assign(wdSlRueckfallMarke(), { quelle: 'nachzug_ls2' })
+                }
                 blNeu = Object.assign({}, (frB.mt5_baseline && typeof frB.mt5_baseline === 'object') ? frB.mt5_baseline : {}, marke)
               }
             }catch(e){ altFrei = false; console.warn('[wd] Recoverer-Marke lesen', e) }
@@ -83201,6 +83268,9 @@
     // LS1 (Finn 01.12.2026): Liq-Schutz je Firma (sl_wuerfel.liq_schutz, Tradeify — app.py wd_sl_schutz) genauso frisch mitnehmen, sonst löschte dieses Speichern ihn
     const altS = frischSl && frischSl.sl_wuerfel && typeof frischSl.sl_wuerfel === 'object' ? frischSl.sl_wuerfel.liq_schutz : null
     if(altS && typeof altS === 'object') neu.liq_schutz = altS
+    // LS2 (Finn 01.12.2026): der Recovery-Liq-Schutz (sl_wuerfel.liq_schutz_recovery, EIN Eintrag für alle Firmen — app.py wd_sl_recovery_fuer_plan) ebenso
+    const altR = frischSl && frischSl.sl_wuerfel && typeof frischSl.sl_wuerfel === 'object' ? frischSl.sl_wuerfel.liq_schutz_recovery : null
+    if(altR && typeof altR === 'object') neu.liq_schutz_recovery = altR
     const { data: { user } } = await supabase.auth.getUser()
     const { data: getroffen, error } = await supabase.from('wd_farmer_regeln').update({ sl_wuerfel: neu, updated_at: new Date().toISOString(), updated_by: user ? user.id : null }).eq('id', 1).select('id')
     // nur „Spalte unbekannt" heißt SQL fehlt (PostgREST PGRST204 / Postgres 42703) — ein anderer Fehler, der die Spalte nennt, kommt im Wortlaut
@@ -83223,15 +83293,20 @@
     const an = roh.an
     return !(an === null || an === false || an === 0 || (typeof an === 'string' && ['false', 'aus', 'nein', '0', 'off', 'no', ''].includes(an.trim().toLowerCase())))
   }
-  function wdSlwRueckfall(regeln){
+  // Die Rückfall-Marke selbst (app.py WD_SL_RUECKFALL_GRUND — wd_sl_nach_tick findet Pläne nur an genau diesem Grund). Gehoben: auch der LS2-Nachzug oben schreibt sie
+  function wdSlRueckfallMarke(){ return { ohne: true, stufe: null, pct: null, usd: null, puffer: null, balance: null, liq_balance: null, regel: 'sl_wuerfel', grund: 'Rückfall ohne Würfel' } }
+  function wdSlwRueckfall(regeln, istRecovery){
     // FT2 (Prüfer 2 SOLLTE 3): Würfel aus, aber feste SL je Firma eingerichtet → Marke trotzdem setzen, sonst findet das Nachwürfeln (SL1) den Plan nie
     const festDa = !!(regeln && regeln.sl_wuerfel && typeof regeln.sl_wuerfel === 'object' && regeln.sl_wuerfel.firmen && typeof regeln.sl_wuerfel.firmen === 'object'
                       && Object.keys(regeln.sl_wuerfel.firmen).length)
     // LS1b (Prüfer, 01.12.2026): genauso bei eingerichtetem Liq-Schutz (sl_wuerfel.liq_schutz, Tradeify) — bei Würfel aus fände der Takt Tab-Pläne sonst nie
     const schutzDa = !!(regeln && regeln.sl_wuerfel && typeof regeln.sl_wuerfel === 'object' && regeln.sl_wuerfel.liq_schutz && typeof regeln.sl_wuerfel.liq_schutz === 'object'
                         && Object.keys(regeln.sl_wuerfel.liq_schutz).length)
+    // LS2 (Finn 01.12.2026): Recovery-Trade bei eingerichtetem Recovery-Liq-Schutz (sl_wuerfel.liq_schutz_recovery) — Marke auch bei Würfel aus, aber NUR für
+    // den Recovery-Plan (istRecovery): normale WDs anderer Firmen blieben sonst mit einer Marke liegen, die bei Würfel aus niemand abräumt
+    if(istRecovery === true && regeln && wdRcSchutz(regeln.sl_wuerfel)) return wdSlRueckfallMarke()
     if(!regeln || (!schutzDa && !wdSlwRegelAn(regeln.sl_wuerfel) && !festDa)) return null
-    return { ohne: true, stufe: null, pct: null, usd: null, puffer: null, balance: null, liq_balance: null, regel: 'sl_wuerfel', grund: 'Rückfall ohne Würfel' }
+    return wdSlRueckfallMarke()
   }
   window._wdSlwRueckfall = wdSlwRueckfall   // Test-Haken
   /* LS1b (Prüfer, 01.12.2026): gilt für diesen Plan der Liq-Schutz (app.py wd_sl_schutz)? → der Recoverer-/Ausgleich-Nachzug lässt wd_sl und master_sl dann stehen.

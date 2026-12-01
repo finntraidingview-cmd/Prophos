@@ -14166,15 +14166,114 @@ def wd_sl_schutz_cfg(roh):
 _wd_sl_schutz_cache = {"wert": None, "at": 0.0}
 
 
+# ══ LS2 LIQ-SCHUTZ FÜR RECOVERY-TRADES ALLER FIRMEN (Finn 01.12.2026, diktiert: „ich würde auch dann hinzufügen, bei Recovery Trades, wo mal ganz gern mehr als
+# zwei, drei MNQs gekauft werden, dass bei denen es auch immer gemacht wird … Einfach bei Recovery Trades allgemein sowieso immer: Sobald ein Account … weniger als
+# 7.500 hat, dann Stop Loss. Bei Recovery Trades, wenn es mehr als 5 MNQ sind, dann immer. Ab 5 MNQ immer alles aufwärts, auch bei einem NQ immer SL dann.“).
+# Beleg trade_plans 01.11.–01.12.2026: 19 Recovery-Trades (Apex-Recoverer 5, Lucid-Ausgleich 2, Tradeify-Ausgleich 12), ALLE ohne SL; 4 davon endeten an/unter
+# der Liquidation (Lucid 1 NQ: 151.641 → 150.088; Tradeify 1 NQ: 159.721 → 149.980, 154.187 → 150.027, 151.756 → 149.991).
+# Recovery-Trade = WD-Plan mit Marke mt5_baseline.wd_recoverer (Apex-Recoverer, wd_ist_recoverer_plan) oder wd_ausgleich (Tradeify/Lucid-Ausgleich).
+# Einstellung wd_farmer_regeln.sl_wuerfel.liq_schutz_recovery = {vor_liq: [von, bis], ohne_ab_plus: $, immer_ab_mnq: n} — EIN Eintrag für alle Firmen, eigener
+# Schlüssel NEBEN liq_schutz (dessen Schlüssel sind Farmer-Firmen: ein Eintrag darin gälte als Firma). Fehlt er → aus, alles wie vor LS2. Gelesen so:
+#   R1 gilt für JEDEN Recovery-Trade JEDER Firma (auch ohne liq_schutz-Eintrag): SL = Abstand zur Liquidation − Zufall aus vor_liq, fail-closed wie LS1
+#      (Daten unklar → kein Plan in diesem Lauf, Abstand zu klein → heute kein Trade), Live-Konten (accounts.echtgeld) nie.
+#   R2 SL, wenn Plus über der Kontogröße ≤ ohne_ab_plus ODER der Trade ≥ immer_ab_mnq MNQ-Äquivalent hat (1 NQ = 10 MNQ → jeder NQ-Trade; Menge/Symbol
+#      unbekannt → SL) ODER das Konto schon einen Payout hatte / die Payouts nicht lesbar sind. Ohne SL bleibt nur: kein Payout UND Plus > ohne_ab_plus UND
+#      weniger als immer_ab_mnq MNQ.
+#   R3 Firma MIT liq_schutz-Eintrag (Tradeify): deren vor_liq / ohne_ab_plus gelten weiter, neu ist dort nur „≥ immer_ab_mnq → immer SL“ für Recovery-Trades.
+#   R4 normale WD-Pläne von Firmen ohne liq_schutz-Eintrag: unverändert (Würfel / fester SL).
+# Reihenfolge an beiden Stellen (POST /admin/wd-plaene, wd_sl_nach_tick): fester SL (sl_wuerfel.firmen, FTMO Futures) → Einstellung unlesbar → Liq-Schutz der
+# Firma → Recovery-Liq-Schutz → „kein Würfel“/Würfel. Der feste SL behält also Vorrang.
+# TAGESLIMIT (Lucid 2.700, Topstep 3.000, Apex-Stufen, accounts.dll_usd): der Abstand kommt wie bei LS1 aus hf_wd_master_verlust = bis zum NÄHEREN von
+# Liquidation und Tageslimit ab Tagesstart → der SL liegt vor_liq $ VOR dem näheren Level, nie hinter dem Tageslimit (Lucid 150k: höchstens 2.700 − 200).
+# DL2b (kein WD-Plan ohne SL bei Tageslimit-Firmen) nimmt Recoverer/Ausgleich weiter aus; „ohne SL“ nach R2 bleibt dort also wie vor LS2 ohne SL.
+# TOPSTEP EXPRESS (0-basierte Balance, Liq = TopstepX-MLL + 100 bzw. Tageslimit): eigene Rechnung über wd_sl_express_rahmen (dieselbe wie der Würfel in
+# wd_sl_fuer_plan, nicht die absolute Balance-Rechnung); Plus = die Balance selbst. Topstep hat heute keinen Recovery-Weg (zyklus_plus_key) — der Zweig ist
+# für den Tag gebaut, an dem ein Topstep-Plan die Marke trägt.
+# EINSTELLUNG NICHT LESBAR (und kein Stand im Speicher): _wd_sl_schutz_lesen gibt None → wd_sl_schutz_rc None → Recovery-Trades ALLER Firmen bekommen in dem
+# Lauf keinen Plan / werden nicht nachgewürfelt (statt still „kein Würfel“ = ohne SL); gilt auch vor dem Einspielen von sql/2026-12-01_ls2_recovery_liq_schutz.sql.
+WD_SL_RC_GRUND_UNLESBAR = "Liq-Schutz Recovery: Einstellung nicht lesbar — kein Plan"
+# dict der Firmen-Einträge (wie bisher) + Attribut rc = Recovery-Eintrag ({} = nicht eingerichtet). Als Zuweisung statt class: die Selftest-Lader schneiden
+# nur „def name(“ und „name =“ aus app.py. Ein schlichtes dict (Attrappe älterer Selbsttests) hat kein rc → gilt als nicht eingerichtet.
+WdSlSchutz = type("WdSlSchutz", (dict,), {"rc": {}})
+
+
+def wd_sl_schutz_rc_cfg(roh):
+    """REIN RECHNEND (testbar, LS2): sl_wuerfel.liq_schutz_recovery → {vor_liq: [von, bis], ohne_ab_plus: $ | None, immer_ab_mnq: n | None} oder {} (fehlt /
+    kein Objekt / vor_liq ungültig = nicht eingerichtet). ohne_ab_plus None = nie ohne SL; immer_ab_mnq None = keine Mengen-Regel."""
+    c = wd_sl_schutz_cfg({"rc": roh}).get("rc") if isinstance(roh, dict) else None
+    if not c:
+        return {}
+    ab = roh.get("immer_ab_mnq")
+    ab = None if isinstance(ab, bool) else _wd_num(ab)
+    return dict(c, immer_ab_mnq=float(ab) if ab is not None and ab > 0 else None)
+
+
+def wd_sl_schutz_rc(schutz):
+    """REIN (testbar, LS2): Recovery-Eintrag aus dem Ergebnis von _wd_sl_schutz_lesen — None = Einstellung NICHT LESBAR (schutz None), {} = nicht eingerichtet."""
+    if schutz is None:
+        return None
+    rc = getattr(schutz, "rc", None)
+    return rc if isinstance(rc, dict) else {}
+
+
+def wd_plan_mnq_aeq(plan):
+    """REIN RECHNEND (testbar, LS2): Menge eines Plans in MNQ-Äquivalent (1 NQ = 10 MNQ, wie RC3) → Zahl | None. master_contracts × 1 bei MNQ…, × 10 bei NQ…
+    (Wurzel mit oder ohne Frontmonat: MNQ, MNQZ6, NQH7, NQ1!, auch „CME_MINI:MNQZ2026“). None = unbekannt (kein/anderes Symbol, Menge fehlt oder ≤ 0) — die
+    Aufrufer behandeln das als „immer SL“ (sichere Seite)."""
+    p = plan or {}
+    kt = p.get("master_contracts")
+    kt = None if isinstance(kt, bool) else _wd_num(kt)
+    if kt is None or not kt > 0:
+        return None
+    sym = str(p.get("master_symbol") or p.get("master_symbol_root") or "").strip().upper().split(":")[-1]
+    m = re.match(r"^(MNQ|NQ)(?:[FGHJKMNQUVXZ]\d{1,4}|\d?!)?$", sym)
+    if not m:
+        return None
+    return float(kt) * (10.0 if m.group(1) == "NQ" else 1.0)
+
+
+def wd_ist_recovery_plan(p):
+    """REIN (testbar, LS2): Recovery-Trade? Apex-Recoverer (wd_ist_recoverer_plan: Marke wd_recoverer, Altpläne Apex auf NQ) oder Ausgleich (mt5_baseline.wd_ausgleich)."""
+    bl = (p or {}).get("mt5_baseline") if isinstance((p or {}).get("mt5_baseline"), dict) else {}
+    return bool(wd_ist_recoverer_plan(p) or bl.get("wd_ausgleich") is True)
+
+
+def wd_sl_recovery_konto(rc, plan, acc):
+    """REIN (testbar, LS2): gilt der Recovery-Liq-Schutz für diesen Plan? Eingerichtet, Recovery-Trade, kein Live-Konto (accounts.echtgeld — wie LS1b:
+    0-basiert, Kontogröße + 100 gilt dort nicht; läuft weiter wie vor LS2)."""
+    return bool(rc) and bool(acc) and acc.get("echtgeld") is not True and wd_ist_recovery_plan(plan)
+
+
+def wd_sl_recovery_fuer_plan(cfg_firma, rc, plan, acc, liq_regeln, fruehere, rnd=None):
+    """REIN RECHNEND (testbar, LS2): Liq-Schutz-SL eines Recovery-Trades. cfg_firma = liq_schutz-Eintrag der Firma (Tradeify) oder None → dann vor_liq /
+    ohne_ab_plus aus rc. „Immer SL“ ab rc.immer_ab_mnq MNQ-Äquivalent bzw. bei unbekannter Menge. Sonst genau wd_sl_schutz_fuer_plan (fail-closed), Topstep
+    Express über wd_sl_express_rahmen. Das Ergebnis trägt recovery/mnq/immer_ab_mnq (der Tab erkennt daran den Entscheid, prophos.html wdRcSlBleibt)."""
+    cfg = cfg_firma or {"vor_liq": rc["vor_liq"], "ohne_ab_plus": rc.get("ohne_ab_plus")}
+    ab, aeq = rc.get("immer_ab_mnq"), wd_plan_mnq_aeq(plan)
+    immer = None
+    if ab is not None:
+        if aeq is None:      # Texte ohne Komma/Punkt: wd_sl_schutz setzt im Grund Tausender-Punkte per replace(",", ".")
+            immer = "Recovery mit unbekannter Menge — immer SL"
+        elif aeq >= ab:
+            immer = f"Recovery mit {aeq:g} MNQ — ab {ab:g} immer SL"
+    w = wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=rnd, immer=immer, express=True)
+    w = dict(w, recovery=True, mnq=aeq, immer_ab_mnq=ab)
+    if w.get("ohne") and not w.get("sperre") and aeq is not None:
+        w["grund"] = f"{w.get('grund') or 'Liq-Schutz: ohne SL'} · Recovery {aeq:g} MNQ" + (f" (unter {ab:g})" if ab is not None else "")
+    return w
+
+
 def _wd_sl_schutz_lesen():
     """wd_farmer_regeln.sl_wuerfel.liq_schutz → wd_sl_schutz_cfg, unabhängig von sl_wuerfel.an. Lesefehler → letzter guter Stand (≤ WD_SL_FEST_ALT_S), sonst None.
-    LS1b: None = NICHT LESBAR (≠ {} = nicht eingerichtet) — die Aufrufer lassen dann die Firmen aus WD_SL_SCHUTZ_UNLESBAR_FIRMEN aus (wd_sl_schutz_unlesbar)."""
+    LS1b: None = NICHT LESBAR (≠ {} = nicht eingerichtet) — die Aufrufer lassen dann die Firmen aus WD_SL_SCHUTZ_UNLESBAR_FIRMEN aus (wd_sl_schutz_unlesbar).
+    LS2: dieselbe Lesung trägt den Recovery-Eintrag sl_wuerfel.liq_schutz_recovery als Attribut rc mit (WdSlSchutz, lesen über wd_sl_schutz_rc)."""
     try:
         rows = sb_select("wd_farmer_regeln", {"select": "sl_wuerfel", "id": "eq.1"}) or []
         roh = rows[0].get("sl_wuerfel") if rows else None
         if isinstance(roh, str):
             roh = json.loads(roh)
-        wert = wd_sl_schutz_cfg((roh or {}).get("liq_schutz") if isinstance(roh, dict) else None)
+        wert = WdSlSchutz(wd_sl_schutz_cfg((roh or {}).get("liq_schutz") if isinstance(roh, dict) else None))
+        wert.rc = wd_sl_schutz_rc_cfg(roh.get("liq_schutz_recovery")) if isinstance(roh, dict) else {}
         _wd_sl_schutz_cache.update(wert=wert, at=time.time())
         return wert
     except Exception as e:
@@ -14258,10 +14357,10 @@ def wd_sl_payout_stand(ids, tx_rows, pp_rows):
     return stand
 
 
-def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts_n=None, rnd=None, grund=None):
+def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts_n=None, rnd=None, grund=None, immer=None):
     """REIN RECHNEND (testbar, LS1): Liq-Schutz-SL → mt5_baseline.wd_sl. payouts_n None = unbekannt → wie „hatte Payout“ (SL). plus = Balance − Kontogröße
     (None = unbekannt → SL). Puffer unbekannt → sperre (daten); Puffer ≤ 0 (Balance bekannt, nicht über der Liq) oder SL nach Abzug von vor_liq <
-    WD_SL_FEST_MIN_USD → sperre (puffer)."""
+    WD_SL_FEST_MIN_USD → sperre (puffer). LS2: immer (Text) = SL auch ohne Payout über der Plus-Schwelle (Recovery-Trade ab immer_ab_mnq) — steht im Grund."""
     rnd = rnd or random
     lo, hi = float(cfg["vor_liq"][0]), float(cfg["vor_liq"][1])
     ab = cfg.get("ohne_ab_plus")
@@ -14275,7 +14374,7 @@ def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts
         # LS1b: Balance bekannt und nicht über der Liquidation → heute kein Trade (Plan wird im Takt verbraucht), ehrlicher Grund statt „Daten nicht lesbar“
         return dict(out, sperre=True, sperre_art="puffer", grund=f"Liq-Schutz: {grund or 'Balance liegt nicht über der Liquidation'} — kein Trade")
     hat_payout = payouts_n is None or payouts_n > 0
-    if not hat_payout and ab is not None and plus is not None and float(plus) > ab:
+    if not immer and not hat_payout and ab is not None and plus is not None and float(plus) > ab:
         return dict(out, grund=f"Liq-Schutz: ohne SL — {float(plus):,.0f} $ Plus (über {ab:,.0f} $), noch kein Payout".replace(",", "."))
     vor = int(lo + rnd.random() * (hi - lo) + 0.5)
     vor = min(max(vor, int(lo)), int(hi))
@@ -14284,17 +14383,37 @@ def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts
         return dict(out, sperre=True, sperre_art="puffer",
                     grund=f"Liq-Schutz: nur {p:,.0f} $ bis zur Liquidation — kein Trade (SL soll {lo:.0f}–{hi:.0f} $ davor liegen)".replace(",", "."))
     wer = "Payouts nicht lesbar" if payouts_n is None else (f"{int(payouts_n)} Payout(s)" if payouts_n > 0 else "noch kein Payout")
+    if immer:
+        wer = f"{immer}; {wer}"
     return dict(out, ohne=False, usd=usd, vor_liq=vor,
                 grund=f"Liq-Schutz: SL {usd} $ = {p:,.0f} $ bis zur Liquidation − {vor} $ ({wer})".replace(",", "."))
 
 
-def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None):
+WD_SL_MESS_REGEL = {"stufen": [{"anteil": 100.0, "von": 0.0, "bis": 0.0}]}   # LS2: eine SL-Stufe mit 0 % — würfelt nie einen SL, trägt aber Puffer/Balance/Liq/Grund
+
+
+def wd_sl_express_rahmen(plan, acc, liq_regeln, fruehere):
+    """REIN RECHNEND (testbar, LS2 01.12.2026): Balance und Liquidations-Level eines Topstep-Express-Kontos (0-basiert) für den Recovery-Liq-Schutz —
+    OHNE zweite Rechnung: wd_sl_fuer_plan (Express-Zweig, unverändert) läuft mit der Mess-Regel WD_SL_MESS_REGEL und eigener fester Zufallsquelle; gelesen werden
+    nur seine Felder balance / liq_balance / puffer (Liq = das NÄHERE von TopstepX-MLL + 100 und Tagesstart − Tageslimit + 100) samt liq_quelle / dll.
+    → {bal, liq, puffer, liq_quelle, dll} | {grund} (MLL oder Balance unbekannt). puffer kann ≤ 0 sein (Balance an/unter dem Level; grund sagt es dann)."""
+    w = wd_sl_fuer_plan(WD_SL_MESS_REGEL, plan, acc, liq_regeln, fruehere, rnd=random.Random(0)) or {}
+    p, b, liq = _wd_num(w.get("puffer")), _wd_num(w.get("balance")), _wd_num(w.get("liq_balance"))
+    if p is None or b is None or liq is None:
+        return {"grund": w.get("grund") or "Topstep Express — Abstand zur Liquidation unbekannt"}
+    return {"bal": b, "liq": liq, "puffer": p, "liq_quelle": w.get("liq_quelle"), "dll": w.get("dll"), "grund": w.get("grund") if p <= 0 else None}
+
+
+def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None, immer=None, express=False):
     """REIN RECHNEND (testbar, LS1): Liq-Schutz-SL eines WD-Plans — FAIL-CLOSED wie wd_sl_fest_fuer_plan: frühere Trades/Konto/liq_regeln/Balance unklar →
     sperre (art daten: nächster Lauf). Puffer = hf_wd_master_verlust (Balance − Liq wie Radar und WD-Hedge), Plus = Balance − Kontogröße.
     LS1b: acc trägt payouts_n + payout_zuletzt (_wd_sl_konten_select). Fehlt payout_zuletzt (Payouts nicht lesbar) → sperre daten: ohne den Payout-Stand ist
     nicht belegbar, dass die Balance nach dem letzten Payout gelesen wurde; der Lesefehler ist ein Aussetzer, der nächste Lauf/Takt versucht es wieder (kein
     Dauerzustand). Jüngster Payout nicht älter als die Balance-Lesung (wd_sl_balance_at) → sperre daten, bis eine Lesung NACH dem Payout da ist. Balance
-    bekannt, aber nicht über der Liq (hf_wd_master_verlust unter_liq) → sperre puffer (heute kein Trade)."""
+    bekannt, aber nicht über der Liq (hf_wd_master_verlust unter_liq) → sperre puffer (heute kein Trade).
+    LS2 (nur über wd_sl_recovery_fuer_plan gesetzt, sonst alles wie LS1): immer = Text → SL auch ohne Payout über der Plus-Schwelle (wd_sl_schutz);
+    express=True → ein Topstep-Express-Konto rechnet 0-basiert über wd_sl_express_rahmen (Plus = Balance, Liq = MLL bzw. Tageslimit + 100) statt absolut —
+    ohne express liefe es wie LS1 in die absolute Rechnung (Größe + 100 als Liq), die für Express falsch ist."""
     def zu(grund, art="daten", **mehr):
         return dict({"ohne": True, "sperre": True, "sperre_art": art, "stufe": None, "pct": None, "usd": None, "puffer": None, "balance": None, "liq_balance": None,
                      "regel": WD_SL_SCHUTZ_REGEL, "grund": f"Liq-Schutz: {grund} — " + ("kein Trade" if art == "puffer" else "kein Plan")}, **mehr)
@@ -14304,15 +14423,32 @@ def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None):
         return zu("Konto-Daten nicht lesbar")
     if not liq_regeln:
         return zu("liq_regeln nicht geladen")
-    bal, bal_grund = wd_sl_balance(acc, fruehere)
-    if bal is None:
-        return zu(bal_grund or "keine Balance")
+    ex = None
+    if express and ist_topstep_express(acc):
+        ex = wd_sl_express_rahmen(plan, acc, liq_regeln, fruehere)
+        if "bal" not in ex:
+            return zu(ex.get("grund") or "Topstep Express — Abstand unbekannt")
+        bal = ex["bal"]
+    else:
+        bal, bal_grund = wd_sl_balance(acc, fruehere)
+        if bal is None:
+            return zu(bal_grund or "keine Balance")
     if "payout_zuletzt" not in acc:
         return zu("Payouts nicht lesbar")
     if acc.get("payout_zuletzt"):
         po, gelesen = _ap_ts(str(acc["payout_zuletzt"])), _ap_ts(wd_sl_balance_at(acc, fruehere))
         if po is None or gelesen is None or gelesen <= po:
             return zu(WD_SL_SCHUTZ_GRUND_PAYOUT, payout_zuletzt=acc.get("payout_zuletzt"))
+    if ex is not None:
+        # LS2 Topstep Express: 0-basiert — Plus über der „Kontogröße“ ist die Balance selbst (konto_basis_balance 0)
+        if ex["puffer"] <= 0:
+            return zu(ex.get("grund") or "Balance liegt nicht über der Liquidation", "puffer", balance=bal, liq_balance=ex["liq"], puffer=0.0)
+        pn = acc.get("payouts_n")
+        w = wd_sl_schutz(cfg, ex["puffer"], bal, ex["liq"], bal, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, immer=immer)
+        w["liq_quelle"] = ex.get("liq_quelle")
+        if ex.get("dll"):
+            w["dll"] = ex["dll"]
+        return w
     mv = hf_wd_master_verlust(liq_regeln, dict(acc, tv_balance=bal), dict(plan or {}, konto_typ="winning_days", winning_day=True), None, fruehere)
     puffer = _wd_num(mv.get("usd"))
     if puffer is None and mv.get("unter_liq") is True:
@@ -14320,7 +14456,8 @@ def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None):
     liq = round(bal - puffer, 2) if puffer is not None else None
     g = _wd_konto_groesse(acc)
     pn = acc.get("payouts_n")
-    return wd_sl_schutz(cfg, puffer, bal, liq, (bal - g) if g else None, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, grund=mv.get("grund"))
+    return wd_sl_schutz(cfg, puffer, bal, liq, (bal - g) if g else None, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, grund=mv.get("grund"),
+                        immer=immer)
 
 
 def _wd_sl_payouts(ids):
@@ -14347,7 +14484,11 @@ def _wd_sl_schutz_bal_payout(konten, payout):
     unverändert (Takt wie vor LS1). Tradeify Live (echtgeld) nie."""
     try:
         schutz = _wd_sl_schutz_lesen()
-        ks = [a for a in konten or () if a and a.get("id") and schutz and wd_sl_fest_schluessel(schutz, a)]
+        # LS2 (01.12.2026): ist der Recovery-Liq-Schutz eingerichtet, kann JEDES Konto (jede Firma) einen Recovery-Trade bekommen, den dieselbe Sperre
+        # „Balance vor dem letzten Payout gelesen“ hält — darum dann alle übergebenen Konten strenger nachlesen (sonst bliebe so ein Plan liegen, bis jemand
+        # die Balance von Hand liest). Ohne den Eintrag wie LS1b nur die Liq-Schutz-Firmen.
+        rc = wd_sl_schutz_rc(schutz)
+        ks = [a for a in konten or () if a and a.get("id") and (rc or (schutz and wd_sl_fest_schluessel(schutz, a)))]
         if not ks:
             return payout
         ids = sorted({str(a["id"]) for a in ks})
@@ -14713,7 +14854,10 @@ def wd_sl_nach_kandidat(p, jetzt):
 
 def wd_sl_nach_rechnen(regel, p, acc, liq_regeln, fruehere, rnd=None, jetzt_iso=None):
     """REIN RECHNEND (testbar): neues wd_sl (+ master_sl | None) für einen Rückfall-Plan — genau wie POST /admin/wd-plaene: Recoverer/Ausgleich ohne Würfel,
-    sonst wd_sl_fuer_plan; Rechenfehler → ohne SL mit Grund. Markiert die Herkunft (quelle 'nachgewuerfelt', at). Der Grund ist danach nie mehr der Rückfall."""
+    sonst wd_sl_fuer_plan; Rechenfehler → ohne SL mit Grund. Markiert die Herkunft (quelle 'nachgewuerfelt', at). Der Grund ist danach nie mehr der Rückfall.
+    LS2 (01.12.2026): ist der Recovery-Liq-Schutz eingerichtet (sl_wuerfel.liq_schutz_recovery), kommt ein Recovery-Trade hier gar nicht mehr an —
+    wd_sl_nach_tick rechnet ihn vorher über wd_sl_recovery_fuer_plan; „Recoverer/Ausgleich — kein Würfel“ schreibt diese Funktion dann nur noch für
+    Live-Konten (accounts.echtgeld, vom Liq-Schutz ausgenommen) bzw. solange der Eintrag fehlt."""
     p = p or {}
     bl = p.get("mt5_baseline") if isinstance(p.get("mt5_baseline"), dict) else {}
     if wd_ist_recoverer_plan(p):
@@ -14741,7 +14885,9 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
     fest = _wd_sl_fest_lesen() if "_wd_sl_fest_lesen" in globals() else {}   # FT2: feste SL je Firma auch bei Würfel aus; get: ältere Selftest-Lader
     schutz = _wd_sl_schutz_lesen() if "_wd_sl_schutz_lesen" in globals() else {}   # LS1: Liq-Schutz je Firma (Tradeify), auch bei Würfel aus
     # LS1b: schutz None = Einstellung nicht lesbar → unten bleiben die Firmen aus WD_SL_SCHUTZ_UNLESBAR_FIRMEN in diesem Takt unangetastet (kein Würfel)
-    if not regel and not fest and not schutz:
+    # LS2: Recovery-Eintrag aus derselben Lesung — None = nicht lesbar (Recovery-Trades bleiben unten unangetastet), {} = nicht eingerichtet (alles wie vor LS2)
+    rc = wd_sl_schutz_rc(schutz) if "wd_sl_schutz_rc" in globals() else {}
+    if not regel and not fest and not schutz and not rc:
         return {"aus": True}
     rows = sb_select("trade_plans", {"select": "*", "status": "eq.planned", "mt5_baseline->wd_sl->>grund": f"eq.{WD_SL_RUECKFALL_GRUND}",
                                      "start_um_gestartet_at": "is.null", "started_at": "is.null",
@@ -14798,10 +14944,33 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
             # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026): vor Ausgleich/Würfel, fail-closed wie der feste SL — Daten unklar → nächster Takt; Puffer zu klein →
             # Plan verbrauchen (heute kein Trade auf diesem Konto); „ohne SL“ gibt es nur für Konten ohne Payout über der Plus-Schwelle.
             # LS1b: wd_sl_schutz_konto nimmt Tradeify Live (echtgeld) aus — die laufen unten weiter wie vor LS1
+            # LS2 (R3): Recovery-Trade einer Liq-Schutz-Firma → dieselbe Regel der Firma, dazu „ab immer_ab_mnq MNQ immer SL“ (wd_sl_recovery_fuer_plan)
             try:
-                ws = wd_sl_schutz_fuer_plan(wd_sl_schutz_konto(schutz, acc), p, acc, liq, frueher, rnd=rnd)
+                ws = (wd_sl_recovery_fuer_plan(wd_sl_schutz_konto(schutz, acc), rc, p, acc, liq, frueher, rnd=rnd) if (rc and wd_sl_recovery_konto(rc, p, acc))
+                      else wd_sl_schutz_fuer_plan(wd_sl_schutz_konto(schutz, acc), p, acc, liq, frueher, rnd=rnd))
             except Exception as e:
                 out["uebersprungen"].append({"id": pid, "grund": f"Liq-Schutz: {type(e).__name__} — nächster Takt"})
+                continue
+            if ws.get("sperre") and ws.get("sperre_art") != "puffer":
+                out["uebersprungen"].append({"id": pid, "grund": ws.get("grund")})
+                continue
+            ws = dict(ws, quelle="nachgewuerfelt", nach_at=jetzt_iso)
+            usd = None if (ws.get("sperre") or ws.get("ohne")) else ws.get("usd")
+            if ws.get("sperre"):
+                ws = dict(ws, verbraucht_at=jetzt_iso)
+        elif rc is None and "wd_ist_recovery_plan" in globals() and wd_ist_recovery_plan(p) and acc.get("echtgeld") is not True:
+            # LS2: Einstellung nicht lesbar → ein Recovery-Trade (jede Firma) fällt NICHT still auf „kein Würfel“ = ohne SL zurück; die Rückfall-Marke bleibt
+            # (der Tab startet ihn so nicht, wdSlFestPflicht), nächster Takt. Kostet auch vor dem Einspielen der Einstellung nur diesen einen Takt.
+            out["uebersprungen"].append({"id": pid, "grund": WD_SL_RC_GRUND_UNLESBAR + " (nächster Takt)"})
+            continue
+        elif rc and wd_sl_recovery_konto(rc, p, acc):
+            # LS2 RECOVERY-LIQ-SCHUTZ (Finn 01.12.2026: „bei Recovery Trades allgemein sowieso immer … ab 5 MNQ immer … auch bei einem NQ immer SL“): Firma OHNE
+            # liq_schutz-Eintrag (Apex-Recoverer, Lucid-Ausgleich) — vor „kein Würfel“, fail-closed wie oben: Daten unklar → nächster Takt, Abstand zu klein →
+            # Plan verbrauchen, „ohne SL“ nur ohne Payout über der Plus-Schwelle mit weniger als immer_ab_mnq MNQ. Live-Konten nimmt wd_sl_recovery_konto aus.
+            try:
+                ws = wd_sl_recovery_fuer_plan(None, rc, p, acc, liq, frueher, rnd=rnd)
+            except Exception as e:
+                out["uebersprungen"].append({"id": pid, "grund": f"Liq-Schutz Recovery: {type(e).__name__} — nächster Takt"})
                 continue
             if ws.get("sperre") and ws.get("sperre_art") != "puffer":
                 out["uebersprungen"].append({"id": pid, "grund": ws.get("grund")})
@@ -19795,10 +19964,12 @@ def admin_wd_plaene():
         # FT2 (11.11.2026): feste SL je Firma (sl_wuerfel.firmen) eigens gelesen — ein Kontext-Fehler sperrt diese Firmen (sl_fest_fehler), statt ohne SL zu planen
         sl_fest = _wd_sl_fest_lesen() if "_wd_sl_fest_lesen" in globals() else {}   # get: ältere Selftest-Lader ziehen admin_wd_plaene ohne die FT2-Helfer (Prüfer S2)
         sl_schutz = _wd_sl_schutz_lesen() if "_wd_sl_schutz_lesen" in globals() else {}   # LS1: Liq-Schutz je Firma (Tradeify)
+        # LS2 (Finn 01.12.2026): Recovery-Liq-Schutz aller Firmen aus derselben Lesung — None = nicht lesbar, {} = nicht eingerichtet (wie vor LS2)
+        sl_rc = wd_sl_schutz_rc(sl_schutz) if "wd_sl_schutz_rc" in globals() else {}
         sl_fest_fehler = None
         try:
             sl_regel, sl_konten, sl_liq, sl_frueher = _wd_sl_kontext(
-                sorted({str((r or {}).get("master_account_id") or "") for r in rows[:200]} - {""}), mit_fest=bool(sl_fest or sl_schutz))
+                sorted({str((r or {}).get("master_account_id") or "") for r in rows[:200]} - {""}), mit_fest=bool(sl_fest or sl_schutz) or bool(sl_rc))
         except Exception as e:
             print(f"[wd-sl-wuerfel] ⚠️ Kontext: {type(e).__name__}: {e} — Würfel in diesem Lauf aus", flush=True)
             sl_regel, sl_konten, sl_liq, sl_frueher = None, {}, [], []
@@ -19923,11 +20094,38 @@ def admin_wd_plaene():
                     # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026: „dass Funded Accounts nicht mehr geblowt werden können … auf allen Winning-Day-Konten“): vor
                     # Ausgleich und Würfel, unabhängig vom globalen Schalter. Jede Unsicherheit = kein Plan mit Grund (nächster Lauf), Puffer zu klein = heute kein Trade.
                     # LS1b: wd_sl_schutz_konto nimmt Tradeify Live (echtgeld) aus
+                    # LS2 (R3): Recovery-Trade (Ausgleich) einer Liq-Schutz-Firma → dieselbe Regel, dazu „ab immer_ab_mnq MNQ immer SL“
                     try:
-                        wd_sl = (wd_sl_schutz_fuer_plan(wd_sl_schutz_konto(sl_schutz, sl_konten.get(mid) or acc[0]), body, sl_konten.get(mid), sl_liq, sl_frueher)
-                                 if not sl_fest_fehler else {"ohne": True, "sperre": True, "grund": f"Liq-Schutz: {sl_fest_fehler} — kein Plan"})
+                        if sl_fest_fehler:
+                            wd_sl = {"ohne": True, "sperre": True, "grund": f"Liq-Schutz: {sl_fest_fehler} — kein Plan"}
+                        elif sl_rc and wd_sl_recovery_konto(sl_rc, body, sl_konten.get(mid) or acc[0]):
+                            wd_sl = wd_sl_recovery_fuer_plan(wd_sl_schutz_konto(sl_schutz, sl_konten.get(mid) or acc[0]), sl_rc, body, sl_konten.get(mid), sl_liq, sl_frueher)
+                        else:
+                            wd_sl = wd_sl_schutz_fuer_plan(wd_sl_schutz_konto(sl_schutz, sl_konten.get(mid) or acc[0]), body, sl_konten.get(mid), sl_liq, sl_frueher)
                     except Exception as e:
                         wd_sl = {"ohne": True, "sperre": True, "grund": f"Liq-Schutz: Rechenfehler ({type(e).__name__}) — kein Plan"}
+                    if wd_sl.get("sperre"):
+                        if wd_sl.get("sperre_art") != "puffer":
+                            print(f"[wd-sl-schutz] {mid[:8]}: {wd_sl.get('grund')}", flush=True)
+                        uebersprungen.append({"master_account_id": mid, "grund": (wd_sl.get("grund") if wd_sl.get("sperre_art") == "puffer" else WD_GRUND_SL_DATEN)}); continue
+                    body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl=wd_sl)
+                    if not wd_sl.get("ohne") and wd_sl.get("usd"):
+                        body["master_sl"] = wd_sl["usd"]
+                elif sl_rc is None and "wd_ist_recovery_plan" in globals() and wd_ist_recovery_plan(body) and (sl_konten.get(mid) or acc[0]).get("echtgeld") is not True:
+                    # LS2: Einstellung nicht lesbar (≠ nicht eingerichtet) → für einen Recovery-Trade (jede Firma) KEIN Plan in diesem Lauf, statt still
+                    # „Recoverer/Ausgleich — kein Würfel“ = ohne SL; normale WDs und Live-Konten laufen weiter
+                    print(f"[wd-sl-schutz] {mid[:8]}: {WD_SL_RC_GRUND_UNLESBAR}", flush=True)
+                    uebersprungen.append({"master_account_id": mid, "grund": WD_GRUND_SL_DATEN}); continue
+                elif sl_rc and wd_sl_recovery_konto(sl_rc, body, sl_konten.get(mid) or acc[0]):
+                    # LS2 RECOVERY-LIQ-SCHUTZ (Finn 01.12.2026: „bei Recovery Trades allgemein sowieso immer: Sobald ein Account … weniger als 7.500 hat, dann Stop
+                    # Loss … Ab 5 MNQ immer alles aufwärts, auch bei einem NQ immer SL“): Recoverer/Ausgleich einer Firma OHNE liq_schutz-Eintrag (Apex, Lucid) —
+                    # nach dem festen SL und dem Liq-Schutz der Firma, VOR „kein Würfel“. Fail-closed wie LS1: Unsicherheit = kein Plan (nächster Lauf),
+                    # Abstand zu klein = heute kein Trade. body trägt Menge und Symbol (master_contracts, master_symbol nach _wd_plan_v2) und die Marken.
+                    try:
+                        wd_sl = (wd_sl_recovery_fuer_plan(None, sl_rc, body, sl_konten.get(mid), sl_liq, sl_frueher)
+                                 if not sl_fest_fehler else {"ohne": True, "sperre": True, "grund": f"Liq-Schutz Recovery: {sl_fest_fehler} — kein Plan"})
+                    except Exception as e:
+                        wd_sl = {"ohne": True, "sperre": True, "grund": f"Liq-Schutz Recovery: Rechenfehler ({type(e).__name__}) — kein Plan"}
                     if wd_sl.get("sperre"):
                         if wd_sl.get("sperre_art") != "puffer":
                             print(f"[wd-sl-schutz] {mid[:8]}: {wd_sl.get('grund')}", flush=True)
