@@ -14065,7 +14065,21 @@ def wd_sl_fest(spanne, puffer, balance=None, liq_balance=None, rnd=None, grund=N
 #   · sonst → SL
 #   SL $ = Puffer (Balance − Liq, hf_wd_master_verlust) − Zufall aus vor_liq → im Verlustfall landet die Balance vor_liq $ über der Liquidation.
 # FAIL-CLOSED wie der feste SL: Daten unklar → kein Plan in diesem Lauf; Puffer zu klein für einen SL ≥ WD_SL_FEST_MIN_USD → heute kein Trade.
+# LS1b (Prüfer-Befunde, Finn 01.12.2026):
+#   · BALANCE VOR DEM PAYOUT: ein Payout zieht die Balance ohne Trade ab. Beleg trade_plans 01.11.–01.12.: 14 von 122 Tradeify-WD-Plänen trugen wd_sl.balance
+#     2.978–5.000 $ über der echten Start-Balance (tv.balance_start), jedes Mal die Schluss-Balance des letzten Trades VOR dem Payout — der SL läge dann hinter
+#     der echten Liquidation. Darum: jüngstes Payout-Ereignis des Kontos (wd_sl_payout_stand) nicht älter als die Balance-Lesung → Balance unbekannt (Sperre daten).
+#   · TRADEIFY LIVE (accounts.echtgeld, Elite Live, 0-basiert) ist nie im Liq-Schutz (wd_sl_schutz_konto) — dort gilt alles wie vor LS1.
+#   · Balance bekannt, aber nicht über der Liquidation → Sperre „puffer“ (heute kein Trade), nicht „daten“ (das versuchte es endlos mit falschem Grund).
+#   · Einstellung nicht lesbar ≠ nicht eingerichtet: _wd_sl_schutz_lesen gibt dann None, die Aufrufer lassen die Firmen aus WD_SL_SCHUTZ_UNLESBAR_FIRMEN aus.
 WD_SL_SCHUTZ_REGEL = "liq_schutz"
+# Einstellung nicht lesbar und kein Stand im Speicher (Neustart + Aussetzer): für diese Farmer-Schlüssel in dem Lauf KEIN Plan / kein Nachwürfeln, statt sie in den
+# Zufalls-SL (50 % ohne SL) fallen zu lassen. Fest hinterlegt, weil die Einstellung in genau diesem Fall nicht sagen kann, wer geschützt ist; alle anderen Firmen
+# laufen weiter. Gilt auch, bevor sql/2026-12-01_ls1_tradeify_liq_schutz.sql eingespielt ist (dann kostet ein solcher Aussetzer Tradeify einen Lauf).
+WD_SL_SCHUTZ_UNLESBAR_FIRMEN = ("tradeify",)
+WD_SL_SCHUTZ_GRUND_UNLESBAR = "Liq-Schutz: Einstellung nicht lesbar — kein Plan"
+WD_SL_SCHUTZ_GRUND_PAYOUT = "Balance vor dem letzten Payout gelesen — erst neu lesen"
+WD_SL_PAYOUT_TZ_SPIEL_H = 14    # ein reines Datum (ohne Uhrzeit, Ortszeit des Eintragenden) beginnt frühestens 14 h vor 00:00 UTC desselben Tages (UTC+14)
 
 
 def wd_sl_schutz_cfg(roh):
@@ -14088,7 +14102,8 @@ _wd_sl_schutz_cache = {"wert": None, "at": 0.0}
 
 
 def _wd_sl_schutz_lesen():
-    """wd_farmer_regeln.sl_wuerfel.liq_schutz → wd_sl_schutz_cfg, unabhängig von sl_wuerfel.an. Lesefehler → letzter guter Stand (≤ WD_SL_FEST_ALT_S), sonst {}."""
+    """wd_farmer_regeln.sl_wuerfel.liq_schutz → wd_sl_schutz_cfg, unabhängig von sl_wuerfel.an. Lesefehler → letzter guter Stand (≤ WD_SL_FEST_ALT_S), sonst None.
+    LS1b: None = NICHT LESBAR (≠ {} = nicht eingerichtet) — die Aufrufer lassen dann die Firmen aus WD_SL_SCHUTZ_UNLESBAR_FIRMEN aus (wd_sl_schutz_unlesbar)."""
     try:
         rows = sb_select("wd_farmer_regeln", {"select": "sl_wuerfel", "id": "eq.1"}) or []
         roh = rows[0].get("sl_wuerfel") if rows else None
@@ -14101,12 +14116,87 @@ def _wd_sl_schutz_lesen():
         print(f"[wd-sl-schutz] ⚠️ nicht lesbar ({type(e).__name__}) — letzter Stand", flush=True)
         if _wd_sl_schutz_cache["wert"] is not None and time.time() - _wd_sl_schutz_cache["at"] <= WD_SL_FEST_ALT_S:
             return _wd_sl_schutz_cache["wert"]
-        return {}
+        return None
+
+
+def wd_sl_schutz_konto(schutz, acc):
+    """REIN (testbar, LS1b): Liq-Schutz-Eintrag für dieses Konto oder None — Schlüssel wie der Farmer (wd_sl_fest_schluessel). Tradeify Live (accounts.echtgeld,
+    Elite Live, 0-basierte Balance z. B. 3.642 $; fdp_wd_schluessel macht daraus ebenfalls „tradeify“) ist NIE im Liq-Schutz: Kontogröße + 100 als Liq gilt dort
+    nicht, das Konto läuft weiter genau wie vor LS1."""
+    if not schutz or not acc or acc.get("echtgeld") is True:
+        return None
+    return wd_sl_fest_schluessel(schutz, acc)
+
+
+def wd_sl_schutz_unlesbar(schutz, acc):
+    """REIN (testbar, LS1b): True = die Einstellung war nicht lesbar (schutz None) UND das Konto gehört zu einer Firma, die im Liq-Schutz stehen kann
+    (WD_SL_SCHUTZ_UNLESBAR_FIRMEN, kein Tradeify Live) → in diesem Lauf kein Plan / kein Nachwürfeln. Andere Firmen bleiben unberührt."""
+    if schutz is not None or not acc or acc.get("echtgeld") is True:
+        return False
+    return fdp_wd_schluessel(acc.get("firm"), _wd_konto_groesse(acc)) in WD_SL_SCHUTZ_UNLESBAR_FIRMEN
+
+
+def wd_sl_balance_at(acc, fruehere):
+    """REIN RECHNEND (testbar, LS1b): Zeitpunkt (ISO-Text | None) der Balance, die wd_sl_balance wählt — dieselbe Wahl: tv_balance_at, wenn nach dem Ende des
+    letzten Trades gelesen, sonst dessen ended_at (Schluss-Balance dieses Trades)."""
+    a = acc or {}
+    tv_at, aid = str(a.get("tv_balance_at") or ""), str(a.get("id") or "")
+    letzt = max((f for f in fruehere or () if str(f.get("master_account_id") or "") == aid and f.get("ended_at")),
+                key=lambda f: str(f["ended_at"]), default=None)
+    if letzt is not None and (not tv_at or tv_at <= str(letzt["ended_at"])):
+        return str(letzt["ended_at"])
+    return tv_at or None
+
+
+def wd_sl_payout_stand(ids, tx_rows, pp_rows):
+    """REIN RECHNEND (testbar, LS1b): {konto_id: {"n": Zahl angekommener Payouts, "zuletzt": ISO des jüngsten Payout-Ereignisses | None}}.
+    n wie LS1: transactions kind payout, mindestens 1 bei einer pending_payouts-Zeile mit status received.
+    zuletzt = der späteste Zeitpunkt, an dem Prophos von einem Payout dieses Kontos erfuhr — JEDER Status (angefragt, approved, erhalten), denn die Firma bucht
+    irgendwann zwischen Anfrage und Auszahlung ab (Beleg 11/2026: Anfrage 17.11., approved 20.11., erhalten 21.11., Balance am 23.11. um 2.978 $ tiefer):
+      · genaue Zeitstempel: pending_payouts created_at / updated_at / approved_at, transactions created_at
+      · reine Datumsfelder (pending_payouts requested_at / received_at, transactions occurred_at — Ortszeit des Eintragenden, ohne Uhrzeit): zählen nur, wenn
+        das Datum SICHER nach allen genauen Zeitstempeln derselben Zeile liegt (00:00 UTC des Tages − WD_SL_PAYOUT_TZ_SPIEL_H > jüngster genauer Stempel, also
+        ein vor- oder von Hand datierter Eintrag) — dann vorsichtig als ENDE dieses Tages (Folgetag 00:00 UTC). Sonst trägt die Zeile ihren genauen Stempel und
+        das Datum sagt nichts Späteres; ein Datum blind als Tagesende zu lesen hieße, dass eine Lesung eine Stunde nach dem Abhaken bis zum nächsten Tag nicht
+        zählt (jeder Payout kostete einen Winning Day).
+    Eine Balance-Lesung NACH zuletzt gibt das Konto wieder frei (wd_sl_schutz_fuer_plan); der Balance-Takt liest dafür von selbst nach (_wd_sl_schutz_bal_payout)."""
+    def zeit(genau, tage):
+        ts = [t for t in (_ap_ts(x) for x in genau if x) if t is not None]
+        g = max(ts, default=None)
+        out = g
+        for d in tage:
+            d0 = _ap_ts(str(d)[:10] + "T00:00:00+00:00") if d else None
+            if d0 is None or (g is not None and d0 - timedelta(hours=WD_SL_PAYOUT_TZ_SPIEL_H) <= g):
+                continue
+            ende = d0 + timedelta(days=1)
+            out = ende if out is None or ende > out else out
+        return out
+    stand = {str(k): {"n": 0, "zuletzt": None} for k in ids or ()}
+
+    def merk(aid, t):
+        s = stand.get(aid)
+        if s is not None and t is not None and (s["zuletzt"] is None or t > s["zuletzt"]):
+            s["zuletzt"] = t
+    for z in tx_rows or ():
+        aid = str(z.get("account_id") or "")
+        if aid in stand:
+            stand[aid]["n"] += 1
+            merk(aid, zeit([z.get("created_at")], [z.get("occurred_at")]))
+    for z in pp_rows or ():
+        aid = str(z.get("account_id") or "")
+        if aid in stand:
+            if z.get("status") == "received":
+                stand[aid]["n"] = max(stand[aid]["n"], 1)
+            merk(aid, zeit([z.get("created_at"), z.get("updated_at"), z.get("approved_at")], [z.get("requested_at"), z.get("received_at")]))
+    for s in stand.values():
+        s["zuletzt"] = s["zuletzt"].astimezone(timezone.utc).isoformat() if s["zuletzt"] is not None else None
+    return stand
 
 
 def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts_n=None, rnd=None, grund=None):
     """REIN RECHNEND (testbar, LS1): Liq-Schutz-SL → mt5_baseline.wd_sl. payouts_n None = unbekannt → wie „hatte Payout“ (SL). plus = Balance − Kontogröße
-    (None = unbekannt → SL). Puffer unbekannt/≤ 0 → sperre (daten); SL nach Abzug von vor_liq < WD_SL_FEST_MIN_USD → sperre (puffer)."""
+    (None = unbekannt → SL). Puffer unbekannt → sperre (daten); Puffer ≤ 0 (Balance bekannt, nicht über der Liq) oder SL nach Abzug von vor_liq <
+    WD_SL_FEST_MIN_USD → sperre (puffer)."""
     rnd = rnd or random
     lo, hi = float(cfg["vor_liq"][0]), float(cfg["vor_liq"][1])
     ab = cfg.get("ohne_ab_plus")
@@ -14114,9 +14204,11 @@ def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts
     out = {"ohne": True, "stufe": None, "pct": None, "usd": None, "puffer": (round(p, 2) if p is not None else None), "balance": _wd_num(balance),
            "liq_balance": _wd_num(liq_balance), "regel": WD_SL_SCHUTZ_REGEL, "vor_liq_spanne": [lo, hi], "payouts_n": payouts_n,
            "plus": (round(float(plus), 2) if plus is not None else None)}
-    if p is None or p <= 0:
-        return dict(out, sperre=True, sperre_art="daten" if p is None else "puffer",
-                    grund=f"Liq-Schutz: Abstand zur Liquidation unbekannt bzw. ≤ 0 ({grund or 'kein gültiger Puffer'}) — kein Plan")
+    if p is None:
+        return dict(out, sperre=True, sperre_art="daten", grund=f"Liq-Schutz: Abstand zur Liquidation unbekannt ({grund or 'kein gültiger Puffer'}) — kein Plan")
+    if p <= 0:
+        # LS1b: Balance bekannt und nicht über der Liquidation → heute kein Trade (Plan wird im Takt verbraucht), ehrlicher Grund statt „Daten nicht lesbar“
+        return dict(out, sperre=True, sperre_art="puffer", grund=f"Liq-Schutz: {grund or 'Balance liegt nicht über der Liquidation'} — kein Trade")
     hat_payout = payouts_n is None or payouts_n > 0
     if not hat_payout and ab is not None and plus is not None and float(plus) > ab:
         return dict(out, grund=f"Liq-Schutz: ohne SL — {float(plus):,.0f} $ Plus (über {ab:,.0f} $), noch kein Payout".replace(",", "."))
@@ -14133,10 +14225,14 @@ def wd_sl_schutz(cfg, puffer, balance=None, liq_balance=None, plus=None, payouts
 
 def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None):
     """REIN RECHNEND (testbar, LS1): Liq-Schutz-SL eines WD-Plans — FAIL-CLOSED wie wd_sl_fest_fuer_plan: frühere Trades/Konto/liq_regeln/Balance unklar →
-    sperre (art daten: nächster Lauf). Puffer = hf_wd_master_verlust (Balance − Liq wie Radar und WD-Hedge), Plus = Balance − Kontogröße."""
-    def zu(grund):
-        return {"ohne": True, "sperre": True, "sperre_art": "daten", "stufe": None, "pct": None, "usd": None, "puffer": None, "balance": None, "liq_balance": None,
-                "regel": WD_SL_SCHUTZ_REGEL, "grund": f"Liq-Schutz: {grund} — kein Plan"}
+    sperre (art daten: nächster Lauf). Puffer = hf_wd_master_verlust (Balance − Liq wie Radar und WD-Hedge), Plus = Balance − Kontogröße.
+    LS1b: acc trägt payouts_n + payout_zuletzt (_wd_sl_konten_select). Fehlt payout_zuletzt (Payouts nicht lesbar) → sperre daten: ohne den Payout-Stand ist
+    nicht belegbar, dass die Balance nach dem letzten Payout gelesen wurde; der Lesefehler ist ein Aussetzer, der nächste Lauf/Takt versucht es wieder (kein
+    Dauerzustand). Jüngster Payout nicht älter als die Balance-Lesung (wd_sl_balance_at) → sperre daten, bis eine Lesung NACH dem Payout da ist. Balance
+    bekannt, aber nicht über der Liq (hf_wd_master_verlust unter_liq) → sperre puffer (heute kein Trade)."""
+    def zu(grund, art="daten", **mehr):
+        return dict({"ohne": True, "sperre": True, "sperre_art": art, "stufe": None, "pct": None, "usd": None, "puffer": None, "balance": None, "liq_balance": None,
+                     "regel": WD_SL_SCHUTZ_REGEL, "grund": f"Liq-Schutz: {grund} — " + ("kein Trade" if art == "puffer" else "kein Plan")}, **mehr)
     if fruehere is None:
         return zu(WD_SL_GRUND_FRUEHER)
     if not acc:
@@ -14146,31 +14242,66 @@ def wd_sl_schutz_fuer_plan(cfg, plan, acc, liq_regeln, fruehere, rnd=None):
     bal, bal_grund = wd_sl_balance(acc, fruehere)
     if bal is None:
         return zu(bal_grund or "keine Balance")
+    if "payout_zuletzt" not in acc:
+        return zu("Payouts nicht lesbar")
+    if acc.get("payout_zuletzt"):
+        po, gelesen = _ap_ts(str(acc["payout_zuletzt"])), _ap_ts(wd_sl_balance_at(acc, fruehere))
+        if po is None or gelesen is None or gelesen <= po:
+            return zu(WD_SL_SCHUTZ_GRUND_PAYOUT, payout_zuletzt=acc.get("payout_zuletzt"))
     mv = hf_wd_master_verlust(liq_regeln, dict(acc, tv_balance=bal), dict(plan or {}, konto_typ="winning_days", winning_day=True), None, fruehere)
     puffer = _wd_num(mv.get("usd"))
+    if puffer is None and mv.get("unter_liq") is True:
+        return zu(mv.get("grund") or "Balance liegt nicht über der Liquidation", "puffer", balance=bal, liq_balance=_wd_num(mv.get("liq")), puffer=0.0)
     liq = round(bal - puffer, 2) if puffer is not None else None
     g = _wd_konto_groesse(acc)
     pn = acc.get("payouts_n")
     return wd_sl_schutz(cfg, puffer, bal, liq, (bal - g) if g else None, None if (pn is None or isinstance(pn, bool)) else _wd_num(pn), rnd=rnd, grund=mv.get("grund"))
 
 
-def _wd_sl_payouts_n(ids):
-    """LS1: {konto_id: Zahl angekommener Payouts} aus transactions (kind payout) + pending_payouts (status received). Lesefehler → {} (dann gilt je Konto
-    „unbekannt“ = SL immer, die sichere Seite)."""
-    out = {}
+def _wd_sl_payouts(ids):
+    """LS1/LS1b: wd_sl_payout_stand für diese Konten aus transactions (kind payout) + pending_payouts (JEDER Status — auch eine offene Anfrage kann schon
+    abgebucht sein). Lesefehler → None: die Konten tragen dann weder payouts_n noch payout_zuletzt, der Liq-Schutz sperrt (daten, nächster Lauf)."""
+    tx, pp = [], []
     try:
         for i in range(0, len(ids), 80):
             teil = ",".join(ids[i:i + 80])
-            n = {k: 0 for k in ids[i:i + 80]}
-            for z in sb_select("transactions", {"select": "account_id", "kind": "eq.payout", "account_id": f"in.({teil})", "limit": "5000"}) or []:
-                n[str(z.get("account_id"))] = n.get(str(z.get("account_id")), 0) + 1
-            for z in sb_select("pending_payouts", {"select": "account_id", "status": "eq.received", "account_id": f"in.({teil})", "limit": "5000"}) or []:
-                n[str(z.get("account_id"))] = max(n.get(str(z.get("account_id")), 0), 1)
-            out.update(n)
+            tx += sb_select("transactions", {"select": "account_id,created_at,occurred_at", "kind": "eq.payout", "account_id": f"in.({teil})", "limit": "5000"}) or []
+            pp += sb_select("pending_payouts", {"select": "account_id,status,created_at,updated_at,approved_at,requested_at,received_at",
+                                                "account_id": f"in.({teil})", "limit": "5000"}) or []
     except Exception as e:
-        print(f"[wd-sl-schutz] ⚠️ Payouts nicht lesbar ({type(e).__name__}) — SL immer", flush=True)
-        return {}
-    return out
+        print(f"[wd-sl-schutz] ⚠️ Payouts nicht lesbar ({type(e).__name__}) — Liq-Schutz sperrt in diesem Lauf", flush=True)
+        return None
+    return wd_sl_payout_stand(ids, tx, pp)
+
+
+def _wd_sl_schutz_bal_payout(konten, payout):
+    """LS1b BALANCE-TAKT: Payout-Ereignisse (ap_payout_ereignis: approved_at, sonst received_at) für Liq-Schutz-Konten auf das strengere payout_zuletzt
+    (wd_sl_payout_stand) anheben → der Takt liest die Balance nach JEDEM Payout-Ereignis nach, das den Liq-Schutz sperrt. Ohne das bliebe ein Konto gesperrt,
+    dessen Balance zwar nach dem approved, aber vor dem „Erhalten“-Klick gelesen wurde (der Takt hielte sie für live, der Liq-Schutz nicht). Nur Lesen, Deckel
+    und Abstand je Konto wie überall (_ap_bal_auto_senden). Kein Liq-Schutz eingerichtet/lesbar, kein passendes Konto oder irgendein Fehler → payout
+    unverändert (Takt wie vor LS1). Tradeify Live (echtgeld) nie."""
+    try:
+        schutz = _wd_sl_schutz_lesen()
+        ks = [a for a in konten or () if a and a.get("id") and schutz and wd_sl_fest_schluessel(schutz, a)]
+        if not ks:
+            return payout
+        ids = sorted({str(a["id"]) for a in ks})
+        live = set()
+        for i in range(0, len(ids), 80):
+            live |= {str(z.get("id")) for z in sb_select("accounts", {"select": "id", "echtgeld": "is.true", "id": "in.(" + ",".join(ids[i:i + 80]) + ")"}) or []}
+        ids = [k for k in ids if k not in live]
+        stand = _wd_sl_payouts(ids) if ids else None
+        if not stand:
+            return payout
+        out = dict(payout or {})
+        for k, s in stand.items():
+            t = _ap_ts(s.get("zuletzt"))
+            if t is not None and (out.get(k) is None or t > out[k]):
+                out[k] = t
+        return out
+    except Exception as e:
+        print(f"[wd-sl-schutz] ⚠️ Balance-Takt: Payout-Stand nicht lesbar ({type(e).__name__}) — Takt wie bisher", flush=True)
+        return payout
 
 
 def wd_sl_wuerfeln(regel, puffer, balance=None, liq_balance=None, rnd=None, grund=None):
@@ -14424,18 +14555,23 @@ def _wd_sl_wuerfel_lesen():
 
 def _wd_sl_konten_select(params):
     """accounts für den WD-SL mit DL2-Konto-Limit dll_usd (11.11.2026); fehlt die Spalte noch (sql/2026-11-11_dl2_konto_dll.sql nicht eingespielt) → ohne sie wie bisher."""
+    # LS1b (01.12.2026): echtgeld (Tradeify Live) immer mit — der Liq-Schutz nimmt Live-Konten aus (wd_sl_schutz_konto); die Spalte gibt es seit TL1
+    params = dict(params, select=params["select"] + ",echtgeld")
     try:
         rows = sb_select("accounts", dict(params, select=params["select"] + ",dll_usd"))
     except Exception as e:
         if "dll_usd" not in str(getattr(getattr(e, "response", None), "text", "") or e):
             raise
         rows = sb_select("accounts", params)
-    # LS1 (01.12.2026): Zahl der angekommenen Payouts je Konto für den Liq-Schutz (payouts_n; nicht lesbar → Schlüssel fehlt = unbekannt = SL immer)
-    if rows and "_wd_sl_payouts_n" in globals():
-        pn = _wd_sl_payouts_n([str(a.get("id")) for a in rows if a.get("id")])
+    # LS1 (01.12.2026): Payout-Stand je Konto für den Liq-Schutz — payouts_n (Zahl) + LS1b payout_zuletzt (jüngstes Ereignis, None = keins). Nicht lesbar →
+    # beide Schlüssel fehlen = unbekannt → wd_sl_schutz_fuer_plan sperrt (daten); andere Regeln (Würfel, fester SL) lesen die Schlüssel nicht
+    if rows and "_wd_sl_payouts" in globals():
+        ps = _wd_sl_payouts([str(a.get("id")) for a in rows if a.get("id")]) or {}
         for a in rows:
-            if str(a.get("id")) in pn:
-                a["payouts_n"] = pn[str(a.get("id"))]
+            s = ps.get(str(a.get("id")))
+            if s:
+                a["payouts_n"] = s["n"]
+                a["payout_zuletzt"] = s["zuletzt"]
     return rows
 
 
@@ -14539,6 +14675,7 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
     regel, _q = _wd_sl_wuerfel_lesen()
     fest = _wd_sl_fest_lesen() if "_wd_sl_fest_lesen" in globals() else {}   # FT2: feste SL je Firma auch bei Würfel aus; get: ältere Selftest-Lader
     schutz = _wd_sl_schutz_lesen() if "_wd_sl_schutz_lesen" in globals() else {}   # LS1: Liq-Schutz je Firma (Tradeify), auch bei Würfel aus
+    # LS1b: schutz None = Einstellung nicht lesbar → unten bleiben die Firmen aus WD_SL_SCHUTZ_UNLESBAR_FIRMEN in diesem Takt unangetastet (kein Würfel)
     if not regel and not fest and not schutz:
         return {"aus": True}
     rows = sb_select("trade_plans", {"select": "*", "status": "eq.planned", "mt5_baseline->wd_sl->>grund": f"eq.{WD_SL_RUECKFALL_GRUND}",
@@ -14588,11 +14725,16 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
                 # Prüfer 2 SOLLTE 2: Puffer heute zu klein → den Plan VERBRAUCHEN (Claim-Art 'verbrauch' wie „verpasst“) statt ihn ungestartet stehen zu lassen —
                 # er hielte sonst die Kette der ID (suKetteFrei) den ganzen Tag auf; der DB-Riegel lässt Verbrauchs-Claims durch
                 ws = dict(ws, verbraucht_at=jetzt_iso)
-        elif schutz and wd_sl_fest_schluessel(schutz, acc):
+        elif schutz is None and "wd_sl_schutz_unlesbar" in globals() and wd_sl_schutz_unlesbar(schutz, acc):
+            # LS1b: Einstellung nicht lesbar → Tradeify nicht in den Würfel fallen lassen; der Rückfall bleibt stehen (Tab startet ihn nicht), nächster Takt
+            out["uebersprungen"].append({"id": pid, "grund": WD_SL_SCHUTZ_GRUND_UNLESBAR + " (nächster Takt)"})
+            continue
+        elif schutz and wd_sl_schutz_konto(schutz, acc):
             # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026): vor Ausgleich/Würfel, fail-closed wie der feste SL — Daten unklar → nächster Takt; Puffer zu klein →
-            # Plan verbrauchen (heute kein Trade auf diesem Konto); „ohne SL“ gibt es nur für Konten ohne Payout über der Plus-Schwelle
+            # Plan verbrauchen (heute kein Trade auf diesem Konto); „ohne SL“ gibt es nur für Konten ohne Payout über der Plus-Schwelle.
+            # LS1b: wd_sl_schutz_konto nimmt Tradeify Live (echtgeld) aus — die laufen unten weiter wie vor LS1
             try:
-                ws = wd_sl_schutz_fuer_plan(wd_sl_fest_schluessel(schutz, acc), p, acc, liq, frueher, rnd=rnd)
+                ws = wd_sl_schutz_fuer_plan(wd_sl_schutz_konto(schutz, acc), p, acc, liq, frueher, rnd=rnd)
             except Exception as e:
                 out["uebersprungen"].append({"id": pid, "grund": f"Liq-Schutz: {type(e).__name__} — nächster Takt"})
                 continue
@@ -19563,7 +19705,8 @@ def admin_wd_plaene():
                 if not _admin_darf_uid(uid):   # Admin-Gruppen (08.10.2026): Verwalter legt nur für IDs seiner Gruppe an
                     uebersprungen.append({"master_account_id": mid, "grund": "ID nicht in deiner Gruppe"}); continue
                 # Konto muss dieser Person gehören — sonst landet ein Plan im falschen Profil
-                acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type", "id": f"eq.{mid}"})
+                # echtgeld (LS1b, 01.12.2026): Tradeify Live ist nie im Liq-Schutz — auch dann erkennbar, wenn der SL-Kontext (sl_konten) nicht lesbar war
+                acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld", "id": f"eq.{mid}"})
                 if not acc or str(acc[0].get("user_id")) != uid:
                     uebersprungen.append({"master_account_id": mid, "grund": "Konto gehört nicht zu dieser ID"}); continue
                 if sk_ist_konto(acc[0], _sk_u):
@@ -19657,11 +19800,17 @@ def admin_wd_plaene():
                         uebersprungen.append({"master_account_id": mid, "grund": (wd_sl.get("grund") if wd_sl.get("sperre_art") == "puffer" else WD_GRUND_SL_DATEN)}); continue
                     body["mt5_baseline"] = dict(body.get("mt5_baseline") or {}, wd_sl=wd_sl)
                     body["master_sl"] = wd_sl["usd"]
-                elif sl_schutz and wd_sl_fest_schluessel(sl_schutz, sl_konten.get(mid) or acc[0]):
+                elif sl_schutz is None and "wd_sl_schutz_unlesbar" in globals() and wd_sl_schutz_unlesbar(sl_schutz, sl_konten.get(mid) or acc[0]):
+                    # LS1b: Liq-Schutz-Einstellung nicht lesbar (≠ nicht eingerichtet) → für Tradeify KEIN Plan in diesem Lauf, statt Zufalls-SL (50 % ohne SL);
+                    # andere Firmen laufen weiter, Tradeify Live (echtgeld) auch
+                    print(f"[wd-sl-schutz] {mid[:8]}: {WD_SL_SCHUTZ_GRUND_UNLESBAR}", flush=True)
+                    uebersprungen.append({"master_account_id": mid, "grund": WD_GRUND_SL_DATEN}); continue
+                elif sl_schutz and wd_sl_schutz_konto(sl_schutz, sl_konten.get(mid) or acc[0]):
                     # LS1 LIQ-SCHUTZ (Tradeify, Finn 01.12.2026: „dass Funded Accounts nicht mehr geblowt werden können … auf allen Winning-Day-Konten“): vor
-                    # Ausgleich und Würfel, unabhängig vom globalen Schalter. Jede Unsicherheit = kein Plan mit Grund (nächster Lauf), Puffer zu klein = heute kein Trade
+                    # Ausgleich und Würfel, unabhängig vom globalen Schalter. Jede Unsicherheit = kein Plan mit Grund (nächster Lauf), Puffer zu klein = heute kein Trade.
+                    # LS1b: wd_sl_schutz_konto nimmt Tradeify Live (echtgeld) aus
                     try:
-                        wd_sl = (wd_sl_schutz_fuer_plan(wd_sl_fest_schluessel(sl_schutz, sl_konten.get(mid) or acc[0]), body, sl_konten.get(mid), sl_liq, sl_frueher)
+                        wd_sl = (wd_sl_schutz_fuer_plan(wd_sl_schutz_konto(sl_schutz, sl_konten.get(mid) or acc[0]), body, sl_konten.get(mid), sl_liq, sl_frueher)
                                  if not sl_fest_fehler else {"ohne": True, "sperre": True, "grund": f"Liq-Schutz: {sl_fest_fehler} — kein Plan"})
                     except Exception as e:
                         wd_sl = {"ohne": True, "sperre": True, "grund": f"Liq-Schutz: Rechenfehler ({type(e).__name__}) — kein Plan"}
@@ -37080,7 +37229,9 @@ def hf_wd_master_verlust(regeln, acc, plan, kw_firmen=None, fruehere=None):
         return {"grund": regel_text or "keine Liq-Regel für dieses Konto"}
     usd = round(bal - liq, 2)
     if usd <= 0:
-        return {"grund": f"Balance {bal:.2f} $ liegt nicht über der Liq {liq:.2f} $"}
+        # LS1b (01.12.2026): unter_liq + liq dazu — der Liq-Schutz unterscheidet „Balance bekannt, nicht über der Liq“ (heute kein Trade) von fehlenden Daten;
+        # alle anderen Aufrufer lesen weiter nur usd/grund
+        return {"grund": f"Balance {bal:.2f} $ liegt nicht über der Liq {liq:.2f} $", "unter_liq": True, "liq": liq}
     tages = regel is not None and liq == regel and regel_soft
     return {"usd": usd, "art": "daily_loss" if tages else "liq", "tagesstart": ts, "tagesstart_quelle": ts_quelle,
             "text": regel_text if tages else f"Liq bei {liq:.2f} $, vor dem Daily Loss", "dll_schutz": bool(tages and dll_schutz)}
@@ -48729,6 +48880,10 @@ def ap_bal_auto_tick(jetzt, reg=None):
     letzt = ap_letzt_je_konto(plaene)
     # WP3 (23.11.2026): Payout-Ereignisse der geplanten Konten — eine Lesung VOR dem Payout gilt im Takt nicht als live (Fehler → {} = wie vorher)
     payout = _ap_payout_ereignisse({str(p.get("master_account_id") or "") for p in plaene if p.get("status") == "planned"})
+    # LS1b (01.12.2026): Liq-Schutz-Konten (Tradeify-WD) nach JEDEM Payout-Ereignis nachlesen — sonst bliebe ihr WD-Plan gesperrt (Helfer fängt alles selbst)
+    _ls1 = globals().get("_wd_sl_schutz_bal_payout")
+    if _ls1:
+        payout = _ls1([accs[k] for k in {str(p.get("master_account_id") or "") for p in plaene if p.get("status") == "planned"} if k in accs], payout)
     kand = ap_bal_auto_kandidaten(letzter, tag, plaene, accs, letzt, echo_bal, dup_bal, archiv, payout=payout)
     # (C) nie gelesene + (D) ohne Wert gelesene Planer-Konten — ein Read je Takt über alle Planer-Konten, dafür wartet keins mehr auf ↻ von Hand
     konten_neu = _ap_konten_laden({"user_id": in_uids, "account_type": "in.(" + ",".join(AP_TYPEN) + ")"})
@@ -48742,6 +48897,8 @@ def ap_bal_auto_tick(jetzt, reg=None):
     try:
         f_konten, f_letzt = _ap_bal_auto_funded_konten()
         f_payout = _ap_payout_ereignisse([a.get("id") for a in f_konten])   # WP3
+        if _ls1:
+            f_payout = _ls1(f_konten, f_payout)   # LS1b: Liq-Schutz-Konten strenger (jedes Payout-Ereignis), s. _wd_sl_schutz_bal_payout
         for kid, grund in ap_bal_auto_funded(f_konten, f_letzt, set(kand), echo_bal, dup_bal, archiv, payout=f_payout).items():
             kand[kid] = grund
         for a in f_konten:
