@@ -544,7 +544,8 @@ try:
           "(8b) POST R3: Tradeify-Ausgleich 1 NQ → SL, 3 MNQ über 7.500 ohne Payout → ohne SL")
     check((an.get("tn") or {}).get("master_sl") in range(2400, 2701) and "recovery" not in wsb("tn"), "(8b) POST: normaler Tradeify-WD weiter LS1")
     check(wsb("an").get("regel") == "sl_wuerfel" and an["an"].get("master_sl") is None, "(8b) POST R4: normaler Apex-WD weiter über den Würfel")
-    check(wsb("k5").get("grund") == "Ausgleich — kein Würfel", "(8b) POST: Live-Konto mit Ausgleich-Marke wie vor LS2")
+    # TL2 (01.12.2026): der normale WD-Farmer plant Live-Konten (echtgeld) gar nicht mehr — übersprungen mit TL_GRUND_WD (vorher „wie vor LS2“ angelegt)
+    check("k5" in ueb and "k5" not in an and ueb["k5"] == A.TL_GRUND_WD, f"(8b) POST: Live-Konto wird vom WD-Farmer übersprungen ({ueb.get('k5')})")
     check(wsb("f1").get("regel") == "sl_fest" and (an.get("f1") or {}).get("master_sl") in range(750, 851), "(8b) POST: fester SL (FTMO Futures) behält Vorrang")
     check((an.get("kx") or {}).get("master_sl") in range(2400, 2701) and wsb("kx").get("liq_balance") == 2100.0, "(8b) POST: Topstep-Express-Recovery über die 0-basierte Rechnung")
     # Einstellung fehlt → wie vor LS2
@@ -556,8 +557,8 @@ try:
           "(8b) POST, Eintrag fehlt: Recoverer/Ausgleich genau die alten „kein Würfel“-Einträge ohne SL")
     # Einstellung nicht lesbar → Recovery-Trades ohne Plan in diesem Lauf
     an1, ueb1, _d = post_lauf(None, WUERFEL_OHNE, FEST)
-    check(all(k in ueb1 and k not in an1 and ueb1[k] == A.WD_GRUND_SL_DATEN for k in ("a7", "a4", "ap", "l1", "kx", "t1", "t3", "tn")) and "an" in an1 and "k5" in an1 and "f1" in an1,
-          "(8b) POST, Einstellung nicht lesbar: Recovery-Trades aller Firmen (und Tradeify) bekommen keinen Plan; normale WDs, Live, fester SL laufen")
+    check(all(k in ueb1 and k not in an1 and ueb1[k] == A.WD_GRUND_SL_DATEN for k in ("a7", "a4", "ap", "l1", "kx", "t1", "t3", "tn")) and "an" in an1 and ueb1.get("k5") == A.TL_GRUND_WD and "f1" in an1,
+          "(8b) POST, Einstellung nicht lesbar: Recovery-Trades aller Firmen (und Tradeify) bekommen keinen Plan; normale WDs und fester SL laufen, Live bleibt übersprungen (TL2)")
     # SL-Kontext nicht lesbar → fail-closed
     an2, ueb2, _d = post_lauf(AN, WUERFEL_OHNE, FEST, kontext_ok=False)
     check(all(k in ueb2 and k not in an2 for k in ("a7", "a4", "ap", "l1", "kx", "t1", "t3")), "(8b) POST, Konten/Liq/Trades nicht lesbar: kein Recovery-Plan (fail-closed)")
