@@ -234,6 +234,7 @@
 
   <div class="tabs">
     <button id="tabToday" class="on">Today</button>
+    <button id="tabPartner">Partner</button>
     <button id="tabChat">Chat<span class="tdot" id="chatDot"></span></button>
   </div>
 
@@ -261,6 +262,11 @@
     <div class="week" id="weekStrip"></div>
     <div id="sections"></div>
     <footer id="foot"></footer>
+  </section>
+
+  <!-- PARTNER (Finn 02.12.2026: „ich kann ja nicht Bobiis Sachen sehen und sie nicht meine“) — die Liste des anderen, nur ansehen -->
+  <section class="view" id="viewPartner">
+    <div id="partnerView"></div>
   </section>
 
   <!-- CHAT -->
@@ -571,6 +577,7 @@ function celebrate(){ if(RM) return; const w=innerWidth; for(let i=0;i<150;i++) 
 // ---- render ----
 function render(){
   renderToday();
+  renderPartner();
   renderChat();
   renderNotif();
 }
@@ -678,6 +685,44 @@ function buildSection(key,title,note,items,editable){
   return sec;
 }
 
+// PARTNER-ANSICHT (Finn 02.12.2026): To-dos, Rhythmus, Haken und Foto-Beweise des anderen sehen — nur lesen, abhaken und
+// ändern kann jeder nur bei sich (das prüft auch der Server).
+function renderPartner(){
+  const root=document.getElementById("partnerView"); if(!root) return; root.textContent="";
+  const tab=document.getElementById("tabPartner"); if(tab) tab.textContent = (S.mode==="shared"&&S.partnerId&&partnerName()!=="Partner") ? partnerName() : "Partner";
+  if(S.mode!=="shared"){ const b=el("div","banner"); b.innerHTML='<span><b>Solo mode.</b> Open your personal link to see your partner here.</span>'; root.appendChild(b); return; }
+  if(!S.partnerId){ const b=el("div","banner"); b.innerHTML='<span><b>Waiting for '+escTxt(partnerName())+'.</b> As soon as they open their link once, their day shows up here.</span>'; root.appendChild(b); return; }
+  const checks=S.pDay.checks||{}, proof=S.pDay.proof||{};
+  const pItems=itemsOf(S.pHasRhythm, S.pTodos); const pc=pItems.filter(i=>checks[i.id]).length;
+  const card=el("div","pcard"); const r1=el("div","row1"); const mini=el("div","mini");
+  mini.innerHTML='<svg width="46" height="46" viewBox="0 0 46 46"><circle cx="23" cy="23" r="19" fill="none" stroke="var(--line)" stroke-width="5"/><circle cx="23" cy="23" r="19" fill="none" stroke="var(--them)" stroke-width="5" stroke-linecap="round" transform="rotate(-90 23 23)" stroke-dasharray="'+(2*Math.PI*19).toFixed(1)+'" stroke-dashoffset="'+(2*Math.PI*19*(1-(pItems.length?pc/pItems.length:0))).toFixed(1)+'"/></svg>';
+  const cnt=el("div","count"); cnt.textContent=pc+"/"+pItems.length; mini.appendChild(cnt); r1.appendChild(mini);
+  const col=el("div",null); col.style.flex="1";
+  col.appendChild(el("div","pname",partnerName()+" · today"));
+  col.appendChild(el("div","pprog","Streak "+streakFrom(S.pDays,S.pHasRhythm,S.pTodos)+" days"));
+  r1.appendChild(col); card.appendChild(r1); root.appendChild(card);
+  const teil=(key,title,note,items)=>{
+    const sec=el("section","sect"); sec.dataset.tint=key;
+    const head=el("div","sect-head"); head.appendChild(el("span","dot")); head.appendChild(el("span","sect-title",title)); head.appendChild(el("span","sect-note",note));
+    const dc=items.filter(i=>checks[i.id]).length; head.appendChild(el("span","sect-sub",dc+" / "+items.length)); sec.appendChild(head);
+    const bar=el("div","sbar"); const bi=el("i"); bi.style.width=(items.length?Math.round(dc/items.length*100):0)+"%"; bar.appendChild(bi); sec.appendChild(bar);
+    for(const it of items){
+      const row=el("div","item"); if(checks[it.id]) row.classList.add("on");
+      const tap=el("div","tap"); tap.style.cursor="default";
+      tap.appendChild(el("span","box")).innerHTML=ICON_CHECK;
+      const txt=el("div","txt"); txt.appendChild(el("div","name",it.name)); if(it.meta) txt.appendChild(el("div","meta",it.meta));
+      tap.appendChild(txt); row.appendChild(tap);
+      const url=proofUrl(proof,it.id);
+      if(url){ const im=el("img","thumb"); im.src=url; im.alt="Proof"; im.addEventListener("click",()=>showPhoto(url)); row.appendChild(im); }
+      sec.appendChild(row);
+    }
+    if(!items.length) sec.appendChild(el("div","chatempty","Nothing here yet."));
+    return sec;
+  };
+  if(S.pHasRhythm) root.appendChild(teil("rhythm","Rhythm","stay in the cycle",RHYTHM));
+  root.appendChild(teil("todos","To-dos","daily",S.pTodos));
+}
+
 function renderChat(){
   // partner card
   const slot=document.getElementById("partnerSlot"); slot.textContent="";
@@ -735,12 +780,15 @@ function setTab(t){
   S.tab=t;
   document.getElementById("viewToday").classList.toggle("on",t==="today");
   document.getElementById("viewChat").classList.toggle("on",t==="chat");
+  document.getElementById("viewPartner").classList.toggle("on",t==="partner");
+  document.getElementById("tabPartner").classList.toggle("on",t==="partner");
   document.getElementById("tabToday").classList.toggle("on",t==="today");
   document.getElementById("tabChat").classList.toggle("on",t==="chat");
   if(t==="chat"){ S.seenChat=Date.now(); S.seenStars=Date.now(); saveSeen(); renderNotif(); renderChat(); }
 }
 document.getElementById("tabToday").addEventListener("click",()=>setTab("today"));
 document.getElementById("tabChat").addEventListener("click",()=>setTab("chat"));
+document.getElementById("tabPartner").addEventListener("click",()=>setTab("partner"));
 document.getElementById("bell").addEventListener("click",()=>setTab("chat"));
 document.getElementById("chatSend").addEventListener("click",doSend);
 document.getElementById("chatInput").addEventListener("keydown",(e)=>{ if(e.key==="Enter") doSend(); });
