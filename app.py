@@ -15154,7 +15154,8 @@ def wd_start_balance(p, tv, acc, vorher):
     Hintergrund (Front end 27.09.2026): tv.balance_start kommt erst NACH dem Hedge-Open — der Hedge öffnet sofort nach dem Klick."""
     # Topstep Express (01.10.2026, gemeinsame Regel ist_topstep_express): TopstepX zeigt die Balance 0-basiert — 0 und negativ sind
     # echte Stände; vorher fiel die Start-Balance dort weg und es gab keine Liquidation (bzw. einen Konto-Wert anderer Basis)
-    express = ist_topstep_express(acc, plan_balance_relativ(p))
+    # TL2 (01.12.2026): Tradeify Live (accounts.echtgeld) zeigt ebenfalls 0-basiert — der erste Trade startet bei 0,00 $, nach einem Verlust steht die Balance im Minus
+    express = ist_topstep_express(acc, plan_balance_relativ(p)) or (acc or {}).get("echtgeld") is True
     gueltig = (lambda v: v is not None) if express else (lambda v: v is not None and v > 0)
     bs = _wd_num((tv or {}).get("balance_start"))
     if gueltig(bs):
@@ -15693,6 +15694,7 @@ def admin_wd_heute():
         for i in range(0, len(ids), 80):
             for a in sb_select("accounts", {"select": "id,name,firm,account_type,starting_balance,external_id,tv_balance,tv_balance_at", "id": f"in.({','.join(ids[i:i + 80])})"}):
                 accs[str(a["id"])] = a
+        tl_live_markieren(accs)   # TL2: Tradeify Live nie mit „Größe + 100“ (wd_sl_zeile → _lt_liq)
         zeilen = []
         fruehere = _wd_fruehere_trades(acc_ids)       # B14: für den Balance-Vorläufer (konto_balance)
         for p in plaene:
@@ -15758,7 +15760,7 @@ def plan_balance_relativ(p):
 def konto_basis_balance(acc, relativ=None):
     """REIN RECHNEND (testbar, B25): Balance, bei der ein frisches Konto startet — Topstep Express 0 $, sonst die Kontogröße
     (starting_balance, sonst „150k" aus dem Namen). None = unbekannt. relativ wie ist_topstep_express."""
-    return 0.0 if ist_topstep_express(acc, relativ) else _wd_konto_groesse(acc)
+    return 0.0 if (ist_topstep_express(acc, relativ) or (acc or {}).get("echtgeld") is True) else _wd_konto_groesse(acc)   # TL2: Tradeify Live startet bei 0 $
 
 
 def kurs_jetzt_wahl(zeilen):
@@ -15824,9 +15826,15 @@ def ah_dll_balance(acc, tagesstart):
     return round(ts - mdd, 2), f"Daily Loss {mdd:,.0f} $ ab Tagesstart {ts:,.0f} $".replace(",", ".")
 
 
-def _lt_liq_balance(acc, plan, balance_start):
+def _lt_liq_balance(acc, plan, balance_start, live=None):
     """REIN RECHNEND (testbar): Balance, bei der das Konto blowt → (wert, regel) oder (None, grund).
-    B25: Topstep Express startet bei 0 $ — dort nie „Kontogröße + 100", sondern wie jedes andere Konto Max-Drawdown."""
+    B25: Topstep Express startet bei 0 $ — dort nie „Kontogröße + 100", sondern wie jedes andere Konto Max-Drawdown.
+    TL2 (01.12.2026): Tradeify Live (accounts.echtgeld) NUR nach der Live-Regel — live = tl_live_liq/tl_live_fuer des Aufrufers; ohne live bzw. ohne Boden
+    → (None, Grund), nie „Kontogröße + 100“ und nie Start − Max-Drawdown (beides falsch: 0-basiert, Trailing ab dem EOD-Hoch, Lock bei +100 $)."""
+    if (acc or {}).get("echtgeld") is True:
+        lv = live if isinstance(live, dict) else {}
+        txt = lv.get("text") or "Tradeify Live: Trailing-Boden unbekannt (Balance oder Verlauf fehlt) — kein Liq-Level, kein Blow-Urteil"
+        return (lv["boden"], txt) if lv.get("boden") is not None else (None, txt)
     typ = str((acc or {}).get("account_type") or "").lower()
     wd = plan_ist_wd(plan, typ)
     ah_liq = _wd_num(((plan or {}).get("mt5_baseline") or {}).get("apex_hedge", {}).get("liq_balance")) if plan_ist_apex_hedge(plan) else None
@@ -15844,15 +15852,16 @@ def _lt_liq_balance(acc, plan, balance_start):
     return (balance_start - dd, f"Start-Balance − Max-Drawdown {dd:,.0f} $".replace(",", ".")) if dd else (None, "kein Max-Drawdown am Konto")
 
 
-def _lt_liq(acc, plan, balance_start, einstieg, richtung, ppl, kt):
-    """REIN RECHNEND (testbar): Liquidation eines Trades → {level, balance, regel, pl_usd}.
+def _lt_liq(acc, plan, balance_start, einstieg, richtung, ppl, kt, live=None):
+    """REIN RECHNEND (testbar): Liquidation eines Trades → {level, balance, regel, pl_usd}. live (TL2): Live-Liquidation eines Tradeify-Live-Kontos, s. _lt_liq_balance.
     Winning Day: Level aus Start-Balance − (Kontogröße + 100 $), ohne Start-Balance keins. Sonst: Max-Drawdown als SL-Abstand
     in $ bei den Kontrakten des Plans (Finn 26.09.2026) — Level ohne Start-Balance; balance = Start − Max-Drawdown nur mit
     Start-Balance; pl_usd bei Liquidation = −Max-Drawdown."""
-    liq_bal, regel = _lt_liq_balance(acc, plan, balance_start)
+    liq_bal, regel = _lt_liq_balance(acc, plan, balance_start, live)
     typ = str((acc or {}).get("account_type") or "").lower()
     wd = plan_ist_wd(plan, typ)
-    if wd and not ist_topstep_express(acc, plan_balance_relativ(plan)):
+    # TL2: Tradeify Live immer über den Boden (Start-Balance − Live-Boden), egal ob der Plan als Winning Day läuft — nie der Max-Drawdown als fester SL-Abstand
+    if (acc or {}).get("echtgeld") is True or (wd and not ist_topstep_express(acc, plan_balance_relativ(plan))):
         level = None
         if balance_start is not None and liq_bal is not None and balance_start > liq_bal:
             level = _wd_level(einstieg, richtung, balance_start - liq_bal, ppl, kt, False)
@@ -16266,6 +16275,8 @@ def liq_konto_boden(regel, acc, groesse, peak, start_bal, relativ=None):
     a = acc or {}
     if ist_topstep_express(a, relativ):
         return None, "Topstep Express — Boden = MLL aus TopstepX", None, None
+    if a.get("echtgeld") is True:   # TL2 (01.12.2026): 0-basiert, Trailing ab dem EOD-Hoch — Größe − DD (145.500) bzw. Größe + 100 wären gegen 3.926 $ immer „geblowt“
+        return None, "Tradeify Live — Boden nur aus der Live-Regel (tl_regeln, tl_live_liq)", None, None
     dd = _wd_num(a.get("max_drawdown")) or _wd_num((regel or {}).get("maxdd_usd"))
     if not dd or dd <= 0:
         return None, "kein Max Drawdown am Konto", None, None
@@ -16371,7 +16382,7 @@ def liq_topstep_dll(regeln, acc):
 
 
 def liq_regel_felder(regeln, acc, plan, start_bal, tagesstart, einstieg, richtung, ppl, kt, peak=None, mll=None, kw_firmen=None,
-                     peak_eod=None, tagesstart_eod=None):
+                     peak_eod=None, tagesstart_eod=None, live=None):
     """REIN RECHNEND (testbar): Anzeige-Felder einer /admin/live-trades-Zeile → {liq_regel_balance, liq_regel_level_nq,
     liq_regel_text, liq_gilt, liq_regel_nur_balance, liq_boden_balance, liq_boden_text, liq_maxdd, liq_maxdd_art, liq_vergleich_text}.
     liq_regel_balance/_level_nq = die EFFEKTIVE Liquidation: die engere (höhere Balance) von Regel (liq_regeln, unverändert) und
@@ -16379,6 +16390,20 @@ def liq_regel_felder(regeln, acc, plan, start_bal, tagesstart, einstieg, richtun
     $-SL ab Einstieg (_wd_level). art fest geht auch ohne Start-Balance (Abstand = Betrag). Winning Day wie in _lt_liq_balance erkannt;
     dort liegt der Boden der Regel (Größe + 100) ohnehin gleich oder enger."""
     a = acc or {}
+    if a.get("echtgeld") is True:
+        # TL2 (Finn 01.12.2026, Radar „💀 geblowt“ an Jacob · Tradeify 150k …2403 · Elite Live bei 3.926,38 $): ein Live-Konto hat KEINE liq_regeln-Zeile, die passt
+        # (winning_days 'boden' = Größe + 100 = 150.100 $; funded 'fest' 4.500 ab Tagesstart kennt den Lock bei +100 $ nicht) — nur die Live-Regel (live = tl_live_liq
+        # des Aufrufers). Ohne live/Boden: alle Liq-Felder leer + Text → der Radar sagt nichts, statt „geblowt“. Kein Tageslimit (Tradeify hat keins).
+        lv = live if isinstance(live, dict) else {}
+        l_bal = lv.get("boden")
+        l_text = lv.get("text") or "Tradeify Live: Trailing-Boden unbekannt (Balance oder Verlauf fehlt) — kein Liq-Level, kein Blow-Urteil"
+        l_abst = (start_bal - l_bal) if (l_bal is not None and start_bal is not None) else None
+        if l_abst is not None and l_abst <= 0:
+            l_text += " — Start-Balance liegt nicht darüber"
+        return {"liq_regel_balance": l_bal, "liq_regel_level_nq": _wd_level(einstieg, richtung, l_abst, ppl, kt, False) if (l_abst or 0) > 0 else None,
+                "liq_regel_text": l_text, "liq_gilt": "boden" if l_bal is not None else None, "liq_regel_nur_balance": None, "liq_boden_balance": l_bal,
+                "liq_boden_text": l_text, "liq_maxdd": lv.get("dd"), "liq_maxdd_art": "tradeify_live" if l_bal is not None else None, "liq_vergleich_text": None,
+                "liq_regel_art": "tradeify_live" if l_bal is not None else None, "liq_regel_soft": False, "liq_live": lv.get("status") or "unbekannt"}
     typ = str(a.get("account_type") or "").lower()
     # Apex mit Hedge (ah_tick): Liq wie eine Apex-Challenge (Regel challenge + Konto-Boden), nie Größe + 100; dazu das Konto-Daily-Loss
     # (strenger als die Regel) und mindestens der Challenge-Boden aus apex_hedge.liq_balance — wie hedgeLiqLevel im Tab
@@ -16702,7 +16727,9 @@ def _lt_zeile(p, acc, disp, kerzen_je_wurzel, vorher=None, regeln=None, fruehere
     ppl, kt = WD_HEUTE_PPL.get(z.get("symbol_root") or ""), z.get("kt")
     # B14: Start-Balance wie /admin/wd-heute — balance_start, sonst frische Konto-Balance (Vorläufer), sonst keine
     start_bal, liq_quelle, _sa = wd_start_balance(p, tv, acc, vorher)
-    liq = _lt_liq(acc, p, start_bal, z.get("einstieg_nq"), z.get("richtung"), ppl, kt)
+    # TL2 (01.12.2026): Tradeify Live — Liq dieses Trades aus der Live-Regel (Boden aus den Plan-Balancen bis zum Start, tl_live_fuer); None für alle anderen Konten
+    live_liq = tl_live_fuer(acc, p, start_bal, verlauf) if ((acc or {}).get("echtgeld") is True and "tl_live_fuer" in globals()) else None
+    liq = _lt_liq(acc, p, start_bal, z.get("einstieg_nq"), z.get("richtung"), ppl, kt, live=live_liq)
     liq_bal, liq_regel, liq_level = liq["balance"], liq["regel"], liq["level"]
     ub = z.pop("_tsx", {}) or {}
     if ub.get("liq_balance") is not None:                  # F28: Topstep V2 — Liquidation = MLL TopstepX beim Start
@@ -16722,7 +16749,7 @@ def _lt_zeile(p, acc, disp, kerzen_je_wurzel, vorher=None, regeln=None, fruehere
             if z.get("sl_level_nq") is None and z.get("sl_art") != "liquidation":
                 z["sl_level_nq"] = _wd_level(ek, z.get("richtung"), p.get("master_sl"), ppl, kt, False)
             if ub.get("liq_balance") is None:          # Topstep V2 behält seine MLL aus TopstepX
-                liq = _lt_liq(acc, p, start_bal, ek, z.get("richtung"), ppl, kt)
+                liq = _lt_liq(acc, p, start_bal, ek, z.get("richtung"), ppl, kt, live=live_liq)
                 liq_bal, liq_regel, liq_level = liq["balance"], liq["regel"], liq["level"]
     # LIQ-REGELN (30.09.2026): Anzeige-Felder aus liq_regeln — VOR der Demo, damit sie gegen dieselbe Liq rechnet wie Spanne und Chart
     regel_f = {}
@@ -16732,7 +16759,7 @@ def _lt_zeile(p, acc, disp, kerzen_je_wurzel, vorher=None, regeln=None, fruehere
         ts_eod, _tqe = liq_tagesstart_eod(p, start_bal, fruehere)
         regel_f = liq_regel_felder(regeln, acc, p, start_bal, tagesstart, z.get("einstieg_nq"), z.get("richtung"), ppl, kt,
                                    peak=liq_peak(p, acc, start_bal, verlauf), mll=ub.get("liq_balance"), kw_firmen=kw_firmen,
-                                   peak_eod=liq_peak(p, acc, start_bal, verlauf, eod_tagesstart=ts_eod, eod=True), tagesstart_eod=ts_eod)
+                                   peak_eod=liq_peak(p, acc, start_bal, verlauf, eod_tagesstart=ts_eod, eod=True), tagesstart_eod=ts_eod, live=live_liq)
     demo_liq, demo_liq_pl = lt_demo_liq(liq_level, liq["pl_usd"], regel_f, start_bal, z.get("einstieg_nq"), z.get("richtung"), ppl, kt)
     # Ende (B5): beendete Trades rechnen die Demo nur bis zum Ende — ended_at, sonst final.at, sonst completed_at
     ende = None if str(p.get("status") or "") == "open" else (p.get("ended_at") or fin.get("at") or p.get("completed_at"))
@@ -16756,6 +16783,17 @@ def _lt_zeile(p, acc, disp, kerzen_je_wurzel, vorher=None, regeln=None, fruehere
               # NOVA-ENDE-NUR-MIT-BEWEIS (29.10.2026): roter Chip in „Läuft“, kein Feed-Ende im Radar (wdlSltpChip / wdlFeedEndeArt)
               "ohne_sltp": tsx_brackets_fehlen(p.get("route"), tv), "wieder_offen": isinstance(base.get("final_verworfen"), dict)})
     z.update(regel_f)   # liq_regel_* nur zusätzlich — liq_level_nq/Hedge bleiben wie oben gerechnet
+    if (acc or {}).get("echtgeld") is True:
+        # TL2 (01.12.2026): Kennung fürs Radar (0-basierte Balance, auch ≤ 0 echt) + Blow-Grenze der Ziel-Wache weg (Kernwerte der normalen 150k-Regel). Die SL-Linie
+        # der Zeile kommt aus wd_sl_zeile ohne Live-Regel (dort bewusst nichts geändert) — hier auf das Live-Level gestellt, solange am Hedge kein eigenes Level steht
+        z["konto_live"] = True
+        z["boden_usd"] = None
+        if isinstance(z.get("konto"), dict):
+            z["konto"]["echtgeld"] = True
+        _h_lvl = _wd_num((base.get("hedge") or {}).get("sl_level_nq")) if isinstance(base.get("hedge"), dict) else None
+        if plan_ist_wd(p, str((acc or {}).get("account_type") or "").lower()) and z.get("sl_art") in (None, "liquidation") and not _h_lvl and not _wd_num(p.get("master_sl")):
+            z["sl_level_nq"], z["sl_art"] = liq_level, ("liquidation" if liq_level is not None else None)
+            z["sl_hinweis"] = None if liq_level is not None else liq_regel
     return z
 
 
@@ -17193,7 +17231,7 @@ def admin_live_trades():
             teil = (ids + slave_ids)[i:i + 80]
             if not teil:
                 break
-            _lt_sel = "id,user_id,name,firm,account_type,starting_balance,external_id,max_drawdown,max_daily_drawdown,tv_balance,tv_balance_at,currency,waiting_payout_since,ziel_erreicht_at"   # max_daily_drawdown: Apex mit Hedge (ah_dll_balance)
+            _lt_sel = "id,user_id,name,firm,account_type,starting_balance,external_id,max_drawdown,max_daily_drawdown,tv_balance,tv_balance_at,currency,waiting_payout_since,ziel_erreicht_at,echtgeld"   # max_daily_drawdown: Apex mit Hedge (ah_dll_balance); echtgeld: TL2 Live-Liquidation (tl_live_fuer)
             try:
                 _lt_rows = sb_select("accounts", {"select": _lt_sel + ",rest_planer_at", "id": f"in.({','.join(teil)})"})   # Rest zurück im Planer (20.10.2026)
             except requests.exceptions.HTTPError as e:
@@ -18613,6 +18651,10 @@ def wd_erl_konto_umstellen_upd(konto, ziel, jetzt_iso, heute_de):
             return None, "steht schon auf Waiting for Payout"
         return {"waiting_payout_since": jetzt_iso}, ""
     if ziel == "winning_days":
+        # TL2 (01.12.2026, Jacob · Tradeify 150k …2403 · Elite Live stand nach dem Abhaken am 30.11. auf Winning Days → der normale WD-Farmer plante das
+        # Echtgeld-Konto mit 2 MNQ ohne SL): ein Live-Konto bleibt Funded, der Funded-Planer (TR1) fährt die Winning-Day-Phase selbst
+        if konto.get("echtgeld") is True:
+            return None, "Tradeify Live (Echtgeld) bleibt Funded — der Funded-Planer (TR1) fährt die Winning-Day-Phase selbst"
         if typ != "funded" or ap_klasse(None, konto.get("firm")) != "futures":
             return None, "nur bei Funded einer Futures-Firma"
         alt = [z for z in str(konto.get("notes") or "").split("\n") if not z.strip().startswith("Winning Days seit ")]
@@ -19527,6 +19569,7 @@ def admin_wd_plaene():
                     raise
                 accs = _sb_all("accounts", {"select": _felder})
             deakt_uid = {str(a["id"]): str(a.get("user_id")) for a in accs if str(a.get("id")) in deakt}   # DK1: Besitzer je deaktiviertem Konto (Sicht-Filter unten)
+            _wd_live_ids = _tl_live_ids()   # TL2: Echtgeld-Konten (60 s gemerkt)
             konten = []
             for a in accs:
                 typ = (a.get("account_type") or "").lower()
@@ -19536,6 +19579,8 @@ def admin_wd_plaene():
                 if typ != "winning_days" or not any(k in firm.lower() for k in WD_FUTURES_FIRMEN) or _ist_tradeify_cfd(firm):   # Tradeify CFD (23.10.2026) ist CFD
                     continue
                 if str(a["id"]) in archiv or uid in excluded:
+                    continue
+                if str(a["id"]) in _wd_live_ids:   # TL2 (01.12.2026): Tradeify Live (Echtgeld) ist kein Farmer-Konto — der Tab trägt es gar nicht erst ein
                     continue
                 konten.append({
                     "id": str(a["id"]), "user_id": uid, "person": disp.get(uid, uid[:8]),
@@ -19776,6 +19821,10 @@ def admin_wd_plaene():
                     uebersprungen.append({"master_account_id": mid, "grund": "Konto gehört nicht zu dieser ID"}); continue
                 if sk_ist_konto(acc[0], _sk_u):
                     uebersprungen.append({"master_account_id": mid, "grund": SK_GRUND_WD}); continue
+                if acc[0].get("echtgeld") is True:
+                    # TL2 (01.12.2026, Plan c2e01009: Farmer-WD auf Jacobs Tradeify Live …2403 — 2 MNQ, „gewürfelt: ohne SL“, Hedge ohne Liq-Level): ein
+                    # Echtgeld-Konto bekommt NIE einen Plan des normalen WD-Farmers, egal welche Kontoart am Konto steht und was die Tageszeile sagt
+                    uebersprungen.append({"master_account_id": mid, "grund": TL_GRUND_WD}); continue
                 if ap_firma_gesperrt(acc[0], sperren):
                     uebersprungen.append({"master_account_id": mid, "grund": AP_GRUND_GESPERRT}); continue
                 if po_fehler:
@@ -20452,6 +20501,7 @@ def admin_wd_plaene():
                             return {"fehler": "Konto nicht umgestellt (Plan ohne Master-Konto) — im Account von Hand umstellen"}
                         try:
                             kr = sb_select("accounts", {"select": "id,name,account_type,firm,notes,waiting_payout_since", "id": f"eq.{aid}", "limit": "1"})
+                            tl_live_markieren(kr)   # TL2: Tradeify Live (echtgeld) bleibt Funded — wd_erl_konto_umstellen_upd weist „→ Winning Days“ ab
                             heute_de = datetime.strptime(_berlin_heute(), "%Y-%m-%d").strftime("%d.%m.%Y")
                             k_upd, grund = wd_erl_konto_umstellen_upd(kr[0] if kr else None, konto_status, jetzt_iso, heute_de)
                             if not k_upd:
@@ -23344,6 +23394,7 @@ def _puls_heim_naehe(plaene, schwellen_je):
     ids = sorted({str(p.get("master_account_id")) for p in plaene if p.get("master_account_id")})
     accs = {str(a["id"]): a for a in (sb_select("accounts", {"select": "id,name,firm,account_type,starting_balance,external_id,max_drawdown,max_daily_drawdown,tv_balance,tv_balance_at",
                                                                  "id": f"in.({','.join(ids)})"}) or [])} if ids else {}
+    tl_live_markieren(accs)   # TL2: Nähe zur Liq eines Live-Kontos nach der Live-Regel
     fruehere = _wd_fruehere_trades(ids, streng=True)   # KK1 (Prüfer SOLLTE): Lesefehler → die Aufrufer fangen ihn (Zweit-Prüfung: nicht frei)
     liq_regeln, liq_verlauf, liq_kw = _liq_regeln_laden(), _liq_verlauf_laden(ids), _liq_kw_laden()
     kurse = _kurs_jetzt()
@@ -23651,6 +23702,7 @@ def puls_heim_pruefen(pc, ausser=None, route=None):
         ids = sorted({str(p.get("master_account_id")) for p in big + apexe + wds if p.get("master_account_id")})
         accs = {str(a["id"]): a for a in (sb_select("accounts", {"select": "id,name,firm,account_type,starting_balance,external_id,max_drawdown,max_daily_drawdown,tv_balance,tv_balance_at",
                                                                      "id": f"in.({','.join(ids)})"}) or [])} if ids else {}
+        tl_live_markieren(accs)   # TL2
         fruehere = _wd_fruehere_trades(ids, streng=True)   # KK1: Lesefehler → except unten = nicht frei (fail-closed wie jeder Rechenfehler hier)
         liq_regeln, liq_verlauf, liq_kw = _liq_regeln_laden(), _liq_verlauf_laden(ids), _liq_kw_laden()
         kurse = _kurs_jetzt()
@@ -37274,6 +37326,8 @@ def hf_wd_master_verlust(regeln, acc, plan, kw_firmen=None, fruehere=None):
     Größe + 100 wie der WD-Hedge (hedgeLiqLevel). → {usd, art: daily_loss | liq, tagesstart, tagesstart_quelle, text} oder {grund}. Die engere Grenze gilt: fällt die Liq früher als der Daily Loss, dann die. Verlust ab der
     Balance jetzt bis zur Liq; das Daily Loss zählt ab Tagesstart (fruehere = _wd_fruehere_trades, liq_tagesstart)."""
     a = acc or {}
+    if a.get("echtgeld") is True:   # TL2 (01.12.2026): nie „Größe + 100“ gegen eine 0-basierte Live-Balance (3.926 $ „nicht über der Liq 150.100 $“) — Live-Konten fahren nicht im WD-Farmer
+        return {"grund": "Tradeify Live (Echtgeld): Liq nur nach der Live-Regel (Funded-Planer TR1) — kein Winning-Day-Puffer"}
     bal = _wd_num(a.get("tv_balance"))
     if not bal or bal <= 0:
         return {"grund": "keine Balance am Konto"}
@@ -37501,6 +37555,7 @@ def admin_auto_plan_hedge_freigabe():
                 kids = sorted({str(r.get("master_account_id")) for r in rows if r.get("wd") and r.get("master_account_id")})
                 if kids:
                     konten = {str(k.get("id")): k for k in _sb_all("accounts", {"select": "id,user_id,firm,name,external_id,account_type,starting_balance,max_drawdown,tv_balance", "id": "in.(" + ",".join(kids) + ")"})}
+                    tl_live_markieren(konten)   # TL2: hf_wd_master_verlust rechnet für Live-Konten nie „Größe + 100“
                     regeln, kw, fruehere = _liq_regeln_laden(), _liq_kw_laden(), _wd_fruehere_trades(kids, streng=True)   # KK1: Lesefehler → Spalte „–“ statt falschem Puffer
                     for r in rows:
                         if r.get("wd"):
@@ -46463,6 +46518,13 @@ def kz_rechnen(a, ctx):
            "urteil": None, "kacheln": [], "chart": {"punkte": kz_chart(phase, typ), "start": groesse, "ziel": None, "boden": None}}
     if typ == "live":
         return out
+    if a.get("echtgeld") is True:
+        # TL2 (01.12.2026): Tradeify Live (Echtgeld, 0-basiert) — kein Urteil und keine Kacheln aus den 150k-Regeln (Ziel 163k+, Boden 145.500/150.100 gegen
+        # 3.926 $ = „Verletzt“/„→ Winning Days“). Der Stand steht im Funded-Planer (TR1); hier nur Balance und Trades
+        out["chart"]["start"] = None
+        out["live_konto"] = True
+        out["kacheln"] = [kz_trades_kachel(phase, None)]
+        return out
     ap_regel = ap_regel_finden(ctx.get("ap_firmen") or [], a.get("firm"))
     ts, ts_quelle = kz_tagesstart(phase, bal, ctx.get("jetzt"))
     # Liq-Regel wie der Radar (liq_regel_felder): Kontoart des Kontos (winning_days löst wie_kontotyp selbst auf), Winning Day = wd für liq_boden_kernwerte
@@ -46858,6 +46920,8 @@ def kz_fdp_abhak(a, fdp, bal, plaene, bal_quelle=None):
     jg = fdp_je_groesse(regel, g)
     if not jg or not g or bal is None:
         return None
+    if (a or {}).get("echtgeld") is True:
+        return None   # TL2 (01.12.2026): Tradeify Live hat kein „Ziel bis Winning Days“ (0-basiert, Monatsziel im TR1-Weg) — kein Schritt, keine Vorwahl im Abhak-Dialog
     pl = [dict(p, bal_start=((p.get("tv") or {}) if isinstance(p.get("tv"), dict) else {}).get("balance_start")) for p in (plaene or [])]
     _eb = fdp_express_basis(a, g)
     if _eb:   # TS2: Topstep Express 0-basiert — absolut rechnen wie fdp_planen (Größe + TopstepX-Stand), sonst stünde jedes Konto „unplausibel“/weit vom Ziel
@@ -47061,6 +47125,7 @@ def konto_ziele():
                      "live_at": a.get("tv_balance_at"), "wd_zyklus_regel": a.get("wd_zyklus_regel")}
                 if _wd_zyklus_anhaengen([k]):
                     ctx["wd_zyklus"] = k.get("zyklus")
+        tl_live_markieren([a])   # TL2: Live-Konto → kz_rechnen ohne 150k-Urteil
         erg = kz_rechnen(a, ctx)
     except Exception as e:
         print(f"[konto-ziele] ⚠️ {kid[:8]}: {type(e).__name__}: {e}", flush=True)
@@ -53349,6 +53414,104 @@ def tl_monat_tage(verlauf, konto_id, monat, start, groesse):
     return tage, hoch
 
 
+# ══ TL2 LIVE-LIQUIDATION AN EINER STELLE (Finn 01.12.2026, Radar → Abhaken: Jacob · Tradeify 150k …2403 · Elite Live stand mit „💀 geblowt“ da — Balance
+# 3.926,38 $, das Konto lebt. Ursache: das Live-Konto war von Hand auf Winning Days gestellt (Haken im Abhak-Dialog, Plan 4967ac44 vom 30.11.), der normale
+# WD-Farmer plante es (Plan c2e01009: 2 MNQ, ohne SL) und JEDE Liq-Rechnung nahm die normale Tradeify-Regel „Kontogröße + 100 = 150.100 $“ (liq_regeln id 7)
+# gegen die 0-basierte Balance → 3.926 < 150.100 = „geblowt“; ein Klick auf Abhaken hätte das Echtgeld-Konto als geblowt archiviert, und der Fusion-Hedge lief
+# ohne Liq-Level („Start-Balance nicht über dem Liquidations-Level“). Jetzt: für ein Konto mit accounts.echtgeld (Tradeify Futures) kommt Liquidation, Luft und
+# Blow-Urteil NUR aus der Live-Regel — derselbe Boden wie der Planer (tl_hoch_eod + tradeify_live.tl_boden, Werte aus tl_regeln.tradeify), egal welche Kontoart
+# am Konto steht. Fehlen Balance oder Verlauf → Status 'unbekannt' (kein Level, kein Urteil), NIE geblowt. Aufrufer: _lt_liq_balance/_lt_liq, liq_regel_felder
+# (Radar /admin/live-trades, Heim-Wache), liq_konto_boden, hf_wd_master_verlust, Konto-Ziele. Alle anderen Konten bitgleich. ══
+TL_LIVE_UNBEKANNT = "Tradeify Live: Trailing-Boden unbekannt (Balance oder Verlauf fehlt) — kein Liq-Level, kein Blow-Urteil"
+TL_GRUND_WD = "Tradeify Live (Echtgeld): fährt nie im Winning-Day-Farmer — eigener Weg im Funded-Planer (TR1), Konto bleibt Funded"   # Übersprungen-Grund POST /admin/wd-plaene
+TL_GRUND_UMSTELLEN = "Tradeify Live (Echtgeld) bleibt Funded — der Funded-Planer (TR1) fährt die Winning-Day-Phase selbst"
+TL_LIVE_IDS_CACHE_S = 60
+_tl_live_ids_cache = {"at": 0.0, "ids": None}
+
+
+def tl_ist_live(konto):
+    """REIN (testbar, TL2): Tradeify-Futures-Konto (nie Tradeify CFD) mit Live-Add-on (accounts.echtgeld = true) — EGAL welche Kontoart. tl_ist_konto (Planer)
+    verlangt zusätzlich account_type funded; für Liquidation und Blow-Urteil zählt nur, dass es ein Live-Konto ist."""
+    k = konto or {}
+    f = str(k.get("firm") or "").lower()
+    return k.get("echtgeld") is True and "tradeify" in f and "cfd" not in f
+
+
+def tl_live_liq(cfg, acc, balance, verlauf, plan=None):
+    """REIN RECHNEND (testbar, TL2): Liquidation eines Tradeify-Live-Kontos nach der Live-Regel → {status 'ok' | 'geblowt' | 'unbekannt', boden, boden_profit,
+    hoch, netto, luft, versatz, text}. boden steht in der BASIS DER ÜBERGEBENEN BALANCE (0-basiert gelesen → Profit-$; absolut gelesen → + Kontogröße), damit
+    Aufrufer Balance − boden rechnen können. Boden = tl_boden(höchster belegter Stand) — derselbe Weg wie der Planer (tl_hoch_eod), keine zweite Formel.
+    plan (optional) = der Trade, um den es geht: dann zählen nur Pläne, die bis zu seinem Start gestartet sind (End-Balance nur, wenn vor seinem Start beendet),
+    und nie sein eigenes Ende — ein späteres Hoch (z. B. Lock bei +100 $) macht einen alten Verlust-Trade nicht nachträglich zu „geblowt“; balance = die
+    Start-Balance dieses Trades. Ohne plan: balance = Stand jetzt, alle Pläne. verlauf None (nicht gelesen), keine Balance oder kein Modul → 'unbekannt'."""
+    a, p = acc or {}, plan or {}
+    if tl_mod is None or verlauf is None or not isinstance(cfg, dict):
+        return {"status": "unbekannt", "boden": None, "text": TL_LIVE_UNBEKANNT}
+    g, sb = _wd_konto_groesse(a), a.get("starting_balance")
+    netto = tl_mod.tl_netto(balance, sb, g)
+    if netto is None:
+        return {"status": "unbekannt", "boden": None, "text": TL_LIVE_UNBEKANNT}
+    aid, st = str(a.get("id") or p.get("master_account_id") or ""), str(p.get("started_at") or "")
+    zeilen = []
+    for f in verlauf:
+        if str(f.get("master_account_id") or "") != aid or (p.get("id") and str(f.get("id")) == str(p.get("id"))):
+            continue
+        if st and not (f.get("started_at") and str(f["started_at"]) <= st):
+            continue
+        ende_davor = not st or bool(f.get("ended_at") and str(f["ended_at"]) <= st)
+        zeilen.append(dict(f, bal_end=f.get("bal_end") if ende_davor else None))
+    hoch = tl_hoch_eod(zeilen, aid, netto, sb, g)
+    boden = tl_mod.tl_boden(cfg, hoch)
+    versatz = round(float(balance) - netto, 2)
+    fest = hoch >= (_wd_num(cfg.get("lock_eod")) or 4600.0)
+    text = (f"Tradeify Live: Boden fest bei {_liq_de(boden + versatz)} $ (EOD-Hoch {_liq_de(hoch, 2)} $ ≥ {_liq_de(_wd_num(cfg.get('lock_eod')) or 4600.0)} $)" if fest
+            else f"Tradeify Live: Trailing-Boden {_liq_de(boden + versatz, 2)} $ (höchster Stand {_liq_de(hoch + versatz, 2)} $ − {_liq_de(_wd_num(cfg.get('dd')) or 4500.0)} $, End of Day)")
+    return {"status": "geblowt" if netto <= boden else "ok", "boden": round(boden + versatz, 2), "boden_profit": boden, "hoch": hoch, "netto": netto,
+            "luft": round(netto - boden, 2), "versatz": versatz, "dd": _wd_num(cfg.get("dd")) or 4500.0, "text": text}
+
+
+def tl_live_fuer(acc, plan, balance, verlauf):
+    """IO-Rand (TL2): Live-Liquidation für dieses Konto mit der Regel aus tl_regeln (60 s gemerkt, _tl_lesen; nicht lesbar → Standard des Moduls) → dict wie
+    tl_live_liq, None für jedes andere Konto. Gilt auch bei tl_regeln.aktiv = false (Not-Aus stoppt nur das Planen, nicht die Liq-Rechnung)."""
+    if not tl_ist_live(acc):
+        return None
+    if tl_mod is None:
+        return {"status": "unbekannt", "boden": None, "text": TL_LIVE_UNBEKANNT}
+    return tl_live_liq(tl_mod.tl_cfg(_tl_lesen()[0]), acc, balance, verlauf, plan)
+
+
+def _tl_live_ids():
+    """IDs aller Konten mit accounts.echtgeld = true, 60 s gemerkt. Lesefehler → letzter Stand, sonst leere Menge (laut im Log)."""
+    jetzt = time.time()
+    if _tl_live_ids_cache["ids"] is not None and jetzt - _tl_live_ids_cache["at"] < TL_LIVE_IDS_CACHE_S:
+        return _tl_live_ids_cache["ids"]
+    try:
+        ids = frozenset(str(z.get("id")) for z in (sb_select("accounts", {"select": "id", "echtgeld": "is.true"}) or []))
+        _tl_live_ids_cache.update(at=jetzt, ids=ids)
+    except Exception as e:
+        print(f"[tradeify-live] ⚠️ Live-Konten (echtgeld) nicht lesbar ({type(e).__name__}: {str(e)[:120]}) — Liq-Rechnung kennt sie in diesem Abruf nur aus dem letzten Stand", flush=True)
+        _tl_live_ids_cache["at"] = jetzt - TL_LIVE_IDS_CACHE_S + 10   # in 10 s erneut versuchen
+        if _tl_live_ids_cache["ids"] is None:
+            return frozenset()
+    return _tl_live_ids_cache["ids"]
+
+
+def tl_live_markieren(konten):
+    """Setzt echtgeld = True an Konto-Dicts, deren Abfrage die Spalte nicht mitliest (Radar, Heim-Wache, Hedge-Freigabe …) — die REIN RECHNENDEN Liq-Funktionen
+    erkennen ein Live-Konto nur an acc['echtgeld']. Dicts mit eigenem echtgeld-Wert bleiben, wie sie sind. → dieselbe Liste/derselbe Dict zurück."""
+    try:
+        zeilen = list(konten.values()) if isinstance(konten, dict) else list(konten or ())
+        offen = [a for a in zeilen if isinstance(a, dict) and "echtgeld" not in a and a.get("id")]
+        if offen:
+            ids = _tl_live_ids()
+            for a in offen:
+                if str(a["id"]) in ids:
+                    a["echtgeld"] = True
+    except Exception as e:
+        print(f"[tradeify-live] ⚠️ Live-Markierung: {type(e).__name__}: {e}", flush=True)
+    return konten
+
+
 def tl_konto_rechnen(cfg, a, balance, groesse, pl, verlauf, cme_tag, rnd, sppl=None):
     """Tradeify-Live-Trade des Tages → dict wie fdp_konto_rechnen (aktion planen | ziel | aus, tp, sl, kontrakte, Hedge-Felder, liq, ziel, start, tp_art)
     + tl {…} für die Plan-Kennung. Alles in Profit-$ (0-basiert): balance/liq/ziel/start im Ergebnis sind Profit."""
@@ -53987,6 +54150,8 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         for r in erg["ziel"]:
             # Ziel erreicht → Winning Days wie bisher von Hand (Finn 27.10.2026): Kontoart + Farmer-Haken, Name „→ Funded" → „→ Winning Days"
             try:
+                if tl_ist_live(next((a for a in konten if str(a.get("id")) == str(r.get("konto_id"))), None)):
+                    continue   # TL2 (01.12.2026, Gürtel zum Hosenträger): ein Echtgeld-Konto stellt dieser Weg nie um — TR1 legt „Ziel“ ohnehin nach ausgelassen[]
                 neu = {"account_type": "winning_days", "wd_farm": True}
                 if "→ Funded" in str(r.get("konto") or ""):
                     neu["name"] = str(r["konto"]).replace("→ Funded", "→ Winning Days")

@@ -35519,6 +35519,28 @@
        && kontoIstTopstepExpress((typeof accounts !== 'undefined' && Array.isArray(accounts) ? accounts : []).find(a => String(a.id) === String(plan.masterAccountId)))){
       return { hinweis: 'Topstep Express: MLL aus TopstepX nicht sicher lesbar — Hedge schließt nur am TP (Radar schützt)', liq_art: 'mll_topstep', liq_regeln_geladen: true, liq_vor_pkt: null, liq_dll: null }
     }
+    /* TL2 TRADEIFY LIVE (Finn 01.12.2026; Plan c2e01009, Jacob · Tradeify 150k …2403 · Elite Live, Farmer-WD 2 MNQ ohne SL): der Hedge rechnete „Kontogröße + 100
+     * = 150.100 $“ gegen die 0-basierte Start-Balance 3.642,14 $ → „Start-Balance nicht über dem Liquidations-Level — Hedge schließt nur am TP“, also GAR KEIN
+     * Level auf der Liq-Seite (kein Radar-Schluss, kein Airbag). Der echte Boden lag bei −857,86 $ (höchster Stand 3.642,14 − 4.500, End of Day).
+     * Für ein Live-Konto (accounts.echtgeld) nie Größe + 100: der Boden kommt aus der Live-Regel — bei einem Plan des Funded-Planers aus dem Plan selbst
+     * (funded_plan.tradeify_live.boden, app.py tl_konto_rechnen), sonst aus dem Radar (hedgeLiqAusRadar übernimmt liq_regel_level_nq mit liq_regel_art
+     * 'tradeify_live', app.py tl_live_liq — der Tab kennt den Verlauf fremder Geräte nicht und rechnet deshalb keinen eigenen Boden). Bis dahin nur der Hinweis. */
+    const accLv = (typeof accounts !== 'undefined' && Array.isArray(accounts) ? accounts : []).find(a => String(a.id) === String(plan && plan.masterAccountId))
+    if(typeof kontoIstTradeifyLive === 'function' && kontoIstTradeifyLive(accLv)){
+      const felderL = { liq_art: 'tradeify_live', liq_regeln_geladen: true, liq_vor_pkt: null, liq_dll: null }
+      const tlP = plan && plan.mt5Baseline && plan.mt5Baseline.funded_plan && plan.mt5Baseline.funded_plan.tradeify_live
+      const bodenL = (tlP && tlP.boden != null && tlP.boden !== '' && isFinite(Number(tlP.boden))) ? Number(tlP.boden) : null
+      const stL = hedgeLiqStart(plan)
+      const grL = tpKontoGroesseAusName((accLv && accLv.name) || (plan && plan.masterName) || '')
+      // Boden aus dem Plan ist Profit-$ (0-basiert) — nur gegen eine 0-basierte Start-Balance (unter der halben Kontogröße) rechnen, sonst lieber kein Level
+      if(bodenL == null || !stL || (grL > 0 && stL.balance >= grL / 2))
+        return Object.assign({ hinweis: 'Tradeify Live: Liq-Level kommt aus dem Radar (Live-Regel, Trailing-Boden) — bis dahin schließt der Hedge nur am TP', liq_balance: bodenL }, felderL)
+      const usdL = Math.round((stL.balance - bodenL) * 100) / 100
+      if(!(usdL > 0) || !(ppl > 0) || !(kt > 0)) return Object.assign({ hinweis: 'Tradeify Live: Start-Balance nicht über dem Trailing-Boden — Hedge schließt nur am TP', liq_balance: bodenL }, felderL)
+      const pktL = Math.round(usdL / (ppl * kt) * 100) / 100
+      const lvlL = (einstieg > 0) ? Math.round((plan.richtung === 'buy' ? einstieg - pktL : einstieg + pktL) * 100) / 100 : null
+      return Object.assign({ sl_punkte: pktL, sl_level_nq: lvlL, sl_art: 'liquidation', liq_balance: bodenL, sl_usd_hedge: usdL, liq_quelle: stL.quelle, liq_balance_start: stL.balance }, felderL)
+    }
     // FINALER TRADEIFY MIT GEGENHEDGE (29.10.2026, Prüfung zu tfh_tick): Liquidation = Start-Balance − Polster (master_risk, Planer-Kontowert
     // = Drawdown 4.500 $ bei Tradeify 150k) + 100 $ wie bei Größe + 100 — „Kontogröße + 100" läge bei einer 157k-Challenge 7.000 $ zu tief
     if(hedgeIstTradeifyFinal(plan) && Number(plan.masterRisk) > 100){
@@ -39586,7 +39608,10 @@
     // und Liq-Balance müssen da sein und der $-Abstand des Levels muss zu ihnen passen (Punkte × $/Pkt × Kontrakte ≈ Start − Liq-Balance).
     // Alter Backend-Stand ohne End-of-Day-Liq (Text „ab Start-Balance", vor 87775683/4471dd1e) → nie übernehmen.
     const bs = Number(t.balance_start), bal = Number(t.liq_regel_balance)
-    if(!(bs > 0) || !(bal > 0) || !(bs > bal)) return null
+    // TL2 (01.12.2026): Tradeify Live zählt 0-basiert — Start-Balance und Trailing-Boden dürfen 0 bzw. negativ sein (Boden −857,86 $ bei Stand 3.642,14 $);
+    // nur mit der Kennung des Backends (konto_live + liq_regel_art 'tradeify_live') und belegten Werten. Alle anderen Konten wie bisher (> 0)
+    const liveR = t.konto_live === true && t.liq_regel_art === 'tradeify_live' && t.balance_start != null && t.balance_start !== '' && t.liq_regel_balance != null && t.liq_regel_balance !== ''
+    if(liveR ? !(isFinite(bs) && isFinite(bal) && bs > bal) : (!(bs > 0) || !(bal > 0) || !(bs > bal))) return null
     if(/ab Start-Balance/.test(String(t.liq_regel_text || ''))) return null
     const ppl = /^MNQ/i.test(String(t.symbol_root || '')) ? 2 : 20, kt = Number(t.kt) > 0 ? Number(t.kt) : Number(p.masterContracts) || 0
     if(!(kt > 0)) return null
@@ -39595,13 +39620,15 @@
     // weiches Tageslimit (Apex Daily Loss u. a., liq_regel_soft): Positionen zu, Konto lebt → kein „geblowt" im Konto-weg-Urteil (KW_ENDE)
     return Object.assign({ sl_level_nq: Math.round(lvl * 100) / 100, sl_art: 'liquidation', sl_punkte: pkt, liq_balance: bal, liq_balance_start: bs,
       liq_quelle: 'radar_liq_regel', sl_level_quelle: 'radar_liq_regel', liq_regel_text: String(t.liq_regel_text || '').slice(0, 160) || null },
-      t.liq_regel_soft === true ? { liq_art: 'daily_loss' } : {})
+      t.liq_regel_soft === true ? { liq_art: 'daily_loss' } : liveR ? { liq_art: 'tradeify_live' } : {})
   }
   window._hedgeLiqAusRadarWert = hedgeLiqAusRadarWert
   async function hedgeLiqAusRadar(p, h){
     const pid = String(p && p.id || '')
     if(!pid || !h || h.status !== 'offen' || h.liq_radar !== true || Number(h.sl_level_nq) > 0 || Number(p.masterSl) > 0 || p.status !== 'open') return
-    if(typeof hedgeIstWd === 'function' && hedgeIstWd(p)) return   // WD/Apex/finaler Tradeify: eigener Weg (hedgeLiqLevel)
+    // TL2 (01.12.2026): Tradeify Live auch auf dem WD-Weg (Plan mit Fusion-Hedge ohne SL) — hedgeLiqLevel gibt dort bewusst kein Level (kein Größe + 100), der Boden kommt von hier
+    const _lvKonto = typeof kontoIstTradeifyLive === 'function' && kontoIstTradeifyLive((accounts || []).find(a => String(a.id) === String(p.masterAccountId)))
+    if(typeof hedgeIstWd === 'function' && hedgeIstWd(p) && !_lvKonto) return   // WD/Apex/finaler Tradeify: eigener Weg (hedgeLiqLevel)
     if(Date.now() - (_hedgeLiqRadar.get(pid) || 0) < HEDGE_LIQ_RADAR_MS) return
     _hedgeLiqRadar.set(pid, Date.now())
     const { data: { session } } = await supabase.auth.getSession(); const tok = session && session.access_token; if(!tok) return
@@ -42751,7 +42778,8 @@
     // erreichtem Ziel (wdlFcfdZielErreicht, 30.10.2026), abwählbar wie jede andere Zeile
     const _kt = String(pw.konto_typ || '').toLowerCase()
     const umZeilen = { 'mwd-erl-status-waiting': !_mwdErlPolar && _kt === 'funded_cfd',
-      'mwd-erl-status-wd': !_mwdErlPolar && _kt === 'funded' && typeof tpFirmIstFutures === 'function' && tpFirmIstFutures(k.firma) }
+      'mwd-erl-status-wd': !_mwdErlPolar && _kt === 'funded' && typeof tpFirmIstFutures === 'function' && tpFirmIstFutures(k.firma)
+        && !(pw.konto_live === true || k.echtgeld === true) }   // TL2 (01.12.2026): Tradeify Live bleibt Funded — Zeile 🏆 nicht anbieten (app.py weist es ohnehin ab)
     Object.entries(umZeilen).forEach(([id, an]) => {
       const z = document.getElementById(id); if(!z) return
       z.style.display = an ? 'flex' : 'none'
@@ -44530,7 +44558,10 @@
     if(!t || t.status === 'open' || t.status === 'planned') return null
     // BALANCE 0 = NICHT GELESEN (Prüfer S2 30.10.2026): eine Copier-Balance ≤ 0 stünde sonst als „geblowt" vorbelegt. Nicht bei Topstep (tsv2): TopstepX
     // zeigt Express-Konten 0-basiert, 0 und negativ sind dort echte Stände (ist_topstep_express, T1-B 05.10.2026)
-    const nb = v => { const x = n(v); return x != null && x <= 0 && t.route !== 'tsv2' ? null : x }
+    // TL2 (01.12.2026): auch Tradeify Live (Echtgeld, app.py konto_live) zählt 0-basiert — der erste Trade endet nach einem Verlust im Minus (−1.990,74 $ am 30.11.)
+    const liveKonto = t.konto_live === true || !!(t.konto && t.konto.echtgeld === true)
+      || !!(t.konto_id && typeof accounts !== 'undefined' && Array.isArray(accounts) && accounts.some(a => a && String(a.id) === String(t.konto_id) && a.echtgeld === true))   // eigenes Konto: auch vor dem Backend-Stand
+    const nb =v => { const x = n(v); return x != null && x <= 0 && t.route !== 'tsv2' && !liveKonto ? null : x }
     let bal = nb(t.balance_end), quelle = 'Balance nach dem Trade'
     if(bal == null){
       const kb = nb(t.konto_balance), kAt = Date.parse(t.konto_balance_at || '') || 0, ende = Date.parse(t.ended_at || t.completed_at || '') || 0
@@ -44547,6 +44578,15 @@
     // vergleichen — −300 (ab 0) gegen 148.000 hieße sonst „geblowt". Dann keine Blow-Aussage; die Balance bleibt in der Konto-Spalte.
     const _ra = t.tv && t.tv.balance_relativ, _rb = t.final && t.final.balance_relativ
     const basisVerschieden = n(t.balance_end) != null && t.route === 'tsv2' && typeof _ra === 'boolean' && typeof _rb === 'boolean' && _ra !== _rb
+    /* TL2 TRADEIFY LIVE (Finn 01.12.2026, Radar → Abhaken: Jacob · Tradeify 150k …2403 · Elite Live „💀 geblowt“ bei 3.926,38 $ — das Konto lebt; ein Klick hätte
+     * es als geblowt archiviert). Die Zeile trug die normale Tradeify-WD-Liq „Größe + 100 = 150.100 $“ gegen die 0-basierte Balance. Für ein Live-Konto zählt
+     * NUR der Boden der Live-Regel aus app.py (liq_regel_balance mit liq_regel_art 'tradeify_live': Trailing 4.500 $ ab dem EOD-Hoch, fest bei +100 $) — nie
+     * liq_balance eines alten Backends, nie boden_usd der Ziel-Wache. Kennt die Zeile den Live-Boden nicht (Verlauf/Balance fehlt, alter Backend-Stand) →
+     * kein Urteil (geblowt false), nie „geblowt“. Exakt ≤ Boden, ohne die 25 $ Toleranz (echtes Geld: lieber von Hand entscheiden). */
+    if(liveKonto){
+      const liqL = t.liq_regel_art === 'tradeify_live' ? n(t.liq_regel_balance) : null
+      return { bal, quelle, liq: liqL, tagLiq: null, geblowt: liqL != null && bal <= liqL, vonBoden: false, softBreach: false, live: true, liveUnbekannt: liqL == null }
+    }
     const liqNq = basisVerschieden ? null : soft ? n(t.liq_boden_balance) : (n(t.liq_regel_balance) ?? n(t.liq_balance))
     // BODEN ALS RÜCKFALL (Master 09.10.2026 ~20:45 Dubai, Chris FundedNext …0909: Echo V2, Balance 89.942 bei Boden 90.000, aber kein
     // „geblowt"): Echo-Zeilen haben keine Liq (lt_echo_felder setzt sie bewusst null) — die Grenze war nur in der Ziel-Spanne (boden_usd der
@@ -52174,6 +52214,8 @@
   function accWdToggleHtml(a){
     if(!a) return ''
     const futures = (typeof tpFirmIstFutures === 'function') && tpFirmIstFutures(a.firm)
+    // TL2 (01.12.2026): Tradeify Live (Echtgeld) bleibt Funded — kein „→ Winning Days“ (kontoLiveBleibtFunded); „→ Funded“ unten bleibt als Rückweg
+    if(a.type === 'funded' && futures && kontoLiveBleibtFunded(a)) return ''
     if(a.type === 'funded' && futures) return ` <button type="button" class="acc-wd-toggle" data-acc-wdtyp="${escapeHtml(String(a.id))}" data-ziel="winning_days" data-stop-row-click="1" title="Big Trade gewonnen — dieses Funded-Konto als Winning-Days-Konto führen (dieselbe Konto-Zeile, sofort gespeichert)">→ Winning Days</button>`
     if(a.type === 'winning_days') return ` <button type="button" class="acc-wd-toggle" data-acc-wdtyp="${escapeHtml(String(a.id))}" data-ziel="funded" data-stop-row-click="1" title="Zurück auf Funded (dieselbe Konto-Zeile, sofort gespeichert)">→ Funded</button>`
     // Funded CFD ⇄ Waiting for Payout (29.09.2026, Finn: „wie bei Winning Days rechts daneben drücken, dann switcht es rüber"):
@@ -52883,9 +52925,28 @@
       return false
     }finally{ if(btn) btn.disabled = false }
   }
+  /* TL2 LIVE BLEIBT FUNDED (Finn 01.12.2026, Radar: Jacob · Tradeify 150k …2403 · Elite Live „💀 geblowt“ bei 3.926 $). Vorfall: beim Abhaken des Trades vom
+   * 30.11. (Plan 4967ac44, +3.618,52 $) wurde das Echtgeld-Konto über diesen Weg auf Winning Days gestellt (Notiz „Winning Days seit 01.12.2026“, Name
+   * unverändert = accWdUmstellen; Haken „Konto jetzt zu Winning Days verschieben“ bzw. Knopf „→ Winning Days“ — beide wurden für jedes Funded-Futures-Konto
+   * angeboten). Danach plante der normale WD-Farmer es (2 MNQ, ohne SL) und jede Liq-Rechnung nahm 150.100 $. Ein Live-Konto (accounts.echtgeld) bleibt
+   * Funded: der Funded-Planer fährt Pump UND Winning-Day-Phase selbst (app.py TR1, „NIE auf Winning Days umstellen“). EINE Prüfung für Knopf, Haken im
+   * Trades-Dialog, Nachfolger-Assistent und Bearbeiten-Popup; der Radar-Dialog fragt das Backend (wd_erl_konto_umstellen_upd weist es genauso ab). */
+  function kontoLiveBleibtFunded(a){
+    if(!a) return false
+    const f = String(a.firm || '')
+    if(!/tradeify/i.test(f) || /cfd/i.test(f)) return false   // wie kontoIstTradeifyLive: nur Tradeify Futures
+    return a.echtgeld === true || (typeof accLiveIst === 'function' && accLiveIst(a))   // accLiveIst: auch der Stand aus konten_live (Admin sieht fremde Konten)
+  }
+  window._kontoLiveBleibtFunded = kontoLiveBleibtFunded   // Test-Haken
+  const KONTO_LIVE_BLEIBT_TXT = 'Tradeify Live (Echtgeld) bleibt Funded — der Funded-Planer fährt die Winning-Day-Phase selbst'
   async function accWdUmstellen(accId, zielRoh, opts){
     const acc = accounts.find(a => String(a.id) === String(accId)); if(!acc) return false
     const ziel = zielRoh === 'funded' ? 'funded' : 'winning_days'
+    if(ziel === 'winning_days' && kontoLiveBleibtFunded(acc)){   // TL2: nie schreiben, klar sagen warum
+      const t = `${acc.name}: ${KONTO_LIVE_BLEIBT_TXT}`
+      if(opts && opts.msg) opts.msg.textContent = t; else if(typeof atToast === 'function') atToast(t); else alert(t)
+      return false
+    }
     const heute = new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })
     const alt = String(acc.notes || '').split('\n').filter(z => !/^Winning Days seit /.test(z.trim()))
     const notes = (ziel === 'winning_days' ? alt.concat([`Winning Days seit ${heute}`]) : alt).join('\n').trim() || null
@@ -54278,6 +54339,14 @@
     }
 
     try{
+      // TL2 (01.12.2026): Tradeify Live (Echtgeld) bleibt Funded — auch über das Typ-Feld im Bearbeiten-Popup nie auf Winning Days (kontoLiveBleibtFunded)
+      if(isEdit && type === 'winning_days'){
+        const _altLive = accounts.find(x => String(x.id) === String(_editingAccountId))
+        if(_altLive && _altLive.type !== 'winning_days' && typeof kontoLiveBleibtFunded === 'function' && kontoLiveBleibtFunded(_altLive)){
+          setModalMsg(KONTO_LIVE_BLEIBT_TXT, 'err')
+          return
+        }
+      }
       if(type === 'live'){
         const maToken = accEls.maTok.value.trim()
         const maAccId = accEls.maAcc.value.trim()
@@ -81780,7 +81849,8 @@
   // der Mac-Weg (rpc wd_konten_alle) filterte das schon, der PC-Tab-Weg nahm bis .621 auch Funded/Live (tpVorplanIstFunded).
   const wdIstWdKonto = acc => String((acc && (acc.type || acc.account_type)) || '').toLowerCase() === 'winning_days'
   const WD_HINWEIS_FARM = 'nicht im Farm (Haken aus)'
-  const WD_HINWEIS_EXT = 'ohne External ID — der Bot kann das Konto nicht wählen'
+  const WD_HINWEIS_LIVE = 'Tradeify Live (Echtgeld) — fährt nicht im Winning-Day-Farmer, eigener Weg im Funded-Planer'   // TL2 (01.12.2026)
+  const WD_HINWEIS_EXT ='ohne External ID — der Bot kann das Konto nicht wählen'
   const WD_HINWEIS_ARCHIV = 'archiviert (Konto-Archiv) — fährt nicht mit'
   const WD_HINWEIS_TAGESLAUF = `kommt im nächsten Tageslauf dazu (${WD_TAGESLAUF_HHMM} Dubai)`
   // SA1c (05.11.2026): + „Payout-Stand nicht lesbar …" (app.py WD_GRUND_PAYOUT_UNLESBAR, POST fail-closed) — vorübergehend, beim nächsten Lauf wieder dabei
@@ -81909,6 +81979,7 @@
     const alle = tpVorplanKandidaten(), konten = []
     for(const k of alle){
       if(!wdIstWdKonto(k.acc)) continue   // nur Typ Winning Days (26.09.2026)
+      if(kontoIstTradeifyLive(k.acc)) continue   // TL2 (01.12.2026): Tradeify Live (Echtgeld) fährt nie im WD-Farmer, auch wenn die Kontoart Winning Days sagt (Plan c2e01009)
       const farm = (k.acc.wdFarm === undefined) ? true : !!k.acc.wdFarm   // alter Build ohne Feld: alle
       const basis = { id: String(k.acc.id), name: k.acc.name, firm: k.acc.firm, ext: String(k.acc.externalId || '').trim(), farm }
       const sp = wdTpSpanne(k.acc.firm, k.acc)
@@ -82094,6 +82165,8 @@
         if(!wdAktiv(k)){ if(k.farm && k.ext && WD_AUTO_HINWEISE.includes(k.hinweis)){ k.aktiv = true; k.hinweis = ''; ge = true } else continue }
         const kd = wdKontoDaten(k.id)
         if(!kd || kd.archiviert){ k.aktiv = false; k.hinweis = kd ? WD_HINWEIS_ARCHIV : 'Konto nicht (mehr) gefunden'; ge = true; continue }
+        // TL2 (01.12.2026): Tradeify Live (Echtgeld) nie über den Farmer — app.py POST /admin/wd-plaene weist es ebenfalls ab (TL_GRUND_WD), GET liefert es nicht mehr
+        if(kd.echtgeld === true){ k.aktiv = false; k.hinweis = WD_HINWEIS_LIVE; ge = true; continue }
         // PAYOUT OFFEN (R2c): nie ein Plan. SA1 #4 (Prüfer-Hinweis R2c, NK1 05.11.2026): hier NUR der Hinweis der frisch geladenen Tageszeile — ein alter Stand
         // (Mac payout_offen vom letzten Laden, PC-Cache ≤ 60 s) setzte ein nach dem Abhaken von W1 zurückgeholtes Konto wieder auf „Payout angefragt“. Eine
         // wirklich offene Anfrage fängt POST /admin/wd-plaene frisch ab (pending_payouts) und gibt WD_HINWEIS_PAYOUT als Grund zurück → Hinweis unten in der Zeile.
@@ -82219,6 +82292,8 @@
   async function wdPlanAnlegen(acc, richtung, vp, startIso, tag, extra){
     // AP6a (FT2, 11.11.2026): WD-Ziel erreicht und auf Waiting for Payout gestellt → kein weiterer WD (wie POST /admin/wd-plaene, WD_GRUND_WAITING)
     if(acc && acc.waitingPayoutSince) return { fehler: 'Waiting for Payout — Payout anfragen, danach plant der Farmer wieder' }
+    // TL2 (01.12.2026, Plan c2e01009): Tradeify Live (Echtgeld) bekommt nie einen Farmer-Plan — auch nicht im Rückfall dieses Tabs (wie POST /admin/wd-plaene, TL_GRUND_WD)
+    if(kontoIstTradeifyLive(acc)) return { fehler: WD_HINWEIS_LIVE }
     const sl = wdFusionGegenstueck()   // fest Fusion statt Duplikum-Slave (26.09.2026)
     const slave = sl.slave, sPreset = FIRM_PRESETS[firmToPreset(slave.firm)] || FIRM_PRESETS.projectx
     const z = tpVorplanZeile(acc, { live: tpVorplanLive(acc), slaveCurrency: sPreset.currency, fx: window._fxUsdEur || 0.85, regeln: vp.regeln })
@@ -86254,6 +86329,7 @@
       const rb = document.querySelector('input[name="tc-status"][value="passed"]'); if(rb){ rb.checked = true; if(typeof tcUpdateStatusUI === 'function') tcUpdateStatusUI() }
     })
     if(!a) return
+    if(a.type === 'funded' && futures && typeof kontoLiveBleibtFunded === 'function' && kontoLiveBleibtFunded(a)) return   // TL2 (01.12.2026): Tradeify Live bleibt Funded — Haken gar nicht anbieten
     if(a.type === 'funded' && futures){
       cb.dataset.ziel = 'winning_days'; lbl.textContent = 'Konto jetzt zu Winning Days verschieben'
       const basisWd = `${a.name} — Big Trade gewonnen, dieselbe Konto-Zeile wird zum Winning-Days-Konto.`
