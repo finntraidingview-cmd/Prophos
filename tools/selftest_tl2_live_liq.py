@@ -196,15 +196,16 @@ check("accounts_live_bleibt_funded" in SQL and "where id = '12785746-597a-4cc0-8
       and "set account_type = 'funded'" in SQL, "(4) SQL: Korrektur nur für das eine Konto, nur solange winning_days + echtgeld; Riegel als eigener Teil")
 
 # ── (5) Frontend (echter Code über jsc) ──────────────────────────────────────────────────────────────────────────────────────────────────────
-for anker, text in (("if(a.type === 'funded' && futures && kontoLiveBleibtFunded(a)) return ''", "Knopf „→ Winning Days“ fehlt bei Live"),
-                    ("if(ziel === 'winning_days' && kontoLiveBleibtFunded(acc)){", "accWdUmstellen schreibt für Live nie winning_days"),
-                    ("if(a.type === 'funded' && futures && typeof kontoLiveBleibtFunded === 'function' && kontoLiveBleibtFunded(a)) return", "Haken im Trades-Dialog nicht angeboten"),
-                    ("&& !(pw.konto_live === true || k.echtgeld === true) }", "Zeile 🏆 im Radar-Dialog nicht angeboten"),
-                    ("if(kontoIstTradeifyLive(k.acc)) continue   // TL2", "wdKandidaten (PC-Tab) lässt Live aus"),
-                    ("if(kontoIstTradeifyLive(acc)) return { fehler: WD_HINWEIS_LIVE }", "wdPlanAnlegen (Rückfall) legt für Live nichts an"),
-                    ("if(kd.echtgeld === true){ k.aktiv = false; k.hinweis = WD_HINWEIS_LIVE; ge = true; continue }", "wdPlaeneAnlegen (Mac) lässt Live aus"),
-                    ("setModalMsg(KONTO_LIVE_BLEIBT_TXT, 'err')", "Bearbeiten-Popup: Typ Winning Days für Live abgewiesen")):
+# TL4-F (Finn 02.12.2026: Tradeify Live …2403 „soll weiterhin bei Winning Days bleiben“): die TL2-Sperren sind aufgehoben. Die Anker der Aufrufer bleiben
+# (kontoLiveBleibtFunded sagt jetzt immer false), die direkten Live-Ausschlüsse im WD-Farmer sind weg.
+for anker, text in (("if(a.type === 'funded' && futures && kontoLiveBleibtFunded(a)) return ''", "Knopf „→ Winning Days“ fragt kontoLiveBleibtFunded (jetzt immer false)"),
+                    ("if(ziel === 'winning_days' && kontoLiveBleibtFunded(acc)){", "accWdUmstellen fragt kontoLiveBleibtFunded (jetzt immer false)")):
     check(anker in html, "(5) prophos.html: " + text)
+for anker, text in (("&& !(pw.konto_live === true || k.echtgeld === true) }", "Zeile 🏆 im Radar-Dialog auch für Live angeboten"),
+                    ("if(kontoIstTradeifyLive(k.acc)) continue", "wdKandidaten (PC-Tab) nimmt Live mit"),
+                    ("if(kontoIstTradeifyLive(acc)) return { fehler: WD_HINWEIS_LIVE }", "wdPlanAnlegen (Rückfall) legt auch für Live an"),
+                    ("if(kd.echtgeld === true){ k.aktiv = false; k.hinweis = WD_HINWEIS_LIVE; ge = true; continue }", "wdPlaeneAnlegen (Mac) nimmt Live mit")):
+    check(anker not in html, "(5) prophos.html (TL4-F): " + text)
 
 
 def fn(name):
@@ -293,7 +294,7 @@ else:
         check(aus["live_lock_lebt"][0] is False and aus["live_lock_blow"][0] is True, "(5) nach dem Lock: 100,01 $ lebt, 90 $ geblowt (exakt ≤ Boden, ohne 25-$-Toleranz)")
         check(aus["live_minus_lebt"] == [False, -4500, -1990.74, True, False] and aus["live_minus_blow"][0] is True, "(5) negative Balance zählt bei Live: −1.990,74 lebt (Boden −4.500), −2.600 ≤ −2.500 geblowt")
         check(aus["normal_lebt"][:2] == [False, 150100] and aus["normal_blow"][0] is True and aus["normal_null"] is None, "(5) normales Tradeify-WD-Konto unverändert (150.100, +25 $, Balance 0 = nicht gelesen)")
-        check(aus["bleibt"] == [True, True, False, False, False, False], f"(5) kontoLiveBleibtFunded: nur Tradeify Futures + echtgeld → {aus['bleibt']}")
+        check(aus["bleibt"] == [False, False, False, False, False, False], f"(5) kontoLiveBleibtFunded (TL4-F): Sperre aufgehoben, immer false → {aus['bleibt']}")
         check(aus["radar_live"] == [26028.5, 1125, -857.86, "tradeify_live", "liquidation"], f"(5) Hedge-Level aus dem Radar: 26.028,50 (1.125 Pkt, Boden −857,86) → {aus['radar_live']}")
         check(aus["radar_ohne_kennung"] is None and aus["radar_unbekannt"] is None and aus["radar_unter_boden"] is None, "(5) … nur mit Kennung, belegtem Boden und Start über dem Boden")
         check(aus["radar_start_null"] == [26775, 225, -4500, "tradeify_live", "liquidation"], f"(5) … frisches Live-Konto (Start 0 $, Boden −4.500): 225 Pkt bei 1 NQ → {aus['radar_start_null']}")

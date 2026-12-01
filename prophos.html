@@ -42829,8 +42829,7 @@
     // erreichtem Ziel (wdlFcfdZielErreicht, 30.10.2026), abwählbar wie jede andere Zeile
     const _kt = String(pw.konto_typ || '').toLowerCase()
     const umZeilen = { 'mwd-erl-status-waiting': !_mwdErlPolar && _kt === 'funded_cfd',
-      'mwd-erl-status-wd': !_mwdErlPolar && _kt === 'funded' && typeof tpFirmIstFutures === 'function' && tpFirmIstFutures(k.firma)
-        && !(pw.konto_live === true || k.echtgeld === true) }   // TL2 (01.12.2026): Tradeify Live bleibt Funded — Zeile 🏆 nicht anbieten (app.py weist es ohnehin ab)
+      'mwd-erl-status-wd': !_mwdErlPolar && _kt === 'funded' && typeof tpFirmIstFutures === 'function' && tpFirmIstFutures(k.firma) }   // TL4-F (02.12.2026): 🏆 auch für Tradeify Live wieder (TL2-Sperre aufgehoben)
     Object.entries(umZeilen).forEach(([id, an]) => {
       const z = document.getElementById(id); if(!z) return
       z.style.display = an ? 'flex' : 'none'
@@ -52727,13 +52726,9 @@
       /* LS1 LIQ-SCHUTZ (Finn 01.12.2026, Tradeify: „dass Funded Accounts nicht mehr geblowt werden können“): bei einer Firma mit sl_wuerfel.liq_schutz startet ein
        * Winning Day OHNE SL nur, wenn Railway ihn ausdrücklich so entschieden hat (wd_sl.regel 'liq_schutz', ohne, keine Sperre = Konto ohne Payout über der
        * Plus-Schwelle). Steht noch der Tab-Rückfall oder gar kein wd_sl am Plan, hat Railway den SL noch nicht gesetzt → nicht senden. */
-      // LS1b: Tradeify Live (accounts.echtgeld, Elite Live) ist nie im Liq-Schutz (app.py wd_sl_schutz_konto) — k oben kennt nur den Namen, darum das Konto
-      // selbst ansehen. Konto im Tab nicht gefunden → gilt als nicht Live (die Pflicht bleibt, sichere Seite)
-      const accL = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts.find(a => String(a.id) === String(plan.masterAccountId)) : null
-      // LS2: Recovery-Trade jeder Firma (kein Live-Konto, app.py wd_sl_recovery_konto) steht unter derselben Pflicht — rcS = der Recovery-Eintrag, sonst null
+      // LS2: Recovery-Trade jeder Firma (app.py wd_sl_recovery_konto) steht unter derselben Pflicht — rcS = der Recovery-Eintrag, sonst null
       // TL4-F (Finn 02.12.2026: Tradeify Live …2403 „soll weiterhin bei Winning Days bleiben“, Konstrukt TL4-K F4): Live-Konten stehen jetzt unter derselben
-      // Liq-Schutz-Pflicht wie Tradeify (app.py A5/A7, Schlüssel 'tradeify') — kein Freifahrtschein mehr für echtgeld (vorher: rcS ohne Live + return ok für Live)
-      void accL
+      // Liq-Schutz-Pflicht wie Tradeify (app.py A5/A7; k kennt nur den Namen → 'tradeify') — kein Freifahrtschein mehr für echtgeld (vorher LS1b: Live immer ok)
       const rcS = istRc ? wdRcSchutz({ liq_schutz_recovery: rcRoh }) : null
       const s = (schutz && typeof schutz === 'object' ? schutz[kb] : null) || rcS
       if(!s) return { ok: true }
@@ -53067,11 +53062,12 @@
    * angeboten). Danach plante der normale WD-Farmer es (2 MNQ, ohne SL) und jede Liq-Rechnung nahm 150.100 $. Ein Live-Konto (accounts.echtgeld) bleibt
    * Funded: der Funded-Planer fährt Pump UND Winning-Day-Phase selbst (app.py TR1, „NIE auf Winning Days umstellen“). EINE Prüfung für Knopf, Haken im
    * Trades-Dialog, Nachfolger-Assistent und Bearbeiten-Popup; der Radar-Dialog fragt das Backend (wd_erl_konto_umstellen_upd weist es genauso ab). */
+  /* TL4-F (Finn 02.12.2026 zu …2403: „Der soll weiterhin bei Winning Days bleiben … dass er wieder im Planer geplant wird“, Konstrukt TL4-K F1/F2): die Sperre
+   * ist aufgehoben — der Liq-Schutz rechnet Live jetzt selbst (app.py A4–A7, Tab TL4-F Stufe 1). Die Funktion bleibt als Anker für Knopf, Bearbeiten-Popup,
+   * Haken und Test-Haken und sagt immer false; so kommen „→ Winning Days“, Typ-Feld und Haken für Live ohne weitere Änderung zurück. */
   function kontoLiveBleibtFunded(a){
-    if(!a) return false
-    const f = String(a.firm || '')
-    if(!/tradeify/i.test(f) || /cfd/i.test(f)) return false   // wie kontoIstTradeifyLive: nur Tradeify Futures
-    return a.echtgeld === true || (typeof accLiveIst === 'function' && accLiveIst(a))   // accLiveIst: auch der Stand aus konten_live (Admin sieht fremde Konten)
+    void a
+    return false
   }
   window._kontoLiveBleibtFunded = kontoLiveBleibtFunded   // Test-Haken
   const KONTO_LIVE_BLEIBT_TXT = 'Tradeify Live (Echtgeld) bleibt Funded — der Funded-Planer fährt die Winning-Day-Phase selbst'
@@ -65155,7 +65151,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2409'
+  const OS_TAB_BUILD = '2026-09-22.2410'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -82153,7 +82149,7 @@
     const alle = tpVorplanKandidaten(), konten = []
     for(const k of alle){
       if(!wdIstWdKonto(k.acc)) continue   // nur Typ Winning Days (26.09.2026)
-      if(kontoIstTradeifyLive(k.acc)) continue   // TL2 (01.12.2026): Tradeify Live (Echtgeld) fährt nie im WD-Farmer, auch wenn die Kontoart Winning Days sagt (Plan c2e01009)
+      // TL4-F (02.12.2026): die TL2-Sperre (Tradeify Live nie im WD-Farmer) ist aufgehoben — Live fährt wieder mit, abgesichert über den Liq-Schutz (Stufe 1)
       if(wdKontoDeaktiviert(k.acc)) continue   // WF2 (02.12.2026): deaktiviert = nicht in die Tageszeile (tpVorplanKandidaten bleibt für „Futures vorplanen“ unverändert)
       const farm = (k.acc.wdFarm === undefined) ? true : !!k.acc.wdFarm   // alter Build ohne Feld: alle
       const basis = { id: String(k.acc.id), name: k.acc.name, firm: k.acc.firm, ext: String(k.acc.externalId || '').trim(), farm }
@@ -82340,8 +82336,7 @@
         if(!wdAktiv(k)){ if(k.farm && k.ext && WD_AUTO_HINWEISE.includes(k.hinweis)){ k.aktiv = true; k.hinweis = ''; ge = true } else continue }
         const kd = wdKontoDaten(k.id)
         if(!kd || kd.archiviert){ k.aktiv = false; k.hinweis = kd ? WD_HINWEIS_ARCHIV : 'Konto nicht (mehr) gefunden'; ge = true; continue }
-        // TL2 (01.12.2026): Tradeify Live (Echtgeld) nie über den Farmer — app.py POST /admin/wd-plaene weist es ebenfalls ab (TL_GRUND_WD), GET liefert es nicht mehr
-        if(kd.echtgeld === true){ k.aktiv = false; k.hinweis = WD_HINWEIS_LIVE; ge = true; continue }
+        // TL4-F (02.12.2026): TL2-Sperre für Tradeify Live aufgehoben — Railway (POST /admin/wd-plaene) setzt den Liq-Schutz-SL wie bei Tradeify
         // PAYOUT OFFEN (R2c): nie ein Plan. SA1 #4 (Prüfer-Hinweis R2c, NK1 05.11.2026): hier NUR der Hinweis der frisch geladenen Tageszeile — ein alter Stand
         // (Mac payout_offen vom letzten Laden, PC-Cache ≤ 60 s) setzte ein nach dem Abhaken von W1 zurückgeholtes Konto wieder auf „Payout angefragt“. Eine
         // wirklich offene Anfrage fängt POST /admin/wd-plaene frisch ab (pending_payouts) und gibt WD_HINWEIS_PAYOUT als Grund zurück → Hinweis unten in der Zeile.
@@ -82467,8 +82462,8 @@
   async function wdPlanAnlegen(acc, richtung, vp, startIso, tag, extra){
     // AP6a (FT2, 11.11.2026): WD-Ziel erreicht und auf Waiting for Payout gestellt → kein weiterer WD (wie POST /admin/wd-plaene, WD_GRUND_WAITING)
     if(acc && acc.waitingPayoutSince) return { fehler: 'Waiting for Payout — Payout anfragen, danach plant der Farmer wieder' }
-    // TL2 (01.12.2026, Plan c2e01009): Tradeify Live (Echtgeld) bekommt nie einen Farmer-Plan — auch nicht im Rückfall dieses Tabs (wie POST /admin/wd-plaene, TL_GRUND_WD)
-    if(kontoIstTradeifyLive(acc)) return { fehler: WD_HINWEIS_LIVE }
+    // TL4-F (02.12.2026): TL2-Sperre für Tradeify Live aufgehoben — der Rückfall-Plan trägt die Rückfall-Marke (wdSlwRueckfall), Railway würfelt den
+    // Liq-Schutz-SL nach, und wdSlFestPflicht lässt ihn vorher nicht starten (Stufe 1)
     // WF2 (02.12.2026, Plan d06bb1e7 auf dem seit 27.11. deaktivierten …0669): dieser Rückfall schreibt direkt in trade_plans — deaktiviert = nie ein Plan
     if(wdKontoDeaktiviert(acc)) return { fehler: WD_HINWEIS_DEAKT }
     const sl = wdFusionGegenstueck()   // fest Fusion statt Duplikum-Slave (26.09.2026)
@@ -82702,7 +82697,7 @@
                  * schriebe weiter „kein Würfel“ = ohne SL; Lesefehler → dieser Takt schreibt nichts), entscheidet Railway den SL des Recovery-Trades, nicht der
                  * Tab: statt „Ausgleich/Recoverer — kein Würfel“ kommt die Rückfall-Marke an den Plan (genau die von wdSlwRueckfall), master_sl leer —
                  * wd_sl_nach_tick (app.py) rechnet ihn im nächsten Takt mit der NEUEN Menge. Stehen bleibt nur, was wdRcSlBleibt nennt. Live-Konten
-                 * (accounts.echtgeld) sind ausgenommen wie auf Railway. Der Takt nimmt nur Pläne mit Start ≥ 120 s entfernt: ein später umgestellter Plan
+                 * (accounts.echtgeld) sind seit TL4-F (02.12.2026) eingeschlossen wie auf Railway (app.py A7). Der Takt nimmt nur Pläne mit Start ≥ 120 s entfernt: ein später umgestellter Plan
                  * behält die Marke und startet nicht (wdSlFestPflicht) — lieber kein Recovery-Trade als einer ohne belegten SL. */
                 const { data: frR, error: frRE } = await supabase.from('wd_farmer_regeln').select('sl_wuerfel').eq('id', 1).maybeSingle()
                 const rcS = frRE ? null : wdRcSchutz(frR && frR.sl_wuerfel)
@@ -83440,7 +83435,7 @@
   window._wdSlwRueckfall = wdSlwRueckfall   // Test-Haken
   /* LS1b (Prüfer, 01.12.2026): gilt für diesen Plan der Liq-Schutz (app.py wd_sl_schutz)? → der Recoverer-/Ausgleich-Nachzug lässt wd_sl und master_sl dann stehen.
    * Ja, wenn Railway ihn schon gesetzt hat (wd_sl.regel 'liq_schutz' — unabhängig vom Stand der Einstellung im Tab) oder die Firma des Kontos einen Eintrag in
-   * sl_wuerfel.liq_schutz hat und das Konto kein Tradeify Live (accounts.echtgeld) ist. Gehoben (function), weil der Nachzug weiter oben steht. */
+   * sl_wuerfel.liq_schutz hat (seit TL4-F 02.12.2026 auch Tradeify Live, Schlüssel tradeifylive → tradeify). Gehoben (function), weil der Nachzug weiter oben steht. */
   function wdLiqSchutzBleibt(wdSl, acc, firm){
     if(wdSl && typeof wdSl === 'object' && wdSl.regel === 'liq_schutz') return true
     if(!acc) return false   // TL4-F (02.12.2026): Tradeify Live jetzt im Liq-Schutz (Schlüssel über wdBasisKey: tradeifylive → tradeify), vorher immer false
