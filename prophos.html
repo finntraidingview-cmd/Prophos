@@ -81903,6 +81903,10 @@
   const WD_HINWEIS_LIVE = 'Tradeify Live (Echtgeld) — fährt nicht im Winning-Day-Farmer, eigener Weg im Funded-Planer'   // TL2 (01.12.2026)
   const WD_HINWEIS_EXT ='ohne External ID — der Bot kann das Konto nicht wählen'
   const WD_HINWEIS_ARCHIV = 'archiviert (Konto-Archiv) — fährt nicht mit'
+  // WF2 (02.12.2026, Befund NL1: EzPoker Tradeify …0669 seit 27.11. deaktiviert, bekam am 30.11./01.12./02.12. trotzdem einen Rückfall-Plan):
+  // deaktivierte Konten (accounts.deaktiviert_at) kommen nie in die Tageszeile und werden nie vom PC-Tab geplant
+  const WD_HINWEIS_DEAKT = 'Konto deaktiviert'
+  const wdKontoDeaktiviert = acc => !!(acc && (acc.deaktiviertAt || acc.deaktiviert_at))
   const WD_HINWEIS_TAGESLAUF = `kommt im nächsten Tageslauf dazu (${WD_TAGESLAUF_HHMM} Dubai)`
   // SA1c (05.11.2026): + „Payout-Stand nicht lesbar …" (app.py WD_GRUND_PAYOUT_UNLESBAR, POST fail-closed) — vorübergehend, beim nächsten Lauf wieder dabei
   // TW1 (11.11.2026, Prüfer MUSS): „Pause-Tag (Handels-Würfel) …“ steht bewusst NICHT hier — sonst setzte wdZeilenHeilen das Konto alle 30 s wieder aktiv und der
@@ -82031,6 +82035,7 @@
     for(const k of alle){
       if(!wdIstWdKonto(k.acc)) continue   // nur Typ Winning Days (26.09.2026)
       if(kontoIstTradeifyLive(k.acc)) continue   // TL2 (01.12.2026): Tradeify Live (Echtgeld) fährt nie im WD-Farmer, auch wenn die Kontoart Winning Days sagt (Plan c2e01009)
+      if(wdKontoDeaktiviert(k.acc)) continue   // WF2 (02.12.2026): deaktiviert = nicht in die Tageszeile (tpVorplanKandidaten bleibt für „Futures vorplanen“ unverändert)
       const farm = (k.acc.wdFarm === undefined) ? true : !!k.acc.wdFarm   // alter Build ohne Feld: alle
       const basis = { id: String(k.acc.id), name: k.acc.name, firm: k.acc.firm, ext: String(k.acc.externalId || '').trim(), farm }
       const sp = wdTpSpanne(k.acc.firm, k.acc)
@@ -82345,6 +82350,8 @@
     if(acc && acc.waitingPayoutSince) return { fehler: 'Waiting for Payout — Payout anfragen, danach plant der Farmer wieder' }
     // TL2 (01.12.2026, Plan c2e01009): Tradeify Live (Echtgeld) bekommt nie einen Farmer-Plan — auch nicht im Rückfall dieses Tabs (wie POST /admin/wd-plaene, TL_GRUND_WD)
     if(kontoIstTradeifyLive(acc)) return { fehler: WD_HINWEIS_LIVE }
+    // WF2 (02.12.2026, Plan d06bb1e7 auf dem seit 27.11. deaktivierten …0669): dieser Rückfall schreibt direkt in trade_plans — deaktiviert = nie ein Plan
+    if(wdKontoDeaktiviert(acc)) return { fehler: WD_HINWEIS_DEAKT }
     const sl = wdFusionGegenstueck()   // fest Fusion statt Duplikum-Slave (26.09.2026)
     const slave = sl.slave, sPreset = FIRM_PRESETS[firmToPreset(slave.firm)] || FIRM_PRESETS.projectx
     const z = tpVorplanZeile(acc, { live: tpVorplanLive(acc), slaveCurrency: sPreset.currency, fx: window._fxUsdEur || 0.85, regeln: vp.regeln })
@@ -82416,7 +82423,8 @@
    *    (2) Pläne anlegen (Rückfall) / nachziehen (Zeit, Richtung, Slave nach Live-Balance) / löschen,
    *    (3) Zustand der Pläne in die Zeile spiegeln. ── */
   // AP3 (20.11.2026): Selbstheilung nur im Farm — Tageszeile nicht farm:false UND frische accounts-Zeile mit wd_farm === true; Fehler/leer/null = nein (fail-closed)
-  const wdFarmFrisch = (fa, fe) => !fe && !!(Array.isArray(fa) && fa[0] && fa[0].wd_farm === true)   // AP3b: frische accounts-Zeile, nur true zählt
+  // WF2 (02.12.2026): frische Zeile mit deaktiviert_at gesetzt = nicht im Farm (fail-closed wie wd_farm); Selects ohne das Feld verhalten sich wie bisher
+  const wdFarmFrisch = (fa, fe) => !fe && !!(Array.isArray(fa) && fa[0] && fa[0].wd_farm === true && !fa[0].deaktiviert_at)   // AP3b: frische accounts-Zeile, nur true zählt
   const wdHeilImFarm = (k, fa, fe) => !!k && k.farm !== false && wdFarmFrisch(fa, fe)
   window._wdHeilImFarm = wdHeilImFarm   // Test-Haken
   window._wdFarmFrisch = wdFarmFrisch   // Test-Haken (AP3b)
@@ -82454,6 +82462,7 @@
     if(offenFuer){
       for(const c of tpVorplanKandidaten()){
         if(!wdIstWdKonto(c.acc) || konten.some(k => String(k.id) === String(c.acc.id))) continue   // nur Typ Winning Days (26.09.2026)
+        if(wdKontoDeaktiviert(c.acc)) continue   // WF2 (02.12.2026): deaktivierte Konten nie nachtragen
         const farm = farmVon(c.acc), sp = wdTpSpanne(c.acc.firm, c.acc), warten = farm && !!row.start_um
         konten.push({ id: String(c.acc.id), name: c.acc.name, firm: c.acc.firm, ext: String(c.acc.externalId || '').trim(), farm, aktiv: farm && !warten, tpVon: sp[0], tpBis: sp[1],
                       hinweis: !farm ? WD_HINWEIS_FARM : warten ? WD_HINWEIS_TAGESLAUF : '', ...(warten ? { naechster_lauf: true } : {}) })
@@ -82530,10 +82539,11 @@
            * leer, Tageszeile farm:true/aktiv) legte sonst einen neuen Plan an. DB sagt false → Konto raus wie beim Haken (WD_HINWEIS_FARM); Lesefehler/keine Zeile =
            * unbekannt → nichts anlegen, nächster Takt (fail-closed). */
           let fa = null, fe = null
-          try{ const rf = await supabase.from('accounts').select('id,wd_farm').eq('id', String(k.id)).limit(1); fa = rf.data; fe = rf.error }catch(e){ fe = e }
+          try{ const rf = await supabase.from('accounts').select('id,wd_farm,deaktiviert_at').eq('id', String(k.id)).limit(1); fa = rf.data; fe = rf.error }catch(e){ fe = e }
           if(!wdFarmFrisch(fa, fe)){
-            if(!fe && Array.isArray(fa) && fa[0] && fa[0].wd_farm === false){ acc.wdFarm = false; set(k, 'farm', false); set(k, 'aktiv', false); set(k, 'hinweis', WD_HINWEIS_FARM) }
-            if(!_wdHeilAusGemeldet.has('rf:' + k.id) && _wdHeilAusGemeldet.add('rf:' + k.id)) console.warn('[wd] Rückfall übersprungen: nicht im Farm', k.id, fe ? '(accounts nicht lesbar)' : '(accounts.wd_farm nicht true)')
+            if(!fe && Array.isArray(fa) && fa[0] && fa[0].deaktiviert_at){ acc.deaktiviertAt = fa[0].deaktiviert_at; set(k, 'aktiv', false); set(k, 'hinweis', WD_HINWEIS_DEAKT) }   // WF2: Haken bleibt, Konto raus
+            else if(!fe && Array.isArray(fa) && fa[0] && fa[0].wd_farm === false){ acc.wdFarm = false; set(k, 'farm', false); set(k, 'aktiv', false); set(k, 'hinweis', WD_HINWEIS_FARM) }
+            if(!_wdHeilAusGemeldet.has('rf:' + k.id) && _wdHeilAusGemeldet.add('rf:' + k.id)) console.warn('[wd] Rückfall übersprungen: nicht im Farm', k.id, fe ? '(accounts nicht lesbar)' : (fa && fa[0] && fa[0].deaktiviert_at) ? '(Konto deaktiviert)' : '(accounts.wd_farm nicht true)')
             continue
           }
           const p = await wdPlanAnlegen(acc, wdKontoRichtung(k, row.richtung), vp, startIso, row.tag, wf)
@@ -82669,7 +82679,7 @@
             let imFarm = false
             if(!(da && da.length) && k.farm !== false){
               try{
-                const { data: fa, error: fe } = await supabase.from('accounts').select('id,wd_farm').eq('id', String(k.id)).limit(1)
+                const { data: fa, error: fe } = await supabase.from('accounts').select('id,wd_farm,deaktiviert_at').eq('id', String(k.id)).limit(1)   // WF2: mit deaktiviert_at
                 imFarm = wdHeilImFarm(k, fa, fe)
                 const accF = (accounts || []).find(a => String(a.id) === String(k.id)); if(accF && !fe && fa && fa[0]) accF.wdFarm = !!fa[0].wd_farm   // Cache nachziehen
               }catch(_){ imFarm = false }
