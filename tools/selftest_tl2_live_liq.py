@@ -174,7 +174,7 @@ i_post = app.index('if sk_ist_konto(acc[0], _sk_u):\n                    uebersp
 post = app[i_post:i_post + 1400]
 check('if acc[0].get("echtgeld") is True:' in post and '"grund": TL_GRUND_WD}); continue' in post and post.index("TL_GRUND_WD") < post.index("ap_firma_gesperrt"),
       "(4) POST /admin/wd-plaene: Echtgeld-Konto wird übersprungen (TL_GRUND_WD), vor allen anderen Prüfungen nach Besitz/Striking")
-check('"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld", "id": f"eq.{mid}"' in app, "(4) … das Konto dafür wird mit echtgeld gelesen")
+check('"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at", "id": f"eq.{mid}"' in app, "(4) … das Konto dafür wird mit echtgeld gelesen")
 i_get = app.index("_wd_live_ids = _tl_live_ids()")
 check('if str(a["id"]) in _wd_live_ids:' in app[i_get:i_get + 1200], "(4) GET /admin/wd-plaene: Echtgeld-Konten stehen nicht in der Farmer-Kontoliste")
 i_fz = app.index("# Ziel erreicht → Winning Days wie bisher von Hand (Finn 27.10.2026)")

@@ -309,7 +309,7 @@ i_un, i_s, i_w = (app.index("elif sl_schutz is None and \"wd_sl_schutz_unlesbar\
 check(i_un < i_s < i_w, "POST: Einstellung unlesbar → Tradeify übersprungen, dann Liq-Schutz, beides VOR Ausgleich/Würfel")
 check("mit_fest=bool(sl_fest or sl_schutz)" in app, "POST: Kontext (Konten/Liq/Trades) lädt auch nur für den Liq-Schutz")
 check('a["payouts_n"] = s["n"]' in app and 'a["payout_zuletzt"] = s["zuletzt"]' in app, "Konten tragen payouts_n + payout_zuletzt (transactions + pending_payouts)")
-check('"id,user_id,name,firm,waiting_payout_since,account_type,echtgeld"' in app and 'params = dict(params, select=params["select"] + ",echtgeld")' in app,
+check('"id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at"' in app and 'params = dict(params, select=params["select"] + ",echtgeld")' in app,
       "POST und SL-Kontext lesen accounts.echtgeld")
 check(app.count("_ls1(") == 2 and '_ls1 = globals().get("_wd_sl_schutz_bal_payout")' in app, "Balance-Takt: Quelle (B) und (E) heben das Payout-Ereignis für Liq-Schutz-Konten")
 check("neu.liq_schutz = altS" in html, "Frontend: Speichern des Zufalls-SL nimmt liq_schutz mit")

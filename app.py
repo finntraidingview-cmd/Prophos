@@ -19397,6 +19397,7 @@ def wd_cme_tag_start(tag):
 # offen ist und heute auf dem Konto nichts gestartet/geplant ist; sonst „ab morgen". Die PC-Tabs setzen den Hinweis selbst nur (wdAbgleich), nie zurück. ══
 WD_HINWEIS_PAYOUT = "Payout angefragt – wartet auf Auszahlung"
 WD_GRUND_WAITING = "Waiting for Payout — Payout anfragen, danach plant der Farmer wieder"   # FT2/AP6a (11.11.2026)
+WD_GRUND_DEAKTIVIERT = "Konto deaktiviert"   # WF2a (02.12.2026): POST /admin/wd-plaene überspringt deaktivierte Konten wie der GET
 # FT2 (Prüfer 2 SOLLTE 4): fester SL wegen fehlender Daten gesperrt — FESTER Text, steht in WD_AUTO_HINWEISE (prophos.html): der nächste Lauf versucht es wieder
 WD_GRUND_SL_DATEN = "fester SL: Daten fehlen (Balance, Tagesstart oder Liq) – nächster Lauf versucht es wieder"
 # SA1c (S6-Hinweis zu SA1 #4, Master 05.11.2026): ist pending_payouts beim Anlegen nicht lesbar, legt POST /admin/wd-plaene für KEIN Konto an (fail-closed) —
@@ -19996,9 +19997,16 @@ def admin_wd_plaene():
                     uebersprungen.append({"master_account_id": mid, "grund": "ID nicht in deiner Gruppe"}); continue
                 # Konto muss dieser Person gehören — sonst landet ein Plan im falschen Profil
                 # echtgeld (LS1b, 01.12.2026): Tradeify Live ist nie im Liq-Schutz — auch dann erkennbar, wenn der SL-Kontext (sl_konten) nicht lesbar war
-                acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld", "id": f"eq.{mid}"})
+                # WF2a (02.12.2026, Befund WF1: EzPoker · Tradeify 150k …0669 · HT, deaktiviert seit 27.11., bekam einen WD-Plan — nur der GET filterte
+                # deaktiviert_at): deaktiviert_at mitlesen; Lesefehler → kein Plan (fail-closed)
+                try:
+                    acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at", "id": f"eq.{mid}"})
+                except Exception as e:
+                    uebersprungen.append({"master_account_id": mid, "grund": f"Konto nicht lesbar ({type(e).__name__}) — kein Plan"}); continue
                 if not acc or str(acc[0].get("user_id")) != uid:
                     uebersprungen.append({"master_account_id": mid, "grund": "Konto gehört nicht zu dieser ID"}); continue
+                if acc[0].get("deaktiviert_at"):
+                    uebersprungen.append({"master_account_id": mid, "grund": WD_GRUND_DEAKTIVIERT}); continue
                 if sk_ist_konto(acc[0], _sk_u):
                     uebersprungen.append({"master_account_id": mid, "grund": SK_GRUND_WD}); continue
                 if acc[0].get("echtgeld") is True:
