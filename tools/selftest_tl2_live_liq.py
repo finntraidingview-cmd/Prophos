@@ -299,6 +299,70 @@ else:
         check(aus["hedge_live_abs"][0] is None, "(5) … Boden (Profit-$) nie gegen eine absolut gelesene Start-Balance")
         check(aus["hedge_normal"][:3] == [26275, 150100, "boden"], f"(5) hedgeLiqLevel normales WD-Konto unverändert: Größe + 100 → {aus['hedge_normal']}")
 
+# ── (6) TL3 (02.12.2026): drei Punkte der Gegenprüfung ──────────────────────────────────────────────────────────────────────────────────────
+# (6a) zweiter Trade am selben CME-Tag: der Gewinn des ersten Trades ist ein Zwischenstand — der Boden trailt erst mit dem Tagesschluss
+T1 = {"id": "T1", "master_account_id": "L1", "started_at": "2026-12-02T14:00:00+00:00", "ended_at": "2026-12-02T15:00:00+00:00", "bal_start": 0.0, "bal_end": 4000.0}
+T2 = {"id": "T2", "master_account_id": "L1", "started_at": "2026-12-02T16:00:00+00:00", "ended_at": None, "bal_start": 4000.0, "bal_end": None}
+zw = ruf("tl_live_liq", CFG, LIVE, 4000.0, [T1, T2], T2)
+check(zw["boden"] == -4500.0 and zw["hoch"] == 0.0 and zw["status"] == "ok",
+      f"(6a) 2. Trade am selben Tag nach +4.000: Boden bleibt −4.500 (Tagesschluss Vortag 0), nicht −500 → {zw.get('boden')}")
+check(ruf("tl_live_liq", CFG, LIVE, -600.0, [T1, T2], T2)["status"] == "ok", "(6a) … ein Rücksetzer auf −600 $ ist damit nicht „geblowt“")
+T3 = {"id": "T3", "master_account_id": "L1", "started_at": "2026-12-03T14:00:00+00:00", "bal_start": 4000.0}
+check(ruf("tl_live_liq", CFG, LIVE, 3000.0, [dict(T2, ended_at="2026-12-02T17:00:00+00:00", bal_end=4000.0), T1, dict(T3, bal_start=3000.0)], dict(T3, bal_start=3000.0))["boden"] == -500.0,
+      "(6a) am nächsten Tag zählt der Tagesschluss (+4.000 → Boden −500), auch wenn der Stand jetzt darunter liegt")
+# Gegenprüfung TL3: Schluss eines früheren Tages nicht belegt → dessen Zwischenstände sichern den Boden wie vor TL3 nach oben ab
+G1 = {"id": "G1", "master_account_id": "L1", "started_at": "2026-11-26T14:00:00+00:00", "ended_at": "2026-11-26T15:00:00+00:00", "bal_start": 0.0, "bal_end": 3000.0}
+G2 = {"id": "G2", "master_account_id": "L1", "started_at": "2026-11-26T16:00:00+00:00", "ended_at": None, "bal_start": 3000.0, "bal_end": None}
+G3 = {"id": "G3", "master_account_id": "L1", "started_at": "2026-11-27T14:00:00+00:00", "ended_at": "2026-11-27T15:00:00+00:00", "bal_start": None, "bal_end": 2000.0}
+G4 = {"id": "G4", "master_account_id": "L1", "started_at": "2026-11-27T16:00:00+00:00", "bal_start": 2000.0}
+check(ruf("tl_live_liq", CFG, LIVE, 2000.0, [G1, G2, G3, G4], G4)["boden"] == -1500.0, "(6a) Tagesschluss des Vortags fehlt (Ende nicht gelesen): Hoch 3.000 bleibt (Boden −1.500, nicht −4.500)")
+# noch nicht gestarteter 2. Trade (Radar „Wartet“): Tag aus start_um
+T2P = {"id": "T2P", "master_account_id": "L1", "start_um": "2026-12-02T16:00:00+00:00", "status": "planned"}
+check(ruf("tl_live_liq", CFG, LIVE, 4000.0, [T1], T2P)["boden"] == -4500.0, "(6a) geplanter 2. Trade (ohne started_at): Tag aus start_um, Boden −4.500 statt −500")
+T1V = dict(T1, bal_end=-1000.0)
+T2V = dict(T2, bal_start=-1000.0)
+v2 = ruf("tl_live_liq", CFG, LIVE, -1000.0, [T1V, T2V], T2V)
+check(v2["boden"] == -4500.0 and v2["luft"] == 3500.0, f"(6a) Verlust des 1. Trades steckt in der Start-Balance: Luft 3.500 statt 4.500 → {v2.get('luft')}")
+D2 = [{"id": "U1", "master_account_id": "L1", "started_at": "2026-11-26T14:00:00+00:00", "ended_at": "2026-11-26T15:00:00+00:00", "bal_start": 0.0, "bal_end": 3000.0},
+      {"id": "U2", "master_account_id": "L1", "started_at": "2026-11-26T16:00:00+00:00", "ended_at": "2026-11-26T17:00:00+00:00", "bal_start": 3000.0, "bal_end": 1000.0}]
+P_X = {"id": "X", "master_account_id": "L1", "started_at": "2026-11-27T14:00:00+00:00", "bal_start": 1000.0}
+check(ruf("tl_live_liq", CFG, LIVE, 1000.0, D2 + [P_X], P_X)["boden"] == -3500.0, "(6a) früherer Tag mit 2 Trades: nur der Tagesschluss 1.000 zählt (Boden −3.500, nicht −1.500)")
+check(ruf("tl_live_liq", CFG, LIVE, 3926.38, VERLAUF)["boden"] == -573.62, "(6a) ohne Plan (Stand jetzt) unverändert")
+
+# (6b) Lesefehler der Historie → „unbekannt“, nie ein Ersatz-Boden
+ns["_tl_lesen"] = lambda: ({"dd": 4500, "lock_eod": 4600, "lock_boden": 100}, None)
+ns["_liq_verlauf_fehler"] = {}
+check(ruf("tl_live_fuer", LIVE, P_B, 3642.14, [P_A])["boden"] == -857.86, "(6b) Verlauf gelesen: Boden wie gerechnet")
+ns["_liq_verlauf_fehler"] = {"L1": 1.0}
+lf = ruf("tl_live_fuer", LIVE, P_B, -600.0, [])
+check(lf["status"] == "unbekannt" and lf["boden"] is None, f"(6b) Verlauf nicht lesbar (stilles []): Status unbekannt, kein Boden, nie geblowt → {lf.get('status')}")
+fl = ruf("liq_regel_felder", REGELN, LIVE, P_B, -600.0, -600.0, 27153.5, "buy", 2.0, 2.0, live=lf)
+check(fl["liq_regel_balance"] is None and fl["liq_live"] == "unbekannt", "(6b) Radar-Felder: kein Liq-Level, Status unbekannt")
+check(ruf("_lt_liq_balance", LIVE, P_B, -600.0, lf)[0] is None, "(6b) _lt_liq_balance: kein Liq-Wert")
+ns["_liq_verlauf_fehler"] = {"ANDERES": 1.0}
+check(ruf("tl_live_fuer", LIVE, P_B, 3642.14, [P_A])["status"] == "ok", "(6b) Lesefehler eines anderen Kontos stört nicht")
+# der Lader merkt sich den Fehler je Konto und löscht ihn beim nächsten Erfolg
+ns["_liq_verlauf_cache"], ns["_liq_verlauf_fehler"] = {}, {}
+ns["_liq_reset_infos"] = lambda ids: {}
+
+
+def _kaputt(*a, **k):
+    raise RuntimeError("Supabase weg")
+
+
+ns["_sb_all"] = _kaputt
+check(ruf("_liq_verlauf_laden", ["L1"]) == [] and "L1" in ns["_liq_verlauf_fehler"], "(6b) _liq_verlauf_laden: Fehler → [] wie bisher, Konto als „nicht gelesen“ gemerkt")
+ns["_sb_all"] = lambda *a, **k: [dict(P_A)]
+check(ruf("_liq_verlauf_laden", ["L1"]) and "L1" not in ns["_liq_verlauf_fehler"], "(6b) nächster Abruf gelingt → Merker weg")
+
+# (6c) Radar-Abhaken (Erledigt-Weg → Umstellen): echtgeld steht im Select, tl_live_markieren ist nur noch der Rückfall
+i_um = app.index("def _umstellen():")
+um = app[i_um:app.index("wd_erl_konto_umstellen_upd(", i_um)]
+check('"select": "id,name,account_type,firm,notes,waiting_payout_since,echtgeld"' in um and "tl_live_markieren(kr)" in um,
+      "(6c) Abhaken → Umstellen liest echtgeld mit (kein fail-open über tl_live_markieren)")
+check(ruf("wd_erl_konto_umstellen_upd", dict(LIVE, account_type="funded"), "winning_days", "2026-12-02T10:00:00+00:00", "02.12.2026")[0] is None,
+      "(6c) mit echtgeld aus dem Select: Live-Konto wird nie auf Winning Days umgestellt")
+
 print()
 if fehler:
     print(f"✗ {len(fehler)} Fehler")

@@ -16237,6 +16237,7 @@ def _liq_kw_laden():
 # ist die ENGERE (höhere) der beiden. Nur Anzeige wie liq_regeln — der Fusion-Hedge rechnet unverändert.
 LIQ_VERLAUF_CACHE_S = 60
 _liq_verlauf_cache = {}
+_liq_verlauf_fehler = {}   # TL3 (02.12.2026): Konto-ID → Zeitpunkt des letzten gescheiterten Abrufs (bis zum nächsten erfolgreichen), s. _liq_verlauf_laden
 
 
 def liq_verlauf_nach_reset(zeilen, reset_at=None, ext_id=None):
@@ -16307,6 +16308,7 @@ def _liq_verlauf_laden(acc_ids, streng=False):
     streng=True (Topstep-Kette mit DLL, Prüfung Slave 2 08.10.2026): der Fehler wird weitergereicht — dort hängt eine Handelsentscheidung
     (MLL) daran, ein stilles [] ergäbe einen zu tiefen MLL."""
     jetzt, out, fehlt = time.time(), [], []
+    fehler_je = globals().setdefault("_liq_verlauf_fehler", {})   # TL3: so auch in Selbsttest-Ladern ohne die Modul-Konstante
     for a in sorted({str(x) for x in acc_ids if x}):
         c = _liq_verlauf_cache.get(a)
         if c and jetzt - c[0] < LIQ_VERLAUF_CACHE_S:
@@ -16331,9 +16333,16 @@ def _liq_verlauf_laden(acc_ids, streng=False):
                 if a in ri:
                     l = liq_verlauf_nach_reset(l, *ri[a])
                 _liq_verlauf_cache[a] = (jetzt, l)
+                fehler_je.pop(a, None)
                 out += l
     except Exception as e:
         print(f"[liq-verlauf] ⚠️ {type(e).__name__}: {e}", flush=True)
+        # TL3 (02.12.2026): welche Konten in DIESEM Abruf nicht gelesen wurden — das stille [] bleibt für alle anderen Wege (Boden ab Kontogröße wie bisher),
+        # nur Tradeify Live (tl_live_fuer) rechnet dann nicht mit einem Ersatz-Verlauf, sondern sagt „unbekannt“
+        for a in fehlt:
+            c = _liq_verlauf_cache.get(a)
+            if not c or time.time() - c[0] >= LIQ_VERLAUF_CACHE_S:   # nicht frisch gecacht (auch nicht von einem gleichzeitigen Abruf)
+                fehler_je[a] = jetzt
         if streng:
             raise
     return out
@@ -20698,7 +20707,8 @@ def admin_wd_plaene():
                         if not aid:
                             return {"fehler": "Konto nicht umgestellt (Plan ohne Master-Konto) — im Account von Hand umstellen"}
                         try:
-                            kr = sb_select("accounts", {"select": "id,name,account_type,firm,notes,waiting_payout_since", "id": f"eq.{aid}", "limit": "1"})
+                            # TL3 (02.12.2026): echtgeld direkt mitlesen — tl_live_markieren allein läuft fail-open (Live-IDs nicht lesbar → leere Menge)
+                            kr = sb_select("accounts", {"select": "id,name,account_type,firm,notes,waiting_payout_since,echtgeld", "id": f"eq.{aid}", "limit": "1"})
                             tl_live_markieren(kr)   # TL2: Tradeify Live (echtgeld) bleibt Funded — wd_erl_konto_umstellen_upd weist „→ Winning Days“ ab
                             heute_de = datetime.strptime(_berlin_heute(), "%Y-%m-%d").strftime("%d.%m.%Y")
                             k_upd, grund = wd_erl_konto_umstellen_upd(kr[0] if kr else None, konto_status, jetzt_iso, heute_de)
@@ -53638,7 +53648,8 @@ def tl_ist_live(konto):
 def tl_live_liq(cfg, acc, balance, verlauf, plan=None):
     """REIN RECHNEND (testbar, TL2): Liquidation eines Tradeify-Live-Kontos nach der Live-Regel → {status 'ok' | 'geblowt' | 'unbekannt', boden, boden_profit,
     hoch, netto, luft, versatz, text}. boden steht in der BASIS DER ÜBERGEBENEN BALANCE (0-basiert gelesen → Profit-$; absolut gelesen → + Kontogröße), damit
-    Aufrufer Balance − boden rechnen können. Boden = tl_boden(höchster belegter Stand) — derselbe Weg wie der Planer (tl_hoch_eod), keine zweite Formel.
+    Aufrufer Balance − boden rechnen können. Boden = tl_boden(höchster belegter Stand) über tl_hoch_eod wie der Planer; mit plan seit TL3 (02.12.2026) nur
+    Tagesschlüsse (tl_eod_zeilen) — der Planer (tl_konto_rechnen) zählt Zwischenstände weiter mit (Boden dort höher = vorsichtiger).
     plan (optional) = der Trade, um den es geht: dann zählen nur Pläne, die bis zu seinem Start gestartet sind (End-Balance nur, wenn vor seinem Start beendet),
     und nie sein eigenes Ende — ein späteres Hoch (z. B. Lock bei +100 $) macht einen alten Verlust-Trade nicht nachträglich zu „geblowt“; balance = die
     Start-Balance dieses Trades. Ohne plan: balance = Stand jetzt, alle Pläne. verlauf None (nicht gelesen), keine Balance oder kein Modul → 'unbekannt'."""
@@ -53658,7 +53669,17 @@ def tl_live_liq(cfg, acc, balance, verlauf, plan=None):
             continue
         ende_davor = not st or bool(f.get("ended_at") and str(f["ended_at"]) <= st)
         zeilen.append(dict(f, bal_end=f.get("bal_end") if ende_davor else None))
-    hoch = tl_hoch_eod(zeilen, aid, netto, sb, g)
+    # TL3 (02.12.2026, Gegenprüfung TL2): End-of-Day-Trailing — mit plan zählen nur Tagesschlüsse. Beim ZWEITEN Trade eines Tages waren End-Balance des ersten
+    # Trades und die Start-Balance (netto) Zwischenstände dieses Tages; ein Gewinn des ersten Trades hob den Boden noch am selben Tag (z. B. +4.000 → Boden
+    # −500 statt −4.500, ein Rücksetzer auf −600 hieß „geblowt“). Erst der Tagesschluss zählt (tl_eod_zeilen); ein Verlust des ersten Trades steckt in netto.
+    # Tag des Trades: Start, bei einem noch geplanten Trade (Radar „Wartet“) die geplante Startzeit
+    _tag_von = st or str(p.get("start_um") or "")
+    heute = str(_cme_handelstag(_tag_von) or "") if _tag_von else ""
+    if heute:
+        frueher_heute = any(str(_cme_handelstag(z.get("started_at")) or "") == heute for z in zeilen)
+        hoch = tl_hoch_eod(tl_eod_zeilen(zeilen, heute), aid, None if frueher_heute else netto, sb, g)
+    else:
+        hoch = tl_hoch_eod(zeilen, aid, netto, sb, g)
     boden = tl_mod.tl_boden(cfg, hoch)
     versatz = round(float(balance) - netto, 2)
     fest = hoch >= (_wd_num(cfg.get("lock_eod")) or 4600.0)
@@ -53668,6 +53689,35 @@ def tl_live_liq(cfg, acc, balance, verlauf, plan=None):
             "luft": round(netto - boden, 2), "versatz": versatz, "dd": _wd_num(cfg.get("dd")) or 4500.0, "text": text}
 
 
+def tl_eod_zeilen(zeilen, heute):
+    """REIN RECHNEND (testbar, TL3 02.12.2026): Plan-Zeilen eines Kontos → dieselben Zeilen, aber nur mit Balancen, die ein Tagesschluss sind: je CME-Tag die
+    Start-Balance des ersten Trades (= Schluss des Vortags) und — nur für Tage VOR heute — die End-Balance des letzten Trades. Zwischenstände (End des ersten
+    von zwei Trades, Start des zweiten) → None. Zeilen ohne lesbaren Tag bleiben, wie sie sind (wie vor TL3)."""
+    je, out = {}, []
+    for z in zeilen or ():
+        tag = str(_cme_handelstag(z.get("started_at")) or "") if z.get("started_at") else ""
+        if not tag:
+            out.append(z)
+            continue
+        je.setdefault(tag, []).append(z)
+    for tag in je:
+        je[tag] = sorted(je[tag], key=lambda z: str(z.get("started_at")))
+    tage = sorted(je)
+    for k, tag in enumerate(tage):
+        l = je[tag]
+        if tag < heute:
+            # Gegenprüfung TL3: Zwischenstände eines früheren Tages nur verwerfen, wenn sein Schluss belegt ist (End-Balance des letzten Trades oder
+            # Start-Balance des ersten Trades am nächsten Plan-Tag) — sonst sichern sie den Boden nach oben ab wie vor TL3
+            folge = je[tage[k + 1]][0].get("bal_start") if k + 1 < len(tage) else None
+            if l[-1].get("bal_end") is None and folge is None:
+                out += l
+                continue
+        for i, z in enumerate(l):
+            out.append(dict(z, bal_start=z.get("bal_start") if i == 0 else None,
+                            bal_end=z.get("bal_end") if (i == len(l) - 1 and tag < heute) else None))
+    return out
+
+
 def tl_live_fuer(acc, plan, balance, verlauf):
     """IO-Rand (TL2): Live-Liquidation für dieses Konto mit der Regel aus tl_regeln (60 s gemerkt, _tl_lesen; nicht lesbar → Standard des Moduls) → dict wie
     tl_live_liq, None für jedes andere Konto. Gilt auch bei tl_regeln.aktiv = false (Not-Aus stoppt nur das Planen, nicht die Liq-Rechnung)."""
@@ -53675,6 +53725,11 @@ def tl_live_fuer(acc, plan, balance, verlauf):
         return None
     if tl_mod is None:
         return {"status": "unbekannt", "boden": None, "text": TL_LIVE_UNBEKANNT}
+    # TL3 (02.12.2026, Gegenprüfung TL2): _liq_verlauf_laden gibt bei einem Lesefehler still [] zurück — tl_live_liq rechnete dann den Boden nur aus dem
+    # heutigen Stand (Ersatzwert: Hoch = heutiger Stand, Boden zu TIEF → Radar/Hedge zeigen zu viel Luft). Ist der Verlauf dieses Kontos im letzten Abruf
+    # gescheitert → verlauf None = „unbekannt“ (kein Level, kein Blow-Urteil)
+    if verlauf is not None and str((acc or {}).get("id") or (plan or {}).get("master_account_id") or "") in globals().get("_liq_verlauf_fehler", {}):
+        verlauf = None
     return tl_live_liq(tl_mod.tl_cfg(_tl_lesen()[0]), acc, balance, verlauf, plan)
 
 

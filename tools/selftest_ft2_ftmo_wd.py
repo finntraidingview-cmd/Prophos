@@ -175,7 +175,7 @@ u4, _ = U({"account_type": "funded", "firm": "FTMO Futures", "name": "50k FTMO00
 u5, _ = U({"account_type": "funded", "firm": "FTMO Futures", "name": "50k FTMO ohne Pfeil", "notes": None}, "winning_days", "x", "12.11.2026")
 check(u4["name"] == "50k FTMO0000000 → Winning Days" and u4["account_type"] == "winning_days" and "name" not in u5,
       "AP6b: „→ Funded“ → „→ Winning Days“ beim Umstellen (wie fdp_planen); ohne Pfeil Name unverändert")
-check('"select": "id,name,account_type,firm,notes,waiting_payout_since"' in SRC, "Erledigt-Weg liest den Namen mit")
+check('"select": "id,name,account_type,firm,notes,waiting_payout_since,echtgeld"' in SRC, "Erledigt-Weg liest den Namen mit")
 z = app.payout_anfrage_konto_felder({"account_type": "winning_days", "firm": "FTMO Futures", "waiting_payout_since": "2026-11-12T10:00:00Z", "goal_target": 5}, None, "2026-11-13")
 check(z.get("waiting_payout_since", "x") is None, "Payout-Anfrage leert Waiting wieder (Farmer plant danach weiter)")
 
