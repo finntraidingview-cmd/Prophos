@@ -15218,6 +15218,38 @@ def _cme_handelstag(roh=None):
         return None
 
 
+# HD1 ZUSAMMENGELEGTE CME-SITZUNGEN (Finn 02.12.2026: „Auch die Consistency Rule so machen“; Apex-Support 02.12.: der Handel von Do 26.11.2026 wurde mit
+# Fr 27.11.2026 zu EINEM Handelstag zusammengelegt (CME-Reporting, Thanksgiving) — für Payout-Tage und Consistency, keine Kulanz. Jacob · Apex 100k …0003 · HT:
+# Prophos 5 Tage / bester Tag 1.946,72 (39 %), Apex 4 Tage / 3.786,94 (76,16 %). CME-Beleg: Orders nach dem Pre-Open am Mi 25.11. tragen Trade-Datum Fr 27.11.
+# (Konstrukt .claude/master/berichte/2026-11-28_HD1_feiertag_handelstag.md). Gepflegte Liste als Daten, kein Sonderfall im Rechenweg: tag → zaehlt_als.
+# Gilt für das ZÄHLEN (Winning Days wd_auto_tage/wd_gezaehlte_tage, Striking/Consistency sk_tage_je_tag) — _cme_handelstag selbst bleibt unverändert (Planer,
+# Liq-Peaks, Tagesschluss, Marktpause hängen daran). Weitere Feiertage erst mit Beleg eintragen (MLK, Presidents … laut Konstrukt nicht belegt).
+HD_SITZUNGEN_ZUSAMMEN = (
+    {"tag": "2026-11-26", "zaehlt_als": "2026-11-27", "anlass": "Thanksgiving 2026 — CME Trade-Datum Fr 27.11. (Apex-Support 02.12.2026)"},
+    )   # eingerückt: Selbsttest-Lader schneiden Konstanten an der nächsten Zeile in Spalte 0 ab
+
+
+def hd_zaehl_tag(tag, liste=None):
+    """REIN (testbar, HD1): CME-Handelstag 'JJJJ-MM-TT' → Zähl-Tag (zusammengelegte Sitzung → der Tag, zu dem sie zählt; Ketten bis 5 Schritte). liste = Einträge
+    {tag, zaehlt_als} (None = HD_SITZUNGEN_ZUSAMMEN, [] = keine). Leer/None bleibt, wie es ist."""
+    if not tag:
+        return tag
+    m = {str(e.get("tag"))[:10]: str(e.get("zaehlt_als"))[:10] for e in (HD_SITZUNGEN_ZUSAMMEN if liste is None else liste or ())
+         if isinstance(e, dict) and e.get("tag") and e.get("zaehlt_als")}
+    t = str(tag)[:10]
+    for _ in range(5):
+        if t not in m or m[t] == t:
+            break
+        t = m[t]
+    return t
+
+
+def _zaehl_handelstag(roh=None, liste=None):
+    """HD1: _cme_handelstag + hd_zaehl_tag — der Tag, an dem ein Trade für Winning Days und Consistency zählt. None, wenn nicht parsebar."""
+    t = _cme_handelstag(roh)
+    return hd_zaehl_tag(t, liste) if t else t
+
+
 # WE1 (Finn 19.11.2026, Admin → Payouts „🏆 5/5 anfragbar“ am Tag des 5. Winning Days): die Firmen zählen einen Winning Day erst nach Ende
 # des Handelstags — anfragbar ist ein Konto erst, wenn der Tag, der das Ziel voll macht, vorbei ist. Grenze = dieselbe CME-Tagesgrenze, an
 # der die Zählung (wd_auto_tage) den Tag wechselt (17:00 Chicago): Tag gezählt und Tag vorbei meinen so immer denselben Tag. firm_rules.json
@@ -17809,7 +17841,7 @@ def wd_auto_tage(konto, plaene):
         ts = _wd_iso_ts(ende)
         if pl is None or ts is None or (seit is not None and ts < seit):
             continue
-        tag = _cme_handelstag(ende)
+        tag = _zaehl_handelstag(ende)            # HD1: zusammengelegte CME-Sitzung (26.11. → 27.11.) zählt als ein Tag
         if tag:
             je[tag] = je.get(tag, 0.0) + pl      # ohne Zwischenrundung, wie Frontend und SQL (Gegenprüfung 03.11.2026)
     return [(t, v) for t, v in sorted(je.items()) if (v >= minp if minp else v > 0)]
@@ -17819,8 +17851,9 @@ def wd_gezaehlte_tage(konto, plaene):
     """REIN RECHNEND (testbar): sortierte Menge Auto-Tage ∪ Hand-Tage (goal_wd_hand_tage) — Hand-Tage vor dem Zyklus-Start zählen nicht."""
     k = konto or {}
     roh = k.get("goal_wd_seit") or k.get("created_at")
-    seit_tag = _cme_handelstag(roh) if roh else None
-    hand = {str(x)[:10] for x in (k.get("goal_wd_hand_tage") or []) if x and (not seit_tag or str(x)[:10] >= seit_tag)}
+    seit_tag = _zaehl_handelstag(roh) if roh else None
+    # HD1: Hand-Tage durch denselben Zähl-Tag — ein Haken am 26.11. und einer am 27.11. sind ein Tag (wie die Auto-Tage)
+    hand = {hd_zaehl_tag(str(x)[:10]) for x in (k.get("goal_wd_hand_tage") or []) if x and (not seit_tag or hd_zaehl_tag(str(x)[:10]) >= seit_tag)}
     return sorted({t for t, _v in wd_auto_tage(k, plaene)} | hand)
 
 
@@ -53348,7 +53381,7 @@ def sk_tage_je_tag(plaene, konto_id, seit):
         pl, ende = _wd_num(p.get("master_pl")), p.get("ended_at") or p.get("completed_at")
         if pl is None or not ende:
             continue
-        tag = _cme_handelstag(ende)
+        tag = _zaehl_handelstag(ende)   # HD1: zusammengelegte CME-Sitzung (26.11. → 27.11.) — Consistency wie Apex (ein Tag)
         if tag and (not ab or tag >= ab):
             je[tag] = je.get(tag, 0.0) + pl
     return [(t, round(v, 2)) for t, v in sorted(je.items())]
