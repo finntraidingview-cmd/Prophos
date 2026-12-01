@@ -4177,6 +4177,35 @@ def _alarm_fremd_verwaltet(uid):
     return str(uid) in karte or str(uid) in set(karte.values())
 
 
+def alarm_zustell_grund(ziele, geraete, zugestellt, bereit=True, fehler="", schon=0):
+    """REIN RECHNEND (testbar, AL2 — Finn 01.12.2026): warum kam eine Meldung bei keinem Gerät an? "" = zugestellt, oder der einzige
+    Empfänger hat sie schon auf dem eigenen Weg (schon > 0, Weg (a) mit ausser). ziele = Empfänger, an die gesendet wurde."""
+    if zugestellt or (not ziele and schon):
+        return ""
+    if fehler:
+        return str(fehler)[:60]
+    if not bereit:
+        return "Push aus (VAPID-Schlüssel oder pywebpush fehlt)"
+    if not ziele:
+        return "kein Empfänger"
+    return "kein Gerät" if not geraete else "Push abgelehnt"
+
+
+def push_master_geraet_halten(endpoint, uid):
+    """AL2 (Finn 01.12.2026): gehört diese Push-Adresse einer aktiven Master-ID (alarm_empfaenger) und meldet sich jetzt eine ANDERE ID,
+    die selbst keine ist, damit an? → user_id der Master-ID (die Zeile bleibt bei ihr), sonst None. Vorfall: push_geraete.endpoint ist
+    eindeutig, push_subscribe schrieb die Zeile per Upsert auf die gerade eingeloggte ID um — und prophos.html pushAbgleich meldet bei JEDEM
+    Laden still neu an. Das einzige Gerät von „Finn + Pascal“ (Mac · Chrome, in dem auch andere IDs offen sind) wanderte so mit jedem Laden
+    zu einer anderen ID; in der Zeit hatte die Master-ID 0 Geräte und jede 🔴 ging an niemanden (30.11.2026, 8× „Master läuft ohne Hedge“
+    mit 0/0). Empfänger nicht lesbar ({}) oder Zeile nicht lesbar → None bzw. Fehler an den Aufrufer, der dann wie bisher anmeldet."""
+    empf = _alarm_empfaenger()
+    if not empf or not endpoint or str(uid) in empf:
+        return None
+    alt = sb_select("push_geraete", {"select": "user_id", "endpoint": f"eq.{endpoint}", "limit": "1"}) or []
+    bes = str(alt[0].get("user_id") or "") if alt else ""
+    return bes if bes in empf else None
+
+
 def alarm_senden(prio, art, titel, text, uid=None, plan_id=None, schluessel=None, url=None, tag=None, renotify=False, daten=None,
                  ausser=(), zeichen=None, push_prio=None):
     """Eine Meldung an alle Master-IDs mit min_prio ≥ prio + eine Zeile alarm_log. ausser = Empfänger, die sie schon haben. UA1 (06.11.2026):
@@ -4184,29 +4213,54 @@ def alarm_senden(prio, art, titel, text, uid=None, plan_id=None, schluessel=None
     prio 1 dieselben Empfänger wie das 🔴, kommt aber leise wie ⚪ und steht im Verlauf nicht als 🔴. Ohne beides wie bisher. Wirft nie."""
     zu = n = 0
     stufe = None
+    ziele = schon = 0            # AL2: Empfänger, an die gesendet wurde / die die Meldung schon haben (ausser)
+    fehler = ""
     try:
         prio = max(1, min(3, int(prio or 3)))
         stufe = max(1, min(3, int(push_prio))) if push_prio else prio
         titel_m = ((ALARM_ZEICHEN[prio] if zeichen is None else str(zeichen)) + str(titel or "Prophos"))[:80]
         for ziel, schwelle in _alarm_empfaenger().items():
-            if ziel in ausser or prio > schwelle:
+            if prio > schwelle:
                 continue
-            a, b = push_an_user(ziel, titel_m, text, url=url or ALARM_LINK, tag=tag or f"alarm-{art}-{plan_id or ''}"[:60],
-                                renotify=renotify or stufe == 1, prio=stufe, _weiter=False)
-            zu, n = zu + a, n + b
+            if ziel in ausser:
+                schon += 1
+                continue
+            ziele += 1
+            try:                 # AL2: je Empfänger — scheitert einer, bekommt der nächste die Meldung trotzdem
+                a, b = push_an_user(ziel, titel_m, text, url=url or ALARM_LINK, tag=tag or f"alarm-{art}-{plan_id or ''}"[:60],
+                                    renotify=renotify or stufe == 1, prio=stufe, _weiter=False)
+                zu, n = zu + a, n + b
+            except Exception as e:
+                fehler = f"Fehler {type(e).__name__}"
+                print(f"[alarm] ⚠️ senden {art} an {str(ziel)[:8]}: {type(e).__name__}: {e}", flush=True)
     except Exception as e:
+        fehler = f"Fehler {type(e).__name__}"
         print(f"[alarm] ⚠️ senden {art}: {type(e).__name__}: {e}", flush=True)
+    _st = stufe or prio
+    # AL2 (Finn 01.12.2026 — Chris · Apex 100k …0009 Plan e87176c1 und Marco · Apex 100k …0005 Plan 9e8c5000 liefen am 30.11. stundenlang ohne
+    # Hedge, 8× 🔴 „Master läuft ohne Hedge“ mit 0/0 Geräten): das einzige Gerät der Master-ID war gerade einer anderen ID zugeschrieben
+    # (push_subscribe, s. push_master_geraet_halten), push_an_user gab still (0, 0) zurück und alarm_log zeigte nur zwei Nullen. Jetzt steht bei
+    # jeder 🔴 ohne Zustellung der Grund in alarm_log.daten.zustellung und laut im Log. Hat der einzige Empfänger sie schon (ausser), ist das keine Lücke.
+    grund = ""
+    try:
+        grund = alarm_zustell_grund(ziele, n, zu, bereit=push_bereit(), fehler=fehler, schon=schon)
+    except Exception as e:
+        grund = f"Fehler {type(e).__name__}"
+    daten = {k: v for k, v in daten.items() if k != "zustellung"} if isinstance(daten, dict) else {}
+    if grund and _st == 1:
+        daten["zustellung"] = {"grund": grund, "empfaenger": ziele}
+        print(f"[alarm] 🚨 PRIO 1 NICHT ZUGESTELLT — {grund} ({ziele} Empfänger, {n} Geräte): {titel} · {art} · Plan {str(plan_id or '—')[:8]}", flush=True)
     try:
         _sb_anfrage("POST", f"{SUPABASE_URL}/rest/v1/alarm_log",
-                    json={"prio": stufe or prio, "art": str(art)[:40], "titel": str(titel or "")[:120], "text": str(text or "")[:400],
+                    json={"prio": _st, "art": str(art)[:40], "titel": str(titel or "")[:120], "text": str(text or "")[:400],
                           "uid": uid if uid and re.fullmatch(r"[0-9a-f-]{36}", str(uid)) else None, "plan_id": plan_id,
-                          "schluessel": schluessel, "daten": daten or {}, "zugestellt": zu, "geraete": n},
+                          "schluessel": schluessel, "daten": daten, "zugestellt": zu, "geraete": n},
                     headers=_sb_headers("return=minimal"), timeout=10)
     except Exception as e:
         print(f"[alarm] ⚠️ alarm_log: {type(e).__name__}: {e}", flush=True)
-    _st = stufe or prio
     _alarm["letzt"] = (_alarm["letzt"] + [{"at": _wt_now_iso(), "prio": _st, "art": art, "titel": titel, "zugestellt": zu}])[-30:]
-    print(f"[alarm] {(zeichen if zeichen is not None else ALARM_ZEICHEN.get(_st, '')) or '⚪ '}{titel} — {str(text or '')[:160]} ({zu}/{n} Geräte)", flush=True)
+    print(f"[alarm] {(zeichen if zeichen is not None else ALARM_ZEICHEN.get(_st, '')) or '⚪ '}{titel} — {str(text or '')[:160]} "
+          f"({zu}/{n} Geräte{' — ' + grund if grund and ziele else ''})", flush=True)
     return zu, n
 
 
@@ -6065,6 +6119,17 @@ def push_subscribe():
     endpoint, p256dh, auth = sub.get("endpoint"), keys.get("p256dh"), keys.get("auth")
     if not (endpoint and p256dh and auth):
         return jsonify({"ok": False, "error": "Unvollstaendige Anmeldung"}), 400
+    # AL2 (Finn 01.12.2026): das Gerät einer Master-ID bleibt ihr Gerät, auch wenn in demselben Browser eine andere ID Prophos lädt —
+    # sonst hat die Master-ID bis zu ihrem nächsten Laden kein Gerät und 🔴-Alarme gehen an niemanden (s. push_master_geraet_halten).
+    # Nur die Schlüssel werden aufgefrischt. Die andere ID bekommt ihre Meldungen in diesem Browser dann nicht; 🔴 kommt über die Master-ID.
+    try:
+        halter = push_master_geraet_halten(endpoint, uid)
+        if halter:
+            sb_update("push_geraete", {"endpoint": f"eq.{endpoint}", "user_id": f"eq.{halter}"}, {"p256dh": p256dh, "auth": auth})
+            print(f"[push] Gerät bleibt bei der Master-ID {halter[:8]} (Anmeldung von {uid[:8]} nicht umgeschrieben)", flush=True)
+            return jsonify({"ok": True, "master_geraet": True})
+    except Exception as e:
+        print(f"[push] ⚠️ Master-Gerät prüfen: {type(e).__name__}: {e} — Anmeldung wie bisher", flush=True)
     try:
         # on_conflict=endpoint: dasselbe Geraet meldet sich nach jedem
         # Neu-Erteilen der Berechtigung erneut an. Ohne das gaebe es zwei
