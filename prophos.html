@@ -65166,6 +65166,19 @@
     return best ? { stand: best.v, quelle: best.q } : null
   }
   const _kontoWegErledigt = new Set()
+  /* KONTO WEG = GEBLOWT JE FIRMA (KW1, Finn 01.12.2026: „ich bekomme grad oft meldung ans handy das ein FNF konto weg ist, aber das is einf dann immer
+   * Liquidirt … das konto verschwindet direkt nachdem es liqui wurde bei fnf future“). Beleg alarm_log 22.11.–01.12.: 19 FundedNext-Futures-Konten, der letzte
+   * Trade schloss jedes Mal mit −1.500 $ (= Max Drawdown); …6828 Julian und …6781 Emin blieben trotzdem auf „bitte prüfen“ (Lesung lag vor dem Trade, Ende
+   * master_ende_reader). Schalter je Firma: liq_regeln.konto_weg_geblowt (eine Zeile der Firma mit true genügt, sql/2026-12-01_kw1_konto_weg_geblowt_je_firma.sql).
+   * Mit Schalter wird aus „prüfen“ → geblowt (archivieren); „bestanden“ und ein letzter Trade am TP bleiben, wie sie sind. Der Bot meldet konto_weg weiter nur
+   * nach richtigem Login, Seiten-Neuladen und zweimal gleich gelesener Liste — eine leere/hängende Liste oder ein Login-Fehler kommt hier nie an. REIN RECHNEND */
+  function kontoWegGeblowtFirma(regeln, firma){
+    if(!Array.isArray(regeln) || !regeln.length || !String(firma || '').trim()) return false
+    const f = firmNormRichtung(firma)
+    return regeln.some(r => r && r.konto_weg_geblowt === true && r.firma && firmNormRichtung(r.firma) === f)
+  }
+  function kontoWegUrteilFirma(urteil, ende, schalter){ return (schalter && urteil === 'pruefen' && ende !== 'tp') ? 'blown' : urteil }
+  window._kontoWegGeblowtFirma = kontoWegGeblowtFirma; window._kontoWegUrteilFirma = kontoWegUrteilFirma   // Test-Haken
   async function kontoWegFolge(accountId, r, quelle){
     const id = String(accountId || ''); if(!id || _kontoWegErledigt.has(id)) return false
     const acc = (accounts || []).find(a => String(a.id) === id); if(!acc) return false
@@ -65196,6 +65209,12 @@
       else{
         urteil = kontoWegUrteil(st && st.stand, start, boden, acc.zielUsd)
         if(urteil === 'bestanden' && (st.unsicher || !pruefPhase)) urteil = 'pruefen'   // Funded „besteht" nicht; unsicherer Stand nie
+      }
+      // KW1 (01.12.2026): Firma mit Schalter liq_regeln.konto_weg_geblowt (FundedNext Futures) — fehlt das Konto, ist es liquidiert → geblowt statt „prüfen“
+      if(urteil === 'pruefen'){
+        let lr = null
+        try{ lr = await liqRegelnLaden() }catch(_){}
+        urteil = kontoWegUrteilFirma(urteil, ende, kontoWegGeblowtFirma(lr, acc.firm))
       }
     }catch(e){ console.warn('[konto-weg] Urteil', (e && e.message) || e); urteil = 'pruefen' }
     let archiviert = false

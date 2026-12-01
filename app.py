@@ -6155,6 +6155,29 @@ def konto_weg_push_still(urteil, archiviert):
     return str(urteil or "") not in ("bestanden", "pruefen") and not archiviert
 
 
+# KONTO WEG = GEBLOWT JE FIRMA, OHNE HANDY-PUSH (KW1, 01.12.2026, Finn: „ich bekomme grad oft meldung ans handy das ein FNF konto weg ist, aber
+# das is einf dann immer Liquidirt … das konto verschwindet direkt nachdem es liqui wurde bei fnf future“ / „ich muss nicht immer meldung ns
+# handy bekommen“). Beleg alarm_log 22.11.–01.12.: 31 von 42 „🗄 Konto weg“ waren FundedNext Futures (19 Konten, letzter Trade jedes Mal
+# −1.500 $ = Max Drawdown), je Konto bis zu zwei Pushes (Inhaber + Admins). Schalter je Firma: liq_regeln.konto_weg_geblowt
+# (sql/2026-12-01_kw1_konto_weg_geblowt_je_firma.sql) — der PC-Tab archiviert solche Konten als geblowt (prophos.html kontoWegFolge), hier
+# gibt es dafür keinen Push mehr, nur EINMAL je Konto eine ⚪-Zeile im Alarm-Verlauf (alarm_log.schluessel „konto_weg|<Konto>“).
+# Unverändert laut: „vermutlich bestanden“ / „bitte prüfen“, TopstepX-Auge (grund tsx) und jede Firma ohne den Schalter.
+def konto_weg_geblowt_firma(regeln, firma):
+    """REIN RECHNEND (testbar): hat die Firma den Schalter? Eine liq_regeln-Zeile der Firma mit konto_weg_geblowt true genügt.
+    Firmen über _firm_norm („FundedNext Futures“ ≠ „FundedNext“)."""
+    f = _firm_norm(firma)
+    if not str(firma or "").strip():
+        return False
+    return any(isinstance(r, dict) and r.get("konto_weg_geblowt") is True and str(r.get("firma") or "").strip()
+               and _firm_norm(r.get("firma")) == f for r in regeln or ())
+
+
+def konto_weg_firma_still(urteil, grund, firma_schalter):
+    """REIN RECHNEND (testbar): „Konto weg“ einer Schalter-Firma ohne Handy-Push? Nur der Geblowt-Fall (kein Urteil bestanden/prüfen),
+    nie das TopstepX-Auge."""
+    return bool(firma_schalter) and str(grund or "") != "tsx" and str(urteil or "") not in ("bestanden", "pruefen")
+
+
 @app.route("/konto-weg/melden", methods=["POST", "OPTIONS"])
 def konto_weg_melden():
     if request.method == "OPTIONS":
@@ -6199,6 +6222,22 @@ def konto_weg_melden():
         # Neues passiert — nur die Spur, kein Push
         print(f"[konto-weg] 🗄 still (schon archiviert): {text} (Quelle {str(d.get('quelle') or '-')[:12]})", flush=True)
         return jsonify({"ok": True, "zugestellt": 0, "still": True})
+    try:
+        firma_schalter = konto_weg_geblowt_firma(_liq_regeln_laden(), acc.get("firm"))
+    except Exception as e:
+        print(f"[konto-weg] ⚠️ Firmen-Schalter: {type(e).__name__}: {e}", flush=True)
+        firma_schalter = False                       # nicht lesbar → wie bisher melden
+    if konto_weg_firma_still(urteil, d.get("grund"), firma_schalter):
+        # KW1 (01.12.2026): geblowt archiviert, kein Push — einmal je Konto ⚪ im Verlauf (30 Tage Gedächtnis über alarm_log, nur HT-IDs)
+        key = f"konto_weg|{aid}"
+        try:
+            if not _alarm_fremd_verwaltet(uid) and not alarm_im_log([key], ALARM_LOG_TAGE * 86400):
+                alarm_senden(3, "konto_weg_geblowt", "Geblowt (Konto weg)", text, uid=uid, schluessel=key,
+                             url="https://prophos.pages.dev/prophos#accounts", tag="konto-weg-" + aid[:8])
+        except Exception as e:
+            print(f"[konto-weg] ⚠️ Verlauf: {type(e).__name__}: {e}", flush=True)
+        print(f"[konto-weg] 🗄 still (Firma: Konto weg = geblowt): {text} (Quelle {str(d.get('quelle') or '-')[:12]})", flush=True)
+        return jsonify({"ok": True, "zugestellt": 0, "still": True, "firma_still": True})
     zu = 0
     for ziel in {uid} | (_zw_admin_uids() or set()):
         try:
@@ -15496,8 +15535,12 @@ def _liq_regeln_laden():
     try:
         try:
             try:   # DL2-Schalter (11.11.2026): dll_schutz mitlesen; fehlt die Spalte (sql/2026-11-11_dl2_apex_schalter.sql), wie bisher ohne
-                zeilen = _sb_all("liq_regeln", {"select": "id,firma,kontotyp,groesse,art,betrag_usd,lock_ueber_start_usd,stufen,wie_kontotyp,"
-                                                          "maxdd_art,maxdd_lock_ueber_groesse_usd,maxdd_usd,dll_schutz"})
+                try:   # KW1 (01.12.2026): konto_weg_geblowt mitlesen; fehlt die Spalte (sql/2026-12-01_kw1_konto_weg_geblowt_je_firma.sql), wie bisher ohne
+                    zeilen = _sb_all("liq_regeln", {"select": "id,firma,kontotyp,groesse,art,betrag_usd,lock_ueber_start_usd,stufen,wie_kontotyp,"
+                                                              "maxdd_art,maxdd_lock_ueber_groesse_usd,maxdd_usd,dll_schutz,konto_weg_geblowt"})
+                except Exception:
+                    zeilen = _sb_all("liq_regeln", {"select": "id,firma,kontotyp,groesse,art,betrag_usd,lock_ueber_start_usd,stufen,wie_kontotyp,"
+                                                              "maxdd_art,maxdd_lock_ueber_groesse_usd,maxdd_usd,dll_schutz"})
             except Exception:
                 zeilen = _sb_all("liq_regeln", {"select": "id,firma,kontotyp,groesse,art,betrag_usd,lock_ueber_start_usd,stufen,wie_kontotyp,"
                                                           "maxdd_art,maxdd_lock_ueber_groesse_usd,maxdd_usd"})
