@@ -52648,10 +52648,12 @@
       // selbst ansehen. Konto im Tab nicht gefunden → gilt als nicht Live (die Pflicht bleibt, sichere Seite)
       const accL = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts.find(a => String(a.id) === String(plan.masterAccountId)) : null
       // LS2: Recovery-Trade jeder Firma (kein Live-Konto, app.py wd_sl_recovery_konto) steht unter derselben Pflicht — rcS = der Recovery-Eintrag, sonst null
-      const rcS = (istRc && !(accL && accL.echtgeld === true)) ? wdRcSchutz({ liq_schutz_recovery: rcRoh }) : null
+      // TL4-F (Finn 02.12.2026: Tradeify Live …2403 „soll weiterhin bei Winning Days bleiben“, Konstrukt TL4-K F4): Live-Konten stehen jetzt unter derselben
+      // Liq-Schutz-Pflicht wie Tradeify (app.py A5/A7, Schlüssel 'tradeify') — kein Freifahrtschein mehr für echtgeld (vorher: rcS ohne Live + return ok für Live)
+      void accL
+      const rcS = istRc ? wdRcSchutz({ liq_schutz_recovery: rcRoh }) : null
       const s = (schutz && typeof schutz === 'object' ? schutz[kb] : null) || rcS
       if(!s) return { ok: true }
-      if(accL && typeof kontoIstTradeifyLive === 'function' && kontoIstTradeifyLive(accL, plan.masterFirm)) return { ok: true }
       const b0 = plan.mt5Baseline || plan.mt5_baseline, w = b0 && typeof b0 === 'object' ? b0.wd_sl : null
       // LS2: bei einem Recovery-Trade zählt „ohne SL“ nur als Railway-Entscheid FÜR DIESEN Recovery-Trade (wd_sl.recovery) und nur unter immer_ab_mnq MNQ —
       // ein „ohne“ aus der Zeit als normaler WD (oder mit kleinerer Menge) gilt nicht (wdRcOhneGilt)
@@ -65070,7 +65072,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2406'
+  const OS_TAB_BUILD = '2026-09-22.2407'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -82588,7 +82590,7 @@
                 const { data: frR, error: frRE } = await supabase.from('wd_farmer_regeln').select('sl_wuerfel').eq('id', 1).maybeSingle()
                 const rcS = frRE ? null : wdRcSchutz(frR && frR.sl_wuerfel)
                 if(frRE) altFrei = false
-                else if(rcS && accAlt.echtgeld !== true){
+                else if(rcS){   // TL4-F (02.12.2026): auch Tradeify Live — Railway entscheidet den Recovery-SL (app.py A7), der Tab würfelt nie auf „ohne“ zurück
                   slBleibt = wdRcSlBleibt((frB.mt5_baseline && typeof frB.mt5_baseline === 'object') ? frB.mt5_baseline.wd_sl : null, rcS, alt.upd.master_contracts, alt.upd.master_symbol)
                   if(slBleibt) delete marke.wd_sl
                   else marke.wd_sl = Object.assign(wdSlRueckfallMarke(), { quelle: 'nachzug_ls2' })
@@ -83324,7 +83326,7 @@
    * sl_wuerfel.liq_schutz hat und das Konto kein Tradeify Live (accounts.echtgeld) ist. Gehoben (function), weil der Nachzug weiter oben steht. */
   function wdLiqSchutzBleibt(wdSl, acc, firm){
     if(wdSl && typeof wdSl === 'object' && wdSl.regel === 'liq_schutz') return true
-    if(!acc || kontoIstTradeifyLive(acc, firm)) return false
+    if(!acc) return false   // TL4-F (02.12.2026): Tradeify Live jetzt im Liq-Schutz (Schlüssel über wdBasisKey: tradeifylive → tradeify), vorher immer false
     const s = (_wd.regeln && _wd.regeln.sl_wuerfel && typeof _wd.regeln.sl_wuerfel === 'object') ? _wd.regeln.sl_wuerfel.liq_schutz : null
     return !!(s && typeof s === 'object' && s[wdBasisKey(tpVorplanFirmaKey(firm != null ? firm : acc.firm, acc))])
   }

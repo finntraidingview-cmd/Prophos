@@ -319,8 +319,9 @@ i_f = html.index("  async function wdSlFestPflicht(plan, sl){")
 fp = html[i_f:html.index("  window._wdSlFestPflicht = wdSlFestPflicht", i_f)]
 check("const schutzAlt = firmen !== undefined && !(slwLokal.liq_schutz && typeof slwLokal.liq_schutz === 'object')" in fp and "if(firmen === undefined || schutzAlt){" in fp
       and "return { ok: false, retry: schutzAlt, grund:" in fp, "Frontend 5a: Tab-Stand ohne liq_schutz → frisch aus der DB, Lesefehler = nicht senden")
-check("kontoIstTradeifyLive(accL, plan.masterFirm)) return { ok: true }" in fp and fp.index("if(!s) return { ok: true }") < fp.index("kontoIstTradeifyLive(accL")
-      < fp.index("w.regel === 'liq_schutz' && w.ohne === true"), "Frontend 2: Tradeify Live (echtgeld) fällt nicht unter die Liq-Schutz-Pflicht")
+# TL4-F (02.12.2026, Finn: Tradeify Live …2403 bleibt Winning Days): Live fällt jetzt UNTER die Liq-Schutz-Pflicht — kein Freifahrtschein für echtgeld
+check("kontoIstTradeifyLive(accL" not in fp and "accL.echtgeld" not in fp and "const rcS = istRc ? wdRcSchutz({ liq_schutz_recovery: rcRoh }) : null" in fp,
+      "Frontend 2: Tradeify Live (echtgeld) fällt unter die Liq-Schutz-Pflicht (TL4-F)")
 check("retry_ok: fp.retry === true, _nichtGesendet: true" in html, "Frontend 5a: nur das gescheiterte Nachlesen darf erneut starten, sonst retry_ok false wie bisher")
 check("slBleibt = wdLiqSchutzBleibt((frB.mt5_baseline && typeof frB.mt5_baseline === 'object') ? frB.mt5_baseline.wd_sl : null, accAlt, plan.masterFirm)" in html and "if(slBleibt) delete marke.wd_sl" in html and "if(slBleibt) delete alt.upd.master_sl" in html
       and html.index("if(slBleibt) delete alt.upd.master_sl") < html.index(".update(Object.assign({}, alt.upd, { mt5_baseline: blNeu }))"),
@@ -328,7 +329,8 @@ check("slBleibt = wdLiqSchutzBleibt((frB.mt5_baseline && typeof frB.mt5_baseline
 check("!(wdSlG && typeof wdSlG === 'object' && wdSlG.regel === 'liq_schutz') && !(planWdSlUsd({ mt5_baseline: { wd_sl: wdSlG } }) > 0)) upd.master_sl = null" in html,
       "Frontend 4: Abgleich nimmt einem Liq-Schutz-Plan den master_sl nicht")
 check("function wdLiqSchutzBleibt(wdSl, acc, firm){" in html and "if(wdSl && typeof wdSl === 'object' && wdSl.regel === 'liq_schutz') return true" in html
-      and "if(!acc || kontoIstTradeifyLive(acc, firm)) return false" in html, "Frontend 4: wdLiqSchutzBleibt — Railway-Entscheid oder Firma im Liq-Schutz, nie Tradeify Live")
+      and "if(!acc) return false" in html and "if(!acc || kontoIstTradeifyLive(acc, firm)) return false" not in html,
+      "Frontend 4: wdLiqSchutzBleibt — Railway-Entscheid oder Firma im Liq-Schutz, Tradeify Live eingeschlossen (TL4-F)")
 check("if(!regeln || (!schutzDa && !wdSlwRegelAn(regeln.sl_wuerfel) && !festDa)) return null" in html, "Frontend 6: Rückfall-Marke auch bei eingerichtetem Liq-Schutz (Würfel aus)")
 check("text: 'ohne SL (Liq-Schutz)'" in html and "text: `SL ${de(usdS)} $ (Liq-Schutz)`" in html, "Frontend 8: Chip „SL x $ (Liq-Schutz)“ / „ohne SL (Liq-Schutz)“ mit Grund als Tooltip")
 sql = open(os.path.join(W, "sql", "2026-12-01_ls1_tradeify_liq_schutz.sql"), encoding="utf-8").read()

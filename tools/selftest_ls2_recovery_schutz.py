@@ -573,7 +573,8 @@ check("const wSl = wdSlwRueckfall(_wd.regeln, wdPlanIstRecovery(row))" in html, 
 i_nz = html.index("slBleibt = wdLiqSchutzBleibt((frB.mt5_baseline && typeof frB.mt5_baseline === 'object') ? frB.mt5_baseline.wd_sl : null, accAlt, plan.masterFirm)")
 nz = html[i_nz:html.index(".update(Object.assign({}, alt.upd, { mt5_baseline: blNeu }))", i_nz)]
 check("await supabase.from('wd_farmer_regeln').select('sl_wuerfel').eq('id', 1).maybeSingle()" in nz and "if(frRE) altFrei = false" in nz
-      and "else if(rcS && accAlt.echtgeld !== true){" in nz and "slBleibt = wdRcSlBleibt(" in nz and "alt.upd.master_contracts, alt.upd.master_symbol)" in nz
+      and "else if(rcS){" in nz and "accAlt.echtgeld" not in nz   # TL4-F (02.12.2026): Live-Konten nicht mehr ausgenommen
+      and "slBleibt = wdRcSlBleibt(" in nz and "alt.upd.master_contracts, alt.upd.master_symbol)" in nz
       and "else marke.wd_sl = Object.assign(wdSlRueckfallMarke(), { quelle: 'nachzug_ls2' })" in nz and nz.index("marke.wd_sl = Object.assign(wdSlRueckfallMarke()") < nz.index("blNeu = Object.assign(")
       and "if(slBleibt) delete alt.upd.master_sl" in nz,
       "(9) Nachzug zum Recovery-Plan: Einstellung FRISCH gelesen (Lesefehler → nichts schreiben), statt „kein Würfel“ die Rückfall-Marke + master_sl leer, mit der NEUEN Menge geprüft")
@@ -676,8 +677,10 @@ else:
               "(9) Rückfall-Marke des Tabs = genau die Form, die wd_sl_nach_tick sucht")
         pf = aus["pf"]
         zu = [k for k in ("apex_rec_kein_wuerfel", "apex_rec_rueckfall", "apex_rec_ohne_aber_7mnq", "apex_rec_ohne_aus_wd_zeit", "lucid_ausgl_kein_wuerfel", "tradeify_ausgl_ohne_wd_zeit",
-                          "ftmo_rec", "alt_tab_db_an", "kein_tab_stand") if pf[k][0] is not False]
-        auf = [k for k in ("apex_rec_ohne_entscheid", "apex_rec_mit_sl", "apex_normal_ohne_sl", "live_rec", "tradeify_ausgl_ohne_rc_3mnq", "tradeify_normal_ohne", "tradeify_live_ausgl",
+                          "ftmo_rec", "alt_tab_db_an", "kein_tab_stand",
+                          # TL4-F (02.12.2026): Live-Konten stehen jetzt unter derselben Recovery-Pflicht (Finn: …2403 bleibt Winning Days, Konstrukt F4)
+                          "live_rec", "tradeify_live_ausgl") if pf[k][0] is not False]
+        auf = [k for k in ("apex_rec_ohne_entscheid", "apex_rec_mit_sl", "apex_normal_ohne_sl", "tradeify_ausgl_ohne_rc_3mnq", "tradeify_normal_ohne",
                            "alt_tab_db_aus", "alt_tab_normal_wd") if pf[k][0] is not True]
         check(not zu, f"(9) wdSlFestPflicht SPERRT: Recovery-Trade ohne SL mit „kein Würfel“ / Rückfall-Marke / „ohne“ bei ≥ 5 MNQ / „ohne“ aus der Zeit als normaler WD; fester SL; alter Tab-Stand {zu}")
         check(not auf, f"(9) wdSlFestPflicht LÄSST DURCH: Railway-Entscheid „ohne“ als Recovery unter 5 MNQ, Plan mit SL, normaler WD ohne SL, Live-Konto, Eintrag nicht eingerichtet {auf}")
