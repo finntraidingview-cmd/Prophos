@@ -22,6 +22,8 @@ Stand 02.12.2026 (KA3, Version 0.5.1).
 
 **Test-PC:** „Finn+Pascal“ (**pc-2zc2we**). Dort laufen Puls-Chrome und Echo. Die Probe also nur machen, wenn in Prophos in der nächsten Stunde **kein Start** auf diesem PC steht.
 
+**Voraussetzung KB2 (Vorrang):** In `C:\mt5-copier` liegt `ki_vorrang.json` mit `{"vorrang": true}`. Nur dann sehen Puls und Echo den Helfer und haben Vorrang. Ohne diese Datei macht der Helfer **keine einzige Eingabe**, er steht dann auf „gesperrt (KB2-Vorrang am PC aus)“. Auf PCs ohne die Datei ist der Vorrang-Kern im Panel komplett stumm.
+
 **Voraussetzung:** Python mit **comtypes** (kommt mit pywinauto, auf den Prophos-PCs installiert).
 - Ohne comtypes erkennt der Helfer Passwortfelder im Browser nicht und kann die Adresse des KI-Chrome nicht lesen. Die Adresse bleibt dann leer, und jeder Klick im KI-Chrome endet beim Kopf in „braucht Finn“.
 - Für Stufe 1 (nur beobachten) ist comtypes nicht nötig.

@@ -1802,6 +1802,43 @@ def t_z3_auflagen():
           "Auflage (1): Profil dashboards und ANLEITUNG warnen — bis zum KB2b-Fix nicht an Handels-PCs")
 
 
+def t_kb2d_helfer():
+    """KB2d: ohne ki_vorrang.json {"vorrang": true} (Puls sähe den Helfer nicht) macht der Helfer keine einzige Eingabe."""
+    ordner = tempfile.mkdtemp(prefix="kb2d-")
+    try:
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 640, "y": 360}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.puls = False
+        io.vorrang_an = lambda: False
+        h.lauf(max_takte=4)
+        m = [x for x in att.meldungen if x.get("schritt_id") == "s2"]
+        check(not [e for e in io.ereignisse if e[0] in ("knopf", "taste", "zeichen", "maus", "rad")] and m and not m[0]["ok"]
+              and m[0].get("code") == "puls", f"Vorrang aus: Klick verweigert (code puls), keine Eingabe ({[x.get('code') for x in att.meldungen]})")
+        h2, io2, _ = helfer_bauen(Attrappe("geheim-test", [{"aktion": {"typ": "klick", "x": 640, "y": 360}}]), att.starten(), ordner)
+        io2.puls = False
+        io2.vorrang_an = lambda: (_ for _ in ()).throw(OSError("kaputt"))
+        check(h2._puls_laeuft()[0] is True, "Vorrang-Prüfung wirft → gilt als aus")
+        io2.vorrang_an = lambda: True
+        check(h2._puls_laeuft()[0] is False, "Vorrang an → wie bisher")
+        q = open(os.path.join(os.path.dirname(HIER), "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+        i = q.index("_VORRANG = {")
+        ns = {"os": os}
+        exec(q[i:q.index("\n\n\n", q.index("def vorrang_an("))], ns)
+        d = tempfile.mkdtemp(prefix="kb2d-w-")
+        a1 = ns["vorrang_an"](d, 1.0)
+        json.dump({"vorrang": True}, open(os.path.join(d, "ki_vorrang.json"), "w"))
+        a2, a3 = ns["vorrang_an"](d, 10.0), ns["vorrang_an"](d, 31.5)
+        json.dump({"vorrang": "true"}, open(os.path.join(d, "ki_vorrang.json"), "w"))
+        a4 = ns["vorrang_an"](d, 62.0)
+        check(a1 is False and a2 is False and a3 is True and a4 is False, "windows_io.vorrang_an: fehlt = aus, höchstens alle 30 s gelesen, nur echtes true")
+        shutil.rmtree(d, ignore_errors=True)
+        k = open(os.path.join(os.path.dirname(HIER), "pc-helfer", "ki_helfer.py"), encoding="utf-8").read()
+        check("def vorrang_an(self): return self.W.vorrang_an(self.mt5_ordner)" in k, "WindowsIO hat vorrang_an (kein stilles Fehlen am echten PC)")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
@@ -1821,6 +1858,7 @@ if __name__ == "__main__":
     t_z2_nachtrag()
     t_kb3_zone3()
     t_z3_auflagen()
+    t_kb2d_helfer()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

@@ -379,7 +379,8 @@ def puls_laeuft(mt5_ordner):
 # gibt. BESESSEN wird er nur während einer Aktion. Vor jedem einzelnen Eingabe-Ereignis prüft der Helfer das Ereignis Local\ProphosPulsKommt: gesetzt →
 # sofort loslassen (Puls wartet höchstens 1,5 s und läuft dann in jedem Fall).
 KI_EINGABE_MUTEX = "Local\\ProphosKiEingabe"
-KI_PULS_KOMMT = "Local\\ProphosPulsKommt"
+# Prüfer KB2 W2: Panel und Bot setzen je ein eigenes Ereignis (Name aus ihrem Dateinamen) — der Helfer prüft beide
+KI_PULS_KOMMT = ("Local\\ProphosPulsKommt-panel.py", "Local\\ProphosPulsKommt-order_bot.py")
 _KI_MUTEX = {"h": None}
 k32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
 k32.CreateMutexW.restype = wt.HANDLE
@@ -394,15 +395,38 @@ def ki_mutex_anlegen():
     return bool(_KI_MUTEX["h"])
 
 
+_VORRANG = {"an": None, "at": 0.0}
+
+
+def vorrang_an(mt5_ordner, jetzt=None):
+    """KB2d: ist der Vorrang-Kern im Panel/Bot dieses PCs freigeschaltet (mt5_ordner\\ki_vorrang.json {"vorrang": true})? Höchstens alle 30 s gelesen,
+    fehlt/kaputt/Lesefehler = aus. Ohne ihn öffnet Puls den Helfer-Mutex nie — der Helfer darf dann keine Eingabe machen."""
+    import json
+    import time
+    j = time.monotonic() if jetzt is None else jetzt
+    if _VORRANG["an"] is None or j - _VORRANG["at"] >= 30.0:
+        try:
+            with open(os.path.join(mt5_ordner, "ki_vorrang.json"), "r", encoding="utf-8") as f:
+                d = json.load(f)
+            _VORRANG["an"] = isinstance(d, dict) and d.get("vorrang") is True
+        except Exception:
+            _VORRANG["an"] = False
+        _VORRANG["at"] = j
+    return _VORRANG["an"] is True
+
+
 def puls_kommt():
     """Hat Puls/Echo „ich komme“ gesetzt? Das Ereignis wird je Prüfung nur kurz geöffnet (stirbt das Panel, verschwindet es)."""
-    h = k32.OpenEventW(0x00100000, False, KI_PULS_KOMMT)                # SYNCHRONIZE
-    if not h:
-        return False
-    try:
-        return k32.WaitForSingleObject(h, 0) == 0
-    finally:
-        k32.CloseHandle(h)
+    for name in KI_PULS_KOMMT:
+        h = k32.OpenEventW(0x00100000, False, name)                     # SYNCHRONIZE
+        if not h:
+            continue
+        try:
+            if k32.WaitForSingleObject(h, 0) == 0:
+                return True
+        finally:
+            k32.CloseHandle(h)
+    return False
 
 
 class EingabeSperre:

@@ -371,6 +371,14 @@ class Helfer:
 
     def _puls_laeuft(self):
         """KB2: Puls/Echo arbeitet (Vorrang-Signal, Panel-Tür, Sperren) → Nachlauf merken; im Nachlauf gilt der PC weiter als belegt. → (läuft, grund)"""
+        va = getattr(self.io, "vorrang_an", None)                       # KB2d: ohne ki_vorrang.json {"vorrang": true} sieht Puls den Helfer nicht → nie Eingaben
+        if va is not None:
+            try:
+                an = va() is True
+            except Exception:
+                an = False
+            if not an:
+                return True, "KB2-Vorrang am PC aus (ki_vorrang.json {\"vorrang\": true} fehlt) — Puls sähe den Helfer nicht"
         laeuft, grund = self.io.puls_laeuft()
         jetzt = self.uhr()
         if laeuft:
@@ -962,6 +970,7 @@ class WindowsIO:
     def browser_fenster(self): return self.W.browser_fenster()
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
+    def vorrang_an(self): return self.W.vorrang_an(self.mt5_ordner)
     def eingabe_sperre(self): return self.W.EingabeSperre()
     def puls_kommt(self): return self.W.puls_kommt()
     def vorn_hwnd(self): return self.W.vorn_hwnd()
