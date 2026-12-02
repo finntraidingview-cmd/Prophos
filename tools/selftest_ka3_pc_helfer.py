@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Selbsttest KA3 (02.12.2026): KI-Helfer Version 0 (pc-helfer/) — alles, was ohne Windows prüfbar ist.
+  · Mausbahn: Start/Ziel, im Bildschirm, geschwungen, erst schnell dann langsam, Dauer wächst mit der Strecke, nie zweimal gleich
+  · Skalierung Foto ↔ Bildschirm (DPI 150 %, zweiter Monitor links), SendInput-Normierung
+  · Prüfung der Aktionen + Sperr-Entscheid (Not-Aus, frei/alt, Bildschirm gesperrt, Mensch, Puls, Sperrliste, Passwortfeld, Tasten)
+  · Protokoll gegen die lokale Attrappe (echtes HTTP, X-Code-Token): Foto + Fenstertitel melden, frei:false → nichts klicken,
+    Mensch mitten in der Bewegung → Abbruch + Meldung, Stopp-Datei → Ende, gesperrtes Fenster → verweigert, Passwortfeld → kein Tippen
+NICHT prüfbar am Mac (ungeprüft auf Windows): echte Eingaben (SendInput), GDI-Foto, Haken, Fenstertitel, UI Automation, Statusfenster.
+Aufruf:  python3 tools/selftest_ka3_pc_helfer.py"""
+import base64
+import json
+import math
+import os
+import random
+import shutil
+import sys
+import tempfile
+import zlib
+
+HIER = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HIER, "..", "pc-helfer"))
+import helfer_kern as K  # noqa: E402
+import ki_helfer as KH  # noqa: E402
+from attrappe import Attrappe  # noqa: E402
+
+FEHLER = []
+
+
+def check(ok, name):
+    print(("✓ " if ok else "✗ ") + name)
+    if not ok:
+        FEHLER.append(name)
+
+
+BILD = {"x": 0, "y": 0, "b": 2560, "h": 1440}          # 150 % DPI auf 1707×960 logisch = 2560×1440 physisch
+BILD2 = {"x": -1920, "y": 0, "b": 4480, "h": 1440}     # zweiter Monitor links
+
+
+# ── 1 Mausbahn ───────────────────────────────────────────────────────────────
+def t_bahn():
+    r = random.Random()
+    alle_ok, rand_ok, geschwungen, schnell_langsam = True, True, 0, 0
+    n = 200
+    for _ in range(n):
+        s = (r.randint(0, 2559), r.randint(0, 1439))
+        z = (r.randint(0, 2559), r.randint(0, 1439))
+        if math.hypot(z[0] - s[0], z[1] - s[1]) < 300:
+            z = ((s[0] + 900) % 2560, (s[1] + 500) % 1440)
+        p = K.bahn_begrenzen(K.mausbahn(s, z, r), BILD)
+        alle_ok &= (p[-1][0], p[-1][1]) == z and len(p) >= 6 and all(pa > 0 for _, _, pa in p)
+        rand_ok &= all(0 <= x < 2560 and 0 <= y < 1440 for x, y, _ in p)
+        # Abstand der Mittelpunkte zur Geraden
+        dx, dy = z[0] - s[0], z[1] - s[1]
+        d = math.hypot(dx, dy)
+        abw = max(abs((x - s[0]) * dy - (y - s[1]) * dx) / d for x, y, _ in p)
+        geschwungen += abw > 3
+        # Geschwindigkeit: erstes Drittel schneller als letztes Fünftel
+        zeit, weg = [0.0], [0.0]
+        alt = s
+        for x, y, pa in p:
+            weg.append(weg[-1] + math.hypot(x - alt[0], y - alt[1]))
+            zeit.append(zeit[-1] + pa)
+            alt = (x, y)
+        T = zeit[-1]
+        i1 = next(i for i, t in enumerate(zeit) if t >= T / 3)
+        i2 = next(i for i, t in enumerate(zeit) if t >= T * 0.8)
+        v1 = weg[i1] / max(1e-9, zeit[i1])
+        v2 = (weg[-1] - weg[i2]) / max(1e-9, T - zeit[i2])
+        schnell_langsam += v1 > 1.5 * v2
+    check(alle_ok, "Bahn endet genau am Ziel, ≥ 6 Punkte, jede Pause > 0")
+    check(rand_ok, "Bahn bleibt im Bildschirm (auch am Rand)")
+    check(geschwungen >= n * 0.9, f"Bahn leicht geschwungen, nicht schnurgerade ({geschwungen}/{n})")
+    check(schnell_langsam >= n * 0.9, f"erst schneller, vor dem Ziel langsamer ({schnell_langsam}/{n})")
+    a = K.mausbahn((100, 100), (1500, 900))
+    b = K.mausbahn((100, 100), (1500, 900))
+    check(a != b, "zwei Bahnen mit gleichem Start/Ziel sind verschieden")
+    kurz = sum(sum(p for *_, p in K.mausbahn((0, 0), (60, 0))) for _ in range(40)) / 40
+    lang = sum(sum(p for *_, p in K.mausbahn((0, 0), (2000, 0))) for _ in range(40)) / 40
+    check(lang > kurz * 1.6 and 0.15 < kurz < 0.7 and lang < 1.6, f"Dauer wächst mit der Strecke (kurz {kurz:.2f} s, lang {lang:.2f} s)")
+    st = [K.ziel_streuen(500, 500, BILD) for _ in range(300)]
+    check(all(abs(x - 500) <= 3 and abs(y - 500) <= 3 for x, y in st) and len(set(st)) > 5,
+          "Ziel wenige Pixel gestreut, nie exakt immer gleich")
+    check(K.ziel_streuen(0, 0, BILD)[0] >= 0 and K.ziel_streuen(2559, 1439, BILD)[0] <= 2559, "Streuung bleibt am Rand im Bildschirm")
+    check(len(K.mausbahn((10, 10), (10, 10))) == 1, "Null-Strecke: ein Punkt")
+
+
+# ── 2 Skalierung ─────────────────────────────────────────────────────────────
+def t_skalierung():
+    fb, fh = K.foto_groesse(2560, 1440)
+    check((fb, fh) == (1280, 720), "Foto 2560×1440 → 1280×720")
+    check(K.foto_groesse(1024, 768) == (1024, 768), "kleiner Bildschirm: Foto nicht vergrößert")
+    foto = {"b": fb, "h": fh}
+    check(K.foto_zu_bildschirm(0, 0, foto, BILD) == (0, 0), "Foto (0,0) → Bildschirm (0,0)")
+    check(K.foto_zu_bildschirm(640, 360, foto, BILD) == (1280, 720), "Foto-Mitte → Bildschirm-Mitte (Faktor 2)")
+    check(K.foto_zu_bildschirm(1280, 720, foto, BILD) == (2559, 1439), "Foto-Rand → letzter Bildschirm-Pixel")
+    f2 = {"b": 1280, "h": 411}
+    x, y = K.foto_zu_bildschirm(0, 0, f2, BILD2)
+    check((x, y) == (-1919, 1) or (x, y) == (-1920, 0) or x <= -1918, f"zweiter Monitor links: negativer Ursprung ({x},{y})")
+    try:
+        K.foto_zu_bildschirm(1300, 10, foto, BILD)
+        check(False, "Koordinate außerhalb des Fotos → Fehler")
+    except ValueError:
+        check(True, "Koordinate außerhalb des Fotos → Fehler")
+    hin = K.foto_zu_bildschirm(333, 222, foto, BILD)
+    zur = K.bildschirm_zu_foto(*hin, foto, BILD)
+    check(abs(zur[0] - 333) <= 1 and abs(zur[1] - 222) <= 1, "Hin- und Rückweg Foto ↔ Bildschirm passt")
+    check(K.norm_absolut(0, 0, BILD) == (0, 0) and K.norm_absolut(2559, 1439, BILD) == (65535, 65535), "SendInput-Normierung 0…65535")
+    check(K.norm_absolut(-1920, 0, BILD2) == (0, 0), "Normierung mit negativem Ursprung")
+
+
+# ── 3 Aktionen + Sperre ──────────────────────────────────────────────────────
+def t_pruefen():
+    foto = {"b": 1280, "h": 720}
+    ok = lambda a, f=foto: K.aktion_pruefen(a, f)[0]
+    check(ok({"typ": "klick", "x": 10, "y": 10}), "klick mit x/y im Foto ok")
+    check(not ok({"typ": "klick", "x": 10, "y": 10}, None), "klick ohne vorheriges Foto verweigert")
+    check(not ok({"typ": "klick", "x": 5000, "y": 10}), "klick außerhalb des Fotos verweigert")
+    check(not ok({"typ": "loeschen"}), "unbekannte Aktion verweigert")
+    check(not ok({"typ": "tippen", "text": "x" * 501}), "tippen > 500 Zeichen verweigert")
+    check(not ok({"typ": "taste", "tasten": "F9"}), "F9 (MT5 neuer Auftrag) gesperrt")
+    check(not ok({"typ": "taste", "tasten": "Umschalt+B"}), "Umschalt+B (TradingView Kaufen) gesperrt")
+    check(ok({"typ": "taste", "tasten": "Strg+A"}) and ok({"typ": "taste", "tasten": "enter"}), "Strg+A / Enter erlaubt")
+    check(not ok({"typ": "taste", "tasten": "hyper+q"}), "unbekannte Taste verweigert")
+    check(not ok({"typ": "url_oeffnen", "text": "http://x.de"}) and ok({"typ": "url_oeffnen", "text": "https://example.com/a"}),
+          "url_oeffnen nur https")
+    check(not ok({"typ": "warten", "sekunden": 99}) and ok({"typ": "warten", "sekunden": 2}), "warten höchstens 30 s")
+    check(not ok({"typ": "scrollen", "x": 1, "y": 1, "menge": 0}), "scrollen 0 verweigert")
+
+    jetzt = 1000.0
+    basis = {"frei": True, "frei_at": jetzt - 1, "not_aus": False, "gesperrt_bildschirm": False, "mensch_bis": 0, "puls_laeuft": False,
+             "titel_vorn": "Google Chrome", "titel_ziel": "Google Chrome", "passwortfeld": False}
+    klick = {"typ": "klick", "x": 1, "y": 1}
+    e = lambda **kw: K.sperre_entscheid(dict(basis, **kw), kw.pop("_a", klick) if "_a" in kw else klick, jetzt)
+    check(K.sperre_entscheid(basis, klick, jetzt)[0], "alles frei → erlaubt")
+    check(e(not_aus=True)[1] == "not_aus", "Not-Aus vor allem anderen")
+    check(e(frei=False)[1] == "gesperrt", "frei:false → nichts")
+    check(e(frei_at=jetzt - 10)[1] == "frei_alt", "frei-Stand älter als 4 s → erst neu fragen")
+    check(e(frei_at=None)[1] == "frei_alt", "kein frei-Stand → nichts")
+    check(e(gesperrt_bildschirm=True)[1] == "bildschirm_gesperrt", "Bildschirm gesperrt → nichts")
+    check(e(mensch_bis=jetzt + 60)[1] == "mensch", "Mensch am PC → Pause")
+    check(e(puls_laeuft=True)[1] == "puls", "Puls/Echo arbeitet → nichts")
+    check(e(titel_vorn="TopstepX - Trading")[1] == "sperrliste", "TopstepX vorn → verweigert")
+    check(e(titel_ziel="Order")[1] == "sperrliste", "MT5-Orderdialog unter dem Ziel → verweigert")
+    check(e(titel_ziel="Auftrag #12345")[1] == "sperrliste", "„Auftrag #12345“ → verweigert")
+    check(e(titel_ziel="Neuer Auftrag")[1] == "sperrliste", "„Neuer Auftrag“ → verweigert")
+    check(K.sperre_entscheid(dict(basis), klick, jetzt, {"sperr_titel": ["Kasse"]})[0]
+          and not K.sperre_entscheid(dict(basis, titel_vorn="Kasse – Shop"), klick, jetzt, {"sperr_titel": ["Kasse"]})[0],
+          "Sperrliste per Einstellung erweiterbar")
+    check(K.titel_gesperrt("Orders – Google Chrome") == "", "„Orders – Google Chrome“ ist kein MT5-Orderdialog")
+    tip = {"typ": "tippen", "text": "abc"}
+    check(K.sperre_entscheid(dict(basis, passwortfeld=True), tip, jetzt)[1] == "passwort", "Passwortfeld im Fokus → kein Tippen")
+    check(K.sperre_entscheid(dict(basis, passwortfeld=None), tip, jetzt)[0], "Passwortfeld nicht prüfbar → tippen erlaubt (Kopf haftet)")
+    check(K.sperre_entscheid(dict(basis, puls_laeuft=True), {"typ": "foto"}, jetzt)[0], "foto ist auch bei laufendem Puls erlaubt (keine Eingabe)")
+    check(not K.sperre_entscheid(dict(basis, frei=False), {"typ": "foto"}, jetzt)[0], "foto nie bei frei:false")
+    check(K.handlauf_frisch(100, 100 + 60) and not K.handlauf_frisch(100, 100 + 16 * 60), "Handlauf-Sperre ≤ 15 min")
+    check(K.mensch_erkannt((100, 100), (110, 100)) and not K.mensch_erkannt((100, 100), (102, 101)), "Maus weggezogen = Mensch")
+    nt = K.NotAusTaste()
+    check(not nt.taste("f12", 0) and not nt.taste("f12", 0.5) and nt.taste("f12", 1.0), "F12 dreimal schnell = Not-Aus")
+    nt2 = K.NotAusTaste()
+    check(not nt2.taste("f12", 0) and not nt2.taste("x", 0.2) and not nt2.taste("f12", 0.4) and not nt2.taste("f12", 0.6),
+          "andere Taste dazwischen setzt zurück")
+    check(not nt2.taste("pause", 10) and not nt2.taste("pause", 11) and not nt2.taste("pause", 13.6), "zu langsam = kein Not-Aus")
+    png = K.png_rgb(bytes([255, 0, 0] * 4), 2, 2)
+    check(png[:8] == b"\x89PNG\r\n\x1a\n" and len(zlib.decompress(png[png.index(b"IDAT") + 4:-16])) == 2 * (1 + 6), "PNG ohne Zusatzpakete gültig")
+    rgb = K.skalieren_bgra(bytes([10, 20, 30, 0]) * 16, 4, 4, 2, 2)
+    check(rgb == bytes([30, 20, 10]) * 4, "BGRA → RGB verkleinert")
+
+
+# ── 4 Protokoll gegen die Attrappe ───────────────────────────────────────────
+class Uhr:
+    def __init__(self):
+        self.t = 10_000.0
+
+    def __call__(self):
+        return self.t
+
+    def schlaf(self, s):
+        self.t += max(0.0, float(s))
+
+
+class FakeIO:
+    def __init__(self, uhr):
+        self.uhr = uhr
+        self.pos = (100, 100)
+        self.ereignisse = []
+        self.vorn = "Google Chrome"
+        self.ziel = "Google Chrome"
+        self.gesperrt, self.puls, self.pw = False, False, False
+        self._mensch_at = 0.0
+        self._not = False
+        self.mensch_bei_schritt = None     # nach n Mausschritten zieht ein „Mensch“ die Maus weg
+        self._schritte = 0
+
+    def bildschirm(self): return dict(BILD)
+    def foto(self, bild):
+        f = K.foto_groesse(bild["b"], bild["h"])
+        return K.png_rgb(bytes(3 * 4), 2, 2), "png", {"b": f[0], "h": f[1]}
+    def titel_vorn(self): return self.vorn
+    def titel_bei(self, x, y): return self.ziel
+    def bildschirm_gesperrt(self): return self.gesperrt
+    def puls_laeuft(self): return self.puls
+    def passwortfeld(self): return self.pw
+    def cursor(self): return self.pos
+    def maus_auf(self, x, y, bild):
+        self._schritte += 1
+        self.pos = (x, y)
+        if self.mensch_bei_schritt and self._schritte == self.mensch_bei_schritt:
+            self.pos = (x + 80, y + 40)                  # echte Hand zieht weg
+        self.ereignisse.append(("maus", x, y))
+    def knopf(self, art, unten): self.ereignisse.append(("knopf", art, unten))
+    def taste_unten_oben(self, vk, unten): self.ereignisse.append(("taste", vk, unten))
+    def zeichen(self, c): self.ereignisse.append(("zeichen", c))
+    def rad(self, m): self.ereignisse.append(("rad", m))
+    def url_oeffnen(self, u): self.ereignisse.append(("url", u))
+    def mensch_at(self): return self._mensch_at
+    def not_aus(self): return self._not
+    def konsolen_titel(self, t): pass
+
+
+def helfer_bauen(att, port, ordner, io=None):
+    uhr = Uhr()
+    io = io or FakeIO(uhr)
+    io.uhr = uhr
+    netz = KH.Netz(f"http://127.0.0.1:{port}", "geheim-test")
+    log_zeilen = []
+    h = KH.Helfer(io, netz, "pc-test01", KH.cfg_lesen(ordner), log_zeilen.append, ordner, uhr=uhr, schlaf=uhr.schlaf)
+    return h, io, log_zeilen
+
+
+def t_protokoll():
+    ordner = tempfile.mkdtemp(prefix="ka3-")
+    try:
+        # (a) Ablauf: Foto, Klick, Tippen, Taste — Meldungen mit Foto + Fenstertitel, Text nie im Log
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 640, "y": 360}},
+                                        {"aktion": {"typ": "tippen", "text": "hallo"}}, {"aktion": {"typ": "taste", "tasten": "Strg+A"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        h.lauf(max_takte=6)
+        check(len(att.meldungen) == 4 and all(m["ok"] for m in att.meldungen), "4 Schritte abgeholt und ok gemeldet")
+        m0 = att.meldungen[0]
+        check(m0.get("foto_typ") == "png" and base64.b64decode(m0["foto_b64"])[:4] == b"\x89PNG" and m0["foto"] == {"b": 1280, "h": 720}
+              and m0.get("fenster_titel") == "Google Chrome" and m0.get("bildschirm") == {"b": 2560, "h": 1440},
+              "Meldung trägt Foto (b64), Fotogröße, Fenstertitel, Bildschirm")
+        check(att.abfragen[0] == {"pc_id": "pc-test01", "helfer_version": K.VERSION, "bildschirm": {"b": 2560, "h": 1440}},
+              "abholen schickt pc_id, Version, Bildschirm")
+        knoepfe = [e for e in io.ereignisse if e[0] == "knopf"]
+        check(knoepfe == [("knopf", "links", True), ("knopf", "links", False)], "Klick = einmal runter, einmal hoch")
+        letzte_maus = [e for e in io.ereignisse if e[0] == "maus"][-1]
+        check(abs(letzte_maus[1] - 1281) <= 4 and abs(letzte_maus[2] - 721) <= 4, f"Klickziel skaliert (Foto 640,360 → ~1281,721: {letzte_maus[1:]})")
+        check([e[1] for e in io.ereignisse if e[0] == "zeichen"] == list("hallo"), "tippen Zeichen für Zeichen")
+        tasten = [e for e in io.ereignisse if e[0] == "taste"]
+        check(tasten == [("taste", 0x11, True), ("taste", 0x41, True), ("taste", 0x41, False), ("taste", 0x11, False)], "Strg+A drücken/loslassen in Reihenfolge")
+        check(not any("hallo" in z for z in log) and any("tippen (5 Zeichen)" in z for z in log), "getippter Text nie im Log")
+        check(att.abgelehnt == 0, "X-Code-Token angenommen")
+        att.stoppen()
+
+        # (b) frei:false → nichts klicken, nichts gemeldet
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "klick", "x": 1, "y": 1}}], frei=False, grund="Trade läuft")
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        h.lauf(max_takte=3)
+        check(not io.ereignisse and not att.meldungen and "gesperrt (Trade läuft)" in h.status, "frei:false → keine Eingabe, Status „gesperrt (Trade läuft)“")
+        att.stoppen()
+
+        # (c) Mensch zieht die Maus mitten in der Bewegung → Abbruch, kein Klick, Meldung „mensch“, Pause
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 1200, "y": 700}},
+                                        {"aktion": {"typ": "klick", "x": 10, "y": 10}}])
+        port = att.starten()
+        io = FakeIO(None)
+        io.mensch_bei_schritt = 5
+        h, io, log = helfer_bauen(att, port, ordner, io)
+        h.lauf(max_takte=3)
+        m = att.meldungen
+        check(len(m) >= 2 and m[1]["ok"] is False and m[1]["code"] == "mensch" and not any(e[0] == "knopf" for e in io.ereignisse),
+              "Mensch während der Bewegung → Abbruch, kein Klick, Meldung code mensch")
+        check(h.mensch_bis > h.uhr() and "Mensch am PC" in h.status, "danach Pause (Status „Mensch am PC“)")
+        check(len(m) == 2 or (len(m) == 3 and m[2]["code"] == "mensch"), "nächster Klick in der Pause nicht ausgeführt")
+        att.stoppen()
+
+        # (d) Sperrliste + Passwortfeld + Puls
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 5, "y": 5}},
+                                        {"aktion": {"typ": "tippen", "text": "x"}}, {"aktion": {"typ": "klick", "x": 5, "y": 5}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.ziel = "TopstepX"
+        h.lauf(max_takte=2)
+        io.ziel = "Google Chrome"
+        io.pw = True
+        h.lauf(max_takte=1)
+        io.pw = False
+        io.puls = True
+        h.lauf(max_takte=1)
+        codes = [x["code"] for x in att.meldungen]
+        check(codes == ["", "sperrliste", "passwort", "puls"] and not any(e[0] in ("knopf", "zeichen") for e in io.ereignisse),
+              f"TopstepX-Fenster, Passwortfeld, Puls → je verweigert und gemeldet ({codes})")
+        att.stoppen()
+
+        # (e) frei kippt beim Melden → nächster Schritt läuft nicht ohne neue Freigabe; Stopp-Datei beendet
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])
+        att.frei_nach_melden = False
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        h.lauf(max_takte=1)
+        check(h.frei is False, "melden antwortet frei:false → Helfer merkt Sperre sofort")
+        open(os.path.join(ordner, KH.STOP_DATEI), "w").close()
+        grund = h.lauf(max_takte=5)
+        check(grund and "Stopp-Datei" in grund and "gestoppt" in h.status, "Stopp-Datei → Helfer endet sofort")
+        os.remove(os.path.join(ordner, KH.STOP_DATEI))
+        att.stoppen()
+
+        # (f) falscher Schlüssel → 401, Helfer wartet länger, keine Eingabe
+        att = Attrappe("anderer", [{"aktion": {"typ": "klick", "x": 1, "y": 1}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        w = h.takt()
+        check(att.abgelehnt == 1 and w >= K.ABHOLEN_FEHLER_S[0] and not io.ereignisse and "nicht erreichbar" in h.status,
+              "falscher Schlüssel → abgelehnt, längere Pause, nichts geklickt")
+        att.stoppen()
+
+        # (g) Schlüssel nie im Log, Netz nur https/lokal
+        check(not any("geheim-test" in z for z in log), "Schlüssel steht nie im Log")
+        try:
+            KH.Netz("http://example.com", "x")
+            check(False, "Backend über http (nicht lokal) verweigert")
+        except ValueError:
+            check(True, "Backend über http (nicht lokal) verweigert")
+        # (h) Zugang lesen
+        try:
+            KH.zugang_lesen(ordner)
+            check(False, "fehlender code_token.txt → Klartext-Fehler")
+        except ValueError as e:
+            check("code_token.txt fehlt" in str(e), "fehlender code_token.txt → Klartext-Fehler")
+        open(os.path.join(ordner, "code_token.txt"), "w").write("abc\n")
+        json.dump({"pc_id": "pc-abc123"}, open(os.path.join(ordner, "pc_id.json"), "w"))
+        check(KH.zugang_lesen(ordner) == ("pc-abc123", "abc"), "pc_id + Schlüssel aus dem mt5-Ordner")
+        json.dump({"sperr_titel": ["Kasse"], "gesperrte_tasten": ["alt+f4"]}, open(os.path.join(ordner, "ki_helfer_config.json"), "w"))
+        c = KH.cfg_lesen(ordner)
+        check("f9" in c["gesperrte_tasten"] and "alt+f4" in c["gesperrte_tasten"] and c["sperr_titel"] == ["Kasse"],
+              "Einstellung erweitert die festen Sperren (nie verkürzt)")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    t_bahn()
+    t_skalierung()
+    t_pruefen()
+    t_protokoll()
+    print()
+    print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
+    sys.exit(1 if FEHLER else 0)

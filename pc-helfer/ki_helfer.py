@@ -1,0 +1,497 @@
+"""KI-Helfer Version 0 (KA3, 02.12.2026, Finn: „mit den echten Mausklicks … im ersten PC bei Finn als Test installieren“).
+
+PROPHOS gibt Auftrag + Freigabe · KOPF (Claude über die API) entscheidet jeden Schritt · HELFER (dieses Programm) = Augen + Hände.
+Der Helfer fragt von sich aus am Prophos-Backend (HTTPS, ausgehend):
+  POST /ki/helfer/abholen {pc_id, helfer_version, bildschirm:{b,h}} → {frei, grund, schritt: {id, aktion} | null}
+  POST /ki/helfer/melden  {schritt_id, ok, fehler, code, foto_b64, foto_typ, foto:{b,h}, fenster_titel, bildschirm} → {frei}
+Anmeldung wie die anderen PC-Helfer: Header X-Code-Token aus code_token.txt (legt der Prophos-Tab ab), pc_id aus pc_id.json —
+beides im Ordner C:\\mt5-copier, nie im Repo, nie im Log.
+
+Start: start-ki-helfer.bat (Statusfenster) · Not-Aus: Pause oder F12 dreimal schnell, oder Datei KI-HELFER-STOP.txt auf den
+Schreibtisch bzw. in diesen Ordner legen · Selbsttest am Mac: python3 tools/selftest_ka3_pc_helfer.py
+"""
+import argparse
+import base64
+import json
+import os
+import random
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+HIER = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HIER)
+import helfer_kern as K  # noqa: E402
+
+BACKEND = "https://web-production-bec81.up.railway.app"
+STOP_DATEI = "KI-HELFER-STOP.txt"
+LOG_DATEI = "ki_helfer.log"
+LOG_MAX = 2 * 1024 * 1024
+
+
+# ── Log ─────────────────────────────────────────────────────────────────────
+class Log:
+    def __init__(self, ordner):
+        self.pfad = os.path.join(ordner, LOG_DATEI)
+        self._lock = threading.Lock()
+
+    def __call__(self, text):
+        zeile = time.strftime("%Y-%m-%d %H:%M:%S") + "  " + str(text).replace("\n", " ")[:400]
+        with self._lock:
+            try:
+                if os.path.exists(self.pfad) and os.path.getsize(self.pfad) > LOG_MAX:
+                    os.replace(self.pfad, self.pfad + ".1")
+                with open(self.pfad, "a", encoding="utf-8") as f:
+                    f.write(zeile + "\n")
+            except OSError:
+                pass
+        try:
+            print(zeile, flush=True)
+        except Exception:
+            pass
+
+
+# ── Netz ────────────────────────────────────────────────────────────────────
+class Netz:
+    """POST mit X-Code-Token. Wirft bei Netz-/HTTP-Fehlern (die Schleife wartet dann länger)."""
+
+    def __init__(self, backend, token, timeout=20):
+        if not (backend.startswith("https://") or backend.startswith("http://127.0.0.1") or backend.startswith("http://localhost")):
+            raise ValueError("Backend nur über https (http nur für die lokale Attrappe)")
+        self.backend, self._token, self.timeout = backend.rstrip("/"), token, timeout
+
+    def post(self, pfad, body):
+        req = urllib.request.Request(self.backend + pfad, data=json.dumps(body).encode("utf-8"), method="POST",
+                                     headers={"X-Code-Token": self._token, "Content-Type": "application/json",
+                                              "User-Agent": "prophos-ki-helfer/" + K.VERSION})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.loads(r.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"HTTP {e.code} bei {pfad}") from None
+
+
+def zugang_lesen(mt5_ordner):
+    """(pc_id, token) aus C:\\mt5-copier — wie panel.py/order_bot. Fehlt etwas → ValueError mit Klartext für Finn."""
+    try:
+        with open(os.path.join(mt5_ordner, "code_token.txt"), "r", encoding="utf-8") as f:
+            tok = f.read().strip()
+    except OSError:
+        tok = ""
+    try:
+        with open(os.path.join(mt5_ordner, "pc_id.json"), "r", encoding="utf-8") as f:
+            pc = (json.load(f) or {}).get("pc_id")
+    except (OSError, ValueError):
+        pc = None
+    if not tok:
+        raise ValueError(f"code_token.txt fehlt in {mt5_ordner} — Prophos auf http://localhost:5000 einloggen und Tab offen lassen")
+    if not pc:
+        raise ValueError(f"pc_id.json fehlt in {mt5_ordner}")
+    return pc, tok
+
+
+def cfg_lesen(ordner):
+    """ki_helfer_config.json (optional): Sperrliste und gesperrte Tasten nur ERWEITERN; mt5_ordner/backend."""
+    try:
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "r", encoding="utf-8") as f:
+            c = json.load(f) or {}
+    except (OSError, ValueError):
+        c = {}
+    return {"sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
+            "sperr_muster": [str(x) for x in c.get("sperr_muster") or [] if str(x).strip()],
+            "gesperrte_tasten": list(K.GESPERRTE_TASTEN_FEST) + [str(x) for x in c.get("gesperrte_tasten") or [] if str(x).strip()],
+            "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier", "backend": c.get("backend") or BACKEND}
+
+
+# ── Helfer ──────────────────────────────────────────────────────────────────
+class Abbruch(Exception):
+    def __init__(self, code, grund):
+        super().__init__(grund)
+        self.code, self.grund = code, grund
+
+
+class Helfer:
+    """Eine Schleife, ein Vorgang zur Zeit. io = Windows (windows_io) oder Attrappe im Test."""
+
+    def __init__(self, io, netz, pc_id, cfg, log, ordner, uhr=time.time, schlaf=time.sleep, rnd=None):
+        self.io, self.netz, self.pc_id, self.cfg, self.log, self.ordner = io, netz, pc_id, cfg, log, ordner
+        self.uhr, self.schlaf, self.rnd = uhr, schlaf, rnd or random.Random()
+        self.frei, self.frei_grund, self.frei_at = False, "noch nicht gefragt", None
+        self.foto = None                              # {b, h} des zuletzt gelieferten Fotos
+        self.bild = None
+        self.mensch_bis = 0.0
+        self._mensch_letzt = 0.0
+        self.status = K.status_zeile("wartet")
+        self.stop_grund = None
+        self._knopf_unten = None
+        self.schritte = 0
+
+    # Zustand
+    def _status(self, zustand, auftrag=None, grund=None):
+        z = K.status_zeile(zustand, auftrag, grund)
+        if z != self.status:
+            self.status = z
+            self.log(z)
+            try:
+                self.io.konsolen_titel(z)
+            except Exception:
+                pass
+
+    def not_aus(self):
+        if self.io.not_aus():
+            return "Not-Aus-Taste"
+        heim = os.path.expanduser("~")
+        for o in (self.ordner, os.path.join(heim, "Desktop"), os.path.join(heim, "OneDrive", "Desktop"),   # OneDrive leitet den Schreibtisch oft um
+                  os.path.join(heim, "OneDrive", "Schreibtisch")):
+            if os.path.exists(os.path.join(o, STOP_DATEI)):
+                return f"Stopp-Datei {STOP_DATEI}"
+        return None
+
+    def _mensch_seit(self, t0):
+        return self.io.mensch_at() > t0
+
+    def _mensch_nachziehen(self):
+        """Jede neue echte Eingabe am PC verlängert die Pause: mensch_bis = letzte Eingabe + gestreute Pause (je Eingabe einmal gewürfelt)."""
+        m = self.io.mensch_at()
+        if m and m > self._mensch_letzt:
+            self._mensch_letzt = m
+            self.mensch_bis = max(self.mensch_bis, m + K.gestreut(K.MENSCH_PAUSE_S, self.rnd))
+
+    def _loslassen(self):
+        if self._knopf_unten:
+            try:
+                self.io.knopf(self._knopf_unten, False)
+            except Exception:
+                pass
+            self._knopf_unten = None
+
+    def lage(self, aktion):
+        """Momentaufnahme für helfer_kern.sperre_entscheid."""
+        self._mensch_nachziehen()
+        l = {"frei": self.frei, "frei_grund": self.frei_grund, "frei_at": self.frei_at, "not_aus": bool(self.not_aus()),
+             "gesperrt_bildschirm": self.io.bildschirm_gesperrt(), "mensch_bis": self.mensch_bis}
+        typ = (aktion or {}).get("typ")
+        if typ not in ("foto", "warten"):
+            l["puls_laeuft"] = self.io.puls_laeuft()
+            l["titel_vorn"] = self.io.titel_vorn()
+            if typ in K.MIT_KOORDINATEN and self.foto and self.bild:
+                try:
+                    px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
+                    l["titel_ziel"] = self.io.titel_bei(px, py)
+                except (ValueError, KeyError):
+                    pass
+            if typ == "tippen":
+                l["passwortfeld"] = self.io.passwortfeld()
+        return l
+
+    # Aktionen
+    def _pruef_waehrend(self, t0, soll=None):
+        g = self.not_aus()
+        if g:
+            raise Abbruch("not_aus", g)
+        if self._mensch_seit(t0) or (soll is not None and K.mensch_erkannt(soll, self.io.cursor())):
+            raise Abbruch("mensch", "Mensch am PC — Aktion abgebrochen")
+
+    def _bewegen(self, px, py, t0):
+        start = self.io.cursor()
+        ziel = K.ziel_streuen(px, py, self.bild, self.rnd)
+        for x, y, pause in K.bahn_begrenzen(K.mausbahn(start, ziel, self.rnd), self.bild):
+            self.io.maus_auf(x, y, self.bild)
+            self.schlaf(pause)
+            self._pruef_waehrend(t0, (x, y))
+        return ziel
+
+    def _klick(self, art, t0, doppelt=False):
+        self.schlaf(self.rnd.uniform(0.06, 0.18))                       # kurze Pause vor dem Klick
+        self._pruef_waehrend(t0)
+        for i in range(2 if doppelt else 1):
+            self._knopf_unten = art
+            self.io.knopf(art, True)
+            self.schlaf(self.rnd.uniform(0.05, 0.12))
+            self.io.knopf(art, False)
+            self._knopf_unten = None
+            if doppelt and i == 0:
+                self.schlaf(self.rnd.uniform(0.08, 0.14))
+
+    def ausfuehren(self, aktion):
+        typ, t0 = aktion["typ"], self.uhr()
+        if typ == "foto":
+            return
+        if typ == "warten":
+            ende = t0 + float(aktion["sekunden"])
+            while self.uhr() < ende:
+                self.schlaf(min(0.5, max(0.0, ende - self.uhr())))
+                if self.not_aus():
+                    raise Abbruch("not_aus", self.not_aus())
+            return
+        if typ == "url_oeffnen":
+            self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")))
+            return
+        if typ == "tippen":
+            for i, c in enumerate(aktion["text"]):
+                self._pruef_waehrend(t0)
+                if i and i % 15 == 0 and self.io.puls_laeuft():
+                    raise Abbruch("puls", "Puls/Echo begann zu arbeiten — Tippen abgebrochen")
+                self.io.zeichen(c)
+                self.schlaf(self.rnd.uniform(0.04, 0.16) + (self.rnd.uniform(0.15, 0.4) if self.rnd.random() < 0.06 else 0))
+            return
+        if typ == "taste":
+            mods, haupt = K.taste_zerlegen(aktion["tasten"])
+            vks = [K.VK[m] for m in mods] + [K.VK[haupt]]
+            gedrueckt = []
+            try:
+                for vk in vks:
+                    self.io.taste_unten_oben(vk, True)
+                    gedrueckt.append(vk)
+                    self.schlaf(self.rnd.uniform(0.03, 0.08))
+            finally:
+                for vk in reversed(gedrueckt):
+                    self.io.taste_unten_oben(vk, False)
+                    self.schlaf(self.rnd.uniform(0.02, 0.06))
+            return
+        px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
+        self._bewegen(px, py, t0)
+        if typ == "klick":
+            self._klick("links", t0)
+        elif typ == "doppelklick":
+            self._klick("links", t0, doppelt=True)
+        elif typ == "rechtsklick":
+            self._klick("rechts", t0)
+        elif typ == "scrollen":
+            m = int(aktion.get("menge", -3))
+            for _ in range(abs(m)):
+                self._pruef_waehrend(t0)
+                self.io.rad(1 if m > 0 else -1)
+                self.schlaf(self.rnd.uniform(0.05, 0.14))
+
+    # Melden
+    def _melden(self, schritt_id, ok, fehler="", code="", mit_foto=True):
+        body = {"schritt_id": schritt_id, "ok": bool(ok), "fehler": str(fehler or "")[:300], "code": code or "",
+                "bildschirm": {"b": (self.bild or {}).get("b"), "h": (self.bild or {}).get("h")}}
+        if mit_foto:
+            try:
+                self.schlaf(K.gestreut(K.NACH_AKTION_S, self.rnd))
+                daten, typ, groesse = self.io.foto(self.bild)
+                self.foto = groesse
+                body.update(foto_b64=base64.b64encode(daten).decode("ascii"), foto_typ=typ, foto=groesse)
+            except Exception as e:
+                body["foto_fehler"] = f"{type(e).__name__}: {e}"[:200]
+            try:
+                body["fenster_titel"] = self.io.titel_vorn()[:200]
+            except Exception:
+                body["fenster_titel"] = ""
+        antwort = self.netz.post("/ki/helfer/melden", body)
+        self._frei_merken(antwort)
+        return antwort
+
+    def _frei_merken(self, antwort):
+        self.frei = (antwort or {}).get("frei") is True
+        self.frei_grund = (antwort or {}).get("grund") or ("" if self.frei else "frei: false")
+        self.frei_at = self.uhr()
+        if not self.frei:
+            self._loslassen()
+
+    # Ein Takt
+    def takt(self):
+        """Einmal abholen und höchstens einen Schritt ausführen. → Wartezeit bis zum nächsten Takt (s) oder None = beenden."""
+        g = self.not_aus()
+        if g:
+            self.stop_grund = g
+            self._loslassen()
+            self._status("aus", grund=g)
+            return None
+        self.bild = self.io.bildschirm()
+        try:
+            antwort = self.netz.post("/ki/helfer/abholen", {"pc_id": self.pc_id, "helfer_version": K.VERSION,
+                                                           "bildschirm": {"b": self.bild["b"], "h": self.bild["h"]}})
+        except Exception as e:
+            self._status("fehler", grund=str(e))
+            return K.gestreut(K.ABHOLEN_FEHLER_S, self.rnd)
+        self._frei_merken(antwort)
+        schritt = (antwort or {}).get("schritt")
+        if not self.frei:
+            self._status("gesperrt", grund=self.frei_grund)
+            return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
+        if not schritt:
+            self._mensch_nachziehen()
+            self._status("mensch" if self.mensch_bis > self.uhr() else "wartet")
+            return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
+        sid, aktion = schritt.get("id"), schritt.get("aktion") or {}
+        self._status("arbeitet", auftrag=f"{sid} · {aktion.get('typ')}")
+        ok, grund = K.aktion_pruefen(aktion, self.foto, self.cfg.get("gesperrte_tasten") or K.GESPERRTE_TASTEN_FEST)
+        if not ok:
+            self.log(f"Schritt {sid} verweigert: {grund}")
+            self._melden_sicher(sid, False, grund, "aktion_ungueltig", True)
+            return K.gestreut(K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
+        ok, code, grund = K.sperre_entscheid(self.lage(aktion), aktion, self.uhr(), self.cfg)
+        if not ok:
+            self.log(f"Schritt {sid} gesperrt ({code}): {grund}")
+            self._melden_sicher(sid, False, grund, code, code in ("sperrliste", "passwort", "frei_alt"))
+            if code == "mensch":
+                self._status("mensch")
+            return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
+        try:
+            self.ausfuehren(aktion)
+            self.schritte += 1
+            self.log(f"Schritt {sid} ok: {self._kurz(aktion)}")
+            self._melden_sicher(sid, True, "", "", True)
+        except Abbruch as a:
+            self._loslassen()
+            if a.code == "mensch":
+                self.mensch_bis = self.uhr() + K.gestreut(K.MENSCH_PAUSE_S, self.rnd)
+                self._status("mensch")
+            self.log(f"Schritt {sid} abgebrochen ({a.code}): {a.grund}")
+            self._melden_sicher(sid, False, a.grund, a.code, False)
+        except Exception as e:
+            self._loslassen()
+            self.log(f"Schritt {sid} Fehler: {type(e).__name__}: {e}")
+            self._melden_sicher(sid, False, f"{type(e).__name__}: {e}", "fehler", True)
+        return K.gestreut(K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
+
+    def _melden_sicher(self, sid, ok, fehler, code, mit_foto):
+        try:
+            self._melden(sid, ok, fehler, code, mit_foto)
+        except Exception as e:
+            self.frei, self.frei_at = False, self.uhr()
+            self._status("fehler", grund=f"Melden: {e}")
+
+    @staticmethod
+    def _kurz(a):
+        t = a.get("typ")
+        if t == "tippen":
+            return f"tippen ({len(a.get('text') or '')} Zeichen)"            # Text nie ins Log
+        if t in K.MIT_KOORDINATEN:
+            return f"{t} @{a.get('x')},{a.get('y')}"
+        return t + (f" {a.get('tasten')}" if t == "taste" else "")
+
+    def lauf(self, max_takte=None):
+        n = 0
+        while max_takte is None or n < max_takte:
+            n += 1
+            warte = self.takt()
+            if warte is None:
+                return self.stop_grund
+            ende = self.uhr() + warte
+            while self.uhr() < ende:                                    # gestreut warten, Not-Aus bleibt wach
+                self.schlaf(min(0.5, max(0.0, ende - self.uhr())))
+                if self.not_aus():
+                    break
+        return None
+
+
+# ── Windows-Anbindung ───────────────────────────────────────────────────────
+class WindowsIO:
+    def __init__(self, mt5_ordner):
+        import windows_io as W
+        self.W, self.mt5_ordner = W, mt5_ordner
+        self.dpi = W.dpi_bewusst()
+        self.wache = W.Wache()
+        self.wache.starten()
+
+    def bildschirm(self): return self.W.bildschirm()
+    def foto(self, bild): return self.W.foto(bild)
+    def titel_vorn(self): return self.W.titel_vorn()
+    def titel_bei(self, x, y): return self.W.titel_bei(x, y)
+    def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
+    def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
+    def passwortfeld(self): return self.W.passwortfeld_im_fokus()
+    def cursor(self): return self.W.cursor()
+    def maus_auf(self, x, y, bild): self.W.maus_auf(x, y, bild)
+    def knopf(self, art, unten): self.W.knopf(art, unten)
+    def taste_unten_oben(self, vk, unten): self.W.taste_unten_oben(vk, unten)
+    def zeichen(self, c): self.W.zeichen(c)
+    def rad(self, m): self.W.rad(m)
+    def url_oeffnen(self, u): self.W.url_oeffnen(u)
+    def mensch_at(self): return self.wache.mensch_at
+    def not_aus(self): return self.wache.not_aus
+    def konsolen_titel(self, t): self.W.konsolen_titel(t)
+
+
+def einzeln_sicher():
+    """Nur ein Helfer je PC (benannte Sperre). → Handle oder None, wenn schon einer läuft."""
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    h = k.CreateMutexW(None, True, "Local\\ProphosKiHelfer")
+    if ctypes.get_last_error() == 183:                                  # ERROR_ALREADY_EXISTS
+        return None
+    return h
+
+
+def statusfenster(helfer, faden):
+    """Kleines Fenster oben rechts, immer im Vordergrund, eine Zeile. Ohne tkinter: nur der Konsolentitel."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        faden.join()
+        return
+    w = tk.Tk()
+    w.title("Prophos KI-Helfer")
+    w.attributes("-topmost", True)
+    w.resizable(False, False)
+    lab = tk.Label(w, text=helfer.status, font=("Segoe UI", 10), padx=12, pady=6, anchor="w", width=58)
+    lab.pack()
+    tk.Label(w, text="Stopp: Pause oder F12 dreimal schnell · oder dieses Fenster schließen", font=("Segoe UI", 8), fg="#666",
+             padx=12).pack(anchor="w")
+    w.update_idletasks()
+    w.geometry(f"+{w.winfo_screenwidth() - w.winfo_reqwidth() - 24}+24")
+
+    def zu():
+        try:
+            with open(os.path.join(HIER, STOP_DATEI), "w", encoding="utf-8") as f:
+                f.write("Statusfenster geschlossen\n")
+        except OSError:
+            pass
+        w.destroy()
+
+    def neu():
+        lab.config(text=helfer.status)
+        if not faden.is_alive():
+            w.destroy()
+            return
+        w.after(500, neu)
+    w.protocol("WM_DELETE_WINDOW", zu)
+    neu()
+    w.mainloop()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Prophos KI-Helfer (Version 0)")
+    ap.add_argument("--backend", help="nur für die lokale Attrappe, z. B. http://127.0.0.1:8799")
+    ap.add_argument("--ohne-fenster", action="store_true")
+    a = ap.parse_args(argv)
+    log = Log(HIER)
+    cfg = cfg_lesen(HIER)
+    if sys.platform != "win32":
+        log("Der Helfer läuft nur unter Windows (am Mac: Selbsttest tools/selftest_ka3_pc_helfer.py).")
+        return 2
+    if einzeln_sicher() is None:
+        log("Es läuft schon ein KI-Helfer auf diesem PC — dieser endet.")
+        return 3
+    try:
+        os.remove(os.path.join(HIER, STOP_DATEI))                       # alter Stopp vom letzten Mal
+    except OSError:
+        pass
+    try:
+        pc, tok = zugang_lesen(cfg["mt5_ordner"])
+    except ValueError as e:
+        log(str(e))
+        return 4
+    io = WindowsIO(cfg["mt5_ordner"])
+    netz = Netz(a.backend or cfg["backend"], tok)
+    h = Helfer(io, netz, pc, cfg, log, HIER)
+    log(f"KI-Helfer {K.VERSION} startet · PC {pc} · DPI {io.dpi} · Bildschirm {io.bildschirm()}")
+    faden = threading.Thread(target=h.lauf, name="helfer", daemon=True)
+    faden.start()
+    if a.ohne_fenster:
+        faden.join()
+    else:
+        statusfenster(h, faden)
+        faden.join(timeout=5)
+    log("KI-Helfer beendet: " + str(h.stop_grund or "Fenster geschlossen"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+[
+  {"id": "probe-1", "aktion": {"typ": "foto"}},
+  {"id": "probe-2", "aktion": {"typ": "maus_bewegen", "x": 200, "y": 150}},
+  {"id": "probe-3", "aktion": {"typ": "maus_bewegen", "x": 1000, "y": 600}},
+  {"id": "probe-4", "aktion": {"typ": "warten", "sekunden": 2}},
+  {"id": "probe-5", "aktion": {"typ": "maus_bewegen", "x": 640, "y": 360}},
+  {"id": "probe-6", "aktion": {"typ": "maus_bewegen", "x": 60, "y": 680}},
+  {"id": "probe-7", "aktion": {"typ": "foto"}}
+]
