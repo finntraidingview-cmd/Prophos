@@ -611,6 +611,7 @@ else:
         "var window = {}; const tradePlans = []; let _lesungen = 0, _dbFehler = false, _db = null;",
         "const supabase = { from(){ return { select(){ return { eq(){ return { maybeSingle: async () => { _lesungen++; return _dbFehler ? { data: null, error: { message: 'netz' } } : { data: { sl_wuerfel: _db }, error: null } } } } } } } } };",
         "const tpIstWdPlan = p => !!p && p.winningDay === true;",
+        "const tpWdZaehlt = p => tpIstWdPlan(p) && !(p && p.mt5Baseline && p.mt5Baseline.apex_hedge && p.mt5Baseline.apex_hedge.status === 'mit');",   # WS1 (02.12.2026): der Guard fragt tpWdZaehlt
         "const tpVorplanFirmaKey = f => /ftmo/i.test(f) ? 'ftmofutures' : /apex/i.test(f) ? 'apex' : /lucid/i.test(f) ? 'lucid' : /tradeify/i.test(f) ? 'tradeify' : /topstep/i.test(f) ? 'topstep' : 'sonst';",
         "const wdBasisKey = k => k; const istTradeifyCfd = f => /cfd/i.test(f);",
         "let accounts = []; let _wd = { regeln: null };",

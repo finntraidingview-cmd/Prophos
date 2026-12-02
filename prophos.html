@@ -53162,7 +53162,11 @@
   window._wdSlStartSperre = wdSlStartSperre; window._wdSlIstRueckfall = wdSlIstRueckfall   // Test-Haken
   // FT2: { ok, grund } — WD-Plan ohne SL (sl ≤ 0) einer Firma mit festem SL → nicht senden. Schlüssel wie tpVorplanFirmaKey / app.py fdp_wd_schluessel.
   async function wdSlFestPflicht(plan, sl){
-    if(!plan || !(typeof tpIstWdPlan === 'function' && tpIstWdPlan(plan)) || Number(sl) > 0) return { ok: true }
+    /* WS1 (02.12.2026, Befund S3: Emin Tradeify-Challenge …1041 edc5ef52 hing mit „Winning Day ohne SL startet nicht“): tpIstWdPlan zählt jeden tvv2/tsv2-Plan
+     * mit hedge_eur > 0 ohne orbit_v3 als WD-Weg — dazu gehören die Orbit-Prio-2-Challenges (mt5_baseline.apex_hedge 'mit', inzwischen auch bei Tradeify/MFFU),
+     * die bewusst WIE ein WD starten, aber Challenges sind. Die SL-Pflicht gilt nur echten Winning Days: tpWdZaehlt = WD-Weg ohne Prio 2 (Daten 21 Tage: jeder
+     * Hedge-Plan ohne orbit_v3 ist entweder apex_hedge 'mit' + Kontoart challenge oder trägt winning_day/Farmer/Kontoart winning_days). Echte WDs bitgleich. */
+    if(!plan || !(typeof tpWdZaehlt === 'function' && tpWdZaehlt(plan)) || Number(sl) > 0) return { ok: true }
     const slwLokal = (typeof _wd !== 'undefined' && _wd && _wd.regeln && _wd.regeln.sl_wuerfel && typeof _wd.regeln.sl_wuerfel === 'object') ? _wd.regeln.sl_wuerfel : undefined
     let firmen = slwLokal ? slwLokal.firmen : undefined, schutz = slwLokal ? (slwLokal.liq_schutz || null) : null
     /* LS2 (Finn 01.12.2026: „bei Recovery Trades allgemein sowieso immer … Ab 5 MNQ immer alles aufwärts, auch bei einem NQ immer SL“): der Recovery-Liq-Schutz
@@ -65615,7 +65619,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2416'
+  const OS_TAB_BUILD = '2026-09-22.2417'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
