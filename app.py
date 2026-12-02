@@ -406,6 +406,205 @@ def cors(r):
     r.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
     return r
 
+# ── LB1 ZWISCHENSPEICHER DER OBERFLÄCHE (02.12.2026, LO2 PC von EzPoker pc-40mali: Leitung ausgelastet, ~77 KB/s frei — „/" holte bei
+# JEDEM Aufruf erst 4,6–8,8 MB von Railway (15 s Timeout je Lese-Schritt), dann pages.dev, erst danach die lokale Datei → 15 s bis über
+# 1 min, Prophos-Tab „lädt nicht", ein Plan verpasst). Jetzt NUR im Lokal-Modus (PROPHOS_FRONTEND): „/" liefert sofort die zuletzt
+# erfolgreich geholte, VOLLSTÄNDIGE Fassung (Speicher + prophos.cache.html neben app.py, übersteht einen Backend-Neustart). Ob es eine
+# neuere gibt, entscheidet die kleine Versions-Abfrage (/code/stand, wie /mt5-copier/VERSION) statt eines ETag — Railways /code/datei
+# kennt keins, und die 5-MB-Seite wird so nur nach einem Push geholt (im Hintergrund, höchstens alle LB1_PRUEF_S, nie zwei Abrufe
+# gleichzeitig). Versions-Mechanismus der PC-Tabs bleibt: ist die bekannte VERSION neuer als die Fassung, für die der Speicher gilt,
+# holt „/" (also auch der ?bwcheck-Abruf des Neulade-Wächters) SOFORT frisch wie bisher; klappt das nicht, die letzte gute Fassung
+# (statt der älteren lokalen Datei) und frühestens nach LB1_FEHL_S wieder ein Versuch im Vordergrund. Ohne Speicher: der heutige Weg.
+LB1_PRUEF_S = 120          # Hintergrund-Prüfung höchstens alle 2 min (der Wächter fragt VERSION ohnehin alle ~2 min)
+LB1_FEHL_S = 120           # Abruf erreichte die neue VERSION nicht (Netz weg, pages.dev hinkt) → 2 min lang kein neuer 5-MB-Abruf
+LB1_WARTE_S = 30           # „/" wartet höchstens so lange auf einen Abruf (insgesamt), dann die letzte gute Fassung — der Abruf läuft weiter
+LB1_DATEI = "prophos.cache.html"
+_LB1_BUILD_RE = re.compile(rb"const OS_TAB_BUILD = '(\d{4}-\d{2}-\d{2}\.\d+)'")
+_lb1 = {"inhalt": None, "build": None, "fuer": None, "platte": False, "pruef_at": 0.0, "fehl_at": 0.0}
+_lb1_lock = threading.Lock()    # schützt _lb1
+_lb1_abruf = threading.Lock()   # Single-Flight: nie zwei Seiten-Abrufe gleichzeitig
+
+
+def lb1_seite_ok(inhalt):
+    """REIN RECHNEND (testbar): vollständiges Dokument? → OS_TAB_BUILD ('JJJJ-MM-TT.n') oder None. Verlangt > 50 KB, genau die
+    Build-Zeile und das Dokument-Ende </html> — eine abgeschnittene Antwort (Leitung bricht mitten im Download ab) wird nie gespeichert."""
+    if not isinstance(inhalt, (bytes, bytearray)) or len(inhalt) <= 50000:
+        return None
+    if not bytes(inhalt).rstrip().lower().endswith(b"</html>"):
+        return None
+    m = _LB1_BUILD_RE.search(inhalt)
+    return m.group(1).decode() if m else None
+
+
+def lb1_neuer(a, b):
+    """REIN RECHNEND: Version/Build a ('JJJJ-MM-TT.n') echt neuer als b? Unlesbares a → False; unlesbares b (nichts bekannt) → True."""
+    def nr(v):
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})\.(\d+)$", str(v or "").strip())
+        return (m.group(1), int(m.group(2))) if m else None
+    x, y = nr(a), nr(b)
+    if not x:
+        return False
+    return True if not y else x > y
+
+
+def _lb1_dateien():
+    d = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(d, LB1_DATEI), os.path.join(d, LB1_DATEI + ".json")
+
+
+def _lb1_platte_laden():
+    """Einmal je Prozess: letzte gute Fassung von der Platte (nur, wenn sie die Prüfung erneut besteht)."""
+    with _lb1_lock:
+        if _lb1["platte"]:
+            return
+        _lb1["platte"] = True
+    pfad, meta = _lb1_dateien()
+    try:
+        with open(pfad, "rb") as f:
+            inhalt = f.read()
+        build = lb1_seite_ok(inhalt)
+        if not build:
+            return
+        fuer = build
+        try:
+            with open(meta, "r", encoding="utf-8") as f:
+                v = str((json.load(f) or {}).get("fuer") or "")
+            if lb1_neuer(v, build):
+                fuer = v
+        except Exception:
+            pass
+        with _lb1_lock:
+            if not _lb1["inhalt"]:
+                _lb1.update(inhalt=inhalt, build=build, fuer=fuer)
+    except OSError:
+        pass
+
+
+def _lb1_speichern(inhalt, fuer=None):
+    """Gültige Fassung in Speicher + Platte (atomar über .tmp + os.replace). fuer = VERSION, für die sie gilt (nie unter ihrem Build)."""
+    build = lb1_seite_ok(inhalt)
+    if not build:
+        return None
+    fuer = fuer if lb1_neuer(fuer, build) else build
+    with _lb1_lock:
+        _lb1.update(inhalt=bytes(inhalt), build=build, fuer=fuer, platte=True)
+    pfad, meta = _lb1_dateien()
+    tmp = f".{os.getpid()}.{threading.get_ident()}.tmp"   # eigener Name je Schreiber (Schreiben läuft ohnehin nur unter _lb1_abruf)
+    try:
+        with open(pfad + tmp, "wb") as f:
+            f.write(inhalt)
+        os.replace(pfad + tmp, pfad)
+        with open(meta + tmp, "w", encoding="utf-8") as f:
+            json.dump({"build": build, "fuer": fuer, "at": int(time.time())}, f)
+        os.replace(meta + tmp, meta)
+    except Exception as e:
+        print(f"[frontend] Zwischenspeicher nicht auf Platte ({type(e).__name__}) — bleibt im Speicher", flush=True)
+    return build
+
+
+def _lb1_holen(remote, version=None):
+    """Der heutige Abruf (Railway, dann pages.dev). Gültige Fassung → gespeichert. → Inhalt, der ausgeliefert werden DARF (alte, lockere
+    Prüfung wie bisher), oder None. Gilt für die bekannte VERSION nur, wenn die Seite nachweislich aus demselben Railway-Stand kommt
+    (X-Code-Sha = sha aus /code/stand — Prüfer 02.12.: beim Rolling-Deploy können Stand und Datei von verschiedenen Instanzen kommen);
+    sonst und bei pages.dev (kann nachhinken) nur für ihren eigenen Build → die neuere VERSION wird später erneut geholt.
+    Nur unter _lb1_abruf aufrufen (Single-Flight, ein Schreiber): _lb1_pruefen und _lb1_kalt."""
+    r0 = _code_holen("/code/datei/prophos.html", timeout=15)
+    if r0 is not None and len(r0.content) > 50000 and b"OS_TAB_BUILD" in r0.content:
+        sha = str(_frontend_ver.get("sha") or "")
+        gleich = bool(version) and version == _frontend_ver.get("wert") and bool(sha) and str((r0.headers or {}).get("X-Code-Sha") or "") == sha
+        _lb1_speichern(r0.content, version if gleich else None)
+        return r0.content
+    try:
+        r = requests.get(remote, timeout=10)
+        if r.ok and len(r.content) > 50000 and b"OS_TAB_BUILD" in r.content:
+            _lb1_speichern(r.content)
+            return r.content
+        print(f"[frontend] Remote lieferte HTTP {r.status_code} / {len(r.content)} Bytes — nutze lokale Datei")
+    except Exception as e:
+        print(f"[frontend] Remote-Fetch fehlgeschlagen ({type(e).__name__}) — nutze lokale Datei")
+    return None
+
+
+def _lb1_pruefen(remote, version=None):
+    """Hintergrund: VERSION klein fragen; nur wenn sie neuer ist als die Speicher-Fassung, die Seite holen. Läuft schon ein Abruf → nichts.
+    Erreichte der letzte Abruf die VERSION nicht, LB1_FEHL_S lang keiner (sonst 5 MB im 30-s-Takt auf einer vollen Leitung, Prüfer 02.12.)."""
+    if not _lb1_abruf.acquire(blocking=False):
+        return
+    try:
+        v = version
+        if not v:
+            r0 = _code_holen("/code/stand", timeout=8)
+            try:
+                js = (r0.json() or {}) if r0 is not None else {}
+                v = str(js.get("version") or "").strip()
+            except Exception:
+                js, v = {}, ""
+            if _FRONTEND_VER_RE.match(v or ""):
+                _frontend_ver.update(at=time.time(), wert=v, sha=str(js.get("sha") or "") or None)
+            else:
+                v = ""
+        with _lb1_lock:
+            fuer, fehl_at = _lb1["fuer"], _lb1["fehl_at"]
+        if v and lb1_neuer(v, fuer) and time.time() - fehl_at >= LB1_FEHL_S:
+            _lb1_holen(remote, v)
+            with _lb1_lock:
+                if lb1_neuer(v, _lb1["fuer"]):
+                    _lb1["fehl_at"] = time.time()
+    except Exception as e:
+        print(f"[frontend] Hintergrund-Prüfung fehlgeschlagen ({type(e).__name__})", flush=True)
+    finally:
+        _lb1_abruf.release()
+
+
+def _lb1_hintergrund(remote, version=None, sofort=False):
+    jetzt = time.time()
+    with _lb1_lock:
+        if not sofort and jetzt - _lb1["pruef_at"] < LB1_PRUEF_S:
+            return
+        _lb1["pruef_at"] = jetzt
+    threading.Thread(target=_lb1_pruefen, args=(remote, version), daemon=True).start()
+
+
+def _lb1_ausliefern(remote):
+    """→ Inhalt aus dem Zwischenspeicher (ggf. erst frisch, wenn VERSION neuer) oder None (kein Speicher → heutiger Weg)."""
+    _lb1_platte_laden()
+    with _lb1_lock:
+        inhalt, fuer, fehl_at = _lb1["inhalt"], _lb1["fuer"], _lb1["fehl_at"]
+    if not inhalt:
+        return None
+    v = _frontend_ver.get("wert")
+    if v and lb1_neuer(v, fuer) and time.time() - fehl_at >= LB1_FEHL_S:
+        # Push bekannt, Speicher älter → frisch holen (Neulade-Wächter braucht die neue Seite). Der Abruf läuft in einem eigenen Thread
+        # (Single-Flight in _lb1_pruefen); „/" wartet darauf bzw. auf einen schon laufenden höchstens LB1_WARTE_S INSGESAMT, dann die
+        # letzte gute Fassung — der Wächter fragt nach ~2 min erneut und bekommt dann die fertig geholte.
+        ende = time.time() + LB1_WARTE_S
+        t = threading.Thread(target=_lb1_pruefen, args=(remote, v), daemon=True)
+        t.start()
+        t.join(LB1_WARTE_S)
+        rest = ende - time.time()
+        if rest > 0 and _lb1_abruf.acquire(timeout=rest):   # ein anderer Abruf lief noch → auf ihn warten
+            _lb1_abruf.release()
+        with _lb1_lock:
+            return _lb1["inhalt"]
+    _lb1_hintergrund(remote)
+    return inhalt
+
+
+def _lb1_kalt(remote):
+    """Noch nichts im Speicher (erster Start, kaputte Datei): der heutige Weg, aber nur EIN Abruf gleichzeitig (mehrere Tabs/?probe luden
+    sonst parallel je 5–9 MB, Prüfer 02.12.). Wer warten müsste, wartet bis 60 s; hat der Erste bis dahin gefüllt → diese Fassung, sonst None
+    (→ lokale Datei)."""
+    if not _lb1_abruf.acquire(timeout=60):
+        return None
+    try:
+        with _lb1_lock:
+            if _lb1["inhalt"]:
+                return _lb1["inhalt"]
+        return _lb1_holen(remote, _frontend_ver.get("wert"))
+    finally:
+        _lb1_abruf.release()
+
+
 @app.route("/")
 def index():
     # Optional (nur für lokale PC-Installationen): Frontend LIVE von einer URL holen,
@@ -426,16 +625,12 @@ def index():
     if remote:
         # Seit 07.10.2026 zuerst mit dem PC-Schlüssel von Railway (pages.dev steht hinter Cloudflare Access, ein Server-Abruf
         # ohne Anmeldung bekäme dort nur die Login-Seite); pages.dev und die lokale Datei bleiben Rückfall.
-        r0 = _code_holen("/code/datei/prophos.html", timeout=15)
-        if r0 is not None and len(r0.content) > 50000 and b"OS_TAB_BUILD" in r0.content:
-            return Response(r0.content, mimetype="text/html")
-        try:
-            r = requests.get(remote, timeout=10)
-            if r.ok and len(r.content) > 50000 and b"OS_TAB_BUILD" in r.content:
-                return Response(r.content, mimetype="text/html")
-            print(f"[frontend] Remote lieferte HTTP {r.status_code} / {len(r.content)} Bytes — nutze lokale Datei")
-        except Exception as e:
-            print(f"[frontend] Remote-Fetch fehlgeschlagen ({type(e).__name__}) — nutze lokale Datei")
+        # LB1 (02.12.2026): zuerst der Zwischenspeicher (sofort); nur ohne Speicher der heutige Weg, dessen gültiges Ergebnis ihn füllt.
+        inhalt = _lb1_ausliefern(remote)
+        if inhalt is None:
+            inhalt = _lb1_kalt(remote)
+        if inhalt is not None:
+            return Response(inhalt, mimetype="text/html")
     # Serve prophos.html if present, otherwise fall back to old index.html
     if os.path.exists("prophos.html"):
         return send_from_directory(".", "prophos.html")
@@ -456,14 +651,15 @@ def frontend_version():
     if _frontend_ver["wert"] and now - _frontend_ver["at"] < 30:
         wert = _frontend_ver["wert"]
     else:
-        wert = None
+        wert = sha = None
         remote = (os.environ.get("PROPHOS_FRONTEND") or "").strip()
         if remote:
             r0 = _code_holen("/code/stand")      # 07.10.2026: zuerst Railway (pages.dev hinter Cloudflare Access)
             try:
-                v0 = str(((r0.json() or {}).get("version") if r0 is not None else "") or "").strip()
+                js0 = (r0.json() or {}) if r0 is not None else {}
+                v0 = str(js0.get("version") or "").strip()
                 if _FRONTEND_VER_RE.match(v0):
-                    wert = v0
+                    wert, sha = v0, (str(js0.get("sha") or "") or None)   # LB1: sha gehört zu genau dieser VERSION (Abgleich mit X-Code-Sha)
             except Exception:
                 pass
         if remote and not wert:
@@ -484,7 +680,12 @@ def frontend_version():
             except Exception:
                 wert = None
         if wert:
-            _frontend_ver.update(at=now, wert=wert)
+            _frontend_ver.update(at=now, wert=wert, sha=sha)
+            # LB1 (02.12.2026): Push erkannt und Zwischenspeicher älter → Seite schon jetzt im Hintergrund holen, damit der folgende
+            # ?bwcheck-Abruf des Wächters sie meist fertig vorfindet (nie zwei Abrufe gleichzeitig, Pause LB1_FEHL_S nach einem Fehlschlag —
+            # beides in _lb1_pruefen)
+            if remote and _lb1["inhalt"] and lb1_neuer(wert, _lb1["fuer"]):
+                _lb1_hintergrund(remote, wert, sofort=True)
     if not wert:
         return Response("", status=404, mimetype="text/plain")
     resp = Response(wert, mimetype="text/plain")
