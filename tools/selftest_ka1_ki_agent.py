@@ -1165,10 +1165,13 @@ check(fz_["gesamt"] == 1 and f0_["id"] == 2126 and f0_["pc"] == "PC von Finn (pc
       f"KC4: prophos_fehlstarts je Zeile id, Plan, PC von …, Fehler, Diagnose, Muster (+7 Tage), hat_foto — kein Pfad ({f0_})")
 check(K.prophos_fehlstarts(AF["id"], fehlstart_id=2127)["gesamt"] == 0, "KC4: Fehlstart einer anderen ID über fehlstart_id → nicht sichtbar")
 BILD_ = {}
-K.einrichten(fehlerbild_holen=lambda praefix, art: (BILD_.setdefault("gefragt", []).append((praefix, art)) or (PNG, "image/png")))
+JPG_ = b"\xff\xd8\xff" + b"j" * 100
+K.einrichten(fehlerbild_holen=lambda praefix, art: (BILD_.setdefault("gefragt", []).append((praefix, art)) or ((PNG, "image/png") if art == "bildschirm" else (JPG_, "image/jpeg"))))
 fo_ = K.prophos_fehlstart_foto(AF["id"], 2126)
-check(fo_["hat_foto"] and fo_["daten"] == PNG and fo_["mime"] == "image/png" and BILD_["gefragt"] == [("pc-finn01/2026-12-02/20261202-105956-61a313", "bildschirm")],
-      "KC4: prophos_fehlstart_foto — Bytes + Typ, Pfad nur aus puls_fehlstarts der ID")
+check([b_["art"] for b_ in fo_["bilder"]] == ["bildschirm", "tab"] and fo_["bilder"][0]["daten"] == PNG and fo_["bilder"][1]["mime"] == "image/jpeg"
+      and BILD_["gefragt"] == [("pc-finn01/2026-12-02/20261202-105956-61a313", "bildschirm"), ("pc-finn01/2026-12-02/20261202-105956-61a313", "tab")]
+      and fo_["fehlstart"]["id"] == 2126 and fo_["fehlstart"]["konto"] == "…0006" and fo_["fehlstart"]["muster"] and "url" not in str(fo_).lower()
+      and fo_["hinweis"] == "ok", "KC4/KF1: prophos_fehlstart_foto — Fehlstart + bis zu 2 Bilder (Bytes + Typ), Pfad nur aus puls_fehlstarts der ID, keine URL")
 for ziel_ in (2127, "../x", 999999):
     try:
         K.prophos_fehlstart_foto(AF["id"], ziel_)
@@ -1176,10 +1179,12 @@ for ziel_ in (2127, "../x", 999999):
     except PermissionError:
         r_ = True
     check(r_, f"KC4: Foto eines fremden/ungültigen Fehlstarts ({ziel_!r}) → PermissionError")
-K.einrichten(fehlerbild_holen=lambda praefix, art: (b"\x89PNG\r\n\x1a\n" + b"0" * (K.KI_FEHLERBILD_MAX + 1), "image/png"))
-check(K.prophos_fehlstart_foto(AF["id"], 2126)["hat_foto"] is False, "KC4: Foto über dem Größen-Deckel → nicht geliefert")
+K.einrichten(fehlerbild_holen=lambda praefix, art: (b"\x89PNG\r\n\x1a\n" + b"0" * (K.KI_FEHLERBILD_JE_MAX + 1), "image/png") if art == "bildschirm" else None)
+fg_ = K.prophos_fehlstart_foto(AF["id"], 2126)
+check(fg_["bilder"] == [] and "bildschirm zu groß" in fg_["hinweis"], "KC4: Bild über 400 KB → weggelassen, im Hinweis")
 DB["puls_fehlstarts"][0]["bild_pfad"] = None
-check(K.prophos_fehlstart_foto(AF["id"], 2126) == {"fehlstart_id": 2126, "hat_foto": False, "hinweis": "zu diesem Fehlstart gibt es kein Foto"}, "KC4: ohne Foto → hat_foto false")
+fk_ = K.prophos_fehlstart_foto(AF["id"], 2126)
+check(fk_["bilder"] == [] and fk_["hinweis"] == "kein Foto" and fk_["fehlstart"]["diagnose"].startswith("unbekannt"), "KC4: ohne Foto → bilder leer, „kein Foto“")
 check(app._ki_fehlerbild_holen("../geheim", "bildschirm") is None and app._ki_fehlerbild_holen("pc-finn01/2026-12-02/20261202-105956-61a313", "x") is None,
       "KC4: _ki_fehlerbild_holen nimmt nur Ablage-Präfixe und bildschirm|tab")
 K.einrichten(select=sel_alles)

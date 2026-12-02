@@ -931,7 +931,6 @@ def fehler_muster_text(schritt, msg):
 
 
 KI_FEHLSTARTS_SEITE = 25
-KI_FEHLERBILD_MAX = 600 * 1024     # Größen-Deckel des Fotos (der Bot lädt höchstens 400 KB hoch)
 
 
 def _muster_zahlen():
@@ -991,32 +990,50 @@ def prophos_fehlstarts(auftrag_id, seit=None, seite=1, fehlstart_id=None):
             "hinweis": (f"gekürzt: {weitere} weitere — nächste Seite mit seite={seite + 1}" if weitere else "vollständig")}
 
 
-def prophos_fehlstart_foto(auftrag_id, fehlstart_id, art="bildschirm"):
-    """KC4 (für KF1): Bildschirmfoto eines Fehlstarts → {fehlstart_id, art, mime, daten (Bytes), groesse} | {fehlstart_id, hat_foto: False}.
-    Nur Fehlstarts der IDs des Auftrags (Gruppe); der Speicherpfad kommt NUR aus puls_fehlstarts.bild_pfad dieser ID — nie vom Modell. art bildschirm|tab.
-    Größer als KI_FEHLERBILD_MAX → nicht geliefert."""
+KI_FEHLERBILD_JE_MAX = 400 * 1024    # je Bild (wie PULS_FEHLERBILD_MAX beim Hochladen)
+
+
+def prophos_fehlstart_foto(auftrag_id, fehlstart_id):
+    """KC4/KF1 (Form mit Slave 4 abgestimmt): Fehlstart + seine Puls-Fotos →
+    {fehlstart: {id, at, firma, konto …4, weg, schritt, msg (maskiert ≤ 400), pc, unklar, quelle, muster, diagnose (≤ 600)},
+     bilder: [{art: bildschirm|tab, mime, daten (Bytes)}], hinweis}.
+    Nur Fehlstarts der IDs des Auftrags (Gruppe); der Speicherpfad kommt NUR aus puls_fehlstarts.bild_pfad dieser ID — nie vom Modell, nie eine URL.
+    Höchstens 2 Bilder, je ≤ KI_FEHLERBILD_JE_MAX (größere werden weggelassen). Verkleinern/base64/Deckel je Auftrag macht der Kopf."""
     _au, ids = _ki_scope(auftrag_id)
     try:
         fid = int(fehlstart_id)
     except (TypeError, ValueError):
         raise PermissionError("fehlstart_id ungültig")
-    if art not in ("bildschirm", "tab"):
-        raise PermissionError("art bildschirm|tab")
-    r = (_f("select")("puls_fehlstarts", {"select": "id,user_id,bild_pfad", "id": f"eq.{fid}"}) or [None])[0]
+    r = (_f("select")("puls_fehlstarts", {"select": "id,at,user_id,firma,konto,route,schritt,msg,pc,unklar,bild_pfad", "id": f"eq.{fid}"}) or [None])[0]
     if not r or str(r.get("user_id")) not in ids:
         raise PermissionError("Fehlstart gehört nicht zu diesem Auftrag")
-    if not r.get("bild_pfad"):
-        return {"fehlstart_id": fid, "hat_foto": False, "hinweis": "zu diesem Fehlstart gibt es kein Foto"}
-    f = _db.get("fehlerbild_holen")
-    if not callable(f):
-        raise RuntimeError("fehlerbild_holen fehlt")
-    erg = f(str(r["bild_pfad"]), art)
-    if not erg:
-        return {"fehlstart_id": fid, "hat_foto": False, "hinweis": f"Foto ({art}) nicht gefunden"}
-    daten, mime = erg
-    if len(daten) > KI_FEHLERBILD_MAX:
-        return {"fehlstart_id": fid, "hat_foto": False, "hinweis": "Foto zu groß"}
-    return {"fehlstart_id": fid, "art": art, "mime": mime, "daten": daten, "groesse": len(daten), "hat_foto": True}
+    diag = None
+    try:
+        d = (_f("select")("fehlstart_doktor", {"select": "rezept,befund,at", "fehlstart_id": f"eq.{fid}", "order": "at.desc", "limit": "1"}) or [None])[0]
+        if d:
+            diag = (f"{d.get('rezept') or '?'} · {text_maskieren(d.get('befund'))}")[:600]
+    except Exception:
+        diag = None
+    muster = fehler_muster_text(r.get("schritt"), r.get("msg"))
+    fs = {"id": fid, "at": str(r.get("at") or "")[:19], "firma": r.get("firma"), "konto": text_maskieren(r.get("konto")), "weg": r.get("route"),
+          "schritt": r.get("schritt"), "msg": text_maskieren(r.get("msg"))[:400], "pc": r.get("pc"), "unklar": bool(r.get("unklar")), "quelle": "start_um",
+          "muster": text_maskieren(muster) if muster in _muster_zahlen() else None, "diagnose": diag}
+    bilder, weg = [], []
+    if r.get("bild_pfad"):
+        f = _db.get("fehlerbild_holen")
+        if not callable(f):
+            raise RuntimeError("fehlerbild_holen fehlt")
+        for art in ("bildschirm", "tab"):
+            erg = f(str(r["bild_pfad"]), art)
+            if not erg:
+                continue
+            daten, mime = erg
+            if len(daten) > KI_FEHLERBILD_JE_MAX:
+                weg.append(f"{art} zu groß")
+                continue
+            bilder.append({"art": art, "mime": mime, "daten": daten})
+    hinweis = ("kein Foto" if not r.get("bild_pfad") else ("Foto nicht gefunden" if not bilder and not weg else "")) + ("; ".join(weg) if weg else "")
+    return {"fehlstart": fs, "bilder": bilder, "hinweis": hinweis or "ok"}
 
 
 KI_ABLEHNUNGEN_MAX = 50
