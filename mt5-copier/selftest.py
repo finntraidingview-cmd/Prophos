@@ -4579,17 +4579,52 @@ def test_puls_augen_cdp():
         and ob.cdp_watchlist_gelesen({"watchlist": [], "watchlist_gelesen": ["MI…", "NI…"]}) == "roh: MI…, NI…"
         and ob.cdp_watchlist_gelesen(None) == "–", "FM1: Meldung nennt, was in der Watchlist gelesen wurde")
     _q_asset = _i3.getsource(ob)
-    chk("wl, _wl_n = cdp_watchlist_wahl(_ss.get(\"watchlist\"), symbol)" in _q_asset and "Watchlist-Treffer \"\n                    f\"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)})." in _q_asset
+    chk("wl, _wl_n = cdp_watchlist_wahl(_ss.get(\"watchlist\"), symbol, _ss.get(\"watchlist_attr\"))" in _q_asset and "Watchlist-Treffer \"\n                    f\"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)})." in _q_asset
         and _q_asset.count("cdp_watchlist_wahl(") == 3 and _q_asset.count("s.klick(cdp_rect(wl)") == 1,
         "FM1: Asset-Schritt meldet echte Trefferzahl + gelesene Zeilen; kein neuer Klickweg (Wahl nur an dieser Stelle)")
     _js_fm1 = open(os.path.join(os.path.dirname(os.path.abspath(ob.__file__)), "augen.js"), encoding="utf-8").read()
     _blk = _js_fm1[_js_fm1.index("function symbolsuche()"):_js_fm1.index("feld: f.el ? kurz(f.el")]
-    chk("alle('[data-symbol-short],[data-symbol-full]', wl)" in _blk and "quelle: 'attr'" in _blk and "quelle: 'text'" in _blk
-        and "if (!watch.length) {" in _blk and "if (zwei(z.parentElement)) break;" in _blk
-        and "if (rr.width >= 150 && rr.height >= 18 && rr.height <= 44) break;" in _blk and "watchlist_gelesen: wlGelesen" in _blk
+    chk("alle('[data-symbol-short],[data-symbol-full]', wl)" in _blk and "quelle: 'attr'" in _blk and "watchAttr.push(" in _blk
+        and _blk.index("alle('*', wl).forEach") < _blk.index("alle('[data-symbol-short],[data-symbol-full]', wl)")
+        and "watch.push({ symbol: t, rect: rect(z), text_rect: rect(e) });" in _blk and "if (zwei(z.parentElement)) break;" in _blk
+        and "if (rr.width >= 150 && rr.height >= 18 && rr.height <= 44) break;" in _blk and "watchlist_gelesen: wlGelesen" in _blk and "watchlist_attr: watchAttr" in _blk
         and "if (ra.height < 18 || ra.height > 44 || ra.width < 20) return;" in _blk and "return u.length >= 2;" in _blk
         and ".click(" not in _blk and "dispatchEvent" not in _blk and "var VERSION = '0.9.1'" in _js_fm1,
-        "FM1 augen.js 0.9.1: Attribute zuerst, Text-Rückfall mit Kletter-Stopp vor zwei Symbolen, alte Zeilen-Regel bitgleich, rohe Texte, nie Klick")
+        "FM1 augen.js 0.9.1 (Prüfer-Stopp S1): ERST Text-Weg (Einträge wie auf main) mit Kletter-Stopp vor zwei Symbolen, Attribute getrennt (watchlist_attr), nie Klick")
+    # Prüfer-Stopp 9204c82e S1: Attribut-Zeilen nur, wenn der Text-Weg 0 Zeilen der Wurzel hat
+    _A = lambda *s: [{"symbol": x, "rect": [2380, 250 + 28 * i, 100, 28], "quelle": "attr"} for i, x in enumerate(s)]
+    chk(ob.cdp_watchlist_wahl(_W("NQ1!", "MNQ1!"), "NQZ6", _A("NQ1!", "MNQ1!")) == (_W("NQ1!", "MNQ1!")[0], 1)
+        and ob.cdp_watchlist_wahl(_W("MNQ1!"), "NQZ6", _A("MNQ1!", "NQ1!")) == (_A("MNQ1!", "NQ1!")[1], 1)
+        and ob.cdp_watchlist_wahl(_W("MNQ1!"), "MNQZ6", _A("MNQ1!", "NQ1!")) == (_W("MNQ1!")[0], 1)
+        and ob.cdp_watchlist_wahl([], "MNQZ6", _A("NQ1!", "MNQ1!"))[0]["symbol"] == "MNQ1!"
+        and ob.cdp_watchlist_wahl([], "NQZ6", _A("MNQ1!")) == (None, 0) and ob.cdp_watchlist_wahl([], "NQZ6", None) == (None, 0),
+        "FM1 S1: Text-Treffer → Attribute unbenutzt; nur bei 0 Text-Zeilen der Wurzel die Attribut-Zeile; MNQ/NQ in gemischter Attr-Liste nie vertauscht")
+    # Schein-DOM mit jsc (macOS): Watchlist-Block von origin/main d444b2ed gegen neu
+    import sys as _sys_fm1
+    _sys_fm1.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(ob.__file__))), "tools"))
+    try:
+        import fm1_watchlist_jsc as _fj
+        import subprocess as _sp_fm1
+        _alt_js = _sp_fm1.run(["git", "-C", os.path.dirname(os.path.abspath(ob.__file__)), "show", "d444b2ed:mt5-copier/augen.js"],
+                              capture_output=True, text=True).stdout
+        _erg = _fj.laufen(_alt_js, _js_fm1) if _alt_js else None
+    except Exception as _e_fm1:
+        _erg = {"_fehler": {"alt": {"fehler": str(_e_fm1)}, "neu": {"fehler": str(_e_fm1)}}}
+    if _erg is None:
+        print("  (FM1 jsc-Vergleich übersprungen: kein JavaScriptCore/Referenz)")
+    else:
+        _ok = lambda f: "fehler" not in _erg.get(f, {}).get("neu", {"fehler": 1}) and "fehler" not in _erg.get(f, {}).get("alt", {"fehler": 1})
+        _sym = lambda f, teil, k="watchlist": [w["symbol"] for w in (_erg[f][teil].get(k) or [])]
+        chk(all(_ok(f) for f in _erg) and all(_erg[f]["neu"]["watchlist"] == _erg[f]["alt"]["watchlist"] for f in ("breit_ohne_attr", "breit_mit_attr", "breit_monate")),
+            f"FM1 S1 (jsc): breite Liste (ohne/mit Attributen, Monate) → watchlist mit Klick-Rechtecken identisch zu main ({[f for f in _erg if not _ok(f)]})")
+        chk(_sym("schmal_ohne_attr", "alt") == ["MNQ1!"] and _erg["schmal_ohne_attr"]["alt"]["watchlist"][0]["rect"][3] == 56
+            and _sym("schmal_ohne_attr", "neu") == ["MNQ1!", "NQ1!"] and [w["rect"][3] for w in _erg["schmal_ohne_attr"]["neu"]["watchlist"]] == [28, 28],
+            "FM1 (jsc): schmale Liste — main fand nur MNQ1! (Rechteck = Container 2 Zeilen), neu beide Zeilen getrennt in Zeilenhöhe")
+        chk(_sym("schmal_gekuerzt_attr_zeile", "neu") == [] and _sym("schmal_gekuerzt_attr_zeile", "neu", "watchlist_attr") == ["MNQ1!", "NQ1!"]
+            and [w["rect"][3] for w in _erg["schmal_gekuerzt_attr_zeile"]["neu"]["watchlist_attr"]] == [28, 28]
+            and _sym("schmal_gekuerzt_attr_zelle", "neu", "watchlist_attr") == ["MNQ1!", "NQ1!"]
+            and [w["rect"][1] for w in _erg["schmal_gekuerzt_attr_zelle"]["neu"]["watchlist_attr"]] == [254, 282],
+            "FM1 (jsc): gekürzter Text (MI…/NI…) → Text-Weg leer, Attribut an Zeile oder Zelle liefert je eine Zeile im richtigen Bereich")
     chk(ob.cdp_ticket_typ_market([{"id": "Market", "aria-selected": "true", "rect": [1, 1, 5, 5]}])[1]
         and not ob.cdp_ticket_typ_market([{"id": "Market", "aria-selected": "false", "rect": [1, 1, 5, 5]}])[1], "Market-Reiter aktiv erkannt")
     chk(ob.cdp_zahl("1,050.00") == 1050.0 and ob.cdp_zahl(4) == 4.0 and ob.cdp_zahl(True) is None, "cdp_zahl")

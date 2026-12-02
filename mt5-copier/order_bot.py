@@ -27993,12 +27993,14 @@ def tv_symbol_monat(s):
     return m.group(1), j % 10
 
 
-def cdp_watchlist_wahl(watchlist, symbol):
+def cdp_watchlist_wahl(watchlist, symbol, watchlist_attr=None):
     """REIN RECHNEND (FM1, Muster „Symbol NQ nicht einstellbar … Watchlist-Treffer 0“, pc-onkrbk 62× seit 26.11.2026): Watchlist-Zeile mit derselben
     Wurzel wie das Plan-Symbol (MNQZ6 → MNQZ2026, nie NQ für MNQ) → (zeile|None, trefferzahl). Genau eine Zeile → sie (wie bisher). MEHRERE Zeilen
     derselben Wurzel (z. B. NQ1! und NQZ2026) → die mit dem Kontraktmonat des Plans, sonst der Dauerkontrakt (…1!) — nur wenn das eindeutig ist."""
     ziel = tv_symbol_root(symbol)
     kand = [w for w in (watchlist or []) if isinstance(w, dict) and cdp_rect(w) and tv_symbol_root(str(w.get("symbol") or "")) == ziel]
+    if not kand and watchlist_attr:   # Prüfer-Stopp 9204c82e S1: Attribut-Zeilen (augen.js watchlist_attr) NUR, wenn der Text-Weg 0 Zeilen der Wurzel hat
+        kand = [w for w in watchlist_attr if isinstance(w, dict) and cdp_rect(w) and tv_symbol_root(str(w.get("symbol") or "")) == ziel]
     if len(kand) <= 1:
         return (kand[0] if kand else None), len(kand)
     monat = tv_symbol_monat(symbol)
@@ -28020,7 +28022,7 @@ def cdp_watchlist_gelesen(symbolsuche):
     """REIN RECHNEND (FM1): was augen.js in der Watchlist gelesen hat, kurz für die Meldung — Symbole der Zeilen (Quelle attr/text), sonst die rohen
     Texte (watchlist_gelesen, ≤ 12) → 'MNQ1!, NQ1! (attr)' bzw. '–'."""
     ss = symbolsuche if isinstance(symbolsuche, dict) else {}
-    zeilen = [w for w in (ss.get("watchlist") or []) if isinstance(w, dict)]
+    zeilen = [w for w in (ss.get("watchlist") or []) if isinstance(w, dict)] or [w for w in (ss.get("watchlist_attr") or []) if isinstance(w, dict)]
     if zeilen:
         q = {str(w.get("quelle") or "text") for w in zeilen}
         return ", ".join(str(w.get("symbol") or "?")[:16] for w in zeilen[:12]) + f" ({'/'.join(sorted(q))})"
@@ -28491,7 +28493,7 @@ def _cdp_ticket_fuellen(s, st, plan, symbol, opts, trail, _neu=False):
             trail.append(f"Symbol steht: {knopf().get('symbol') or ticket().get('symbol')}")
             break
         _ss = ticket().get("symbolsuche") or {}
-        wl, _wl_n = cdp_watchlist_wahl(_ss.get("watchlist"), symbol)
+        wl, _wl_n = cdp_watchlist_wahl(_ss.get("watchlist"), symbol, _ss.get("watchlist_attr"))
         if not wl or _v:
             # FM1: echte Trefferzahl der Wurzel + was gelesen wurde (vorher hieß „2 Zeilen, keine eindeutig“ auch „Treffer 0“)
             return (False, "asset", f"Symbol {ziel} nicht einstellbar (Ticket zeigt '{ist or '-'}', Watchlist-Treffer "
