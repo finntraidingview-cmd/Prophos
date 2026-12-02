@@ -123,7 +123,7 @@ def original_aus_text(text, zeilen_waehrung):
     return treffer[-1] if treffer else None
 
 
-def teile_rechnen(zeilen, endsalden=None, von=None, bis=None):
+def teile_rechnen(zeilen, endsalden=None, von=None, bis=None, anfangssalden=None):
     """Zeilen mit eigener Währung → je Währung {waehrung, von, bis, endsaldo, n}. endsalden = {währung: saldo} aus der Datei (CSV-Saldo-Spalte
     bzw. KI). Eine Währung allein → [] (dann gilt wie bisher waehrung/endsaldo des Auszugs)."""
     je = {}
@@ -137,6 +137,9 @@ def teile_rechnen(zeilen, endsalden=None, von=None, bis=None):
         o["von"], o["bis"] = von or o["von"], bis or o["bis"]
     for w, e in (endsalden or {}).items():
         je.setdefault(str(w).upper(), {"waehrung": str(w).upper(), "von": von, "bis": bis, "endsaldo": e, "n": 0})
+    for w, o in je.items():   # FI7-Nachbesserung: Anfangssaldo je Teil (Probe Anfang + Σ Zeilen = Endsaldo)
+        if (anfangssalden or {}).get(w) is not None:
+            o["anfangssaldo"] = anfangssalden[w]
     return sorted(je.values(), key=lambda x: x["waehrung"]) if len(je) > 1 else []
 
 
@@ -199,10 +202,22 @@ def csv_lesen(text):
         wae = werte.pop() if len(werte) == 1 else ""
     wset = {x[3] for x in saldo_je if x[3]}
     endsalden = {w: _end([x for x in saldo_je if x[3] == w]) for w in wset}
-    teile = teile_rechnen(zeilen, endsalden, tage[0], tage[-1]) if len(wset) > 1 or len({z.get("waehrung") for z in zeilen if z.get("waehrung")}) > 1 else []
+
+    def _anfang(liste):
+        # FI7-Nachbesserung (Probe c): Saldo VOR der ältesten Zeile = deren Saldo − deren Betrag (älteste = früheste, bei gleichem Tag je nach
+        # Sortierung der Datei die unterste bzw. oberste)
+        if not liste:
+            return None
+        aelteste = [x for x in liste if x[0] == min(y[0] for y in liste)]
+        x = max(aelteste, key=lambda x: x[1]) if absteigend else min(aelteste, key=lambda x: x[1])
+        return round(x[2] - zeilen[x[1] - 1]["betrag"], 2)
+    anfang = {w: _anfang([x for x in saldo_je if x[3] == w]) for w in wset}
+    teile = teile_rechnen(zeilen, endsalden, tage[0], tage[-1], anfang) if len(wset) > 1 or len({z.get("waehrung") for z in zeilen if z.get("waehrung")}) > 1 else []
     endsaldo = _end(saldo_je) if not teile else None
+    anfangssalden = {w: v for w, v in anfang.items() if v is not None} if teile else (
+        {(wae or ""): _anfang(saldo_je)} if saldo_je and _anfang(saldo_je) is not None else {})
     return {"zeilen": zeilen, "von": tage[0], "bis": tage[-1], "endsaldo": endsaldo, "waehrung": wae or None, "uebersprungen": uebersprungen,
-            "teile": teile}
+            "teile": teile, "anfangssalden": anfangssalden, "endsaldo_quelle": "saldo_spalte" if saldo_je else None}
 
 
 def ki_antwort_lesen(txt):
@@ -239,7 +254,7 @@ def ki_antwort_lesen(txt):
         vorschlag["iban"] = (B.iban_normal(vorschlag["iban"]) or None) if B else vorschlag["iban"]   # ungültige Prüfziffer → kein Vorschlag
     es = zahl(d.get("endsaldo"))
     # FI10b: Datei mit mehreren Konto-Teilen (Revolut: EUR-Auszug + USD-Auszug in einem PDF) → Endsaldo/Zeitraum je Währung
-    endsalden, k_w = {}, []
+    endsalden, k_w, anfang = {}, [], {}
     for k in (d.get("konten") or [])[:6]:
         if isinstance(k, dict):
             kw, ks = re.sub(r"[^A-Z]", "", str(k.get("waehrung") or "").upper())[:3], zahl(k.get("endsaldo"))
@@ -247,6 +262,10 @@ def ki_antwort_lesen(txt):
                 k_w.append(kw)
             if kw and ks is not None:
                 endsalden[kw] = round(ks, 2)
+            ka = zahl(k.get("anfangssaldo"))
+            if kw and ka is not None:
+                anfang[kw] = round(ka, 2)
+    a0 = zahl(d.get("anfangssaldo"))
     w0 = (str(d.get("waehrung") or "").upper()[:3] or None)
     # Gegenblick FI10b (Stopp): nur wenn die KI ≥ 2 Konto-Teile nennt, ist die Datei gemischt — eine einzelne USD-Kartenzahlung in einem
     # EUR-Auszug (Zeile mit waehrung USD + Original) macht KEINEN zweiten Teil; Zeilen ohne Währung gehören dann zum Hauptteil
@@ -256,7 +275,9 @@ def ki_antwort_lesen(txt):
         for z in zeilen:
             if not z.get("waehrung") or z["waehrung"] not in k_w:
                 z["waehrung"] = w0 if w0 in k_w else k_w[0]
-        teile = teile_rechnen(zeilen, endsalden, datum(d.get("von")), datum(d.get("bis")))
+        if w0 and w0 not in anfang and a0 is not None:
+            anfang[w0] = round(a0, 2)
+        teile = teile_rechnen(zeilen, endsalden, datum(d.get("von")), datum(d.get("bis")), anfang)
     else:
         for z in zeilen:
             z.pop("waehrung", None)
@@ -264,7 +285,8 @@ def ki_antwort_lesen(txt):
     return {"zeilen": zeilen, "von": datum(d.get("von")) or tage[0], "bis": datum(d.get("bis")) or tage[-1],
             "endsaldo": (round(es, 2) if es is not None else None) if not teile else None,
             "waehrung": (str(d.get("waehrung") or "").upper()[:3] or None) if not teile else None,
-            "vorschlag": vorschlag if any(vorschlag.values()) else None, "teile": teile}
+            "vorschlag": vorschlag if any(vorschlag.values()) else None, "teile": teile,
+            "anfangssalden": anfang if teile else ({(w0 or ""): round(a0, 2)} if a0 is not None else {}), "endsaldo_quelle": "ki"}
 
 
 def art_vorschlag(betrag, text):
@@ -524,12 +546,38 @@ def _de(tag):
     return f"{t[8:10]}.{t[5:7]}.{t[:4]}" if len(t) == 10 else t
 
 
-def stand_aus_auszug(teile, staende, auszug_id=""):
+STAND_PROBE_TOL = 1.0   # Prüfer 02.12.2026: Endsaldo-Probe wie im Abgleich, ≤ 1 Währungseinheit
+
+
+def endsaldo_probe(teil, zeilen, vorher=None, tol=STAND_PROBE_TOL):
+    """REIN RECHNEND (Selbsttest), FI7-Nachbesserung (Prüfer-Stopp 02.12.2026): darf der Endsaldo eines Auszug-Teils Stand werden?
+    teil = {waehrung, endsaldo, von, bis, anfangssaldo?, quelle?}, zeilen = gelesene Zeilen DIESER Währung, vorher = jüngster Stand dieser Währung
+    VOR „bis“ ({betrag, stichtag}). Proben: (a) vorheriger Stand, der direkt an den Auszug anschließt (Stichtag ≥ von − 1 Tag) + Zeilen nach dem
+    Stichtag ≈ Endsaldo; (b) Anfangssaldo aus dem Auszug + Σ Zeilen ≈ Endsaldo; (c) wie (b) mit dem Anfangssaldo aus der laufenden Saldo-Spalte
+    (CSV). → {ok, probe: vorheriger_stand|anfangssaldo|saldo_spalte|None, endsaldo, gerechnet [{probe, betrag}]}."""
+    es = round(float(teil["endsaldo"]), 2)
+    gerechnet = []
+    if teil.get("anfangssaldo") is not None:
+        g = round(float(teil["anfangssaldo"]) + sum(float(z["betrag"]) for z in zeilen or []), 2)
+        gerechnet.append({"probe": "saldo_spalte" if teil.get("quelle") == "saldo_spalte" else "anfangssaldo", "betrag": g})
+    von = str(teil.get("von") or "")[:10]
+    if vorher and vorher.get("stichtag") and von and _tag(str(vorher["stichtag"])[:10]) >= _tag(von) - timedelta(days=1):
+        st = str(vorher["stichtag"])[:10]
+        g = round(float(vorher.get("betrag") or 0) + sum(float(z["betrag"]) for z in zeilen or [] if str(z.get("datum"))[:10] > st), 2)
+        gerechnet.append({"probe": "vorheriger_stand", "betrag": g})
+    for x in gerechnet:
+        if abs(x["betrag"] - es) <= tol:
+            return {"ok": True, "probe": x["probe"], "endsaldo": es, "gerechnet": gerechnet}
+    return {"ok": False, "probe": None, "endsaldo": es, "gerechnet": gerechnet}
+
+
+def stand_aus_auszug(teile, staende, auszug_id="", zeilen_je=None):
     """REIN RECHNEND (Selbsttest), FI7 Stufe 2. teile = [{waehrung, endsaldo, von, bis}] je Währung (nur die Währungen, die das Zahlungsmittel führt),
     staende = vorhandene zahlungsmittel_stand-Zeilen dieses Zahlungsmittels. → (neu [{betrag, waehrung, stichtag, notiz}], hinweise [{waehrung, art, …}])
     art: kein_endsaldo · juenger_vorhanden (Stand mit jüngerem Stichtag bleibt) · schon_gesetzt (gleicher Tag, gleicher Betrag) ·
     hand_gleicher_tag (Hand-Stand am selben Tag, Betrag anders → nichts geschrieben, differenz = Auszug − Hand) · nach_hand (neuer Stand folgt auf
-    einen Hand-Stand; vorher + differenz = Auszug − Hand, über die Zeit — nur zur Anzeige)."""
+    einen Hand-Stand; vorher + differenz = Auszug − Hand, über die Zeit — nur zur Anzeige) · endsaldo_pruefen (keine Probe geht auf → NICHTS
+    geschrieben; endsaldo + gerechnet). zeilen_je = {währung: [zeilen]} für die Endsaldo-Probe (endsaldo_probe)."""
     neu, hinweise = [], []
     for t in teile or []:
         w = str(t.get("waehrung") or "EUR").upper()
@@ -553,78 +601,129 @@ def stand_aus_auszug(teile, staende, auszug_id=""):
             else:
                 hinweise.append({"waehrung": w, "art": "juenger_vorhanden", "stichtag": lt})   # Auto-Stand desselben Tages (anderer Auszug) bleibt
             continue
+        vorher = max((s for s in eigene if str(s["stichtag"])[:10] < bis), key=lambda s: (str(s["stichtag"])[:10], str(s.get("created_at") or "")),
+                     default=None)
+        pr = endsaldo_probe(dict(t, endsaldo=es), (zeilen_je or {}).get(w) or [], vorher)
+        if not pr["ok"]:
+            hinweise.append({"waehrung": w, "art": "endsaldo_pruefen", "endsaldo": es, "gerechnet": pr["gerechnet"], "stichtag": bis,
+                             "text": "Endsaldo bitte prüfen — " + (
+                                 "gerechnet " + " bzw. ".join(f"{x['betrag']:.2f}" for x in pr["gerechnet"]) + f", Auszug {es:.2f}"
+                                 if pr["gerechnet"] else f"Auszug {es:.2f}, kein Anfangssaldo und kein anschließender Stand zum Nachrechnen")})
+            continue
         notiz = f"{STAND_NOTIZ} {_de(t.get('von'))} – {_de(bis)}" + (f" · Auszug {str(auszug_id)[:8]}" if auszug_id else "")
         if letzter and not stand_ist_auto(letzter):
             lb = round(float(letzter.get("betrag") or 0), 2)
             notiz += f" · vorher Hand-Stand {f'{lb:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')} am {_de(lt)}"
             hinweise.append({"waehrung": w, "art": "nach_hand", "vorher": {"betrag": lb, "stichtag": lt}, "auszug": es, "differenz": round(es - lb, 2)})
+        notiz += {"vorheriger_stand": " · geprüft gegen den vorherigen Stand", "anfangssaldo": " · geprüft: Anfangssaldo + Buchungen",
+                  "saldo_spalte": " · geprüft: Saldo-Spalte"}[pr["probe"]]
         neu.append({"betrag": es, "waehrung": w, "stichtag": bis, "notiz": notiz[:300]})
     return neu, hinweise
 
 
 def auszug_teile_je_waehrung(a, konto_waehrung):
-    """REIN: Auszug-Zeile → [{waehrung, endsaldo, von, bis}] — Teile (FI10b), sonst der eine Teil in der Auszug- bzw. Kontowährung."""
+    """REIN: Auszug-Zeile → [{waehrung, endsaldo, von, bis, anfangssaldo, quelle}] — Teile (FI10b), sonst der eine Teil in der Auszug- bzw.
+    Kontowährung. anfangssaldo/quelle aus vorschlag.anfangssalden/endsaldo_quelle (FI7-Nachbesserung), sonst None."""
+    v = a.get("vorschlag") if isinstance(a.get("vorschlag"), dict) else {}
+    anf = {str(k).upper(): x for k, x in (v.get("anfangssalden") or {}).items()} if isinstance(v.get("anfangssalden"), dict) else {}
+    quelle = v.get("endsaldo_quelle")
     teile = [x for x in (a.get("teile") or []) if isinstance(x, dict) and x.get("waehrung")]
     if teile:
         return [{"waehrung": str(x["waehrung"]).upper(), "endsaldo": x.get("endsaldo"), "von": x.get("von") or a.get("von"),
-                 "bis": x.get("bis") or a.get("bis")} for x in teile]
-    return [{"waehrung": str(a.get("waehrung") or konto_waehrung or "EUR").upper(), "endsaldo": a.get("endsaldo"), "von": a.get("von"),
-             "bis": a.get("bis")}]
+                 "bis": x.get("bis") or a.get("bis"),
+                 "anfangssaldo": x.get("anfangssaldo") if x.get("anfangssaldo") is not None else anf.get(str(x["waehrung"]).upper()),
+                 "quelle": quelle} for x in teile]
+    w = str(a.get("waehrung") or konto_waehrung or "EUR").upper()
+    return [{"waehrung": w, "endsaldo": a.get("endsaldo"), "von": a.get("von"), "bis": a.get("bis"),
+             "anfangssaldo": anf.get(w) if anf.get(w) is not None else anf.get(""), "quelle": quelle}]
+
+
+def zeilen_je_waehrung(a, teile):
+    """REIN: gelesene Zeilen eines Auszugs je Währung — Zeilen ohne eigene Währung gehören zum Hauptteil (Auszugswährung bzw. der eine Teil)."""
+    haupt = str(a.get("waehrung") or "").upper() or (teile[0]["waehrung"] if len(teile) == 1 else "")
+    out = {}
+    for z in a.get("zeilen") or []:
+        if isinstance(z, dict) and z.get("betrag") is not None:
+            out.setdefault(str(z.get("waehrung") or haupt).upper(), []).append(z)
+    return out
 
 
 def _zm_je_waehrung(konto_id):
     """{währung: zahlungsmittel-Zeile} für einen Auszug dieses Bankkontos: das Konto-Zahlungsmittel des Kontos (EUR+USD = „beides“ deckt beide),
-    dazu für die andere Währung das einzige Konto-Zahlungsmittel derselben ID in dieser Währung (FI10b-Mischdatei). Fehler → {}."""
+    dazu für die andere Währung das einzige Konto-Zahlungsmittel derselben ID in dieser Währung (FI10b-Mischdatei). → (out, uid, hinweise).
+    Prüfer 02.12.2026: nie still raten — zwei Zahlungsmittel am selben Konto bzw. mehrere Kandidaten für die andere Währung → diese Währung
+    bleibt ohne Zuordnung, Hinweis „bitte zuordnen“ (zm_mehrdeutig · waehrung_mehrdeutig) in der Antwort."""
     kopf = (K._sb("GET", "bank_konten", {"select": "id,user_id,waehrung", "id": f"eq.{konto_id}"}) or [None])[0]
     if not kopf:
-        return {}, None
+        return {}, None, []
     uid = str(kopf["user_id"])
-    zms = A["_sb_all"]("zahlungsmittel", {"select": "id,user_id,waehrung,bank_konto_id,aktiv,art", "user_id": f"eq.{uid}",
+    zms = A["_sb_all"]("zahlungsmittel", {"select": "id,user_id,name,waehrung,bank_konto_id,aktiv,art", "user_id": f"eq.{uid}",
                                            "bank_konto_id": "not.is.null", "order": "id.asc"}) or []
     zms = [z for z in zms if z.get("aktiv") is not False]
     konten = {str(k["id"]): str(k.get("waehrung") or "EUR").upper()
               for k in (K._sb("GET", "bank_konten", {"select": "id,waehrung", "user_id": f"eq.{uid}"}) or [])}
-    out = {}
-    eigen = [z for z in zms if str(z.get("bank_konto_id")) == str(konto_id)]
-    for z in eigen:
+    out, hinweise, je = {}, [], {}
+    for z in [z for z in zms if str(z.get("bank_konto_id")) == str(konto_id)]:
         zw = str(z.get("waehrung") or "").upper()
         for w in (("EUR", "USD") if zw == "EUR+USD" else (konten.get(str(konto_id)) or zw or "EUR",)):
-            out.setdefault(w, z)
+            je.setdefault(w, []).append(z)
+    for w, liste in je.items():
+        if len(liste) == 1:
+            out[w] = liste[0]
+        else:
+            hinweise.append({"waehrung": w, "art": "zm_mehrdeutig", "kandidaten": [{"id": str(z["id"]), "name": z.get("name") or ""} for z in liste],
+                             "text": f"{w}: {len(liste)} Zahlungsmittel am selben Konto — bitte zuordnen"})
     for w in ("EUR", "USD"):
-        if w in out:
+        if w in je:
             continue
         andere = [z for z in zms if konten.get(str(z.get("bank_konto_id"))) == w and str(z.get("bank_konto_id")) != str(konto_id)]
         if len(andere) == 1:
             out[w] = andere[0]
-    return out, uid
+        elif len(andere) > 1:
+            hinweise.append({"waehrung": w, "art": "waehrung_mehrdeutig", "kandidaten": [{"id": str(z["id"]), "name": z.get("name") or ""} for z in andere],
+                             "text": f"{w}-Teil: {len(andere)} {w}-Konten dieser ID — bitte zuordnen"})
+    return out, uid, hinweise
 
 
-def _stand_fortschreiben(auszug_id):
-    """Nach dem Lesen (FI7 Stufe 2): Endsaldo je Währung als Stand der passenden Konto-Zahlungsmittel. Fehler → nur Log (das Lesen bleibt gültig)."""
+def _stand_fortschreiben(auszug_id=None, a=None, schreiben=True):
+    """Nach dem Lesen (FI7 Stufe 2): Endsaldo je Währung als Stand der passenden Konto-Zahlungsmittel — nur wenn die Endsaldo-Probe aufgeht.
+    schreiben=False = nur prüfen (GET /admin/bank/auszug → abgleich.stand_hinweise). → {"neu": n, "hinweise": [...]} oder None (nicht gelesen/
+    Fehler; Fehler nur im Log, das Lesen bleibt gültig)."""
     try:
-        a = (K._sb("GET", "bank_auszuege", {"select": "*", "id": f"eq.{auszug_id}"}) or [None])[0]
+        if a is None:
+            a = (K._sb("GET", "bank_auszuege", {"select": "*", "id": f"eq.{auszug_id}"}) or [None])[0]
         if not a or a.get("status") != "gelesen":
             return None
-        zm_je, uid = _zm_je_waehrung(a["konto_id"])
-        if not zm_je:
-            return None
-        teile = auszug_teile_je_waehrung(a, None)
-        ergebnis = []
-        for zid in {str(z["id"]) for z in zm_je.values()}:
+        auszug_id = a.get("id") or auszug_id
+        zm_je, uid, hinweise = _zm_je_waehrung(a["konto_id"])
+        konto_w = next((w for w, z in zm_je.items() if str(z.get("bank_konto_id")) == str(a["konto_id"])), None)
+        teile = auszug_teile_je_waehrung(a, konto_w)
+        zj = zeilen_je_waehrung(a, teile)
+        for t in teile:
+            if t["waehrung"] not in zm_je and not any(h["waehrung"] == t["waehrung"] for h in hinweise):
+                hinweise.append({"waehrung": t["waehrung"], "art": "kein_zahlungsmittel",
+                                 "text": f"{t['waehrung']}-Teil: kein Konto-Zahlungsmittel dieser ID in {t['waehrung']}"})
+        n = 0
+        for zid in sorted({str(z["id"]) for z in zm_je.values()}):
             ws = {w for w, z in zm_je.items() if str(z["id"]) == zid}
             t_zm = [t for t in teile if t["waehrung"] in ws]
             if not t_zm:
                 continue
             staende = A["_sb_all"]("zahlungsmittel_stand", {"select": "id,betrag,waehrung,stichtag,notiz,gesetzt_von,created_at",
                                                             "zahlungsmittel_id": f"eq.{zid}", "order": "id.asc"}) or []
-            neu, hinweise = stand_aus_auszug(t_zm, staende, auszug_id)
-            for n in neu:
-                A["sb_insert"]("zahlungsmittel_stand", dict(n, zahlungsmittel_id=zid, user_id=uid, gesetzt_von=None))
-            ergebnis.append({"zahlungsmittel_id": zid, "neu": len(neu), "hinweise": hinweise})
+            neu, h = stand_aus_auszug(t_zm, staende, auszug_id, zj)
+            for x in h:
+                x["zahlungsmittel_id"] = zid
+            hinweise += h
+            if schreiben:
+                for x in neu:
+                    A["sb_insert"]("zahlungsmittel_stand", dict(x, zahlungsmittel_id=zid, user_id=uid, gesetzt_von=None))
+                n += len(neu)
+        if schreiben:
             for h in hinweise:
-                if h["art"] in ("hand_gleicher_tag", "nach_hand"):
-                    print(f"[bank-auszug] Stand {zid[:8]} {h['waehrung']}: {h['art']} Differenz {h.get('differenz')}", flush=True)
-        return ergebnis
+                if h["art"] in ("hand_gleicher_tag", "nach_hand", "endsaldo_pruefen", "zm_mehrdeutig", "waehrung_mehrdeutig"):
+                    print(f"[bank-auszug] Stand {str(auszug_id)[:8]} {h['waehrung']}: {h['art']}", flush=True)
+        return {"neu": n, "hinweise": hinweise}
     except Exception as e:
         print(f"[bank-auszug] ⚠️ Stand fortschreiben: {type(e).__name__}", flush=True)
         return None
@@ -753,7 +852,7 @@ def _auszug_zeilen_je_zm(a, zm_je):
 def payout_lage(a):
     """IO: (zeilen, payouts, wege, belegt, zm_je, uid) für einen gelesenen Auszug. belegt = Zeilen, auf die schon ein angekommener Payout
     (gleiches Zahlungsmittel, gleicher Tag, Betrag ±7 %) zeigt."""
-    zm_je, uid = _zm_je_waehrung(a["konto_id"])
+    zm_je, uid, _ = _zm_je_waehrung(a["konto_id"])   # mehrdeutige Währung → keine Zuordnung, also auch kein Payout-Treffer
     if not zm_je or not uid:
         return [], [], {}, set(), zm_je, uid
     zeilen = _auszug_zeilen_je_zm(a, zm_je)
@@ -939,16 +1038,18 @@ def _pdf_lesen(roh):
     from anthropic import Anthropic
     anweisung = (
         "Das ist ein Kontoauszug. Gib NUR JSON zurück, ohne Text davor oder danach:\n"
-        '{"von":"JJJJ-MM-TT","bis":"JJJJ-MM-TT","endsaldo":Zahl,"waehrung":"EUR",'
+        '{"von":"JJJJ-MM-TT","bis":"JJJJ-MM-TT","anfangssaldo":Zahl,"endsaldo":Zahl,"waehrung":"EUR",'
         '"vorschlag":{"bank":"…","inhaber":"…","iban":"…"},'
-        '"konten":[{"waehrung":"EUR","endsaldo":Zahl}],'
+        '"konten":[{"waehrung":"EUR","anfangssaldo":Zahl,"endsaldo":Zahl}],'
         '"zeilen":[{"datum":"JJJJ-MM-TT","betrag":Zahl,"waehrung":"EUR","text":"…","gegenseite":"…","original":{"betrag":Zahl,"waehrung":"USD"}}]}\n'
         "Regeln: jede gebuchte Umsatzzeile genau einmal; betrag mit Vorzeichen (Eingang +, Ausgang −) inklusive Gebühren dieser Zeile; "
         "waehrung = Währung des Kontos, in dem die Zeile steht (enthält die Datei mehrere Konto-Teile, z. B. einen EUR- und einen USD-"
         "Kontoauszug, je Teil einen Eintrag in konten mit seinem Endsaldo); original nur, wenn unter der Zeile ein Betrag in einer anderen "
         "Währung steht (Kartenzahlung, z. B. „Revolut Kurs: 1,00€ = 1,14$“ und darunter „221,40$“ → original 221.40 USD; der Kurs selbst ist nie "
         "der Betrag), sonst weglassen; "
-        "ausstehende/stornierte Zeilen weglassen; endsaldo = Kontostand am Ende des Zeitraums; vorschlag = Bank, Inhaber und IBAN DIESES "
+        "ausstehende/stornierte Zeilen weglassen; endsaldo = Kontostand am Ende des Zeitraums, anfangssaldo = Kontostand zu Beginn des Zeitraums "
+        "(„Anfangssaldo“, „Opening balance“, „Saldo vorher“) — beide so, wie sie im Auszug stehen, nie eine Zwischen- oder Seitensumme; steht einer "
+        "nicht im Auszug, weglassen; vorschlag = Bank, Inhaber und IBAN DIESES "
         "Kontos aus dem Kopf (falls lesbar). Nie Kartennummern, nie IBANs der Gegenseite (gegenseite nur der Name).")
     # Streaming (Review BK6): lange Auszüge brauchen viele Ausgabe-Tokens; ohne Stream bricht das SDK bei großem max_tokens ab
     with Anthropic(api_key=key, timeout=600).messages.stream(
@@ -965,6 +1066,17 @@ def _pdf_lesen(roh):
     return ki_antwort_lesen(txt)
 
 
+def _vorschlag_mit_proben(erg):
+    """FI7-Nachbesserung: Anfangssalden + Quelle des Endsaldos für die Endsaldo-Probe — ohne neue Spalte im jsonb vorschlag (die Oberfläche liest
+    dort nur bank/inhaber/iban)."""
+    v = dict(erg.get("vorschlag") or {})
+    if erg.get("anfangssalden"):
+        v["anfangssalden"] = erg["anfangssalden"]
+    if erg.get("endsaldo_quelle"):
+        v["endsaldo_quelle"] = erg["endsaldo_quelle"]
+    return v or None
+
+
 def _lesen(auszug_id, roh, typ):
     """Hintergrund: Datei auslesen und Ergebnis in die Zeile schreiben. Fehler nur als Text ohne Inhalt."""
     try:
@@ -978,7 +1090,7 @@ def _lesen(auszug_id, roh, typ):
         else:
             erg = _pdf_lesen(roh)
         zeile = {"status": "gelesen", "fehler": None, "zeilen": erg["zeilen"], "von": erg["von"], "bis": erg["bis"],
-                 "endsaldo": erg["endsaldo"], "waehrung": erg.get("waehrung"), "vorschlag": erg.get("vorschlag"),
+                 "endsaldo": erg["endsaldo"], "waehrung": erg.get("waehrung"), "vorschlag": _vorschlag_mit_proben(erg),
                  "uebersprungen": int(erg.get("uebersprungen") or 0), "gelesen_at": datetime.now(timezone.utc).isoformat()}
         try:
             A["sb_update"]("bank_auszuege", {"id": f"eq.{auszug_id}"}, dict(zeile, teile=erg.get("teile") or None))   # FI10b
@@ -1243,6 +1355,8 @@ def registrieren(app, ns, bank_app):
                 if erg is not None:
                     pt = payout_treffer(a)   # FI7 Stufe 3: Vorschläge (Klick = PATCH /admin/zahlungsmittel/payout-bank {pending_id, zahlungsmittel_id, am})
                     erg["payout_vorschlaege"] = (pt or {}).get("vorschlaege") or []
+                    sp = _stand_fortschreiben(a=a, schreiben=False)   # FI7-Nachbesserung: Endsaldo-Probe/Zuordnung sichtbar, nicht nur im Log
+                    erg["stand_hinweise"] = [h for h in (sp or {}).get("hinweise") or [] if h["art"] != "schon_gesetzt"]
                 aktuell = {k: a.get(k) for k in ("id", "status", "fehler", "von", "bis", "endsaldo", "waehrung", "datei_name",
                                                  "datei_typ", "created_at", "zeilen", "vorschlag", "uebersprungen")}
                 return jsonify({"ok": True, "auszuege": liste, "aktuell": aktuell, "abgleich": erg})
