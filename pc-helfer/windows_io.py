@@ -7,6 +7,7 @@ UNGEPRÜFT AUF WINDOWS bis zum ersten Test am PC von Finn — siehe ANLEITUNG.md
 """
 import ctypes
 import os
+import re
 import threading
 import time
 from ctypes import wintypes as wt
@@ -339,6 +340,34 @@ def fokus_art():
                         return kurz
             return art
         return "edit" if pw is False else ""
+    except Exception:
+        return ""
+
+
+_ADRESSLEISTE = re.compile(r"adress|address|suchleiste|search bar|omnibox", re.I)
+
+
+def adresse_ki_chrome():
+    """KA3d: Adresse des aktiven Tabs — NUR wenn das Vordergrundfenster das eigene KI-Chrome ist. Über UI Automation (Bedienhilfen-
+    Schnittstelle) das Eingabefeld der Adressleiste des Fensters (Name „Adress- und Suchleiste“ / „Address and search bar“) und dessen
+    Wert. Kein Debug-Port, keine Erweiterung. Nicht erkennbar → '' (der Kopf geht dann auf braucht_finn)."""
+    try:
+        hwnd = u32.GetForegroundWindow()
+        if _fenster_info(hwnd)[2] != "ki_browser":
+            return ""
+        if _UIA["obj"] is None:
+            passwortfeld_im_fokus()                                    # legt das UIA-Objekt an, falls comtypes da ist
+        uia = _UIA["obj"]
+        if uia is None:
+            return ""
+        wurzel = uia.ElementFromHandle(hwnd)
+        bed = uia.CreatePropertyCondition(30003, 50004)                 # UIA_ControlTypePropertyId = Edit
+        felder = wurzel.FindAll(4, bed)                                 # TreeScope_Descendants
+        for i in range(min(felder.Length, 40)):
+            el = felder.GetElement(i)
+            if _ADRESSLEISTE.search(str(el.CurrentName or "")):
+                return K.adresse_bereinigen(el.GetCurrentPropertyValue(30045))   # UIA_ValueValuePropertyId
+        return ""
     except Exception:
         return ""
 

@@ -335,6 +335,13 @@ class Helfer:
                 body["fenster_ziel"], body["prozess_ziel"], body["ziel_art"] = str(v[0] or "")[:200], str(v[1] or "")[:80], str(v[2] or "")[:20]
             else:
                 body["fokus"] = str(v or "")[:40]
+        # KA3d (Pflicht des Kopfs im Browser): agent_fenster nur True, wenn vorn UND unter dem Ziel das eigene KI-Chrome liegt;
+        # adresse = Adressleiste des KI-Chrome (sonst ''). Unklar → False bzw. '' — der Kopf entscheidet fail-closed.
+        body["agent_fenster"] = K.agent_fenster_wert(body.get("fenster_art"), body.get("ziel_art"))
+        try:
+            body["adresse"] = K.adresse_bereinigen(self.io.adresse()) if body["agent_fenster"] else ""
+        except Exception:
+            body["adresse"] = ""
         antwort = self.netz.post("/ki/helfer/melden", body)
         self._frei_merken(antwort)
         return antwort
@@ -454,6 +461,7 @@ class WindowsIO:
     def fenster_vorn(self): return self.W.fenster_vorn()
     def fenster_bei(self, x, y): return self.W.fenster_bei(x, y)
     def fokus_art(self): return self.W.fokus_art()
+    def adresse(self): return self.W.adresse_ki_chrome()
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
     def eingabe_sperre(self): return self.W.EingabeSperre()

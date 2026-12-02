@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -350,6 +350,24 @@ def handels_fenster(titel, prozess, cfg=None, art=None):
         return f"Fenster „{str(titel)[:60]}“ ({g[:40]})"
     g = prozess_gesperrt(prozess, cfg.get("sperr_prozesse") or ())
     return f"Prozess {str(prozess)[:40]} ({g})" if g else ""
+
+
+def agent_fenster_wert(art_vorn, art_ziel):
+    """REIN RECHNEND (KA3d, Pflichtfeld des Kopfs): True NUR, wenn das Fenster vorn UND das Fenster unter dem Ziel das eigene KI-Chrome sind
+    (Befehlszeilen-Erkennung). Alles andere — Puls-Chrome, fremder Browser, unklar, kein Browser — False."""
+    return art_vorn == "ki_browser" and art_ziel == "ki_browser"
+
+
+def adresse_bereinigen(roh):
+    """REIN RECHNEND (KA3d): Text der Adressleiste → Adresse, wie Chrome sie zeigt (oft ohne „https://“ — wird NICHT ergänzt, der Kopf
+    liest den Host auch ohne Schema), oder '' wenn es keine Adresse ist (leer, Leerzeichen = gerade getippter Suchtext, zu lang,
+    javascript:/data:/file:)."""
+    t = str(roh or "").strip()
+    if not t or len(t) > 2000 or any(c.isspace() for c in t):
+        return ""
+    if re.match(r"^(javascript|data|file|vbscript):", t, re.I):
+        return ""
+    return t
 
 
 def url_erlaubt(url):

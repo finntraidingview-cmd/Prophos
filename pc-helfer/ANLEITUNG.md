@@ -1,6 +1,6 @@
 # KI-Helfer Version 0: Test am PC von Finn
 
-Stand 02.12.2026 (KA3, Version 0.3.0 nach Prüfer-Stopp).
+Stand 02.12.2026 (KA3, Version 0.4.0).
 
 **Was es ist:** ein kleines Programm auf dem Windows-PC. Es macht Bildschirmfotos und bewegt die echte Maus und Tastatur, aber nur genau den einen Schritt, den Prophos gerade schickt. Es denkt nicht selbst und kennt keine Firmen.
 
@@ -99,6 +99,7 @@ Am Mac geprüft (Selbsttest `tools/selftest_ka3_pc_helfer.py`, 5× grün):
 - Befehlszeile des Browser-Prozesses (NtQueryInformationProcess), also die Erkennung von Puls-Chrome und KI-Chrome
 - Panel-Tür `/api/beschaeftigt` während echter Puls-Läufe (muss belegt sein, Probe-Schritt 4 des Prüfers)
 - KI-Chrome-Start (`chrome.exe --user-data-dir=…\ki-chrome`), Eingabe-Sperre (Mutex), Haken-Wächter (GetLastInputInfo)
+- Adresse des KI-Chrome über die Adressleiste (UI Automation, Name „Adress- und Suchleiste“ / „Address and search bar“). Chrome zeigt dort meist keine „https://“; der Helfer meldet die Adresse, wie sie angezeigt wird. Ist sie nicht lesbar, ist das Feld leer, und der Kopf klickt im Browser nicht.
 - SendInput gegen MT5 als Administrator (UIPI), zwei Monitore mit verschiedener Skalierung
 - Statusfenster (tkinter), DPI-Einstellung des Prozesses
 - Fotos: JPEG nur, wenn Pillow installiert ist, sonst PNG (Feld `foto_typ`)

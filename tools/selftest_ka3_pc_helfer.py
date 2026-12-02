@@ -197,6 +197,16 @@ def t_pruefen():
     # S1 Puls-Grund in der Sperre
     g = K.sperre_entscheid(dict(basis, puls_laeuft=True, puls_grund="Panel: TradingView-/TopstepX-Lauf (TV_ORDER_LOCK)"), klick, jetzt)
     check(g[1] == "puls" and "TV_ORDER_LOCK" in g[2], "S1: Panel meldet TradingView-Lauf → gesperrt, Grund sichtbar")
+    # KA3d agent_fenster / adresse
+    check(K.agent_fenster_wert("ki_browser", "ki_browser") and not K.agent_fenster_wert("ki_browser", "puls_chrome")
+          and not K.agent_fenster_wert("puls_chrome", "ki_browser") and not K.agent_fenster_wert("ki_browser", "unbekannt")
+          and not K.agent_fenster_wert("ki_browser", None) and not K.agent_fenster_wert("kein_browser", "kein_browser"),
+          "KA3d: agent_fenster nur True, wenn vorn UND unter dem Ziel das KI-Chrome liegt")
+    check(K.adresse_bereinigen(" app.fundednext.com/dashboard ") == "app.fundednext.com/dashboard"
+          and K.adresse_bereinigen("https://app.tradeify.co/x?y=1") == "https://app.tradeify.co/x?y=1"
+          and K.adresse_bereinigen("fundednext login") == "" and K.adresse_bereinigen("javascript:alert(1)") == ""
+          and K.adresse_bereinigen(None) == "" and K.adresse_bereinigen("x" * 2001) == "",
+          "KA3d: Adresse wie angezeigt (kein erfundenes https), Suchtext/javascript:/leer → ''")
     # W3
     check(K.eingabe_von_mensch(0, K_MARKE) and K.eingabe_von_mensch(12345, K_MARKE) and not K.eingabe_von_mensch(K_MARKE, K_MARKE),
           "W3: jede Eingabe ohne unsere Marke (auch eingespeist: Parsec, Puls) = jemand anderes")
@@ -245,6 +255,7 @@ class FakeIO:
         self._puls_n = 0
         self.tot = False
         self.sperre_gehalten = []
+        self.url = "app.fundednext.com/dashboard"
         self.ziel_beim_klick = None        # Fenster wechselt zwischen Prüfung und Klick (z. B. TopstepX schiebt sich davor)
         self.gesperrt, self.puls, self.pw = False, False, False
         self._mensch_at = 0.0
@@ -268,6 +279,7 @@ class FakeIO:
             return True, self.puls_grund
         return False, ""
     def wache_tot(self): return self.tot
+    def adresse(self): return self.url
     def eingabe_sperre(self):
         io = self
 
@@ -323,6 +335,8 @@ def t_protokoll():
               "Meldung trägt Foto (b64), Fotogröße, Fenstertitel, Bildschirm")
         check(all(m.get("fenster") == "Google Chrome" and m.get("prozess") == "chrome.exe" and m.get("fenster_ziel") == "Google Chrome"
                   and m.get("fokus") == "edit" for m in att.meldungen), "JEDE Meldung trägt fenster, prozess, fenster_ziel, fokus (KA3b)")
+        check(all(m.get("agent_fenster") is True and m.get("adresse") == "app.fundednext.com/dashboard" for m in att.meldungen),
+              "KA3d: im KI-Chrome trägt jede Meldung agent_fenster True + adresse")
         check(att.abfragen[0] == {"pc_id": "pc-test01", "helfer_version": K.VERSION, "bildschirm": {"b": 2560, "h": 1440}},
               "abholen schickt pc_id, Version, Bildschirm")
         knoepfe = [e for e in io.ereignisse if e[0] == "knopf"]
@@ -378,6 +392,7 @@ def t_protokoll():
         att.stoppen()
 
         check(all("fenster" in m and "fokus" in m for m in att.meldungen), "auch verweigerte Schritte melden fenster + fokus")
+        check(all("agent_fenster" in m and "adresse" in m for m in att.meldungen), "KA3d: auch verweigerte Schritte melden agent_fenster + adresse")
         att.stoppen()
 
         # (d2) KA3b: Fenster wechselt NACH der Prüfung, während die Maus fährt → direkt vor dem Klick erkannt, kein Klick
@@ -446,6 +461,8 @@ def t_protokoll():
         h.lauf(max_takte=2)
         check(att.meldungen[-1]["code"] == "handelsfenster" and not any(e[0] in ("knopf", "maus") for e in io.ereignisse),
               "S2: Puls-Chrome mit harmlosem Tab-Titel → gesperrt, Maus nicht einmal bewegt")
+        check(all(m.get("agent_fenster") is False and m.get("adresse") == "" for m in att.meldungen),
+              "KA3d: Puls-Chrome → agent_fenster False, adresse leer (Adresse wird dort nie gelesen)")
         att.stoppen()
 
         # (S3) url_oeffnen: Handels-Domain verweigert, erlaubte Adresse geht an das KI-Chrome (url_oeffnen der IO), nie os.startfile
@@ -485,6 +502,23 @@ def t_protokoll():
         h.lauf(max_takte=2)
         z = [e for e in io.ereignisse if e[0] == "zeichen"]
         check(att.meldungen[-1]["code"] == "passwort" and len(z) == 8, f"W1: Fokus springt ins Passwortfeld → spätestens nach 8 Zeichen Schluss ({len(z)})")
+        att.stoppen()
+
+        # (KA3d) Adresse nicht lesbar → leer; KI-Chrome vorn, unter dem Ziel ein fremdes Fenster → agent_fenster False
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+
+        def kaputt():
+            raise RuntimeError("UIA weg")
+        io.adresse = kaputt
+        h.lauf(max_takte=1)
+        check(att.meldungen[-1]["agent_fenster"] is True and att.meldungen[-1]["adresse"] == "", "KA3d: Adresse nicht lesbar → '' (Kopf: braucht_finn)")
+        io.fenster_bei = lambda x, y: ("Unbenannt - Editor", "notepad.exe", "kein_browser")
+        att.schritte.append({"aktion": {"typ": "foto"}})
+        h.lauf(max_takte=1)
+        check(att.meldungen[-1]["agent_fenster"] is False and att.meldungen[-1]["adresse"] == "",
+              "KA3d: unter dem Ziel kein KI-Chrome → agent_fenster False, keine Adresse")
         att.stoppen()
 
         # (W3) Haken tot → Helfer stoppt
