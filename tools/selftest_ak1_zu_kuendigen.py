@@ -210,12 +210,22 @@ js = ("const escapeHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt
       " { konto_id: 'k2', user_id: 'u2', person: 'Julian', firma: 'FTMO Futures', konto: '100k FTMO2264 → Challenge', ende4: '2264', kauf: '2026-11-09', frist_t: 25, frist_am: '2026-12-04', rest_tage: 3 },\n"
       " { konto_id: 'k3', user_id: 'u2', person: 'Julian', firma: 'Topstep', konto: '50k 3306 → Phase 1', ende4: '3306', kauf: '2026-11-25', frist_t: 25, frist_am: '2026-12-20', rest_tage: 19 },\n"
       " { konto_id: 'alt', user_id: 'u3', person: 'Alt', firma: 'FTMO Futures', konto: 'x', verlaengert_am: '2026-12-09', tage: 8 } ] };\n"   # Antwort eines alten Backends ohne frist_am
-      + kern + "\nwindow._ak1 = { faelle: ak1Faelle, fall: ak1Fall, timer: ak1Timer, timerHtml: ak1TimerHtml, konto: ak1Konto, datum: ak1Datum, zaehler: ak1Zaehler, titel: 'Abo kündigen', erkl: 'ERKL' };\n" + radar +
+      + kern + "\nwindow._ak1 = { faelle: ak1Faelle, fall: ak1Fall, timer: ak1Timer, timerHtml: ak1TimerHtml, konto: ak1Konto, datum: ak1Datum, zaehler: ak1Zaehler, titel: 'Abo kündigen', erkl: 'ERKL',\n"
+      "  zustand: ak1Zustand, zaehler3: ak1Zaehler3, darf: ak1Darf, erklGb: 'ERKL', erklAk: 'ERKLAK' };\n" + radar +
       "\nconst T = n => ak1Timer({ rest_tage: n, frist_t: 25, frist_am: '2026-12-20' });\n"
-      "const alle = ak1RadarHtml(); wdl.person = 'u2'; const nurJ = ak1RadarHtml(); wdl.person = 'u9'; const leer = ak1RadarHtml();\n"
-      "print(JSON.stringify({ n: ak1Faelle().length, fall: !!ak1Fall('k2'), kein: ak1Fall('alt'), t19: T(19), t5: T(5), t1: T(1), t0: T(0), tm: T(-46), tx: ak1Timer(null),\n"
+      "const n0 = ak1Faelle().length, fall0 = !!ak1Fall('k2'); const alle = ak1RadarHtml(); wdl.person = 'u2'; const nurJ = ak1RadarHtml(); wdl.person = 'u9'; const leer = ak1RadarHtml(); wdl.person = null;\n"
+      # AK3-F: zwei aktive Abos dazu (Backend-Feld zustand), Filter, darf_abhaken
+      "_fk1.faelle.push({ konto_id: 'a1', user_id: 'u1', person: 'Mike', firma: 'FTMO Futures', konto: '50k FTMO9001 → Challenge', ende4: '9001', kauf: '2026-11-01', frist_t: 25, frist_am: '2026-11-26', rest_tage: -6, zustand: 'aktiv' },\n"
+      "                 { konto_id: 'a2', user_id: 'u2', person: 'Julian', firma: 'Topstep', konto: '50k 5005 → Phase 1', ende4: '5005', kauf: '2026-11-30', frist_t: 25, frist_am: '2026-12-25', rest_tage: 23, zustand: 'aktiv' });\n"
+      "const s0 = ak1RadarHtml(); ak3F.z = 'alle'; const s1 = ak1RadarHtml(); ak3F.z = 'aktiv'; const s2 = ak1RadarHtml(); ak3F.firma = 'Topstep'; const s3 = ak1RadarHtml();\n"
+      "ak3F.firma = ''; ak3F.id = 'u1'; const s4 = ak1RadarHtml(); ak3F.id = ''; ak3F.z = 'alle'; _fk1.darf = false; const s5 = ak1RadarHtml(); _fk1.darf = true;\n"
+      "_fk1.faelle[0].darf_abhaken = false; _fk1.faelle[5].darf_abhaken = true; _fk1.darf = false; const s6 = ak1RadarHtml(); _fk1.darf = true; delete _fk1.faelle[0].darf_abhaken; delete _fk1.faelle[5].darf_abhaken;\n"
+      "ak3F.id = 'u9'; ak3F.firma = 'Weg GmbH'; ak3F.z = 'kaputt'; const s7 = ak1RadarHtml(); ak3F.id = ''; ak3F.firma = ''; ak3F.z = 'alle';\n"
+      "const zr = ak1RadarZeilen().map(f => f.konto_id), ta = ak1Timer(_fk1.faelle[4]), z3 = ak1Zaehler3(_fk1.faelle.filter(f => f.frist_am));\n"
+      "print(JSON.stringify({ n: n0, fall: fall0, kein: ak1Fall('alt'), t19: T(19), t5: T(5), t1: T(1), t0: T(0), tm: T(-46), tx: ak1Timer(null),\n"
       " h3: ak1TimerHtml(_fk1.faelle[1], true), hm: ak1TimerHtml(_fk1.faelle[0], true), ho: ak1TimerHtml(_fk1.faelle[2], false),\n"
-      " k1: ak1Konto(_fk1.faelle[0]), k2: ak1Konto(_fk1.faelle[1]), dAlt: ak1Datum('2025-12-31'), z: ak1Zaehler(_fk1.faelle.slice(0, 3)), alle, nurJ, leer }));\n")
+      " k1: ak1Konto(_fk1.faelle[0]), k2: ak1Konto(_fk1.faelle[1]), dAlt: ak1Datum('2025-12-31'), z: ak1Zaehler(_fk1.faelle.slice(0, 3)), alle, nurJ, leer,\n"
+      " s0, s1, s2, s3, s4, s5, s6, s7, zr, ta, z3 }));\n")
 with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as d:
     d.write(js)
 p = subprocess.run([JSC, d.name], capture_output=True, text=True)
@@ -241,17 +251,36 @@ check(e.get("dAlt") == "31.12.2025", f"Datum aus einem anderen Jahr mit Jahr →
 check(e.get("z") == "1 überfällig · 2 offen", f"Zähler → {e.get('z')}")
 check(e.get("k1") == "Topstep 50k …7731" and e.get("k2") == "FTMO Futures 100k …2264", f"Konto kurz „Firma Größe …4“ → {e.get('k1')} / {e.get('k2')}")
 a = e.get("alle", "")
-check("Abo kündigen · 3" in a and "wdl-tab-ak1 wdl-tab-sek-kuendigen" in a and a.count('data-wdl-abo-gekuendigt="') == 3 and a.count("✓ gekündigt") == 3,
+check("Abo kündigen · 3" in a and "Geblowt — Abo läuft noch · 3" in a and "Aktiv — Abo läuft" not in a and "wdl-tab-ak1 wdl-tab-sek-kuendigen" in a and a.count('data-wdl-abo-gekuendigt="') == 3 and a.count("✓ gekündigt") == 3,
       "Radar-Kasten „Zu kündigen · 3“, je Zeile ein Knopf „✓ gekündigt“")
 check(a.index("Mike") < a.index("…2264") < a.index("…3306") and a.count("is-ak1-rot") == 1, "nach „Kündigen bis“, ältestes oben (29.11. → 04.12. → 20.12.), nur Vorbei rot markiert")
-check(">Konto<" in a and ">Gekauft am<" in a and ">Kündigen bis<" in a and ">04.11.<" in a and "Kauf · Frist" not in a and "ERKL" in a and "1 überfällig · 2 offen" in a
+check(">Konto<" in a and ">Gekauft am<" in a and ">Kündigen bis<" in a and ">04.11.<" in a and "Kauf · Frist" not in a and "ERKL" in a and "1 überfällig · 2 geblowt offen · 0 aktiv" in a
       and a.index("Abo kündigen · 3") < a.index("ERKL") < a.index(">Konto<"), "Titel + Zähler, darunter der Satz, dann Spaltenköpfe Konto · Gekauft am · Kündigen bis")
 check("Abo kündigen · 2" in e.get("nurJ", "") and "Mike" not in e.get("nurJ", "") and e.get("leer") == "", "folgt dem Personen-Filter; ohne Fälle kein Kasten")
+# AK3-F (Finn 02.12.2026: „einmal geblowte Accounts und einmal noch aktive Accounts, mit mehr Filterung … nur von seiner Admin-ID abhaken“)
+s = lambda k: e.get(k, "")
+check("Abo kündigen · 5" in s("s0") and "2 überfällig · 1 geblowt offen · 2 aktiv" not in s("s0") and "1 überfällig · 2 geblowt offen · 2 aktiv" in s("s0")
+      and "Aktiv — Abo läuft" not in s("s0") and s("s0").count('data-wdl-abo-gekuendigt="') == 3, f"Standard-Filter Geblowt; Titel-Zähler über beide Gruppen")
+check("Geblowt — Abo läuft noch · 3" in s("s1") and "Aktiv — Abo läuft · 2" in s("s1") and "ERKLAK" in s("s1") and s("s1").count('data-wdl-abo-gekuendigt="') == 5
+      and s("s1").index("Geblowt — Abo läuft noch") < s("s1").index("Aktiv — Abo läuft"), "Filter Alle: zwei Gruppen mit eigener Überschrift und eigenem Satz")
+check("Geblowt — Abo läuft noch" not in s("s2") and "Aktiv — Abo läuft · 2" in s("s2") and "is-ak1-rot" not in s("s2") and "überfällig<" not in s("s2") and "is-rot" not in s("s2"),
+      "Aktiv: nie rot/„überfällig“, auch mit Datum in der Vergangenheit")
+check("Aktiv — Abo läuft · 1" in s("s3") and "…5005" in s("s3") and "…9001" not in s("s3"), "Firma-Filter")
+check("Aktiv — Abo läuft · 1" in s("s4") and "…9001" in s("s4") and "…5005" not in s("s4"), "ID-Filter")
+check("data-wdl-abo-gekuendigt" not in s("s5") and "Admin-ID" not in s("s5") and "Geblowt — Abo läuft noch · 3" in s("s5"), "darf_abhaken false → kein Knopf, kein Admin-Hinweis")
+# Finn 02.12.2026: „Mach das Abhaken doch aus jeder einzelnen ID. Jede ID soll abhaken können.“ → je Fall darf_abhaken vor dem Feld der Antwort
+check('data-wdl-abo-gekuendigt="k1"' not in s("s6") and 'data-wdl-abo-gekuendigt="a2"' in s("s6") and s("s6").count('data-wdl-abo-gekuendigt="') == 1, "darf_abhaken je Fall schlägt das Feld der Antwort")
+check('data-wdl-ak3="z" data-wert="alle"' in s("s1") and 'data-wdl-ak3="firma" data-wert="Topstep"' in s("s1") and "data-wdl-ak3-id" in s("s1") and 'adm-vl-chip is-on' in s("s1"),
+      "Filter-Chips Zustand · Firma · ID im Chip-Muster")
+check("Geblowt — Abo läuft noch · 3" in s("s7") and "Keine Konten für diesen Filter" not in s("s7") and 'data-wdl-ak3="z" data-wert="geblowt"' in s("s7")
+      and s("s7").count("is-on") == 2, "gemerkter Filter, den es nicht mehr gibt, wirkt wie „Alle“ (Zustand kaputt → Geblowt) — kein leerer Kasten")
+check(e.get("zr") == ["k1", "k2", "k3"], f"„Erledigt“ zählt nur geblowte {e.get('zr')}")
+check(e.get("ta") == {"text": "26.11.", "ton": "", "marke": ""}, f"aktiver Timer neutral {e.get('ta')}")
 
 # ── Quelltext ──
 gr = stueck("      const erledigt = gruppe('Zu laut Kurs-Feed'", "      const best = bestanden(")
 check(gr.index("gruppe('Geblowt · archivieren'") < gr.index("+ ak1RadarHtml()") < gr.index("+ manuell(g, a)"), "Radar: Kasten direkt unter „Geblowt · archivieren“ in „Erledigt“")
-check("+ ak1RadarZeilen().length" in stueck("      const erledigtN = ", "\n") and "|| ak1RadarZeilen().length) ? gruppen(" in HTML, "zählt in „Erledigt“ mit, erscheint auch ohne Trades im Zeitraum")
+check("+ ak1RadarZeilen().length" in stueck("      const erledigtN = ", "\n") and "|| ak1RadarAlle().length) ? gruppen(" in HTML, "zählt in „Erledigt“ mit, erscheint auch ohne Trades im Zeitraum")
 kl = stueck("    const akn = ev.target.closest('[data-wdl-abo-gekuendigt]')", "    // Personen-Chip im Gruppen-Kopf")
 check("window._ak1.gekuendigt(" in kl and "akn.disabled = false" in kl and "atToast(" in kl and "openModal" not in kl, "Radar-Klick: eigener Zweig, Fehler → Knopf zurück + Toast, kein Modal")
 gk = stueck("  async function ak1Gekuendigt(kid){", "  window._ak1 = ")
@@ -262,13 +291,13 @@ check("document.addEventListener('ak1-faelle', () => { try{ if(wdlAktiv()) wdlRe
 zs = stueck("    function afZustand(r){", "    async function afLaden(){")
 check("if(r.archived) return (window._ak1 && window._ak1.fall(r.id)) ? 'kuend' : (afArch ? 'arch' : '')" in zs, "Accounts: archiviert + Abo offen → 'kuend', auch ohne Archiv-Schalter sichtbar")
 ko = stueck("    function afKonten(g){", "    // Eine Konto-Zeile im gemeinsamen Raster")
-check(ko.index("if(g.kuend.length){") < ko.index("for(const r of g.arch.sort(nach))") and "`${A.titel || 'Abo kündigen'} · ${g.kuend.length}`" in ko and "af-ak1-zaehler" in ko, "Accounts: Abschnitt „Abo kündigen · n“ mit Zähler über dem Archiv")
+check(ko.index("if(gbRows.length || akRows.length){") < ko.index("for(const r of g.arch.sort(nach))") and "`${A.titel || 'Abo kündigen'} · ${fl.length}`" in ko and "af-ak1-zaehler" in ko, "Accounts: Abschnitt „Abo kündigen · n“ mit Zähler über dem Archiv")
 az = stueck("      else if(z === 'kuend'){", "      // Tooltip: alles, was die Zeile weglässt")
-check("b.addEventListener('click'" in az and "window._ak1.gekuendigt(String(r.id))" in az and "geblowt · Abo läuft" in az and "timerHtml(f, false)" in az and "af-ak1-erkl" in ko and "kauf(a).localeCompare(kauf(b))" in ko and ".frist_am ||" in ko,
-      "Accounts-Zeile: Marke, Timer, eigener Knopf-Klick")
+check("b.addEventListener('click'" in az and "window._ak1.gekuendigt(String(r.id))" in az and "if(window._ak1.darf && !window._ak1.darf(f)) zeile('', 'Abo läuft')" in az and "Admin-ID" not in az and "Admin-ID" not in ko and "geblowt · Abo läuft" in az and "aktiv · Abo läuft" in az and "timerHtml(f, false)" in az and "af-ak1-erkl" in ko
+      and "kauf(a).localeCompare(kauf(b))" in ko and ".frist_am ||" in ko and "['Geblowt — Abo läuft noch', gbRows, A.erklGb || A.erkl], ['Aktiv — Abo läuft', akRows, A.erklAk]" in ko and "...g.fertig, ...g.warten, ...g.arch].filter(" in ko and "if(aktiv) d.classList.remove('is-arch')" in az, "Accounts: beide Gruppen je ID mit eigenem Satz, Knopf nach darf_abhaken")
 check("kuend:[]" in HTML and "kuend:'is-arch is-kuend'" in HTML, "Gruppe und Zeilen-Klasse kennen 'kuend'")
 br = stueck("  function tplBraucht(D, ids){", "  // FK1: Fälle laden")
-check("if(f.hinweis === false) continue" in br, "„Braucht dich“ zeigt weiter nur die FK1-Zeilen (FTMO Futures), Topstep nur in „Zu kündigen“")
+check("if(f.hinweis === false) continue" in br and "if(f.zustand === 'aktiv') continue" in br, "„Braucht dich“ zeigt weiter nur die FK1-Zeilen (FTMO Futures), Topstep nur in „Zu kündigen“")
 check("#dashboard-view .wdl-tab-sek-kuendigen{--wdl-sek:#B45309}" in HTML and ".ak1-t.is-rot b{" in HTML, "CSS: Kasten amber wie Rest von Hand, Timer-Töne")
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
