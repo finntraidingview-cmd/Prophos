@@ -91825,19 +91825,25 @@
       pc_nicht_frei: 'PC nicht frei', sperrliste: 'Fenster auf der Sperrliste des Helfers', passwort: 'Passwortfeld hat den Fokus', not_aus: 'Not-Aus am PC gedrückt',
       handelsfenster: 'Handels-Fenster an der Stelle', fenster_unbekannt: 'Vordergrundfenster nicht feststellbar', passwort_unklar: 'Passwortfeld nicht erkennbar',
       shell: 'Konsole/Shell vorn oder unter dem Ziel', system: 'System-Werkzeug vorn oder unter dem Ziel', aktion_nicht_erlaubt: 'Aktions-Typ auf diesem PC nicht freigegeben',
-      taste_gesperrt: 'Tastenkombination gesperrt', dateidialog: 'Datei-Dialog (Speichern/Öffnen/Hochladen)', aktion_ungueltig: 'Aktion ungültig' }
+      taste_gesperrt: 'Tastenkombination gesperrt', dateidialog: 'Datei-Dialog (Speichern/Öffnen/Hochladen)', aktion_ungueltig: 'Aktion ungültig',
+      // KU2b (Prüfer): neuere Helfer-Kürzel
+      datei_geschuetzt: 'Datei/Ordner geschützt (Bot, Helfer, Config)', domain_nicht_erlaubt: 'Seite gehört nicht zu den erlaubten Domains', keine_ruhe: 'PC hat keine Ruhe (Prophos-Sperre)',
+      uac: 'Windows-Administrator-Abfrage — nur Finn', vordergrund_gewechselt: 'Vordergrundfenster hat gewechselt', zone_zu: 'Zone an diesem PC nicht offen',
+      programm_unbekannt: 'Programm nicht in der Liste', installer_unbekannt: 'Setup nicht in der Liste / Fingerabdruck passt nicht', befehl_unbekannt: 'Befehl nicht in der Liste' }
     // Zonen (pc-helfer helfer_kern.ZONEN ohne shell_frei — gibt es hier nicht): Klartext, was die Zone der KI erlaubt
     const ZONEN = [
       ['browser_eigen', 'Eigener KI-Browser', 'Nur im eigenen Chrome-Profil der KI klicken und tippen. Immer an — ohne geht nichts.', false],
-      ['browser_normal', 'Normaler Chrome des PCs', 'Auch im normalen Chrome des PCs (mit den Firmen-Logins) klicken und tippen — nie im Puls-Chrome.', true],
+      ['browser_normal', 'Normaler Chrome des PCs', 'Auch im normalen Chrome des PCs (mit den Firmen-Logins) klicken — tippen dort nur zusammen mit der Zone „Tippen“; nie im Puls-Chrome. An Handels-PCs erst nach dem Puls-Fenster-Fix.', true],
       ['tippen', 'Tippen außerhalb des Browsers', 'Text in Felder anderer Programme tippen (keine Passwörter).', true],
       ['programme', 'Freigegebene Programme', 'Programme aus der Liste am PC starten und bedienen (z. B. Editor).', true],
-      ['dateien', 'Dateien', 'Dateien auflisten, kopieren und verschieben — nie in Bot-, Helfer- oder Config-Ordnern.', true],
-      ['shell', 'Konsole', 'Befehle aus einer festen Liste in einer Konsole ausführen.', true],
+      ['dateien', 'Dateien', 'In freigegebenen Ordnern: auflisten, kopieren (nie überschreiben), ZIP entpacken, Ordner anlegen — nie in Bot-, Helfer- oder Config-Ordnern.', true],
+      ['shell', 'Konsole', 'Nur benannte Befehle aus einer festen Liste — keine Dauerprozesse.', true],
       ['system', 'Neustart / Herunterfahren', 'Den PC neu starten oder herunterfahren — nur wenn Prophos sagt, dass nichts läuft und nichts ansteht.', true],
-      ['installer', 'Installieren', 'Programme installieren bzw. Installer bedienen.', true],
+      ['installer', 'Installieren', 'Nur Setups aus der Liste mit Fingerabdruck, still installiert — Administrator-Abfragen bestätigt nur Finn.', true],
     ]
     const HELFER_FRISCH_S = 90
+    // KU2b (Prüfer KU2): diese Zonen an PCs mit handelnden IDs (Pläne/Konten der letzten 14 Tage, GET /admin/ki/status → handel) nicht anhakbar
+    const ZONEN_HANDEL_ZU = new Set(['shell', 'system', 'installer'])
     const k = { liste: null, wissen: null, status: null, impulse: null, filter: ls.lies('prophos_kia_filter', 'alle'), gewaehlt: null, detail: null, reihe: [],
       abbruchSicher: null, laedt: false, offen: false, naechster: 0, stub: null }
 
@@ -92256,16 +92262,20 @@
     const zon = { pc: null, sicher: false }
     function zonenOeffnen(pc){
       const p = pcEintrag(pc) || {}, backend = new Set((p.zonen && p.zonen.backend) || ['browser_eigen']), lokal = new Set((p.zonen && p.zonen.lokal) || [])
+      const handelt = !(p.handel && p.handel.aktiv === false)   // im Zweifel (Feld fehlt / nicht prüfbar) wie „handelt“
       zon.pc = pc; zon.sicher = false
       el('kia-zonen-titel').textContent = 'Zonen · ' + pcName(pc)
       el('kia-zonen-sub').textContent = 'Was die KI an diesem PC darf. Wirksam ist nur, was hier UND in der Datei am PC freigegeben ist.'
       const box = el('kia-zonen-liste'); box.textContent = ''
       for(const [id, name, text, aenderbar] of ZONEN){
         const z = document.createElement('label'); z.className = 'kia-zonen-zeile'
-        const c = document.createElement('input'); c.type = 'checkbox'; c.dataset.zone = id; c.checked = backend.has(id) || !aenderbar; c.disabled = !aenderbar
+        const gesperrt = handelt && ZONEN_HANDEL_ZU.has(id) && !backend.has(id)   // schon offene bleiben abwählbar
+        const c = document.createElement('input'); c.type = 'checkbox'; c.dataset.zone = id; c.checked = backend.has(id) || !aenderbar; c.disabled = !aenderbar || gesperrt
+        if(gesperrt) c.dataset.gesperrt = '1'
         const t = document.createElement('div')
         const b = document.createElement('b'); b.textContent = name
         const s = document.createElement('div'); s.className = 't'; s.textContent = text + (lokal.size ? (lokal.has(id) ? ' · am PC offen' : ' · am PC zu') : '')
+        if(gesperrt){ z.style.opacity = '.55'; const g = document.createElement('div'); g.className = 't'; g.style.color = 'var(--warn-ink)'; g.textContent = 'Erst möglich, wenn auf diesem PC keine Konten/Pläne laufen.'; t.append(b, s, g); z.append(c, t); box.appendChild(z); continue }
         t.append(b, s); z.append(c, t); box.appendChild(z)
       }
       el('kia-zonen-warn').hidden = true; el('kia-zonen-msg').textContent = ''; el('kia-zonen-speichern').textContent = 'Speichern'
@@ -92273,7 +92283,8 @@
     }
     function zonenZu(){ el('kia-zonen-modal').classList.remove('open') }
     async function zonenSpeichern(){
-      const neu = [...el('kia-zonen-liste').querySelectorAll('input[data-zone]')].filter(c => c.checked && !c.disabled).map(c => c.dataset.zone)
+      // abgewählte, schon offene Zonen bleiben wählbar; gesperrte (data-gesperrt) und browser_eigen (fest) nie mitschicken
+      const neu = [...el('kia-zonen-liste').querySelectorAll('input[data-zone]')].filter(c => c.checked && !c.disabled && !c.dataset.gesperrt).map(c => c.dataset.zone)
       const alt = new Set(((pcEintrag(zon.pc) || {}).zonen || {}).backend || [])
       const dazu = neu.filter(z => !alt.has(z))
       if(dazu.length && !zon.sicher){   // Sicherheitsabfrage: erst lesen, dann noch einmal bestätigen
@@ -92306,14 +92317,16 @@
     }
     const naechsterTakt = () => Date.now() + 20000 + Math.random() * 10000   // 20–30 s gestreut
     el('kia-laden')?.addEventListener('click', () => laden(true))
-    window._kiaOeffnen = () => { k.offen = true; k.naechster = naechsterTakt(); laden(true) }
-    window._kiaSchliessen = () => { k.offen = false; grossZu(); neuZu(); zonenZu() }
-    setInterval(() => {
+    // KU2b (Prüfer KANN): der 5-s-Wächter läuft nur, solange der Reiter offen ist — nicht auf jedem Prophos-Tab
+    let taktUhr = null
+    function taktPruefen(){
       const pane = el('adm-pane-ki')
       if(!k.offen || document.hidden || !pane || pane.hidden || !pane.offsetParent || Date.now() < k.naechster) return
       if(!k.stub && !currentUserId) return
       k.naechster = naechsterTakt(); laden(false)
-    }, 5000)
+    }
+    window._kiaOeffnen = () => { k.offen = true; k.naechster = naechsterTakt(); laden(true); if(!taktUhr) taktUhr = setInterval(taktPruefen, 5000) }
+    window._kiaSchliessen = () => { k.offen = false; if(taktUhr){ clearInterval(taktUhr); taktUhr = null } grossZu(); neuZu(); zonenZu() }
     // Test-Haken (Stub ohne Login): fn(method, pfad, body) → Antwort-Objekt; zeigt den Reiter mit Beispieldaten
     window._kiaStub = fn => { k.stub = typeof fn === 'function' ? fn : null; if(k.stub){ el('adm-pane-ki').hidden = false; window._kiaOeffnen() } }
   })()

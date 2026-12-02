@@ -770,6 +770,14 @@ p0 = (ks.get("pcs") or [{}])[0]
 check(ks["ok"] and p0["pc_id"] == "pc-finn01" and p0["pc_name"] == "PC von Finn" and p0["helfer"] and p0["helfer"]["version"] is not None
       and "frei" in p0 and "frei_bis" in p0 and p0["letzter_code"]["code"] == "mensch" and p0["laufend"] and p0["laufend"]["status"] in ("laeuft", "wartet"),
       f"GET /admin/ki/status je PC ({str(p0)[:200]})")
+_akt_ = app._ki_pc_aktiv_14t
+app._ki_pc_aktiv_14t = lambda pc: "Pläne der IDs dieses PCs in den letzten 14 Tagen"
+h1_ = C.get("/admin/ki/status").get_json()["pcs"][0]["handel"]
+app._ki_pc_aktiv_14t = lambda pc: (_ for _ in ()).throw(RuntimeError("weg"))
+h2_ = C.get("/admin/ki/status").get_json()["pcs"][0]["handel"]
+app._ki_pc_aktiv_14t = _akt_
+check(h1_ == {"aktiv": True, "grund": "Pläne der IDs dieses PCs in den letzten 14 Tagen"} and h2_["aktiv"] is None,
+      "KU2b: Status-Tür liefert handel {aktiv, grund}; nicht prüfbar → aktiv None (Oberfläche graut aus)")
 ADMIN["ja"] = False
 check(C.get("/admin/ki/status").status_code == 403, "Status-Tür nur Admin")
 ADMIN["ja"] = True

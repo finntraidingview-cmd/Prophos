@@ -24335,6 +24335,28 @@ def _ki_gruppe_von(uid):
     return "ht" if g in ht else g
 
 
+def _ki_pc_aktiv_14t(pc_id):
+    """KU2b/KC3: '' wenn an diesem PC in den letzten 14 Tagen nicht gehandelt wurde, sonst ein Grund (Pläne oder Konten der IDs des PCs). Fehler fliegen durch."""
+    ids = _ki_ids_des_pcs(pc_id, None, seit_h=14 * 24)
+    if not ids:
+        return ""
+    u, ab = "in.(" + ",".join(ids) + ")", (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+    if sb_select("trade_plans", {"select": "id", "user_id": u, "created_at": f"gte.{ab}", "limit": "1"}):
+        return "Pläne der IDs dieses PCs in den letzten 14 Tagen"
+    if sb_select("accounts", {"select": "id", "user_id": u, "updated_at": f"gte.{ab}", "limit": "1"}):
+        return "Konten der IDs dieses PCs in den letzten 14 Tagen geändert"
+    return ""
+
+
+def _ki_handel_feld(pc_id):
+    """→ {aktiv: True|False|None, grund} für GET /admin/ki/status. None = nicht prüfbar."""
+    try:
+        g = _ki_pc_aktiv_14t(pc_id)
+        return {"aktiv": bool(g), "grund": g}
+    except Exception as e:
+        return {"aktiv": None, "grund": f"nicht prüfbar ({type(e).__name__})"}
+
+
 def admin_ki_status():
     """GET → {ok, pcs: [{pc_id, pc_name („PC von Finn“), helfer {at, version} | null, frei, grund, frei_bis, letzter_code {code, at, schritt_nr} | null,
     laufend {id, art, auftrag, status, erstellt_at} | null}], einstellung} — je PC aus ki_einstellung.pcs (KB1b, Oberfläche demo/ki-agent.html)."""
@@ -24373,6 +24395,9 @@ def admin_ki_status():
                         # KC2 (Oberfläche): Zonen lokal (letzte Helfer-Meldung) · Backend (Admin je PC) · wirksam (Schnitt — nur das nutzt der Kopf)
                         "zonen": {"lokal": zl, "backend": ki_speicher.zonen_backend(einst, pc),
                                   "wirksam": ki_speicher.zonen_schnitt(zl, ki_speicher.zonen_backend(einst, pc))},
+                        # KU2b (Prüfer KU2): handelt an diesem PC jemand (Pläne/Konten seiner IDs, 14 Tage)? Die Oberfläche graut shell/system/installer
+                        # dann aus. Nicht prüfbar → „unbekannt“ (die Oberfläche graut im Zweifel aus)
+                        "handel": _ki_handel_feld(pc),
                         "laufend": {k: lauf.get(k) for k in ("id", "art", "auftrag", "status", "erstellt_at")} if lauf else None})
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
