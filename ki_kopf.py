@@ -374,6 +374,8 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     if fehlt:
         return "unklar", "Helfer-Angabe fehlt: " + ", ".join(fehlt) + " — ohne das wird nicht geklickt/getippt"
     # Seite: Handels-/Zahlungs-Domain, Kassen-Pfad, fremde Domain (Prüfer W1 — hartes Merkmal statt Wörter)
+    # Prüfer-Hinweis (Helfer 0.5.0): adresse ist der TEXT der Adressleiste — tippt jemand gerade dort, steht der getippte Text statt der Seite drin.
+    # In Version 0 (Probe ohne tippen/taste) egal; kommt Tippen dazu, adresse nur aus einem Foto ohne Fokus in der Adressleiste werten.
     if browser and typ != "url_oeffnen" and not re.match(r"^(about:blank|chrome://newtab|edge://newtab)", adresse, re.I):
         host = host_von(adresse)
         if _domain_in(host, HANDELS_DOMAINS):
@@ -433,11 +435,17 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
 HELFER_CODE = {"mensch": "wartet", "puls": "wartet", "gesperrt": "wartet", "frei_alt": "wartet", "bildschirm_gesperrt": "wartet", "pc_nicht_frei": "wartet",
                "sperrliste": "braucht_finn", "passwort": "braucht_finn", "not_aus": "abgebrochen",
                "handelsfenster": "wartet", "fenster_unbekannt": "nochmal",
-               "passwort_unklar": "braucht_finn"}   # KA2e (0.3.0): Helfer erkennt das Feld nicht und die Kopf-Marke fehlte → nie raten   # KA2c: Handel → später (Stelle merken); unbekannt → neues Foto, dann braucht_finn
+               "passwort_unklar": "braucht_finn",   # KA2e (0.3.0): Helfer erkennt das Feld nicht und die Kopf-Marke fehlte → nie raten
+               # Helfer 0.5.0 (4b0bd247, helfer_kern.VERWEIGERUNG): Konsole/Shell, System-Werkzeug, lokal nicht freigegebener Aktions-Typ,
+               # gesperrte Taste → nie zurück ans Modell (Master 02.12.2026)
+               "shell": "braucht_finn", "system": "braucht_finn", "aktion_nicht_erlaubt": "braucht_finn", "taste_gesperrt": "braucht_finn"}
+# KA2c: Handel → später (Stelle merken); unbekannt → neues Foto, dann braucht_finn. Abgleich mit helfer_kern.VERWEIGERUNG_KUERZEL im Selbsttest.
 HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "gesperrt": "Prophos sperrt den PC", "frei_alt": "Freigabe veraltet",
                     "bildschirm_gesperrt": "Bildschirm gesperrt", "pc_nicht_frei": "PC nicht frei", "sperrliste": "Fenster auf der Sperrliste des Helfers",
                     "passwort": "Passwortfeld hat den Fokus", "not_aus": "Not-Aus am PC gedrückt", "handelsfenster": "Handels-Fenster an der Stelle",
-                    "fenster_unbekannt": "Vordergrundfenster nicht feststellbar", "passwort_unklar": "Passwortfeld nicht erkennbar (ohne Kopf-Freigabe)"}
+                    "fenster_unbekannt": "Vordergrundfenster nicht feststellbar", "passwort_unklar": "Passwortfeld nicht erkennbar (ohne Kopf-Freigabe)",
+                    "shell": "Konsole/Shell vorn oder unter dem Ziel", "system": "System-Werkzeug vorn oder unter dem Ziel",
+                    "aktion_nicht_erlaubt": "Aktions-Typ auf diesem PC nicht freigegeben", "taste_gesperrt": "Tastenkombination gesperrt"}
 
 
 def agent_fenster_aus(r):
