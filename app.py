@@ -19644,6 +19644,172 @@ def wd_payout_abgleich(rows, offen, plaene, jetzt, regeln, rnd=None, geprueft=()
     return updates
 
 
+# ══ PA3d WD-FARMER: PC AUS → WARTEN, PC ZURÜCK → ÜBER DEN SERVER-WEG ANLEGEN (Finn 02.12.2026: „PC aus → einfach keine Trades planen; wenn der PC wieder
+# erreichbar ist, wieder weitermachen“; Prüfer-Stopp zu d6bbcefc: der Tab-Rückfall wdPlanAnlegen ist NICHT gleichwertig zum POST — keine vorrat_matrix, kein
+# frischer Payout-Stand, kein DL2b). POST /admin/wd-plaene prüft „PC aus“ NACH allen Gates und DL2b, direkt vor dem Anlegen: uebersprungen mit AP_GRUND_PC_AUS
+# (der Mac setzt die Zeile auf aktiv=false; der Tab reaktiviert diesen Hinweis nie → kein Rückfall-Plan) + Eingangszeile in user_settings
+# (wd_pc_wartet:<tag>:<konto>). wd_pc_wartet_tick nimmt sie wieder auf, sobald ap_pc_aus_ids die ID nicht mehr führt: Startzeit ab jetzt + 3–6 min (gestreut),
+# Abstand 80 s zu den anderen Konten der Zeile, hinter die Marktpause (MP1, gleicher CME-Tag), nur bis zum Fensterende (wd_farmer_regeln.bis_hhmm) — und legt
+# den Plan über GENAU denselben POST-Code an (interner Aufruf, alle Gates/DL2b/Liq-Schutz, Würfel = TP/Kontrakte der gemerkten Zeile). Danach Zeile wie beim
+# Mac: plan_id/start_um/tp/sl/kt, aktiv, Hinweis leer. Neues Hindernis (Payout offen, Firma gesperrt …) → Grund in die Zeile. PC bleibt aus → nichts, kein Alarm.
+WD_INTERN_ENV = "prophos.wd_intern"   # WSGI-environ-Schlüssel des internen POST (nie aus einem HTTP-Header setzbar)
+WD_PC_WARTET_KEY = "wd_pc_wartet:"
+WD_PC_WARTET_TAKT_S = (60.0, 120.0)
+WD_PC_NACH_MIN = (3, 6)              # Start nach der Rückkehr: jetzt + 3–6 min (gestreut, Puls-Jitter-Regel)
+_wd_pc_wartet = {"naechster": 0.0, "letztes": None}
+
+
+def _wd_dubai_heute(jetzt=None):
+    from zoneinfo import ZoneInfo
+    return (jetzt or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Dubai")).strftime("%Y-%m-%d")
+
+
+def _wd_pc_wartet_merken(uid, mid, r, body):
+    """PA3d: Eingangszeile eines wegen „PC aus“ nicht angelegten WD-Plans merken (user_settings, eindeutig user_id + key). Fehler → Log (das Konto bleibt dann
+    wie vor PA3d bis morgen draußen — nie ein Plan ohne die Gates)."""
+    try:
+        tag = str((r or {}).get("planned_for") or (body or {}).get("planned_for") or "")[:10] or _wd_dubai_heute()
+        zeile = {"user_id": str(uid), "key": f"{WD_PC_WARTET_KEY}{tag}:{mid}",
+                 "value": {"row": dict(r or {}), "tag": tag, "konto_id": str(mid), "at": datetime.now(timezone.utc).isoformat()},
+                 "updated_at": datetime.now(timezone.utc).isoformat()}
+        _sb_pruefen(_sb_anfrage("POST", f"{SUPABASE_URL}/rest/v1/user_settings", params={"on_conflict": "user_id,key"}, json=[zeile],
+                                headers=_sb_headers("resolution=merge-duplicates,return=minimal"), timeout=(5, 15)))
+    except Exception as e:
+        print(f"[wd-pc-wartet] ⚠️ merken {str(mid)[:8]}: {type(e).__name__}: {e}", flush=True)
+
+
+def wd_pc_rueckkehr_start(zeile, konto_id, start_alt, jetzt, regeln, rnd=None):
+    """REIN RECHNEND (testbar, PA3d): Startzeit eines WD-Kontos, dessen PC zurück ist → (ISO | None, grund | None). Liegt der ursprüngliche Start noch > 1 min vor
+    uns, bleibt er; sonst jetzt + WD_PC_NACH_MIN (gestreut), nie vor dem Fensterbeginn. Abstand WD_KONTO_ABSTAND_S zu den Startzeiten der anderen Konten der Zeile,
+    hinter die Marktpause (mp2_hinter_pause) nur innerhalb desselben CME-Handelstags, spätestens 1 min vor dem Fensterende (bis_hhmm, Standard 18:00 Dubai)."""
+    from zoneinfo import ZoneInfo
+    r = (rnd or random.random)
+    regeln = regeln or {}
+    tz = ZoneInfo(str(regeln.get("tz") or "Asia/Dubai"))
+
+    def ts(x):
+        try:
+            t = datetime.fromisoformat(str(x).replace("Z", "+00:00")) if x else None
+            return t if (t is None or t.tzinfo) else t.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+    def wand(hhmm, std):
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(hhmm or std))
+        h, mi = (int(m.group(1)), int(m.group(2))) if m else (int(std[:2]), int(std[3:]))
+        d = jetzt.astimezone(tz)
+        return datetime(d.year, d.month, d.day, h, mi, tzinfo=tz).astimezone(timezone.utc)
+    lo, hi = wand(regeln.get("start_hhmm"), "05:00"), wand(regeln.get("bis_hhmm"), "18:00")
+    alt = ts(start_alt)
+    if alt and alt > jetzt + timedelta(minutes=1):
+        ziel = alt
+    else:
+        ziel = max(jetzt + timedelta(minutes=WD_PC_NACH_MIN[0] + r() * (WD_PC_NACH_MIN[1] - WD_PC_NACH_MIN[0])), lo)
+    belegt = sorted(t for t in (ts(k.get("start_um") or k.get("nach_start")) for k in ((zeile or {}).get("konten") or ())
+                                if isinstance(k, dict) and str(k.get("id")) != str(konto_id) and k.get("aktiv") is not False) if t)
+    for t in belegt:
+        if abs((ziel - t).total_seconds()) < WD_KONTO_ABSTAND_S:
+            ziel = t + timedelta(seconds=WD_KONTO_ABSTAND_S)
+    tag0 = _cme_handelstag(ziel.isoformat())
+    neu = mp2_hinter_pause(ziel, r() * 120.0)
+    if neu is None:
+        return None, "Marktpause nicht rechenbar"
+    if _cme_handelstag(neu.isoformat()) != tag0:
+        return None, "Marktpause, danach anderer Handelstag — heute kein WD mehr"
+    if neu > hi - timedelta(minutes=1):
+        return None, "WD-Fenster heute vorbei"
+    return neu.replace(microsecond=0).astimezone(timezone.utc).isoformat(), None
+
+
+def _wd_post_intern(rows):
+    """PA3d: POST /admin/wd-plaene im eigenen Prozess mit dem internen Schlüssel → Antwort-Dict (angelegt, uebersprungen, verknuepft[, error])."""
+    with app.test_request_context("/admin/wd-plaene", method="POST", json={"plaene": rows}, environ_base={WD_INTERN_ENV: True}):
+        resp = admin_wd_plaene()
+    if isinstance(resp, tuple):
+        resp = resp[0]
+    return resp.get_json(silent=True) or {}
+
+
+def _wd_pc_eintrag_weg(eid):
+    try:
+        _sb_anfrage("DELETE", f"{SUPABASE_URL}/rest/v1/user_settings", params={"id": f"eq.{eid}"}, headers=_sb_headers(), timeout=(5, 15))
+    except Exception as e:
+        print(f"[wd-pc-wartet] ⚠️ Eintrag löschen: {type(e).__name__}", flush=True)
+
+
+def wd_pc_wartet_tick(jetzt=None, rnd=None, force=False):
+    """PA3d-Takt (gestreut WD_PC_WARTET_TAKT_S): wartende WD-Konten nach der Rückkehr des PCs über den POST-Weg anlegen → {angelegt, wartet, raus, weg} | None.
+    PC-Stand nicht lesbar → nichts (nächster Takt). Fehler je Eintrag → Eintrag bleibt."""
+    if not force and time.time() < _wd_pc_wartet["naechster"]:
+        return None
+    _wd_pc_wartet["naechster"] = time.time() + random.uniform(*WD_PC_WARTET_TAKT_S)
+    jetzt = jetzt or datetime.now(timezone.utc)
+    rnd = rnd or random.random
+    out = {"angelegt": [], "wartet": 0, "raus": [], "weg": 0}
+    eintraege = _sb_all("user_settings", {"select": "id,user_id,key,value", "key": f"like.{WD_PC_WARTET_KEY}*"}) or []
+    if not eintraege:
+        _wd_pc_wartet["letztes"] = out
+        return out
+    pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))(jetzt)
+    if pc_aus is None:
+        return dict(out, pc_stand="unbekannt")
+    regeln = (sb_select("wd_farmer_regeln", {"select": "tz,start_hhmm,bis_hhmm", "id": "eq.1"}) or [{}])[0]
+    heute = _wd_dubai_heute(jetzt)
+    for e in eintraege:
+        v = e.get("value") if isinstance(e.get("value"), dict) else {}
+        tag, mid, uid, row = str(v.get("tag") or "")[:10], str(v.get("konto_id") or ""), str(e.get("user_id") or ""), v.get("row")
+        if not tag or tag < heute or not mid or not isinstance(row, dict):
+            _wd_pc_eintrag_weg(e.get("id"))
+            out["weg"] += 1
+            continue
+        if uid in pc_aus:
+            out["wartet"] += 1               # PC weiter aus: nichts tun, kein Alarm
+            continue
+        try:
+            z = (sb_select("wd_tagesplan", {"select": "tag,user_id,status,start_um,updated_at,konten", "tag": f"eq.{tag}", "user_id": f"eq.{uid}"}) or [None])[0]
+            konten = [dict(k) for k in ((z or {}).get("konten") or []) if isinstance(k, dict)]
+            k = next((q for q in konten if str(q.get("id")) == mid), None)
+            if not z or not k or k.get("plan_id") or k.get("hinweis") != AP_GRUND_PC_AUS:
+                _wd_pc_eintrag_weg(e.get("id"))      # inzwischen anders entschieden (Hand, neuer Lauf, Konto raus) — nicht anfassen
+                out["weg"] += 1
+                continue
+            start, grund = wd_pc_rueckkehr_start(z, mid, row.get("start_um"), jetzt, regeln, rnd)
+            if not start:
+                print(f"[wd-pc-wartet] {mid[:8]}: {grund} — Konto bleibt heute draußen", flush=True)
+                _wd_pc_eintrag_weg(e.get("id"))
+                out["weg"] += 1
+                continue
+            res = _wd_post_intern([dict(row, start_um=start)])
+            p = next((x for x in (res.get("angelegt") or []) + (res.get("verknuepft") or []) if str((x or {}).get("master_account_id")) == mid), None)
+            u = next((x for x in (res.get("uebersprungen") or []) if str((x or {}).get("master_account_id")) == mid), None)
+            if p:
+                k.update(plan_id=str(p.get("id")), start_um=p.get("start_um"), tp=p.get("master_tp"), sl=p.get("master_sl"), slave=p.get("slave_risk"),
+                         kt=p.get("master_contracts"), status="planned", aktiv=True, hinweis="", mac=True)
+                out["angelegt"].append(mid)
+            elif u and u.get("grund") == AP_GRUND_PC_AUS:
+                out["wartet"] += 1                   # zwischen Lesen und POST wieder aus — nächster Takt
+                continue
+            elif u:
+                k.update(aktiv=False, hinweis=str(u.get("grund") or "")[:200])   # neues Hindernis: wie der Mac, Grund in die Zeile
+                out["raus"].append(mid)
+            else:
+                print(f"[wd-pc-wartet] ⚠️ {mid[:8]}: keine Antwort zum Konto ({str(res.get('error') or '')[:120]}) — nächster Takt", flush=True)
+                continue
+            filt = {"tag": f"eq.{tag}", "user_id": f"eq.{uid}"}
+            if z.get("updated_at"):
+                filt["updated_at"] = f"eq.{z['updated_at']}"
+            felder = {"konten": konten, "updated_at": jetzt.isoformat()}
+            if p and str(z.get("status") or "") in ("leer", "fertig", "verpasst"):
+                felder["status"] = "geplant"
+            if sb_update("wd_tagesplan", filt, felder):
+                _wd_pc_eintrag_weg(e.get("id"))
+            # Zeile dazwischen geändert → Eintrag bleibt; der nächste Takt verknüpft den schon angelegten Plan über den POST (gleicher Tag → verknuepft)
+        except Exception as ex:
+            print(f"[wd-pc-wartet] ⚠️ {mid[:8]}: {type(ex).__name__}: {ex} — nächster Takt", flush=True)
+    _wd_pc_wartet["letztes"] = out
+    return out
+
+
 # ── PA1 APPROVED (Finn 12.11.2026 ~20:05 Dubai: „Oft werden Payouts aber approved, und es dauert noch 3–4 Tage, bis sie wirklich geschickt werden … Bei
 # ‚Approved‘ wird das Konto schon wieder freigeschaltet und für Winning Days gefahren. Bei ‚Erhalten‘ wird erst wirklich zu Finanzen gebucht“). Sperre = Anfrage
 # offen (pending_payouts status pending) UND noch nicht approved (approved_at leer). Ist-Weg (Befund PA1): nur der WD-Farmer sperrt an der offenen Anfrage
@@ -19783,7 +19949,12 @@ def admin_wd_plaene():
         return "", 200
     # WD-ZEILE VON HAND (Finn 02.11.2026 19:20): „jede Admin-ID darf seine Slaves-IDs da editieren“ — eigene Rechte-Prüfung (wd_hand_darf), nicht das Planer-Gate
     _akt = str((request.get_json(silent=True) or {}).get("aktion") or "") if request.method == "PATCH" else ""
-    if request.method in ("POST", "DELETE") or (request.method == "PATCH" and _akt not in PLANER_WD_AUTOMATIK + WD_HAND_AKTIONEN):
+    # PA3d (02.12.2026): Railway selbst (wd_pc_wartet_tick) legt einen zurückgestellten WD-Plan über GENAU diesen POST-Weg an (alle Gates, DL2b, Liq-Schutz). Der
+    # Schlüssel steht im WSGI-environ — ein Client kann ihn nicht setzen (Header landen als HTTP_*); nur POST, nur aus test_request_context im eigenen Prozess
+    _wd_intern = request.method == "POST" and request.environ.get("prophos.wd_intern") is True   # = WD_INTERN_ENV
+    if _wd_intern:
+        pass
+    elif request.method in ("POST", "DELETE") or (request.method == "PATCH" and _akt not in PLANER_WD_AUTOMATIK + WD_HAND_AKTIONEN):
         _gs = _planer_schreib_gate()          # PLANER-RECHTE HT (30.10.2026)
         # EIGENE PLÄNE ABHAKEN (Finn 02.11.2026 ~19:30, Toast „Nur ‚Finn + Pascal‘ und ‚Pascal‘ dürfen im Planer etwas ändern“ beim Abhaken im Radar): das Gate
         # sperrte seit 30.10. auch „erledigt“ & Co. auf EIGENEN Plänen — der Radar unter einer Mitglieds-ID und der PC-Tab (hakt eigene Trades ab) liefen ins 403.
@@ -19792,7 +19963,7 @@ def admin_wd_plaene():
             _gs = None
         if _gs is not None:
             return _gs
-    me, err = _wd_login()
+    me, err = (None, None) if _wd_intern else _wd_login()
     if err:
         return err
     # Der Farmer plant über alle IDs (Tagesplan, belegte Konten, Anlegen/Löschen) — nichts
@@ -19803,7 +19974,7 @@ def admin_wd_plaene():
     # GET/POST/PATCH/DELETE, aber nur auf Pläne/Signale/Konten seiner Gruppe (Besitz-Prüfung wie bisher, nur gegen die Menge); GET
     # liefert nur seine Gruppe (_wd_personen + Filter unten). Ein Mitglied ohne eigenen Zugang bleibt wie Emin bis .1380: nur PATCH auf
     # Eigenes (PC-Tab). Mit DELETE kam bisher jeder Login an jeden geplanten Plan — für Eingeschränkte jetzt nur die eigene Sicht.
-    nur = _admin_nur_uid()
+    nur = None if _wd_intern else _admin_nur_uid()
     sicht_fest = getattr(g, "admin_sicht", None)
     if nur:
         if request.method != "PATCH" and not _admin_verwalter():
@@ -20042,6 +20213,7 @@ def admin_wd_plaene():
         if not isinstance(rows, list) or not rows:
             return jsonify({"error": "plaene fehlt"}), 400
         angelegt, uebersprungen, verknuepft = [], [], []
+        pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))()   # PA3d: einmal je POST, Lesefehler → None = kein Filter
         sperren = _ap_sperren()   # Muster-Portfolio (16.10.2026): gesperrte Firma je ID → kein neuer Farmer-Plan; Lesefehler → leer (wie bisher)
         _sk_u = _sk_lesen()[0]    # SK1: Striking-Konten bekommen keinen Farmer-Plan (Striking ersetzt den Farmer)
         # PAYOUT OFFEN (R2c, 05.11.2026 — Vorfall Jacob 04.11.: der Mac legte bei offener Anfrage zweimal je 3 WD-Pläne an, W1 zog sie wieder zurück):
@@ -20086,7 +20258,7 @@ def admin_wd_plaene():
                 mid, uid = str(body.get("master_account_id") or ""), str(body.get("user_id") or "")
                 if len(mid) < 10 or len(uid) < 10:
                     uebersprungen.append({"master_account_id": mid, "grund": "user_id/master_account_id fehlt"}); continue
-                if not _admin_darf_uid(uid):   # Admin-Gruppen (08.10.2026): Verwalter legt nur für IDs seiner Gruppe an
+                if not (_wd_intern or _admin_darf_uid(uid)):   # Admin-Gruppen (08.10.2026): Verwalter legt nur für IDs seiner Gruppe an; PA3d: Railway selbst darf alle
                     uebersprungen.append({"master_account_id": mid, "grund": "ID nicht in deiner Gruppe"}); continue
                 # Konto muss dieser Person gehören — sonst landet ein Plan im falschen Profil
                 # echtgeld (LS1b, 01.12.2026): Tradeify Live ist nie im Liq-Schutz — auch dann erkennbar, wenn der SL-Kontext (sl_konten) nicht lesbar war
@@ -20279,6 +20451,14 @@ def admin_wd_plaene():
                         print(f"[wd-sl-dll] {mid[:8]}: {_g} — kein Plan ({'Tageslimit' if _dll else 'Tageslimit unbekannt'})", flush=True)
                         uebersprungen.append({"master_account_id": mid, "grund": f"{WD_GRUND_DLL_OHNE_SL}{'' if _dll else ' (Regeln nicht lesbar)'} — {str(_g)[:120]}"
                                               + WD_SL_FRUEHER_NAECHSTER}); continue
+                # PA3d (Finn 02.12.2026: „PC aus → keine Trades planen; wenn der PC wieder erreichbar ist, wieder weitermachen“): NACH allen Gates und DL2b, direkt vor
+                # dem Anlegen. Grund in uebersprungen → der Mac setzt die Tageszeile auf aktiv=false mit diesem Hinweis, und der Tab-Rückfall (wdAbgleich (2)) plant
+                # das Konto NICHT (kein Hinweis aus WD_AUTO_HINWEISE / der Reaktivier-Liste des Tabs). Die Eingangszeile wird gemerkt (user_settings); kommt der PC
+                # zurück, legt wd_pc_wartet_tick den Plan über diesen POST-Weg an. Lesefehler → None = kein Filter
+                if pc_aus and uid in pc_aus:
+                    uebersprungen.append({"master_account_id": mid, "grund": AP_GRUND_PC_AUS})
+                    (globals().get("_wd_pc_wartet_merken") or (lambda *x: None))(uid, mid, r, body)
+                    continue
                 angelegt.append(sb_insert("trade_plans", body))
             _n_fr = sum(1 for u in uebersprungen if str(u.get("grund") or "").startswith(WD_SL_GRUND_FRUEHER))
             if _n_fr:
@@ -52161,7 +52341,11 @@ def ap_loop():
             print(f"[gruppen-plan] ⚠️ Auftrag: {e}", flush=True)
         wd_payout_tick()                      # PAYOUT OFFEN = RAUS / ABGEHAKT = REIN (03.11.2026) — fängt selbst ab, wirft nie
         try:
-            pc_aus_tick()                     # PC aus + Trades warten → Handy (19.10.2026)
+            wd_pc_wartet_tick()               # PA3d: WD-Konten, die wegen „PC aus“ warten, nach der Rückkehr über den POST-Weg anlegen (gestreut 60–120 s)
+        except Exception as e:
+            print(f"[wd-pc-wartet] ⚠️ {type(e).__name__}: {e}", flush=True)
+        try:
+            pc_aus_tick()                    # PC aus + Trades warten → Handy (19.10.2026)
             _pc_aus["fehler"] = ""
         except Exception as e:
             _pc_aus["fehler"] = f"{type(e).__name__}: {e}"
