@@ -33593,7 +33593,7 @@
   const TVTM_LADER_SOLL = 1, TVTM_TSX_LADER_SOLL = 1
   // GESPERRTES EVAL (Finn 02.11.2026): TradingViews CSP verbietet eval, der Lader tauscht dort den Kern nie (lader.eval false, quelle eingebaut). Dann kommt jede Fassung über diesen Weg:
   // TVTM_VERSION_SOLL = VERSION im Userscript (Selbsttest prüft es), ein Versuch je PC und Fassung, nur in Ruhe (tvnRuhe). Scheitert er, meldet Railway ⚪; die nächste Fassung versucht es neu.
-  const TVTM_VERSION_SOLL = '0.10.11', TVTM_TSX_VERSION_SOLL = '0.3.4'   // TSX = SCRIPT im Auge (02.11.2026: 2.4.32-Fassung kommt sonst nie an)
+  const TVTM_VERSION_SOLL = '0.10.11', TVTM_TSX_VERSION_SOLL = '0.3.5'   // TSX = SCRIPT im Auge (02.11.2026: 2.4.32-Fassung kommt sonst nie an) · 0.3.5 AU2 (02.12.2026): Kontrakt der Karte + Grid für den Flach-Beleg, @require tsx-0.7.4 (beendet die ST1-Ausnahme)
   const tvTmSoll = art => art === 'tsx' ? TVTM_TSX_LADER_SOLL : TVTM_LADER_SOLL
   const tvTmVersionSoll = art => art === 'tsx' ? TVTM_TSX_VERSION_SOLL : TVTM_VERSION_SOLL
   const tvTmKey = art => (art === 'tsx' ? 'prophos_tvtm_tsx_l' : 'prophos_tvtm_l') + tvTmSoll(art) + '_v' + tvTmVersionSoll(art)
@@ -37516,6 +37516,12 @@
   async function tvV2BeendetPruefen(p0){
     const pid = String(p0.id)
     if(!tvV2EndlesungPcPasst(p0)) return { ok: false, msg: `Plan gehört zu PC ${tvV2EndlesungPc(p0)} — dort prüft Puls` }
+    // AU2 (02.12.2026, Vorfall a6f659c5 · Carsten · Topstep …4138: diese Lesung lud den Master-Tab neu, die leere Tabelle schloss Fusion): Topstep
+    // mit offenem Fusion-Hedge und Auge zeigt den Master → kein Puls-Lauf. Sieht das Auge nichts, fährt die Lesung — dann mit Auge-Sperre (mtcApi/Panel).
+    if(p0.route === 'tsv2' && typeof window._tsxAugeZeigtMaster === 'function' && await window._tsxAugeZeigtMaster(p0)){
+      if(typeof atToast === 'function') atToast(`${p0.masterName || 'Plan'}: Trade läuft laut TopstepX-Auge — Lesung nach dem Ende`, 'start')
+      return { ok: false, offen: true, quelle: 'auge', msg: 'Trade läuft — Lesung nach dem Ende (TopstepX-Auge zeigt den Master, Fusion offen; Master-Tab nicht neu geladen)' }
+    }
     const konto = tvV2Konto(p0)
     if(!konto) return { ok: false, msg: 'Master-Konto ohne External ID' }
     const w = (typeof tpOrbitWerte === 'function') ? tpOrbitWerte(p0) : { symbol: p0.masterSymbol || '', dir: p0.richtung }
@@ -39765,6 +39771,96 @@
    * Ausgeloggt, kein Konto, Stand > TSX_STAND_MAX_S: nie schließen, Blind-/Relogin-Reparatur wie bisher (nur außerhalb eines Puls-Laufs).
    * Zweiter, unabhängiger Weg: das Panel schließt selbst (panel.py tsx_scharf), der Tab meldet ihm dafür die offenen Topstep-Hedges. */
   const TSX_STAND_MAX_S = 3.0, TSX_FLACH_FOLGE_SOFORT = 2
+  /* AU2 „MASTER WEG" AUS DEM AUGE NUR BEI RUHIGER, ANGEMELDETER SEITE (02.12.2026, Vorfall Plan a6f659c5 · Carsten · Topstep 150k Express …4138 · HT,
+   * pc-8uf5j1: Master Short 3 NQ, Fusion 13,07 Lot. 05:25:04 UTC End-Lesung „von admin" → Puls lud den TopstepX-Tab neu, Seite abgemeldet, Login per
+   * Google; die leere Positions-Tabelle mit gesperrtem Close galt dem Auge als Flach-Beweis, nach ~0,2 s flach schloss der Tab um 05:25:44 Fusion
+   * (−958,71 €); 05:25:53 meldete dieselbe Lesung „Order läuft laut TopstepX noch", ~31 min ohne Hedge). Jetzt zusätzlich zu allen Riegeln oben:
+   *  · RUHE: eine neue Seite (neue Tab-Kennung des Auges), ausgeloggt, ohne Konto/Kontoliste offen oder ein anderes Konto setzen den Ruhe-Beginn neu
+   *    (hier im Tab UND im Panel: r.ruhe_ab) — „flach" zählt erst ab Ruhe-Beginn + Karenz (TSX_AUGE_KARENZ_MS bzw. r.karenz_s).
+   *  · SPERRE: solange Puls einen TopstepX-Lauf fährt (Panel r.sperre.laeuft bzw. lokal window._tsxAugeLokal aus mtcApi), nie; danach ebenso Karenz.
+   *  · ZWEI LESUNGEN: die Flach-Serie muss ab diesem Zeitpunkt ≥ 2 s + Streuung 0–1 s (je Plan gewürfelt) ununterbrochen stehen (flach_folge ≥ 2
+   *    über die Zeit; jede Nicht-flach-Messung beendet die Serie im Auge).
+   *  · BELEG (Nachlese TS1, Master 02.12.2026): flach setzt das Auge allein aus der ORDER-KARTE, die zeigt nur den gewählten Kontrakt — nach Neuladen/
+   *    Login stand TopstepX auf dem Standard MNQZ26, der Master war Short 3 NQ. Flach zählt nur mit (A) Kontrakt der Karte = Plan-Wurzel, (B) leerem
+   *    Positions-Grid (alle Kontrakte) oder (C) Unrealized P&L der Kopfzeile genau 0 (tsxFlachBestaetigt, wie tsx_flach_bestaetigt im Panel);
+   *    sonst nur Spur „flach unbestätigt" am Hedge, nie zu. Kontrakt/Grid meldet das Auge ab 0.3.5; ältere Augen bestätigen nur über (C).
+   *  · KARENZ (Master: „keine Puls-Lesung/kein Reload/Login in den letzten 60 s"): 60 s nach neuer Seite/Login/Konto-Wechsel/Puls-Lesung, 10 s nach
+   *    einer Puls-ORDER (Puls tippt dabei den Plan-Kontrakt selbst).
+   * Zusätzliche Verzögerung beim echten Ende: ruhige Seite mit Beleg 2–3 s (vorher ~0,2 s); fällt das Ende in ein Neuladen/einen Login/eine Puls-
+   * Lesung, höchstens 60 s + 3 s nach deren Ende; ohne Beleg schließt das Auge nicht (dann Radar, Fusion-Level, Notfall wie bisher). */
+  const TSX_AUGE_KARENZ_MS = 60000, TSX_AUGE_KARENZ_ORDER_MS = 10000, TSX_AUGE_ZWEIT_MS = 2000, TSX_AUGE_ZWEIT_STREU_MS = 1000
+  let _tsxAugeRuhe = { tab: null, konto: null, ab: 0 }
+  const _tsxAugeZweit = new Map()   // plan-id → gestreuter Abstand der zweiten Lesung (ms)
+  // REIN RECHNEND (window._tsxRuheSchritt): Ruhe-Zustand nach einer Meldung — wie tsx_ruhe_schritt im Panel, dazu der Tab-Wechsel
+  function tsxRuheSchritt(alt, tab, st, jetzt){
+    const k = (st && st.konto && typeof st.konto === 'object') ? st.konto : {}
+    const kennung = String(k.kontonr || k.aktiv || k.endung || '').trim() || null
+    if(!st || st.ausgeloggt === true || !kennung || k.liste_offen) return { tab: tab || null, konto: null, ab: jetzt }
+    if(!alt || alt.tab !== (tab || null) || alt.konto !== kennung) return { tab: tab || null, konto: kennung, ab: jetzt }
+    return alt
+  }
+  window._tsxRuheSchritt = tsxRuheSchritt
+  // REIN RECHNEND (window._tsxAugeWegFrei): darf die Flach-Serie jetzt „Master weg" heißen? → { ok, grund, ab }
+  function tsxAugeWegFrei(o){
+    o = o || {}
+    if(o.sperreLaeuft) return { ok: false, grund: 'Puls arbeitet im TopstepX-Tab — Auge gesperrt', ab: null }
+    const fs = Number(o.flachSeit) || 0
+    if(!(fs > 0)) return { ok: false, grund: 'keine Flach-Serie', ab: null }
+    const karenz = Number(o.karenzMs) >= 0 ? Number(o.karenzMs) : TSX_AUGE_KARENZ_MS
+    const spKarenz = Number(o.sperreKarenzMs) >= 0 ? Number(o.sperreKarenzMs) : karenz
+    let ab = fs
+    if(Number(o.ruheAb) > 0) ab = Math.max(ab, Number(o.ruheAb) + karenz)
+    if(Number(o.sperreEnde) > 0) ab = Math.max(ab, Number(o.sperreEnde) + spKarenz)
+    if(o.jetzt < ab) return { ok: false, grund: 'Seite/Login/Konto/Puls-Lauf noch in der Karenz', ab }
+    const zweit = Number(o.zweitMs) > 0 ? Number(o.zweitMs) : TSX_AUGE_ZWEIT_MS
+    if(o.jetzt - ab < zweit) return { ok: false, grund: 'zweite flache Lesung steht noch aus', ab }
+    return { ok: true, grund: '', ab }
+  }
+  window._tsxAugeWegFrei = tsxAugeWegFrei
+  function tsxAugeZweitMs(pid){
+    if(!_tsxAugeZweit.has(pid)) _tsxAugeZweit.set(pid, TSX_AUGE_ZWEIT_MS + Math.round(Math.random() * TSX_AUGE_ZWEIT_STREU_MS))
+    return _tsxAugeZweit.get(pid)
+  }
+  // Sperre aus Panel (r.sperre, Panel-Uhr s) und diesem Tab (window._tsxAugeLokal, ms) — gleiche PC-Uhr; Karenz der jüngeren (Order 10 s, sonst 60 s)
+  function tsxAugeSperreLage(r){
+    const sp = (r && r.sperre && typeof r.sperre === 'object') ? r.sperre : {}, lo = window._tsxAugeLokal || {}
+    const eP = Number(sp.ende) > 0 ? Number(sp.ende) * 1000 : 0, eL = Number(lo.ende) || 0
+    const kP = Number(sp.karenz_s) > 0 ? Number(sp.karenz_s) * 1000 : TSX_AUGE_KARENZ_MS, kL = /^tsx-konto/.test(String(lo.ende_art || '')) ? TSX_AUGE_KARENZ_ORDER_MS : TSX_AUGE_KARENZ_MS
+    const ende = Math.max(eP, eL)
+    return { laeuft: sp.laeuft === true || Number(lo.n) > 0, ende, karenzMs: ende === eP ? (ende === eL ? Math.max(kP, kL) : kP) : kL,
+             art: sp.laeuft === true ? (sp.art || 'Panel') : (Number(lo.n) > 0 ? (lo.art || 'Tab') : '') }
+  }
+  // REIN RECHNEND (window._tsxFlachBestaetigt): Beleg für ein Auge-flach — wie tsx_flach_bestaetigt im Panel. → { ok, beleg }
+  function tsxFlachBestaetigt(st, wz){
+    const k = String((st && st.karte_contract) || '').trim(), kw = k && typeof tvSymbolWurzel === 'function' ? tvSymbolWurzel(k) : ''
+    if(kw && kw === wz) return { ok: true, beleg: 'Karte ' + k }
+    const g = st && st.grid
+    if(g && g.da === true && g.zeilen === 0) return { ok: true, beleg: 'Positions-Grid leer' }
+    const upl = st && st.kopf ? st.kopf.upl : null
+    if(typeof upl === 'number' && upl === 0) return { ok: true, beleg: 'Unrealized P&L 0' }
+    return { ok: false, beleg: `flach unbestätigt (Karte ${k || '?'} statt ${wz}, kein leeres Grid, Unrealized P&L ${typeof upl === 'number' ? upl : '?'})` }
+  }
+  window._tsxFlachBestaetigt = tsxFlachBestaetigt
+  /* AU2 Punkt 3 (02.12.2026): „Beendet"/„Jetzt lesen" bei LAUFENDEM Topstep-Trade mit offenem Fusion-Hedge — zeigt das Auge den Master frisch im
+   * Plan-Konto, fährt Puls NICHT (kein Neuladen/Login im Master-Tab), Antwort „Trade läuft — Lesung nach dem Ende". → true | false (keine Aussage). */
+  async function tsxAugeZeigtMaster(p){
+    try{
+      const h = p && p.mt5Baseline && p.mt5Baseline.hedge
+      if(!p || p.route !== 'tsv2' || !h || h.status !== 'offen' || typeof window.mtcApi !== 'function') return false
+      const r = await window.mtcApi('tsx-stand', { timeoutMs: 800 })
+      const st = r && r.ok === true && r.stand && typeof r.stand === 'object' ? r.stand : null
+      if(!st || !(typeof r.alter_s === 'number' && r.alter_s <= TSX_STAND_MAX_S) || st.ausgeloggt === true || !tsxMessungJung(st, Date.now())) return false
+      const acc = (accounts || []).find(a => String(a.id) === String(p.masterAccountId))
+      const kontoPlan = acc ? String(acc.externalId || '').trim() : ''
+      if(!kontoPlan || !tsxKontoPasst(st.konto || {}, kontoPlan, tsxKontoExtIdsJetzt())) return false
+      const wz = ((typeof tvSymbolWurzel === 'function') && tvSymbolWurzel(h.symbol_nq || p.masterSymbol || '')) === 'MNQ' ? 'MNQ' : 'NQ'
+      return hedgeMasterTeilweise(tsxStandListe(st), wz, (p.richtung === 'buy' || p.richtung === 'sell') ? p.richtung : null, 1e9) != null
+    }catch(_){ return false }
+  }
+  window._tsxAugeZeigtMaster = tsxAugeZeigtMaster
+  let _tsxAugeSperreSpur = false
+  const _tsxAugeWartetSpur = new Map()   // plan-id → letzter Grund (Spur nur bei Wechsel)
+  const _tsxAugeBelegSeit = new Map()    // plan-id → seit wann der Beleg ununterbrochen steht (auch er braucht zwei Lesungen ≥ 2–3 s)
   // REIN RECHNEND (Test-Haken window._tsxFillBeleg): Fill von Puls belegt und an DIESEN Hedge gebunden? tv.einstieg_beleg 'fill', Zeile der Plan-Wurzel/-Richtung in
   // tv.positionen, Klick höchstens 60 s vor bis 10 s nach dem Hedge-Open (alter tv eines früheren Versuchs zählt nicht, nachgeholte Order-Ergebnisse auch nicht)
   function tsxFillBeleg(p, wz, richtung){
@@ -39866,7 +39962,10 @@
       try{ r = await window.mtcApi('tsx-stand', { timeoutMs: 800 }) }catch(_){ r = null }
       const st = r && r.ok === true && r.stand && typeof r.stand === 'object' ? r.stand : null
       if(st) tsxTraegeMerken(r.alter_s, st)
-      const pulsLaeuft = hedgePulsUnterwegs()   // nur noch für die Reparaturen (Blind/Relogin), nie für den Schluss
+      if(st) _tsxAugeRuhe = tsxRuheSchritt(_tsxAugeRuhe, r.tab || null, st, Date.now())   // AU2: neue Seite/Login/Konto → Ruhe ab jetzt
+      const _sp = tsxAugeSperreLage(r)
+      if(_sp.laeuft !== _tsxAugeSperreSpur){ _tsxAugeSperreSpur = _sp.laeuft; console.info(`[hedgeTsx] Auge-Sperre ${_sp.laeuft ? 'AN: ' + _sp.art : 'AUS — Karenz ' + Math.round(((r && Number(r.karenz_s) > 0) ? r.karenz_s * 1000 : TSX_AUGE_KARENZ_MS) / 1000) + ' s'}`) }
+      const pulsLaeuft = hedgePulsUnterwegs()   // nur noch für die Reparaturen (Blind/Relogin); den Schluss sperrt seit AU2 nur ein TopstepX-Lauf (_sp)
       const blindTick = (grund) => {   // Auge blind (29.10.2026): nie schließen; nach TSX_BLIND_MS Reparatur über den Heimweg
         if(pulsLaeuft){ tsxBlindZurueck(); return }
         if(!tsxBlindReparaturErlaubt(meine.some(tpIstNova), tsxLs.get('prophos_tsx_auge_gesehen_at'), tsxLs.get('prophos_tsx_auge_fehlt_at'), r && r.jemals_s != null ? r.jemals_s : null, Date.now())){ tsxBlindZurueck(); return }   // WD ohne Auge: Radar/Notfall schließen wie bis 29.10.
@@ -39890,14 +39989,33 @@
         const wz = ((typeof tvSymbolWurzel === 'function') && tvSymbolWurzel(h.symbol_nq || p.masterSymbol || '')) === 'MNQ' ? 'MNQ' : 'NQ'
         const richtung = (p.richtung === 'buy' || p.richtung === 'sell') ? p.richtung : null
         if(hedgeMasterTeilweise(liste, wz, richtung, 1e9) != null){ _hedgeMasterGesehen.add(pid); _tsxSichtung.set(pid, { ticket: h.ticket, at: jetzt }); continue }   // Master im Plan-Konto gesehen (an DIESEN Hedge gebunden)
-        if(st.flach !== true) continue   // flach nur mit Beweis — sonst keine Aussage
+        if(st.flach !== true){ _tsxAugeBelegSeit.delete(pid); continue }   // flach nur mit Beweis — sonst keine Aussage (AU2: Beleg-Uhr zurück)
         if(!tsxMessungJung(st, jetzt)) continue   // (1) Messung frisch (Nachzügler zählen nie)
         if(!tsxSichtungGilt(p) && !tsxFillBeleg(p, wz, richtung)){   // (2) Schutz „Master nie gefüllt" — Sichtung nur zu diesem Hedge-Ticket (Prüfer MUSS 2)
           if(typeof hedgeReaderWartetMelden === 'function') hedgeReaderWartetMelden(p, 'Auge flach, Master nie gesehen und kein Fill-Beleg — Fusion bleibt offen', { flach_seit: Number(st.flach_seit) || null })
           continue
         }
+        // (5a) AU2/TS1: Beleg (Kontrakt der Karte / leeres Grid / Unrealized P&L 0) je Messung verfolgen — auch er braucht zwei Lesungen ≥ 2–3 s
+        const _bel = tsxFlachBestaetigt(st, wz)
+        if(!_bel.ok) _tsxAugeBelegSeit.delete(pid); else if(!_tsxAugeBelegSeit.has(pid)) _tsxAugeBelegSeit.set(pid, jetzt)
         const mehrTabs = Number(r.tabs) > 1, flachSeit = Number(st.flach_seit) || 0
         if(mehrTabs ? !(flachSeit && jetzt - flachSeit >= TSX_FLACH_ALT_MS) : !(Number(st.flach_folge) >= TSX_FLACH_FOLGE_SOFORT)) continue   // (3) zwei flach-Lesungen
+        // (4) AU2 (02.12.2026, Vorfall a6f659c5): Seite ruhig + angemeldet, kein Puls-Lauf im TopstepX-Tab, zweite flache Lesung ≥ 2–3 s nach Ruhe-/Karenz-Beginn
+        // Ruhe: die des Panels (kennt die ganze Geschichte des Auge-Tabs); nur ohne das Feld (Panel noch alt) die eigene ab der ersten Abfrage
+        const _frei = tsxAugeWegFrei({ jetzt, flachSeit, ruheAb: Number(r.ruhe_ab) > 0 ? Number(r.ruhe_ab) * 1000 : (_tsxAugeRuhe.ab || 0),
+                                       sperreLaeuft: _sp.laeuft, sperreEnde: _sp.ende, sperreKarenzMs: _sp.karenzMs,
+                                       karenzMs: Number(r.karenz_s) > 0 ? Number(r.karenz_s) * 1000 : TSX_AUGE_KARENZ_MS, zweitMs: tsxAugeZweitMs(pid) })
+        if(!_frei.ok){
+          if(_tsxAugeWartetSpur.get(pid) !== _frei.grund){ _tsxAugeWartetSpur.set(pid, _frei.grund); console.info(`[hedgeTsx] Auge flach, noch kein „Master weg": ${_frei.grund}`, p.masterName || pid) }
+          continue
+        }
+        if(_bel.ok && jetzt - _tsxAugeBelegSeit.get(pid) < tsxAugeZweitMs(pid)) continue   // Beleg erst eine Lesung alt → zweite abwarten
+        if(!_bel.ok){
+          if(_tsxAugeWartetSpur.get(pid) !== _bel.beleg){ _tsxAugeWartetSpur.set(pid, _bel.beleg); console.info(`[hedgeTsx] Auge ${_bel.beleg} — Fusion bleibt offen`, p.masterName || pid)
+            if(typeof hedgeReaderWartetMelden === 'function') hedgeReaderWartetMelden(p, 'Auge ' + _bel.beleg + ' — Fusion bleibt offen', { flach_seit: flachSeit || null, karte: st.karte_contract || null }) }
+          continue
+        }
+        _tsxAugeWartetSpur.delete(pid)
         if(_hedgeWegLaeuft.has(pid)) continue
         hedgeMasterWegStempeln(p, 'auge', flachSeit > 0 && flachSeit <= jetzt ? flachSeit : jetzt)   // Master-Ende ab „flach seit" des Auges (gleiche PC-Uhr)
         console.info(`[hedgeTsx] Master weg laut TopstepX-Auge (flach_folge ${st.flach_folge}, flach seit ${flachSeit ? ((jetzt - flachSeit) / 1000).toFixed(1) + ' s' : '?'}, Auge ${r.script || '?'}, Stand ${r.alter_s} s alt${pulsLaeuft ? ', Puls unterwegs: ' + pulsLaeuft : ''}${p.status !== 'open' ? ', eigener Lauf' : ''}) — Fusion wird geschlossen`, p.masterName || pid)
@@ -94720,6 +94838,12 @@
     const ms = (opts && opts.timeoutMs) || (lang ? 320000 : 20000)
     const tm = setTimeout(() => { try{ ctrl.abort() }catch(_){} }, ms)
     const t0 = Date.now()
+    // AU2 AUGE-SPERRE (02.12.2026, Vorfall a6f659c5 Carsten Topstep …4138: Hand-End-Lesung lud den TopstepX-Tab neu, Login per Google, die leere
+    // Tabelle galt dem Auge als flach → Fusion zu, Master ~31 min ohne Hedge): jeder Puls-Lauf im TopstepX-Tab (tsx-lesen/-inventar/-konto/-close,
+    // nicht der Stand des Auges) sperrt „Master weg" aus dem Auge, danach Karenz (hedgeTsxSchnellTick). Das Panel führt dieselbe Sperre selbst
+    // (tsx_auge_sperre) — diese hier gilt zusätzlich, falls das Panel noch den alten Stand fährt.
+    const _au2 = /^tsx-/.test(String(path)) && !/^tsx-stand/.test(String(path))
+    if(_au2){ const s = window._tsxAugeLokal = window._tsxAugeLokal || { n: 0, ende: 0, art: '' }; s.n++; s.art = String(path); console.info('[hedgeTsx] Auge-Sperre an:', String(path)) }
     try {
       const r = await fetch(`${MTC_BASE}/${path}`, Object.assign({}, opts || {}, { signal: ctrl.signal }))
       const txt = await r.text()
@@ -94741,7 +94865,12 @@
                _abrissS: (typ && !sofort) ? Math.round(dauer / 1000) : null,
                error: abb ? `Zeitlimit ${Math.round(ms / 1000)} s`
                  : (typ && !sofort) ? `Verbindung zum Panel brach nach ${Math.round(dauer / 1000)} s ab (${String(e)})` : String(e) } }
-    finally{ clearTimeout(tm) }
+    finally{
+      clearTimeout(tm)
+      // Prüfer 02.12.: ein sofortiges „puls_beschaeftigt"/Verbindungsfehler (< 1,5 s) hat im TopstepX-Tab nichts getan — dann keine neue Karenz (sonst schöben
+      // die 8–14-s-Wiederholungen der Beendet-Prüfung das Auge bis zu 3 min hinaus); echte Läufe dauern Sekunden bis Minuten
+      if(_au2){ const s = window._tsxAugeLokal; s.n = Math.max(0, s.n - 1); if(Date.now() - t0 >= 1500){ s.ende = Date.now(); s.ende_art = String(path) } console.info('[hedgeTsx] Auge-Sperre aus:', String(path), Date.now() - t0 >= 1500 ? '(Karenz folgt)' : '(sofort zurück, keine Karenz)') }
+    }
   }
 
   function offlineChip(){

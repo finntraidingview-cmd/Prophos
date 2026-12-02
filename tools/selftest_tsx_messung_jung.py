@@ -39,15 +39,17 @@ function tvSymbolWurzel(s){ return /^MNQ/.test(String(s)) ? 'MNQ' : /^NQ/.test(S
 const hedgeMasterWegStempeln = (p, q) => { spur.stempel.push(q) }, hedgeMasterWegAusfuehren = async () => { spur.zu++ }
 """
 code = "\n".join([UMGEBUNG, zeile("  const TSX_FLACH_FOLGE ="), zeile("  const TSX_STAND_MAX_S"), zeile("  const TSX_MESSUNG_MAX_MS"), zeile("  function tsxMessungJung("), fn("  function tsxFlachSchnell("), fn("  function hedgeMasterTeilweise("),
-                  fn("  function tsxKontoEndung("), fn("  function tsxKontoAusEndung("), fn("  function tsxKontoPasst("), "const tsxKontoExtIdsJetzt = () => []", fn("  function hedgeMasterWegEntscheid("), fn("  function tsxFillBeleg("), zeile("  const _tsxSichtung"), fn("  function tsxSichtungGilt("), fn("  async function hedgeTsxSchnellTick(")])
+                  fn("  function tsxKontoEndung("), fn("  function tsxKontoAusEndung("), fn("  function tsxKontoPasst("), "const tsxKontoExtIdsJetzt = () => []", fn("  function hedgeMasterWegEntscheid("), fn("  function tsxFillBeleg("), zeile("  const _tsxSichtung"), fn("  function tsxSichtungGilt("), zeile("  const TSX_AUGE_KARENZ_MS"), zeile("  let _tsxAugeRuhe"), zeile("  const _tsxAugeZweit "), fn("  function tsxRuheSchritt("), fn("  function tsxAugeWegFrei("), fn("  function tsxAugeZweitMs("), fn("  function tsxAugeSperreLage("), fn("  function tsxFlachBestaetigt("), zeile("  let _tsxAugeSperreSpur"), zeile("  const _tsxAugeWartetSpur"), zeile("  const _tsxAugeBelegSeit"), fn("  async function hedgeTsxSchnellTick(")])   # AU2 (02.12.2026): Ruhe/Sperre/zweite Lesung
 lauf = r"""
 const K = 'EXPRESS-V2-1', POS = [{ symbol: 'NQZ6', wurzel: 'NQ', richtung: 'buy', menge_zahl: 2 }]
-const neu = () => { _tsxSchnellKonto.clear(); _tsxSchnellLeer.clear(); _tsxGesehenAt.clear(); _hedgeMasterGesehen.clear(); _tsxSichtung.clear(); spur.blind = 0; spur.stempel = []; spur.zu = 0
+// AU2 (02.12.2026): Seite seit 60 s ruhig im Plan-Konto, Flach-Serie 3,5 s + Messungs-Alter alt (zwei Lesungen ≥ 2–3 s) — geprüft wird hier das Messungs-Alter
+const neu = () => { _tsxAugeRuhe = { tab: null, konto: 'EXPRESS-V2-1', ab: uhr - 60000 }; _tsxSchnellKonto.clear(); _tsxSchnellLeer.clear(); _tsxGesehenAt.clear(); _hedgeMasterGesehen.clear(); _tsxSichtung.clear(); spur.blind = 0; spur.stempel = []; spur.zu = 0
   accounts = [{ id: 'a', externalId: K }]; tradePlans = [{ id: 'p', route: 'tsv2', status: 'open', richtung: 'buy', masterAccountId: 'a', mt5Baseline: { hedge: { status: 'offen', pc: 'pc-x', opened_at: new DateEcht(uhr - 600000).toISOString(), symbol_nq: 'NQZ6', ticket: 4711 } } }] }
-const stand = (o) => Object.assign({ ts: uhr - 200, konto: { kontonr: K, abgekuerzt: false, liste_offen: false }, positionen: [], flach: false, ausgeloggt: false }, o)
+const stand = (o) => Object.assign({ ts: uhr - 200, konto: { kontonr: K, abgekuerzt: false, liste_offen: false }, positionen: [], flach: false, ausgeloggt: false, karte_contract: 'NQZ6' }, o)   // AU2: Karte im Plan-Kontrakt
 const offen = (alterMs) => ({ ok: true, tabs: 1, alter_s: 0.3, stand: stand({ ts: uhr - alterMs, positionen: POS }) })
-const flach = (alterMs, alterS) => ({ ok: true, tabs: 1, alter_s: alterS, stand: stand({ ts: uhr - alterMs, flach: true, flach_folge: 4, flach_seit: uhr - alterMs - 900 }) })
-async function t(r, schritt){ antwort = r; await hedgeTsxSchnellTick(); uhr += schritt || 0 }
+const flach = (alterMs, alterS) => ({ ok: true, tabs: 1, alter_s: alterS, stand: stand({ ts: uhr - alterMs, flach: true, flach_folge: 4, flach_seit: uhr - alterMs - 3500 }) })
+// AU2: der Beleg (Karte NQ) steht bei jeder flachen Messung schon 3,5 s — geprüft wird hier nur das Messungs-Alter
+async function t(r, schritt){ antwort = r; if(r && r.stand && r.stand.flach && !_tsxAugeBelegSeit.has('p')) _tsxAugeBelegSeit.set('p', uhr - 3500); await hedgeTsxSchnellTick(); uhr += schritt || 0 }
 const ein = async () => { await t(offen(200), 6000); await t(offen(200), 100) }   // Konto-Uhr läuft, Sichtung im Konto-Zeitraum
 ;(async () => { const out = {}
   // langsamer Takt: Messung 1,2–2 s alt, Ankunft frisch

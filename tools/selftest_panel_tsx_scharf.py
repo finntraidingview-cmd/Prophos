@@ -64,7 +64,7 @@ def eintrag_neu(ticket=500, gesehen=False, ext=K, nb=NB, at=None):
 def auge(konto=None, pos=False, flach=False, folge=0, seit=None, ts=None, alter=0.1, tabs=1, script="0.3.4", ausgeloggt=False):
     k = konto if konto is not None else {"kontonr": K, "abgekuerzt": False, "liste_offen": False}
     return {"ok": True, "tab": "t1", "tabs": tabs, "alter_s": alter, "script": script,
-            "stand": {"ts": ts if ts is not None else uhr[0] * 1000, "konto": k, "ausgeloggt": ausgeloggt,
+            "stand": {"ts": ts if ts is not None else uhr[0] * 1000, "konto": k, "ausgeloggt": ausgeloggt, "karte_contract": "MNQZ26",   # AU2: Karte zeigt den Plan-Kontrakt
                       "positionen": [{"symbol": "MNQZ6", "menge": 1, "seite": "buy"}] if pos else [],
                       "flach": flach, "flach_folge": folge, "flach_seit": seit}}
 
@@ -102,10 +102,11 @@ def zeitlinie(start, pos_von, pos_bis, ende, hedge_at, anderes_konto=None, lueck
 
 # ── echte Fälle ──
 zu3, n3 = zeitlinie(T("14:38:20"), T("14:38:28"), T("14:39:10.5"), T("14:39:30"), T("14:38:29.6"), luecken=[(T("14:38:32"), T("14:38:34")), (T("14:39:00"), T("14:39:02"))])
-check(zu3 is not None and 2.0 <= zu3 < 3.0, f"3d0c3e06: Panel schließt {zu3} s nach dem Flach (Soll 2–3 s, vorher 71,9 s über den Tab)")
+# AU2 (02.12.2026): zwei flache Lesungen im Abstand 2–3 s, je Eintrag gestreut (zweit_s) → Close 2–4 s nach dem Flach (Messtakt 0,4 s)
+check(zu3 is not None and 2.0 <= zu3 < 4.0, f"3d0c3e06: Panel schließt {zu3} s nach dem Flach (Soll 2–4 s, vorher 71,9 s über den Tab)")
 check(n3 >= 1.99, f"3d0c3e06: ohne Quittung frühestens nach 2 s ein neuer Auftrag (Copier antwortet dann schon_zu), kleinster Abstand {round(n3, 2)} s")
 zu9, n9 = zeitlinie(T("14:29:30"), T("14:29:36"), T("14:29:56"), T("14:30:10"), T("14:29:38.4"))
-check(zu9 is not None and 2.0 <= zu9 < 3.0, f"937e9256: Panel schließt {zu9} s nach dem Flach — mitten im Puls-Lauf, kein Puls-Riegel (vorher nie)")
+check(zu9 is not None and 2.0 <= zu9 < 4.0, f"937e9256: Panel schließt {zu9} s nach dem Flach — Puls-Lauf außerhalb von TopstepX sperrt nicht (nur ein TopstepX-Lauf, AU2)")
 
 # ── Gegenproben ──
 zk, _ = zeitlinie(T("14:38:20"), T("14:38:28"), T("14:39:10.5"), T("14:39:40"), T("14:38:29.6"), anderes_konto=(T("14:39:10"), T("14:39:40")))
@@ -113,11 +114,11 @@ check(zk is None, "Auge zeigt ab dem Flach ein anderes Konto: nie zu (Schutz 1)"
 zn, _ = zeitlinie(T("14:38:20"), T("14:38:28"), T("14:39:10.5"), T("14:39:40"), T("14:38:29.6"), nie_pos=True)
 check(zn is None, "Master nie gesehen, kein Fill-Beleg vom Tab: nie zu (Schutz 2)")
 zg, _ = zeitlinie(T("14:39:10"), T("14:38:28"), T("14:39:10.5"), T("14:39:30"), T("14:38:29.6"), gesehen_tab=True)
-check(zg is not None and zg < 3.0, f"Panel startet erst nach dem Flach, der Tab hatte den Master gesehen (gesehen=true): zu nach {zg} s")
+check(zg is not None and zg < 4.0, f"Panel startet erst nach dem Flach, der Tab hatte den Master gesehen (gesehen=true): zu nach {zg} s")
 
 uhr[0] = T("14:40:00")
 jetzt = uhr[0]
-basis = {"at": jetzt - 60, "ext_id": K, "wurzel": "MNQ", "richtung": "buy", "nachbarn": NB, "gesehen": True, "gesehen_ts": (jetzt - 10) * 1000, "flach_ts": [1, 2, 3]}
+basis = {"at": jetzt - 60, "ext_id": K, "wurzel": "MNQ", "richtung": "buy", "nachbarn": NB, "gesehen": True, "gesehen_ts": (jetzt - 10) * 1000, "flach_ts": [1, 2, 3], "beleg_ts": (jetzt - 3) * 1000}   # AU2: Beleg steht seit 3 s
 def urteil(a, e=None):
     return ns["scharf_entscheid_tsx"](dict(e or basis), a, jetzt)
 gut = dict(flach=True, folge=6, seit=(jetzt - 2.5) * 1000)
@@ -156,7 +157,7 @@ check(ns["scharf_konto_fest"]() == [], "scharf_konto_fest: Topstep-Einträge än
 sende = []
 orig = ns["_scharf_close_senden"]
 ns["_scharf_close_senden"] = lambda e: (sende.append(1), orig(e))[1]
-for k in range(4):
+for k in range(10):   # AU2: auch der Beleg (Karte im Plan-Kontrakt) braucht zwei Lesungen im Abstand 2–3 s → 10 Messungen à 0,4 s
     uhr[0] += 0.4
     ns["_scharf_runde"](None, uhr[0], None, auge(flach=True, folge=6 + k, seit=(20000.0 - 3) * 1000, ts=uhr[0] * 1000))
 check(len(sende) == 1, f"zu: genau ein Auftrag, solange keine Quittung und < 2 s ({len(sende)})")

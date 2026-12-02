@@ -4231,6 +4231,28 @@ def _tsx_script_ok(v):
         return False
 
 
+def tsx_flach_bestaetigt(st, wurzel):
+    """REIN RECHNEND (testbar) — AU2 (02.12.2026, Nachlese TS1 zu a6f659c5): das Auge setzt flach allein aus der ORDER-KARTE („No Active Position" +
+    „Close Position" gesperrt), und die Karte zeigt nur den gewählten KONTRAKT. Nach dem Neuladen/Login stand TopstepX auf dem Standard MNQZ26, der
+    Master war Short 3 NQ → Karte „flach". Flach zählt deshalb nur mit einem dieser Belege: (A) Kontrakt der Karte hat die Plan-Wurzel (NQ/MNQ,
+    Verfallsmonat egal), (B) Positions-Grid mit Kopfzeile und 0 Zeilen (zeigt alle Kontrakte des Kontos), (C) Unrealized P&L der Kopfzeile genau 0.
+    → (True, beleg) | (False, „flach unbestätigt …")."""
+    st = st if isinstance(st, dict) else {}
+    k = str(st.get("karte_contract") or "").strip()
+    kw = _tsx_wurzel(k) if k else ""
+    if kw and kw == str(wurzel or "").upper():
+        return True, f"Karte {k}"
+    g = st.get("grid") if isinstance(st.get("grid"), dict) else None
+    if g and g.get("da") is True and g.get("zeilen") == 0:
+        return True, "Positions-Grid leer"
+    kp = st.get("kopf") if isinstance(st.get("kopf"), dict) else {}
+    upl = kp.get("upl")
+    if isinstance(upl, (int, float)) and not isinstance(upl, bool) and upl == 0:
+        return True, "Unrealized P&L 0"
+    return False, (f"flach unbestätigt (Karte {k or '?'} statt {wurzel or '?'}, kein leeres Grid, Unrealized P&L "
+                   f"{upl if isinstance(upl, (int, float)) else '?'})")
+
+
 def scharf_entscheid_tsx(e, aus, jetzt):
     """REIN RECHNEND (testbar): scharfer Topstep-Eintrag + tsx_stand_ausgabe() → (zu, e_neu, grund). e: {at, ext_id, wurzel, richtung, nachbarn, gesehen,
     gesehen_ts, flach_ts[]}. Jede unsichere Lesung setzt die eigenen flachen Messungen zurück; die Sichtung bleibt (Schutz 2 wie im Tab)."""
@@ -4239,7 +4261,7 @@ def scharf_entscheid_tsx(e, aus, jetzt):
     st = aus.get("stand") if isinstance(aus.get("stand"), dict) else None
 
     def nein(grund, **neu):
-        e.update(flach_ts=[], **neu)
+        e.update(flach_ts=[], beleg_ts=None, **neu)
         return False, e, grund
     if not aus.get("ok") or st is None:
         return nein("kein Stand vom TopstepX-Auge")
@@ -4252,6 +4274,9 @@ def scharf_entscheid_tsx(e, aus, jetzt):
         return nein("Auge älter als 0.3.1 (keine Flach-Folge)")
     if st.get("ausgeloggt") is True:
         return nein("TopstepX ausgeloggt")
+    sp = aus.get("sperre") if isinstance(aus.get("sperre"), dict) else {}
+    if sp.get("laeuft"):   # AU2 (02.12.2026, Vorfall a6f659c5): Puls liest/lädt/meldet an im TopstepX-Tab — das Bild dort zählt nie
+        return nein("Puls arbeitet im TopstepX-Tab — Auge gesperrt")
     if not scharf_tsx_konto_passt(st.get("konto"), e.get("ext_id"), e.get("nachbarn")):
         return nein("Auge zeigt nicht das Plan-Konto")
     ts = st.get("ts")
@@ -4276,15 +4301,36 @@ def scharf_entscheid_tsx(e, aus, jetzt):
     if ts not in lesungen:
         lesungen.append(ts)
     e.update(flach_ts=lesungen[-5:])
+    # AU2: Beleg (Kontrakt/Grid/UP&L) je Messung verfolgen — auch er muss zwei Lesungen im Abstand zweit_s stehen (geprüft unten)
+    ok_b, beleg = tsx_flach_bestaetigt(st, e.get("wurzel"))
+    if not ok_b:
+        e.update(beleg_ts=None)
+    elif not isinstance(e.get("beleg_ts"), (int, float)):
+        e.update(beleg_ts=ts)
     if not isinstance(folge, (int, float)) or folge < SCHARF_TSX_FLACH_FOLGE:
         return False, e, "flach, Folge zu kurz"
-    if jetzt * 1000.0 - fs < SCHARF_TSX_FLACH_S * 1000.0:
+    # AU2 (02.12.2026): flach zählt erst ab Ruhe-Beginn des Tabs (neue Seite/Login/Konto-Wechsel) bzw. Ende des letzten Puls-Laufs + Karenz —
+    # eine leere Tabelle direkt nach Navigation/Neuladen/Login ist nie ein Beweis. Ohne die Felder (alte Ausgabe) wie bisher ab flach_seit.
+    karenz = aus.get("karenz_s") if isinstance(aus.get("karenz_s"), (int, float)) else globals().get("AUGE_KARENZ_S", 60.0)   # Selbsttests laden einzeln
+    sp_karenz = sp.get("karenz_s") if isinstance(sp.get("karenz_s"), (int, float)) else karenz
+    ab = float(fs)
+    for t0, k0 in ((aus.get("ruhe_ab"), karenz), (sp.get("ende"), sp_karenz)):
+        if isinstance(t0, (int, float)):
+            ab = max(ab, (float(t0) + k0) * 1000.0)
+    zweit = e.get("zweit_s") if isinstance(e.get("zweit_s"), (int, float)) else SCHARF_TSX_FLACH_S   # je Eintrag gestreut 2–3 s (scharf_setzen)
+    if jetzt * 1000.0 < ab:
+        return False, e, "flach, aber Seite/Konto/Puls-Lauf noch in der Karenz"
+    if jetzt * 1000.0 - ab < zweit * 1000.0:
         return False, e, "flach, noch keine 2 s"
-    if len(lesungen) < SCHARF_TSX_LESUNGEN:
+    if (len(lesungen) if ab <= float(fs) else len([x for x in lesungen if x >= ab])) < SCHARF_TSX_LESUNGEN:   # nach der Karenz nur Messungen danach
         return False, e, "flach, zu wenige eigene Messungen"
     if jetzt - float(e.get("at") or 0) < SCHARF_OFFEN_MIN_S:
         return False, e, "Hedge jünger als 3 s"
-    return True, e, (f"Master weg laut TopstepX-Auge im Konto {e.get('ext_id')} (flach seit {(jetzt * 1000.0 - fs) / 1000.0:.1f} s, Folge {int(folge)}, "
+    if not ok_b:
+        return False, e, beleg   # AU2: nur gestempelt („flach unbestätigt"), nie geschlossen
+    if ts - float(e["beleg_ts"]) < zweit * 1000.0:
+        return False, e, f"flach mit Beleg ({beleg}), zweite Lesung steht aus"
+    return True, e, (f"[{beleg}] Master weg laut TopstepX-Auge im Konto {e.get('ext_id')} (flach seit {(jetzt * 1000.0 - fs) / 1000.0:.1f} s, Folge {int(folge)}, "
                      f"{len(lesungen)} eigene Messungen)")
 
 
@@ -4337,6 +4383,7 @@ def scharf_setzen(sch, plan_id, ticket, reader_stand=None):
          "gesehen": bool(tsx and sch.get("gesehen") is True), "flach_seit": None, "flach_ts": [], "status": "offen"}
     if tsx:
         e["quelle"] = "tsx"
+        e["zweit_s"] = round(SCHARF_TSX_FLACH_S + random.uniform(0.0, 1.0), 2)   # AU2: zwei flache Lesungen im Abstand 2–3 s, gestreut (Jitter-Regel)
     with SCHARF_LOCK:
         liste = [x for x in scharf_laden() if int(x.get("ticket") or 0) != int(ticket)]
         liste.append(e)
@@ -7614,6 +7661,44 @@ def tsx_dateien_holen(jetzt=None):
 _tsx_jemals = {"ts": None}
 _TSX_PANEL_START = time.time()
 
+# ══ AU2 AUGE-RUHE + AUGE-SPERRE (02.12.2026, Vorfall Plan a6f659c5 · Carsten · Topstep 150k Express …4138 · HT, pc-8uf5j1: Master Short 3 NQ,
+# Fusion 13,07 Lot. 05:25:04 UTC End-Lesung „von admin" (Knopf „Beendet") → Puls lud den TopstepX-Tab neu, die Seite war abgemeldet, Login per
+# Google; in diesen ~40 s zeigte TopstepX eine leere Positions-Tabelle mit gesperrtem Close — für das Auge ein Flach-Beweis. 05:25:44 „Master weg"
+# (quelle auge) → Fusion zu (−958,71 €), 05:25:53 meldete dieselbe Lesung „Order läuft laut TopstepX noch", der Master lief ~31 min ohne Hedge.)
+# RUHE je Auge-Tab: jede neue Seite meldet mit neuer Tab-Kennung (tsx-auge TAB, je Laden neu gewürfelt); ausgeloggt, ohne Konto oder ein anderes
+# Konto setzen den Beginn der Ruhe neu. SPERRE: solange Puls einen TopstepX-Lauf fährt (tsx-lesen/-inventar/-konto unter TV_ORDER_LOCK — der Bot
+# navigiert, lädt neu, meldet sich an, wechselt das Konto). Beides geht in tsx_stand_ausgabe; die Schließer (Panel scharf_entscheid_tsx, Tab
+# hedgeTsxSchnellTick) zählen eine Flach-Serie erst ab Ruhe-Beginn + AUGE_KARENZ_S bzw. Sperr-Ende + AUGE_KARENZ_S.
+AUGE_KARENZ_S = 60.0            # nach neuer Seite/Login/Konto-Wechsel/Puls-Lesung: so lange zählt „flach" nie (Master 02.12.: „keine Puls-Lesung/kein Reload/Login in den letzten 60 s")
+AUGE_KARENZ_ORDER_S = 10.0      # nach einer Puls-ORDER (tsxorder): Puls hat den Plan-Kontrakt selbst ins Contract-Feld getippt, die Karte zeigt ihn
+_tsx_ruhe = {}                  # tab → {"konto": Kennung|None, "ab": Panel-Zeit, seit der der Tab ruhig im selben Konto angemeldet meldet}
+_TSX_AUGE_SPERRE = {"n": 0, "seit": None, "ende": None, "art": "", "ende_art": ""}
+
+
+def tsx_ruhe_schritt(alt, stand, jetzt):
+    """REIN RECHNEND (testbar): Ruhe-Zustand eines Auge-Tabs nach einer Meldung. alt = None (neue Seite) oder {konto, ab}."""
+    st = stand if isinstance(stand, dict) else {}
+    k = st.get("konto") if isinstance(st.get("konto"), dict) else {}
+    kennung = str(k.get("kontonr") or k.get("aktiv") or k.get("endung") or "").strip() or None
+    if st.get("ausgeloggt") is True or not kennung or k.get("liste_offen"):
+        return {"konto": None, "ab": jetzt}
+    if not isinstance(alt, dict) or alt.get("konto") != kennung:
+        return {"konto": kennung, "ab": jetzt}
+    return alt
+
+
+def tsx_auge_sperre(an, art="", jetzt=None):
+    """Sperre an (Puls-Lauf im TopstepX-Tab beginnt) bzw. aus (endet) — mit Spur im Panel-Log."""
+    jetzt = time.time() if jetzt is None else jetzt
+    with _tsx_stand_lock:
+        if an:
+            _TSX_AUGE_SPERRE["n"] = int(_TSX_AUGE_SPERRE["n"] or 0) + 1
+            _TSX_AUGE_SPERRE.update(seit=jetzt, art=str(art or "")[:24])
+        else:
+            _TSX_AUGE_SPERRE["n"] = max(0, int(_TSX_AUGE_SPERRE["n"] or 0) - 1)
+            _TSX_AUGE_SPERRE.update(ende=jetzt, ende_art=str(art or "")[:24])
+    print(f"[tsx-auge] Sperre {'AN' if an else 'AUS (Karenz ' + str(int(AUGE_KARENZ_S)) + ' s)'}: {art or '-'}", flush=True)
+
 
 def tsx_stand_merken(daten, jetzt=None):
     """REIN RECHNEND bis auf den Speicher: Meldung des Userscripts ablegen. → (ok, grund)."""
@@ -7627,10 +7712,13 @@ def tsx_stand_merken(daten, jetzt=None):
         _tsx_jemals["ts"] = jetzt
         _tsx_stand[tab] = {"ts": jetzt, "stand": daten["stand"], "script": str(daten.get("script") or "")[:24],
                            "lader": tsx_lader_kurz(daten.get("lader")) if isinstance(daten.get("lader"), dict) else None}   # 0.3.0
+        _tsx_ruhe[tab] = tsx_ruhe_schritt(_tsx_ruhe.get(tab), daten["stand"], jetzt)   # AU2: neue Seite = neue Tab-Kennung = Ruhe ab jetzt
         for t in [t for t, v in _tsx_stand.items() if jetzt - v["ts"] > TSX_STAND_ALT_S]:
             _tsx_stand.pop(t, None)
         while len(_tsx_stand) > TSX_STAND_TABS:
             _tsx_stand.pop(min(_tsx_stand, key=lambda t: _tsx_stand[t]["ts"]), None)
+        for t in [t for t in _tsx_ruhe if t not in _tsx_stand]:
+            _tsx_ruhe.pop(t, None)
     return True, ""
 
 
@@ -7648,13 +7736,19 @@ def tsx_stand_ausgabe(jetzt=None):
     jemals_s = Sekunden seit dem letzten Stand überhaupt seit dem Panel-Start (None = nie), panel_s = Laufzeit des Panels."""
     jetzt = time.time() if jetzt is None else jetzt
     with _tsx_stand_lock:
-        je = {"jemals_s": None if _tsx_jemals["ts"] is None else round(jetzt - _tsx_jemals["ts"], 1), "panel_s": round(jetzt - _TSX_PANEL_START)}
+        je = {"jemals_s": None if _tsx_jemals["ts"] is None else round(jetzt - _tsx_jemals["ts"], 1), "panel_s": round(jetzt - _TSX_PANEL_START),
+              # AU2: Puls-Lauf im TopstepX-Tab (laeuft) bzw. Ende des letzten (ende, Panel-Zeit s) — die Schließer zählen flach erst ab ende + Karenz
+              "sperre": {"laeuft": int(_TSX_AUGE_SPERRE["n"] or 0) > 0, "seit": _TSX_AUGE_SPERRE["seit"], "ende": _TSX_AUGE_SPERRE["ende"],
+                         "art": _TSX_AUGE_SPERRE["art"],
+                         "karenz_s": AUGE_KARENZ_ORDER_S if _TSX_AUGE_SPERRE.get("ende_art") == "tsxorder" else AUGE_KARENZ_S},
+              "karenz_s": AUGE_KARENZ_S}
         if not _tsx_stand:
             return dict({"ok": False, "grund": "kein TopstepX-Auge meldet"}, **je)
         tab = max(_tsx_stand, key=lambda t: _tsx_stand[t]["ts"])
         v = _tsx_stand[tab]
         return dict({"ok": True, "tab": tab, "tabs": len(_tsx_stand), "alter_s": round(jetzt - v["ts"], 3), "script": v["script"],
-                     "stand": v["stand"], "lader": v.get("lader")}, **je)
+                     "stand": v["stand"], "lader": v.get("lader"),
+                     "ruhe_ab": (_tsx_ruhe.get(tab) or {}).get("ab", jetzt)}, **je)   # AU2: seit wann dieser Tab ruhig im selben Konto angemeldet meldet
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -8307,6 +8401,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, json.dumps({"ok": False, "code": "puls_beschaeftigt", "retry_ok": True, "gesendet": False,
                     "msg": "Es laeuft schon ein Browser-Lauf (Order/Konto/Lesen) — spaeter erneut."}, ensure_ascii=False))
             to = 170                                    # Bot-Wachhund steht auf 150 s — das Panel wartet länger
+            tsx_auge_sperre(True, "tsxorder")          # AU2 (02.12.2026): Puls im TopstepX-Tab → Auge meldet nie „Master weg"
             try:
                 bot = os.path.join(HERE, "order_bot.py")
                 if not os.path.exists(bot):
@@ -8328,6 +8423,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as e:
                 res = {"ok": False, "code": "bot_fehlt", "retry_ok": not cmd["scharf"], "msg": f"TopstepX-Order fehlgeschlagen: {e}"}
             finally:
+                tsx_auge_sperre(False, "tsxorder")
                 TV_ORDER_LOCK.release()
             print(f"[panel] tsxorder {'SCHARF' if cmd['scharf'] else 'probe'} @{cmd.get('ext_id')}: "
                   f"{'ok' if res.get('ok') else res.get('code')} [{res.get('schritt')}] · {str(res.get('msg') or '')[:120]} "
@@ -8367,6 +8463,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, json.dumps({"ok": False, "code": "puls_beschaeftigt", "retry_ok": True,
                     "msg": "Es laeuft schon ein Browser-Lauf (Order/Konto/Lesen) — spaeter erneut."}, ensure_ascii=False))
             to = 150 + (110 if cmd.get("auge_reparieren") else 0)   # Auge-Reparatur: Bot-Wachhund +100 s (29.10.2026, 240 s < 260 s)
+            tsx_auge_sperre(True, modus)                # AU2 (02.12.2026): Lesung/Neuladen/Login im TopstepX-Tab → Auge meldet nie „Master weg"
             try:
                 bot = os.path.join(HERE, "order_bot.py")
                 if not os.path.exists(bot):
@@ -8387,6 +8484,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as e:
                 res = {"ok": False, "code": "bot_fehlt", "msg": f"TopstepX-Lauf fehlgeschlagen: {e}"}
             finally:
+                tsx_auge_sperre(False, modus)
                 TV_ORDER_LOCK.release()
             print(f"[panel] {modus}: {'ok' if res.get('ok') else res.get('code')} · {str(res.get('msg') or '')[:120]}", flush=True)
             return self._send(200, json.dumps(res, ensure_ascii=False))

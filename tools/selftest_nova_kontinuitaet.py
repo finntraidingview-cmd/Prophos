@@ -45,7 +45,8 @@ const hedgeMasterWegStempeln = (p, q, ab) => { spur.stempel.push(ab) }, hedgeMas
 code = "\n".join([UMGEBUNG, zeile("  const TSX_FLACH_FOLGE ="), zeile("  const TSX_MESSUNG_MAX_MS"), zeile("  const TSX_STAND_MAX_S"), zeile("  function tsxMessungJung("),
                   fn("  function tsxFlachSchnell("), fn("  function hedgeMasterTeilweise("), fn("  function tsxKontoEndung("), fn("  function tsxKontoAusEndung("),
                   fn("  function tsxKontoPasst("), "const tsxKontoExtIdsJetzt = () => []", fn("  function tsxFillBeleg("), zeile("  const _tsxSichtung"), fn("  function tsxSichtungGilt("),
-                  fn("  async function hedgeTsxSchnellTick("),
+                  zeile("  const TSX_AUGE_KARENZ_MS"), zeile("  let _tsxAugeRuhe"), zeile("  const _tsxAugeZweit "), fn("  function tsxRuheSchritt("), fn("  function tsxAugeWegFrei("), fn("  function tsxAugeZweitMs("), fn("  function tsxAugeSperreLage("), fn("  function tsxFlachBestaetigt("), zeile("  let _tsxAugeSperreSpur"), zeile("  const _tsxAugeWartetSpur"), zeile("  const _tsxAugeBelegSeit"), 
+                  fn("  async function hedgeTsxSchnellTick("),   # AU2 (02.12.2026): Ruhe/Sperre/zweite Lesung
                   fn("  function hedgeScharfDatenTsx("), zeile("  const _tsxPanelEndeVersuch"), zeile("  let _tsxPanelEndeBusy"), fn("  function tsxPanelEndeKandidat("),
                   fn("  async function hedgeTsxPanelEndeTick(")])
 lauf = r"""
@@ -68,8 +69,8 @@ async function fall(o){
     const offen = uhr >= o.posVon && uhr < o.posBis
     const flach = !offen && (uhr >= o.posBis || (o.vorFlach && uhr >= o.hedgeOpen && uhr < o.posVon))   // vorFlach: Konto flach zwischen Hedge-Open und Fill
     if(flach){ if(!flachSeit || konto !== K) flachSeit = messung; folge++ } else { flachSeit = 0; folge = 0 }
-    antwort = { ok: true, tabs: 1, script: '0.3.4', alter_s: (uhr - messung) / 1000 + 0.05,
-      stand: { ts: messung, konto: { kontonr: konto, abgekuerzt: false, liste_offen: false }, ausgeloggt: false,
+    antwort = { ok: true, tabs: 1, script: '0.3.5', alter_s: (uhr - messung) / 1000 + 0.05, ruhe_ab: (o.start - 600000) / 1000,   // AU2: Panel kennt die Seite seit 10 min
+      stand: { ts: messung, konto: { kontonr: konto, abgekuerzt: false, liste_offen: false }, ausgeloggt: false, karte_contract: 'MNQZ26',
                positionen: offen && konto === K ? [{ symbol: 'MNQZ6', wurzel: 'MNQ', richtung: 'buy', menge_zahl: 1 }] : [],
                flach: flach && konto === K, flach_folge: flach ? folge : 0, flach_seit: flach && konto === K ? flachSeit : null } }
     if(plan.mt5Baseline.hedge.status === 'offen') await hedgeTsxSchnellTick()
@@ -127,13 +128,14 @@ except Exception:
     sys.exit(1)
 f3, f9, kw, nie = e["f3d0c3e06"], e["f937e9256"], e["anderes_konto"], e["nie_gesehen"]
 fehler = 0
-for name, ok in (("3d0c3e06: Fusion < 2 s nach flach_seit (vorher 71,9 s)", f3["zu"] is not None and 0 <= f3["zu"] < 2),
+for name, ok in (# AU2 (02.12.2026): zwei flache Lesungen im Abstand 2–3 s (je Plan gestreut) → Fusion 2–3,5 s nach flach_seit (vorher ~0,2 s)
+                 ("3d0c3e06: Fusion 2–3,5 s nach flach_seit (vorher 71,9 s)", f3["zu"] is not None and 1.9 <= f3["zu"] < 3.5),
                  ("3d0c3e06: Master-Ende-Stempel = flach_seit des Auges", f3["stempel"] is not None and abs(f3["stempel"]) < 0.5),
-                 ("937e9256: Fusion < 2 s nach flach_seit, schon im eigenen Lauf (vorher nie)", f9["zu"] is not None and 0 <= f9["zu"] < 2),
+                 ("937e9256: Fusion 2–3,5 s nach flach_seit, schon im eigenen Lauf (Puls-Order außerhalb TopstepX sperrt nicht)", f9["zu"] is not None and 1.9 <= f9["zu"] < 3.5),
                  ("Auge zeigt anderes Konto: nie zu", kw["zu"] is None),
                  ("Master nie gesehen: nie zu", nie["zu"] is None),
                  ("Zweiter Lauf, Sichtung aus Lauf 1 (anderes Ticket), Konto vor dem Fill flach: nie vor dem Fill zu (Prüfer MUSS 2)", not e["zweiter_lauf"]["vor_fill"]),
-                 ("Zweiter Lauf: nach Fill + Flach trotzdem < 2 s zu", e["zweiter_lauf"]["zu"] is not None and 0 <= e["zweiter_lauf"]["zu"] < 2),
+                 ("Zweiter Lauf: nach Fill + Flach trotzdem 2–3,5 s zu", e["zweiter_lauf"]["zu"] is not None and 1.9 <= e["zweiter_lauf"]["zu"] < 3.5),
                  ("Panel-Schluss wie aus dem echten Ring (level_mt5/close, kein close_at) + Auge flach: Plan-Ende genau einmal (Prüfer MUSS 1)", e["panel_ende"]["ring"] == 1),
                  ("Panel-Schluss mit Grund master_ende_panel: Plan-Ende", e["panel_ende"]["panel_grund"] == 1),
                  ("kein Ende: eigener Close (close_at) / hand / planned / alter Lauf / final / anderer PC / > 15 min",
