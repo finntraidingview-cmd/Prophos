@@ -1736,6 +1736,39 @@
   #adm-pane-zm .zm-msgzeile.gut{color:var(--good)}
   #adm-pane-zm .zm-karte{margin-top:14px}
   #adm-pane-zm .zm-kopf{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  /* ZM1 Stufe 1 „Einrichten“ (02.12.2026): Liste je Person mit Ampel + Karte je Person mit vier Schritten — klare Titel, ein Satz, lesbare Spaltenköpfe */
+  .zm-einr-panel .zm-einr-ptitel{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .zm-einr-panel .zm-einr-ptitel b{font-size:15px;font-weight:650;color:var(--ink)}
+  .zm-einr-panel .zm-einr-ptitel span{font-size:12.5px;color:var(--sub);white-space:nowrap}
+  .zm-einr-satz{font-size:13px;color:var(--ink-2);line-height:1.45;margin:2px 0 10px}
+  .zm-einr-zeile{display:grid;grid-template-columns:12px minmax(110px,180px) minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-top:1px solid var(--border-soft);background:none;padding:9px 2px;font:inherit;color:var(--ink);cursor:pointer}
+  .zm-einr-zeile:hover{background:var(--surface-tint)}
+  .zm-einr-zeile .zm-ampel{width:9px;height:9px;border-radius:50%;background:var(--warn, #F79009)} .zm-einr-zeile.is-fertig .zm-ampel{background:var(--good)}
+  .zm-einr-zeile b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .zm-einr-zeile .zm-fehlt{font-size:12.5px;color:var(--sub);min-width:0} .zm-einr-zeile.is-fertig .zm-fehlt{color:var(--good)}
+  .zm-einr-zeile .zm-pfeil{font-size:12.5px;color:var(--violet);white-space:nowrap}
+  #adm-pane-zm .zm-einr{border:1px solid var(--border-soft);border-radius:14px;padding:12px 14px;margin:0 0 12px;background:var(--surface)}
+  #adm-pane-zm .zm-einr-kopf{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  #adm-pane-zm .zm-einr-kopf b{font-size:15px;font-weight:650}
+  #adm-pane-zm .zm-einr-schritt{border-top:1px solid var(--border-soft);padding:10px 0 4px;margin-top:8px}
+  #adm-pane-zm .zm-einr-st{display:flex;align-items:baseline;gap:8px;font-weight:600;font-size:13.5px;margin-bottom:6px}
+  #adm-pane-zm .zm-einr-st .zm-ok{font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;background:var(--good-bg, rgba(18,183,106,.1));color:var(--good)}
+  #adm-pane-zm .zm-einr-st .zm-offen{font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;background:var(--warn-bg, #FFFBEB);color:var(--warn-ink, #b45309)}
+  #adm-pane-zm .zm-einr-hilfe{font-size:12.5px;color:var(--sub);margin:-2px 0 8px;line-height:1.4}
+  #adm-pane-zm .zm-einr-tab{width:100%;border-collapse:collapse;font-size:13px}
+  #adm-pane-zm .zm-einr-tab th{font-size:12px;font-weight:600;color:var(--sub);text-align:left;padding:4px 6px;border-bottom:1px solid var(--border-soft)}
+  #adm-pane-zm .zm-einr-tab td{padding:6px;border-bottom:1px solid var(--border-soft);vertical-align:middle}
+  #adm-pane-zm .zm-einr-tab .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  #adm-pane-zm .zm-einr-tab input[type=number]{width:110px} #adm-pane-zm .zm-einr-tab select{max-width:220px}
+  #adm-pane-zm .zm-einr-marke{display:inline-block;margin-left:6px;font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 6px;background:var(--surface-tint);color:var(--sub)}
+  #adm-pane-zm .zm-einr-marke.doppelt{background:var(--warn-bg, #FFFBEB);color:var(--warn-ink, #b45309)}
+  #adm-pane-zm .zm-einr-vor{font-size:12px;color:var(--sub);white-space:nowrap}
+  @media (max-width: 640px){
+    .zm-einr-zeile{grid-template-columns:12px minmax(0,1fr) auto;grid-template-areas:"a n p" ". f f"} .zm-einr-zeile .zm-ampel{grid-area:a} .zm-einr-zeile b{grid-area:n} .zm-einr-zeile .zm-fehlt{grid-area:f} .zm-einr-zeile .zm-pfeil{grid-area:p}
+    #adm-pane-zm .zm-einr-tab th.m-weg,#adm-pane-zm .zm-einr-tab td.m-weg{display:none}
+    #adm-pane-zm .zm-einr-tab{display:block;overflow-x:auto} #adm-pane-zm .zm-einr-tab input[type=number]{width:96px}
+    #adm-pane-zm .zm-einr-tab .zm-einr-vor.chain{display:block;margin-top:2px}
+  }
   #adm-pane-zm .zm-kopf .panel-title{font-size:15px} #adm-pane-zm .zm-kopf .panel-sub{margin:0}
   #adm-pane-zm .zm-kopf .zm-neu-auf{margin-left:auto;padding:6px 11px;font-size:12.5px}
   #adm-pane-zm .zm-zeile{display:grid;grid-template-columns:22px minmax(0,1.5fr) 92px minmax(0,1.2fr) 150px 170px;gap:12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--border-soft)}
@@ -15417,6 +15450,14 @@
               <button type="button" class="btn btn-ghost" id="fs-abfrage-zu" style="padding:6px 11px">Schließen</button></div></div>
             <textarea id="fs-abfrage-text" class="fs-abfrage-text" readonly rows="10"></textarea>
           </div>
+          <!-- ZM1 STUFE 1 „EINRICHTEN“ (Finn 02.12.2026: „Jeder einzelne Kunde hat einmal seine Meta-Wallet mit den verschiedenen Zahlungsmitteln. Ich muss am
+               Anfang einmal für jeden einzelnen Kunden den jeweiligen Kontostand bestimmen … Wir ziehen es einmal jetzt richtig durch“): EINE Liste aller
+               Personen mit Ampel, Klick öffnet die Person mit der Einrichten-Karte (#zm-einr). Daten nur aus /admin/zahlungsmittel. -->
+          <div class="panel zm-einr-panel" id="zm-einr-panel" hidden>
+            <div class="zm-einr-ptitel"><b id="zm-einr-titel">Einrichten</b><span id="zm-einr-zaehler"></span></div>
+            <div class="zm-einr-satz">Einmal je Kunde: Anfangsstand jedes Zahlungsmittels am 01.12.2026, womit bei welcher Firma gekauft wird und wo die Payouts ankommen. Auf eine Person klicken.</div>
+            <div id="zm-einr-liste"></div>
+          </div>
           <div class="panel">
             <div class="panel-head">
               <div>
@@ -15440,6 +15481,8 @@
               <div class="zm-titel" id="zm-titel">–</div>
               <div class="zm-summe" id="zm-summe"></div>
             </div>
+            <!-- ZM1 Stufe 1: Einrichten-Karte dieser Person (vier Schritte), nur im Admin -->
+            <div id="zm-einr" class="zm-einr" hidden></div>
             <!-- FI5: dieselben Kacheln wie oben, nur für diese ID -->
             <div class="kpis zm-kpis" id="zm-kpis"></div>
             <div id="zm-msg" style="font-size:12.5px;color:var(--sub);padding:6px 2px" hidden></div>
@@ -25482,6 +25525,7 @@
       $('fs-stand-text').textContent = nFehlt ? `Konten zählen nur mit gesetztem Kontostand — ${nFehlt} ${nFehlt === 1 ? 'Zahlungsmittel' : 'Zahlungsmittel'} bei ${pFehlt} ${pFehlt === 1 ? 'Person' : 'Personen'} ohne Stand.` : ''
       fsAbfrage = alle.filter(g => !g.ohne && g.nFehlt).sort((a, b) => String(a.name).localeCompare(String(b.name), 'de'))
       if(!$('fs-abfrage-box').hidden) fsAbfrageFuellen()
+      try{ zmEinrListeRender() }catch(_){}   // ZM1 Stufe 1: Einrichten-Liste (zmDaten steht weiter unten — TDZ beim allerersten Zeichnen)
 
       const dist = $('fs-person-dist'); dist.innerHTML = ''
       const grand = alle.reduce((a, g) => a + Math.max(0, g.eur), 0)
@@ -26026,6 +26070,7 @@
       const msg = $('zm-msg')
       msg.hidden = !!zmDaten
       msg.textContent = zmDaten ? '' : zmFehler ? `Zahlungsmittel ${zmFehler}` : 'Lade …'
+      try{ zmEinrRender(uid) }catch(e){ console.warn('[zm1] Einrichten', e) }   // ZM1 Stufe 1: Einrichten-Karte dieser Person (nur Admin); try: TDZ beim allerersten Zeichnen
       const archiv = $('zm-archiv').checked
       const alle = (zmDaten?.zahlungsmittel || []).filter(z => String(z.user_id) === uid)
       const l = alle.filter(z => archiv || z.aktiv !== false)
@@ -26525,6 +26570,157 @@
     $('zm-ids')?.addEventListener('click', ev => {
       const b = ev.target.closest('[data-zm-fweg]'); if(!b) return
       b.disabled = true; zmFirmaSetzen(b.dataset.zmFweg, null)
+    })
+    /* ── ZM1 STUFE 1 „EINRICHTEN“ (Finn 02.12.2026: „Jeder einzelne Kunde hat einmal seine Meta-Wallet mit den verschiedenen Zahlungsmitteln. Ich muss am
+     * Anfang einmal für jeden einzelnen Kunden den jeweiligen Kontostand bestimmen, und wenn ich dann Accounts kaufe, wähle ich die jeweiligen Zahlungsmittel
+     * aus … Wir ziehen es einmal jetzt richtig durch.“) ── Vier Schritte je Person, alles über die vorhandenen Wege: (1) Zahlungsmittel (Anlegen = „+ Zahlungsmittel“,
+     * leere/doppelte archivieren = PATCH …/eintrag aktiv:false), (2) Anfangsstand am Stichtag 01.12.2026 (POST …/stand, bei Wallets der Chain-Stand als Vorschlag),
+     * (3) Standard je Firma (PATCH …/firma, nur Firmen, bei denen die Person Konten hat), (4) Payout-Eingang (PATCH …/eintrag payout_eingang — braucht die Spalte
+     * zahlungsmittel.payout_eingang; fehlt sie in den Daten, steht der Schritt als „wartet auf Backend“ und zählt nicht). Nur im Admin (nicht auf der Haupt-Seite). */
+    const ZM_STICHTAG = '2026-12-01'
+    let zmEinrOffen = ''   // user_id, deren Karte ausgeklappt ist, auch wenn sie schon fertig ist
+    const zmNormF = f => String(f || '').trim().toLowerCase()
+    function zmEinrDaten(uid){
+      const zms = (zmDaten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv !== false)
+      const firmen = ((zmDaten?.firmen || {})[uid] || []).slice().sort((a, b) => String(a).localeCompare(String(b), 'de'))
+      const std = (zmDaten?.firmen_std || {})[uid] || [], stdJe = new Map(std.map(r => [zmNormF(r.firma), String(r.zahlungsmittel_id)]))
+      const peDa = (zmDaten?.zahlungsmittel || []).some(z => 'payout_eingang' in z)
+      return { zms, firmen, stdJe, peDa }
+    }
+    // „leer“ = nie benutzt: keine Buchung, kein Stand, Wallet ohne nennenswerten Bestand; „doppelt“ = gleicher Name zweimal bei derselben Person
+    function zmEinrLeer(z){
+      if(Number(z.buchungen) > 0 || z.stand) return false
+      if(z.art === 'wallet'){ const sd = zmSaldo(z); return !(Number(sd?.wert) >= 1) }
+      return true
+    }
+    // REIN RECHNEND (Test-Haken): Stand einer Person → { schritte: [{ k, ok: true|false|null, text }], fertig }
+    function zmEinrStatus(uid){
+      const { zms, firmen, stdJe, peDa } = zmEinrDaten(uid)
+      const ohneStand = zms.filter(z => !z.stand)
+      const firmenOffen = firmen.filter(f => !stdJe.has(zmNormF(f)) || !zms.some(z => String(z.id) === stdJe.get(zmNormF(f))))
+      const pe = zms.find(z => z.payout_eingang === true)
+      const s = [
+        { k: 'zm', ok: zms.length > 0, text: zms.length ? `${zms.length} Zahlungsmittel` : 'noch kein Zahlungsmittel' },
+        { k: 'stand', ok: zms.length > 0 && !ohneStand.length, text: !zms.length ? 'Anfangsstand' : ohneStand.length ? `Anfangsstand fehlt bei ${ohneStand.length}` : 'Anfangsstand gesetzt' },
+        { k: 'firma', ok: !firmenOffen.length, text: firmenOffen.length ? `Zahlungsmittel fehlt für ${firmenOffen.length} ${firmenOffen.length === 1 ? 'Firma' : 'Firmen'}` : (firmen.length ? 'jede Firma hat ihr Zahlungsmittel' : 'noch keine Firma') },
+        { k: 'payout', ok: peDa ? !!pe : null, text: !peDa ? 'Payout-Eingang: wartet auf Backend' : pe ? 'Payout-Eingang: ' + pe.name : 'Payout-Eingang fehlt' }
+      ]
+      return { schritte: s, fertig: s.every(x => x.ok !== false) }
+    }
+    window._zmEinrStatus = zmEinrStatus
+    // Übersicht: „Einrichten · x von n Personen fertig“ — offene oben, dann alphabetisch
+    function zmEinrListeRender(){
+      const panel = $('zm-einr-panel'); if(!panel) return
+      let ro = false; try{ ro = zmFinRo || zmFinAn }catch(_){}
+      const personen = (zmDaten?.personen || []).filter(p => !(zmDaten?.ids_aus || []).includes(p.user_id))
+      panel.hidden = !zmDaten || ro || !personen.length
+      if(panel.hidden) return
+      const st = personen.map(p => ({ p, s: zmEinrStatus(p.user_id) }))
+      const nF = st.filter(x => x.s.fertig).length
+      $('zm-einr-titel').textContent = `Einrichten · ${nF} von ${st.length} ${st.length === 1 ? 'Person' : 'Personen'} fertig`
+      $('zm-einr-zaehler').textContent = nF === st.length ? 'alle eingerichtet ✓' : `${st.length - nF} offen`
+      st.sort((a, b) => (a.s.fertig ? 1 : 0) - (b.s.fertig ? 1 : 0) || String(a.p.name).localeCompare(String(b.p.name), 'de'))
+      $('zm-einr-liste').innerHTML = st.map(({ p, s }) => {
+        const fehlt = s.schritte.filter(x => x.ok === false).map(x => x.text)
+        return `<button type="button" class="zm-einr-zeile${s.fertig ? ' is-fertig' : ''}" data-zm-einr-uid="${zmEsc(p.user_id)}"><span class="zm-ampel"></span><b>${zmEsc(p.name)}</b>`
+          + `<span class="zm-fehlt">${s.fertig ? 'eingerichtet ✓' : 'fehlt: ' + zmEsc(fehlt.join(' · '))}</span><span class="zm-pfeil">${s.fertig ? 'ansehen' : 'einrichten'} →</span></button>`
+      }).join('')
+    }
+    $('zm-einr-liste')?.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-zm-einr-uid]'); if(!b) return
+      const uid = b.dataset.zmEinrUid
+      zmEinrOffen = uid
+      if(zmDetail !== uid) window._fsDetailOeffnen(uid); else fsRender()
+      setTimeout(() => $('zm-einr')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60)
+    })
+    // Karte der offenen Person: vier Schritte; fertig → eine Zeile „eingerichtet ✓“ mit „anzeigen“
+    function zmEinrRender(uid){
+      const box = $('zm-einr'); if(!box) return
+      if(!zmDaten || zmFinAn || zmFinRo || !uid){ box.hidden = true; box.innerHTML = ''; return }
+      // offenes Eingabefeld übersteht das Neuzeichnen (Live-Bestände zeichnen laufend neu)
+      const fokus = document.activeElement && box.contains(document.activeElement) && document.activeElement.matches('input[data-zm-einr-betrag]') ? document.activeElement.dataset.zmEinrBetrag : ''
+      const werte = {}; box.querySelectorAll('input[data-zm-einr-betrag]').forEach(i => { if(i.value !== '') werte[i.dataset.zmEinrBetrag] = i.value })
+      const s = zmEinrStatus(uid), { zms, firmen, stdJe, peDa } = zmEinrDaten(uid)
+      const name = (zmDaten.personen || []).find(p => p.user_id === uid)?.name || uid.slice(0, 8)
+      box.hidden = false
+      if(s.fertig && zmEinrOffen !== uid){
+        box.innerHTML = `<div class="zm-einr-kopf"><b>Einrichten · ${zmEsc(name)}</b><span><span class="zm-einr-marke" style="background:var(--good-bg, rgba(18,183,106,.1));color:var(--good)">eingerichtet ✓</span> <button type="button" class="btn btn-ghost" data-zm-einr-auf style="padding:4px 10px">anzeigen</button></span></div>`
+        return
+      }
+      const ok = x => x.ok === true ? '<span class="zm-ok">erledigt</span>' : x.ok === null ? '<span class="zm-einr-marke">wartet auf Backend</span>' : '<span class="zm-offen">offen</span>'
+      const sch = k => s.schritte.find(x => x.k === k)
+      const namen = new Map(); zms.forEach(z => namen.set(zmNormF(z.name), (namen.get(zmNormF(z.name)) || 0) + 1))
+      const zmName = z => `${zmEsc(z.name)} <span class="zm-einr-vor">${z.art === 'wallet' ? 'Wallet' : 'Konto'} · ${zmEsc(z.waehrung || '')}</span>`
+      const tag = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? `${m[3]}.${m[2]}.${m[1]}` : '–' }
+      // (1) Zahlungsmittel
+      const s1 = `<div class="zm-einr-schritt"><div class="zm-einr-st">1 · Zahlungsmittel von ${zmEsc(name)} ${ok(sch('zm'))}</div>
+        <div class="zm-einr-hilfe">Alles, womit ${zmEsc(name)} zahlt oder Geld bekommt: Meta-Wallet(s), Bank, Börse … Leere oder doppelte archivieren, damit nur echte übrig bleiben.</div>
+        ${zms.length ? `<table class="zm-einr-tab"><tr><th>Name</th><th class="m-weg">Buchungen</th><th></th></tr>${zms.map(z => {
+          const leer = zmEinrLeer(z), doppelt = (namen.get(zmNormF(z.name)) || 0) > 1
+          return `<tr><td>${zmName(z)}${z.standard ? ' <span class="zm-einr-marke" title="allgemeiner Standard">★</span>' : ''}${leer ? '<span class="zm-einr-marke">leer</span>' : ''}${doppelt ? '<span class="zm-einr-marke doppelt">doppelt</span>' : ''}</td>
+            <td class="r m-weg">${Number(z.buchungen) || 0}</td><td class="r">${leer && !z.standard ? `<button type="button" class="btn btn-ghost" data-zm-einr-arch="${zmEsc(z.id)}" style="padding:4px 10px">archivieren</button>` : ''}</td></tr>` }).join('')}</table>` : ''}
+        <div style="margin-top:8px"><button type="button" class="btn btn-ghost" data-zm-einr-neu style="padding:5px 11px">+ Zahlungsmittel anlegen</button></div></div>`
+      // (2) Anfangsstand am Stichtag
+      const s2 = `<div class="zm-einr-schritt"><div class="zm-einr-st">2 · Anfangsstand am 01.12.2026 ${ok(sch('stand'))}</div>
+        <div class="zm-einr-hilfe">Wie viel lag am 01.12.2026 abends auf jedem Zahlungsmittel? Ab da rechnet Prophos alle Käufe und Payouts selbst weiter.</div>
+        ${zms.length ? `<table class="zm-einr-tab"><tr><th>Zahlungsmittel</th><th class="m-weg">Stand jetzt</th><th>Anfangsstand</th><th></th></tr>${zms.map(z => {
+          const sd = z.art === 'wallet' ? zmSaldo(z) : null, vor = sd && sd.wert != null ? Math.round(Number(sd.wert) * 100) / 100 : null
+          const w = z.waehrung === 'EUR+USD' ? 'EUR' : (z.waehrung || 'EUR')
+          return `<tr><td>${zmName(z)}</td><td class="m-weg">${z.stand ? `${zmEsc(zmGeld(z.stand.betrag, z.stand.waehrung || w))} <span class="zm-einr-vor">am ${zmEsc(tag(z.stand.stichtag))}</span>` : '<span class="zm-einr-vor">noch keiner</span>'}</td>
+            <td><input type="number" step="0.01" data-zm-einr-betrag="${zmEsc(z.id)}" value="${zmEsc(werte[z.id] ?? '')}" placeholder="${vor != null ? zmEsc(String(vor)) : '0,00'}"> ${zmEsc(w)}${vor != null ? ` <span class="zm-einr-vor chain" title="Bestand laut Chain gerade eben">Chain: ${zmEsc(zmGeld(vor, 'USDT'))}</span>` : ''}</td>
+            <td class="r"><button type="button" class="btn btn-primary" data-zm-einr-stand="${zmEsc(z.id)}" style="padding:4px 10px">${z.stand ? 'ändern' : 'setzen'}</button></td></tr>` }).join('')}</table>` : '<div class="zm-einr-hilfe">Erst ein Zahlungsmittel anlegen.</div>'}</div>`
+      // (3) Standard je Firma (nur Firmen mit Konten dieser Person)
+      const s3 = `<div class="zm-einr-schritt"><div class="zm-einr-st">3 · Womit kauft ${zmEsc(name)} bei welcher Firma? ${ok(sch('firma'))}</div>
+        <div class="zm-einr-hilfe">Einmal festlegen — jeder Kauf dieser Firma bucht dann automatisch auf dieses Zahlungsmittel. Beim Kauf bleibt es änderbar.</div>
+        ${firmen.length && zms.length ? `<table class="zm-einr-tab"><tr><th>Firma</th><th>bezahlt mit</th></tr>${firmen.map(f => {
+          const cur = stdJe.get(zmNormF(f)) || ''
+          return `<tr><td>${zmEsc(f)}</td><td><select data-zm-einr-firma="${zmEsc(f)}"><option value=""${cur ? '' : ' selected'}>— wählen —</option>${zms.map(z => `<option value="${zmEsc(z.id)}"${String(z.id) === cur ? ' selected' : ''}>${zmEsc(z.name)}</option>`).join('')}</select></td></tr>` }).join('')}</table>`
+          : `<div class="zm-einr-hilfe">${!firmen.length ? 'Noch keine Firma mit Konten bei dieser Person.' : 'Erst ein Zahlungsmittel anlegen.'}</div>`}</div>`
+      // (4) Payout-Eingang
+      const pe = zms.find(z => z.payout_eingang === true)
+      const s4 = `<div class="zm-einr-schritt"><div class="zm-einr-st">4 · Wo kommen die Payouts von ${zmEsc(name)} an? ${ok(sch('payout'))}</div>
+        <div class="zm-einr-hilfe">Dieses Zahlungsmittel wird beim Eintragen „Payout erhalten“ vorgeschlagen.</div>
+        ${!peDa ? '<div class="zm-einr-hilfe">Kommt mit dem nächsten Backend-Stand (Feld „Payout-Eingang“ am Zahlungsmittel).</div>'
+          : zms.length ? `<select data-zm-einr-pe><option value=""${pe ? '' : ' selected'}>— wählen —</option>${zms.map(z => `<option value="${zmEsc(z.id)}"${pe && String(pe.id) === String(z.id) ? ' selected' : ''}>${zmEsc(z.name)}</option>`).join('')}</select>`
+          : '<div class="zm-einr-hilfe">Erst ein Zahlungsmittel anlegen.</div>'}</div>`
+      const nOk = s.schritte.filter(x => x.ok === true).length, nZ = s.schritte.filter(x => x.ok !== null).length
+      box.innerHTML = `<div class="zm-einr-kopf"><b>Einrichten · ${zmEsc(name)}</b><span class="zm-einr-vor">${nOk} von ${nZ} Schritten erledigt${s.fertig ? ` · <button type="button" class="btn btn-ghost" data-zm-einr-zu style="padding:3px 9px">einklappen</button>` : ''}</span></div>` + s1 + s2 + s3 + s4
+      if(fokus){ const i = box.querySelector(`input[data-zm-einr-betrag="${CSS.escape(fokus)}"]`); if(i){ i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length) }catch(_){} } }
+    }
+    window._zmEinrRender = zmEinrRender
+    $('zm-einr')?.addEventListener('click', async ev => {
+      const t = ev.target.closest('[data-zm-einr-auf],[data-zm-einr-zu],[data-zm-einr-neu],[data-zm-einr-arch],[data-zm-einr-stand]'); if(!t || zmFinRo || zmFinAn) return
+      if('zmEinrAuf' in t.dataset){ zmEinrOffen = zmDetail; zmRender(); return }
+      if('zmEinrZu' in t.dataset){ zmEinrOffen = ''; zmRender(); return }
+      if('zmEinrNeu' in t.dataset){ zmNeuAuf(''); return }
+      if('zmEinrArch' in t.dataset){
+        const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === t.dataset.zmEinrArch); if(!z) return
+        if(!confirm(`„${z.name}“ archivieren? Es verschwindet aus der Auswahl beim Kauf; Buchungen bleiben erhalten.`)) return
+        t.disabled = true; const okA = await zmSenden('PATCH', { id: z.id, aktiv: false }, `„${z.name}“ archiviert.`); if(!okA) t.disabled = false
+        return
+      }
+      if('zmEinrStand' in t.dataset){
+        const zid = t.dataset.zmEinrStand, inp = $('zm-einr').querySelector(`input[data-zm-einr-betrag="${CSS.escape(zid)}"]`)
+        const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zid); if(!z || !inp) return
+        const wert = inp.value !== '' ? inp.value : (inp.placeholder && inp.placeholder !== '0,00' ? inp.placeholder : '')
+        if(wert === ''){ $('zm-l-msg').className = 'zm-msgzeile'; $('zm-l-msg').textContent = `„${z.name}“: Anfangsstand eintragen (0 ist erlaubt).`; inp.focus(); return }
+        t.disabled = true
+        const okS = await zmStandSenden('POST', { zahlungsmittel_id: zid, betrag: wert, stichtag: ZM_STICHTAG, notiz: 'Anfangsstand (Einrichten ZM1)' }, `„${z.name}“: Anfangsstand am 01.12.2026 gesetzt.`)
+        if(!okS) t.disabled = false
+      }
+    })
+    $('zm-einr')?.addEventListener('change', async ev => {
+      if(zmFinRo || zmFinAn) return
+      const f = ev.target.closest('[data-zm-einr-firma]')
+      if(f){ if(!f.value) return; f.disabled = true; await zmFirmaSetzen(f.dataset.zmEinrFirma, f.value); return }
+      const p = ev.target.closest('[data-zm-einr-pe]')
+      if(p){ if(!p.value) return; p.disabled = true
+        const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === p.value)
+        const okP = await zmSenden('PATCH', { id: p.value, payout_eingang: true }, `Payouts kommen auf „${z?.name || 'Zahlungsmittel'}“ an.`); if(!okP) p.disabled = false }
+    })
+    $('zm-einr')?.addEventListener('keydown', ev => {
+      const i = ev.target.closest?.('input[data-zm-einr-betrag]'); if(!i || ev.key !== 'Enter') return
+      ev.preventDefault(); $('zm-einr').querySelector(`[data-zm-einr-stand="${CSS.escape(i.dataset.zmEinrBetrag)}"]`)?.click()
     })
     // FI6: eigene Verdrahtung der Payout-Zeilen
     $('zm-payouts')?.addEventListener('click', async ev => {
