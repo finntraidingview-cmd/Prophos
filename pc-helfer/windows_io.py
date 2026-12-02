@@ -517,6 +517,22 @@ def chrome_pfad():
     return None
 
 
+def ki_chrome_einstellungen_setzen():
+    """Vorbereitung Stufe 2: im KI-Chrome-Profil (nur dort) „vor jedem Download fragen“ + Download-Ordner, den es nicht gibt (helfer_kern.
+    ki_chrome_einstellungen). Läuft das KI-Chrome schon, überschreibt es Preferences beim Beenden — darum vor JEDEM Start neu gesetzt."""
+    import json
+    pfad = os.path.join(KI_CHROME_PROFIL, "Default", "Preferences")
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            roh = json.load(f)
+    except (OSError, ValueError):
+        roh = {}
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    with open(pfad + ".neu", "w", encoding="utf-8") as f:
+        json.dump(K.ki_chrome_einstellungen(roh), f)
+    os.replace(pfad + ".neu", pfad)
+
+
 def url_oeffnen(url):
     """S3: NIE os.startfile (könnte im Puls-Chrome landen). Eigenes Chrome-Profil %LOCALAPPDATA%\\Prophos\\ki-chrome, neues Fenster,
     ohne Debug-Port. Adresse vorher von helfer_kern.url_erlaubt geprüft."""
@@ -528,6 +544,7 @@ def url_oeffnen(url):
     if not exe:
         raise RuntimeError("Google Chrome nicht gefunden — url_oeffnen geht nur im eigenen KI-Chrome")
     os.makedirs(KI_CHROME_PROFIL, exist_ok=True)
+    ki_chrome_einstellungen_setzen()
     subprocess.Popen([exe, "--user-data-dir=" + KI_CHROME_PROFIL, "--no-first-run", "--new-window", url], close_fds=True)
 
 

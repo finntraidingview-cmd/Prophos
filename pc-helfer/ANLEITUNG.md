@@ -1,6 +1,6 @@
 # KI-Helfer Version 0: Test am PC von Finn
 
-Stand 02.12.2026 (KA3, Version 0.5.0).
+Stand 02.12.2026 (KA3, Version 0.5.1).
 
 **Was es ist:** ein kleines Programm auf dem Windows-PC. Es macht Bildschirmfotos und bewegt die echte Maus und Tastatur, aber nur genau den einen Schritt, den Prophos gerade schickt. Es denkt nicht selbst und kennt keine Firmen.
 
@@ -13,13 +13,19 @@ Stand 02.12.2026 (KA3, Version 0.5.0).
 - Es tippt nicht, wenn ein Passwort-, Code- oder Kartenfeld aktiv ist. **Einfügen (Strg+V, Umschalt+Einfg) ist immer gesperrt**, denn die Zwischenablage kann Zugangsdaten enthalten.
 - **Browser:** Klicken und Tippen geht nur im eigenen KI-Chrome (Profil `%LOCALAPPDATA%\Prophos\ki-chrome`). Das **Puls-Chrome ist ganz gesperrt**, egal welcher Tab vorn ist; erkannt wird es am Profil bzw. am Debug-Port 9333, nicht am Titel. Jedes andere Browser-Fenster und jedes Fenster, das sich nicht sicher zuordnen lässt, ist ebenfalls gesperrt.
 - **Adressen** öffnet er nur im KI-Chrome und nie TradingView, TopstepX, Tradovate, Fusion oder MetaTrader.
+- **Downloads und Datei-Dialoge:** Im KI-Chrome fragt Chrome vor jedem Download nach dem Speicherort. In Datei-Dialogen (Speichern unter, Öffnen, Hochladen) klickt und tippt der Helfer nie (Kürzel `dateidialog`). Ein Download bleibt also stehen, bis ein Mensch entscheidet. Das gilt nur für das KI-Chrome-Profil, nicht für das Puls-Chrome oder Finns Chrome.
 - **Tippen:** höchstens 60 Zeichen je Schritt, kein Enter und kein Tab im Text (dafür gibt es eine eigene Taste).
 - **Passwortfelder:** Kann er nicht erkennen, ob ein Passwortfeld aktiv ist, tippt er nur, wenn der Kopf ausdrücklich „kein Passwortfeld“ angibt.
 - **Prüfung:** vor JEDEM Klick, jeder Taste, jedem Zeichen und jedem Mausrad-Schritt neu.
 - **Erlaubte Aktionen legt nur dieser PC fest:** Standard sind Foto, Maus bewegen, Klick, Doppelklick, Scrollen, Warten und Adresse öffnen. **Tippen, Tasten und Rechtsklick sind aus.** Einschalten geht nur in der Datei `ki_helfer_config.json` am PC (siehe Abschnitt 5); Prophos kann das nicht ändern.
 - Er arbeitet nie, solange Prophos den PC sperrt, das Panel einen Lauf meldet (jeder TradingView-/TopstepX-Lauf von Puls, MT5-Orders, Polar, K3), der Bildschirm gesperrt ist oder jemand anderes Eingaben macht (du, Parsec oder Puls selbst). **Ohne laufendes Panel tut er nichts**, weil er dann nicht weiß, ob Puls arbeitet.
 
-**Test-PC:** „Finn+Pascal“ (**pc-2zc2we**). Dort laufen Puls-Chrome und Echo. Heute gab es 95 Puls-Läufe, der letzte um 07:44 UTC, der PC war um 08:32 UTC zuletzt aktiv. Die Probe also nur machen, wenn in Prophos in der nächsten Stunde **kein Start** auf diesem PC steht.
+**Test-PC:** „Finn+Pascal“ (**pc-2zc2we**). Dort laufen Puls-Chrome und Echo. Die Probe also nur machen, wenn in Prophos in der nächsten Stunde **kein Start** auf diesem PC steht.
+
+**Voraussetzung:** Python mit **comtypes** (kommt mit pywinauto, auf den Prophos-PCs installiert).
+- Ohne comtypes erkennt der Helfer Passwortfelder im Browser nicht und kann die Adresse des KI-Chrome nicht lesen. Die Adresse bleibt dann leer, und jeder Klick im KI-Chrome endet beim Kopf in „braucht Finn“.
+- Für Stufe 1 (nur beobachten) ist comtypes nicht nötig.
+- Pillow ist optional; ohne Pillow schickt der Helfer PNG statt JPEG.
 
 ---
 

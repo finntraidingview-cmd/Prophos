@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -440,7 +440,36 @@ def fenster_sperre(titel, prozess, cfg=None, art=None):
         return "shell", f"Shell-Werkzeug ({p or '?'} · „{str(titel or '')[:40]}“) — dort klickt/tippt der Helfer nie"
     if p in SYSTEM_PROZESSE or any(re.search(m, t, re.I) for m in SYSTEM_TITEL_MUSTER):
         return "system", f"System-Werkzeug ({p or '?'} · „{str(titel or '')[:40]}“) — dort klickt/tippt der Helfer nie"
+    if dateidialog(titel):
+        return "dateidialog", f"Datei-Dialog „{str(titel or '')[:40]}“ — Download/Upload entscheidet nur ein Mensch"
     return "", ""
+
+
+# Prüfer-Auflage zu 4b0bd247 (Vorbereitung Stufe 2): Datei-Dialoge (Speichern/Öffnen/Hochladen) sind gesperrt — dort könnte ein Download landen
+# oder eine Datei hochgeladen werden. Kürzel dateidialog.
+DATEIDIALOG_TITEL = (r"^(speichern unter|save as|speichern|save|öffnen|open|datei öffnen|open file|datei hochladen|file upload|"
+                     r"datei zum hochladen auswählen|choose file to upload|durchsuchen|browse|ordner auswählen|select folder)$",)
+
+
+def dateidialog(titel):
+    """REIN RECHNEND: ist dieser Fenstertitel ein Datei-Dialog (Speichern/Öffnen/Hochladen)?"""
+    t = str(titel or "").strip()
+    return bool(t) and any(re.search(m, t, re.I) for m in DATEIDIALOG_TITEL)
+
+
+def ki_chrome_einstellungen(roh):
+    """REIN RECHNEND (Vorbereitung Stufe 2): Preferences des KI-Chrome-Profils → dieselben mit erzwungenem „vor jedem Download fragen“ und einem
+    Download-Ordner, den es nicht gibt. Jeder Download öffnet damit einen Speichern-Dialog — und in Datei-Dialogen klickt/tippt der Helfer nie
+    (Kürzel dateidialog), der Download bleibt also stehen, bis ein Mensch entscheidet. Bewusst KEINE Chrome-Richtlinie in der Registry: die gälte für
+    jedes Chrome-Profil des PCs, auch das Puls-Chrome."""
+    d = dict(roh) if isinstance(roh, dict) else {}
+    dl = dict(d.get("download") or {}) if isinstance(d.get("download"), dict) else {}
+    dl.update({"prompt_for_download": True, "directory_upgrade": True, "default_directory": "Z:\\ki-downloads-gesperrt"})
+    d["download"] = dl
+    sv = dict(d.get("savefile") or {}) if isinstance(d.get("savefile"), dict) else {}
+    sv["default_directory"] = "Z:\\ki-downloads-gesperrt"
+    d["savefile"] = sv
+    return d
 
 
 def handels_fenster(titel, prozess, cfg=None, art=None):
@@ -699,6 +728,7 @@ VERWEIGERUNG = {
     "handelsfenster": "Handels-Fenster, Puls-Chrome oder fremder/unklarer Browser vorn oder unter dem Ziel",
     "shell": "Konsole/Shell (cmd, PowerShell, Terminal, Python, Ausführen-Dialog, Explorer) vorn oder unter dem Ziel",
     "system": "System-Werkzeug (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …) vorn oder unter dem Ziel",
+    "dateidialog": "Datei-Dialog (Speichern unter, Öffnen, Hochladen) vorn oder unter dem Ziel",
     "passwort": "Passwort-/Code-/Kartenfeld hat den Fokus",
     "passwort_unklar": "nicht erkennbar, ob ein Passwortfeld den Fokus hat (ohne kein_passwortfeld vom Kopf)",
     "fehler": "unerwarteter Fehler beim Ausführen",

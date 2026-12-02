@@ -245,6 +245,20 @@ def t_pruefen():
           and K.sperre_entscheid(dict(basis, titel_vorn="Eingabeaufforderung", prozess_vorn="cmd.exe", art_vorn="kein_browser"),
                                  {"typ": "tippen", "text": "dir", "kein_passwortfeld": True}, jetzt)[1] == "shell",
           "KA3e: Sperre vorn UND unter dem Ziel mit Kürzel shell/system")
+    check(K.fenster_sperre("Speichern unter", "chrome.exe", {}, "ki_browser")[0] == "dateidialog"
+          and K.fenster_sperre("Open", "chrome.exe", {}, "ki_browser")[0] == "dateidialog"
+          and K.fenster_sperre("Datei zum Hochladen auswählen", "chrome.exe", {}, "ki_browser")[0] == "dateidialog"
+          and K.fenster_sperre("FundedNext – Dashboard", "chrome.exe", {}, "ki_browser")[0] == ""
+          and K.fenster_sperre("Speichern unter – Wikipedia", "chrome.exe", {}, "ki_browser")[0] == "",
+          "Auflage Stufe 2: Datei-Dialoge (Speichern/Öffnen/Hochladen) im KI-Chrome → dateidialog; Seitentitel mit dem Wort frei")
+    pref = K.ki_chrome_einstellungen({"profile": {"name": "KI"}, "download": {"prompt_for_download": False, "default_directory": "C:\\Users\\x\\Downloads"}})
+    check(pref["profile"] == {"name": "KI"} and pref["download"]["prompt_for_download"] is True
+          and pref["download"]["default_directory"].endswith("ki-downloads-gesperrt") and pref["savefile"]["default_directory"].endswith("ki-downloads-gesperrt")
+          and K.ki_chrome_einstellungen(None)["download"]["prompt_for_download"] is True,
+          "Auflage Stufe 2: KI-Chrome-Profil fragt vor jedem Download, Ordner gesperrt, übrige Einstellungen bleiben")
+    wsrc2 = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+    check("ki_chrome_einstellungen_setzen()" in wsrc2 and "HKEY" not in wsrc2 and "winreg" not in wsrc2,
+          "Auflage Stufe 2: Einstellung vor jedem KI-Chrome-Start, keine Registry-Richtlinie (gälte für das Puls-Chrome mit)")
     tg = lambda t: K.taste_gesperrt(t)
     check(tg("win") and tg("win+r") and tg("super+r") and tg("Super") and tg("cmd+e") and tg("win+d"),
           "KA3e: jede Kombination mit der Windows-Taste gesperrt (auch super/cmd)")

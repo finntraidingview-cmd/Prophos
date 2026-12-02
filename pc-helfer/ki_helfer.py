@@ -212,7 +212,7 @@ class Helfer:
         if not code and px is not None:
             tz, pz, az = self.io.fenster_bei(px, py)
             code, g = K.fenster_sperre(tz, pz, self.cfg, az)
-        if code:                                                        # handelsfenster | shell | system (KA3e)
+        if code:                                                        # handelsfenster | shell | system | dateidialog
             raise Abbruch(code, g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
         if passwort:
             ok, code, grund = K.passwort_entscheid(self.io.passwortfeld(), self.io.fokus_art(), aktion)
@@ -415,7 +415,7 @@ class Helfer:
         ok, code, grund = K.sperre_entscheid(self.lage(aktion), aktion, self.uhr(), self.cfg)
         if not ok:
             self.log(f"Schritt {sid} gesperrt ({code}): {grund}")
-            self._melden_sicher(sid, False, grund, code, code in ("handelsfenster", "shell", "system", "fenster_unbekannt", "passwort", "frei_alt"))
+            self._melden_sicher(sid, False, grund, code, code in ("handelsfenster", "shell", "system", "dateidialog", "fenster_unbekannt", "passwort", "frei_alt"))
             if code == "mensch":
                 self._status("mensch")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
@@ -434,7 +434,7 @@ class Helfer:
                 self.mensch_bis = self.uhr() + K.gestreut(K.MENSCH_PAUSE_S, self.rnd)
                 self._status("mensch")
             self.log(f"Schritt {sid} abgebrochen ({a.code}): {a.grund}")
-            self._melden_sicher(sid, False, a.grund, a.code, a.code in ("handelsfenster", "shell", "system", "fenster_unbekannt", "passwort"))
+            self._melden_sicher(sid, False, a.grund, a.code, a.code in ("handelsfenster", "shell", "system", "dateidialog", "fenster_unbekannt", "passwort"))
         except Exception as e:
             self._loslassen()
             self.log(f"Schritt {sid} Fehler: {type(e).__name__}: {e}")
