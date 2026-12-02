@@ -109,7 +109,8 @@ def browser_cfg_ergaenzen(cfg, mt5_cfg, local_state):
     except Exception:
         profile = {}
     e, p, tabu, hinweis = K.browser_freigabe_bauen(cfg.pop("_erlaubte_browser_roh", None), cfg.pop("_chrome_profil_roh", None), mt5_cfg, profile)
-    cfg.update(erlaubte_browser=e, chrome_profil=p, chrome_tabu=tabu, browser_hinweis=hinweis)
+    # KA5c: „Default“ ohne tv_chrome_profil in einer Bot-Config → nur, solange das Puls-Chrome im eigenen Datenordner erkannt wird (vor jeder Eingabe)
+    cfg.update(erlaubte_browser=e, chrome_profil=p, chrome_tabu=tabu, browser_hinweis=hinweis, puls_eigen_noetig=bool(p) and K.puls_bedingung(p, mt5_cfg, profile))
     return cfg
 
 
@@ -117,7 +118,10 @@ def cfg_lesen(ordner):
     """ki_helfer_config.json (optional): Sperrliste und gesperrte Tasten nur ERWEITERN; mt5_ordner/backend; KA5 erlaubte_browser + chrome_profil."""
     c = _cfg_roh(ordner)
     cfg = _cfg_aus(c)
-    return browser_cfg_ergaenzen(cfg, _json_datei(os.path.join(cfg["mt5_ordner"], "config.json")),
+    import glob
+    bot = [_json_datei(f) for f in [os.path.join(cfg["mt5_ordner"], "config.json")] + sorted(glob.glob(os.path.join(cfg["mt5_ordner"], "config-*.json")))]
+    cfg["puls_im_eigenen_chrome"] = c.get("puls_im_eigenen_chrome") is True   # KA5c: ausdrückliche Bestätigung am PC (nur lokal)
+    return browser_cfg_ergaenzen(cfg, bot,
                                  _json_datei(os.path.join(os.environ.get("LOCALAPPDATA") or "", "Google", "Chrome", "User Data", "Local State")))
 
 
@@ -224,6 +228,7 @@ class Helfer:
             l["titel_vorn"], l["prozess_vorn"], l["art_vorn"] = self.io.fenster_vorn()
             if l["art_vorn"] == "browser_fremd":   # KA5: Fenster-Kennung, Profil und Adresse des aktiven Tabs im normalen Chrome
                 l["hwnd_vorn"], l["profil_vorn"] = self._kennung_vorn()
+                l["puls_eigen"] = self._puls_eigen()
                 l["adresse_vorn"] = self._adresse(("browser_fremd",))
             if typ in K.MIT_KOORDINATEN and self.foto and self.bild:
                 try:
@@ -253,7 +258,7 @@ class Helfer:
             code, g = K.fenster_sperre(tz, pz, self.cfg, az)
         if not code and "browser_fremd" in (av, az):                   # KA5: normales Chrome — Fenster, Profil, Adresse unmittelbar vor der Eingabe
             hv, pv_ = self._kennung_vorn()
-            code, g = K.fremd_fenster_pruefen({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_,
+            code, g = K.fremd_fenster_pruefen({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_, "puls_eigen": self._puls_eigen(),
                                                "hwnd_ziel": self._kennung_bei(px, py)[0] if px is not None else None,
                                                "adresse_vorn": self._adresse(("browser_fremd",))}, self.cfg, mit_adresse=fremd_adresse)
         if code:                                                        # handelsfenster | shell | system | dateidialog | domain_nicht_erlaubt
@@ -313,6 +318,9 @@ class Helfer:
             code, g = K.url_ziel_pruefen(u_, K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("erlaubte_domains"))
             if code:
                 raise Abbruch(code, g)
+            if K.url_ziel(self.cfg.get("erlaubte_browser")) == "browser_fremd" and self.cfg.get("puls_eigen_noetig") \
+                    and not (self.cfg.get("puls_im_eigenen_chrome") is True or self._puls_eigen()):   # KA5c: Default nur mit Puls im eigenen Chrome
+                raise Abbruch("handelsfenster", "Profil default nur, wenn das Puls-Chrome im eigenen Datenordner läuft — Adresse nicht geöffnet")
             self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")), K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("chrome_profil") or "")
             return
         if typ == "tippen":
@@ -411,12 +419,19 @@ class Helfer:
         if body["browser_erlaubt"] and body.get("fenster_art") == "browser_fremd":   # Gegenblick 2/3: nur wenn Fenster, Profil und Adresse passen
             hv, pv_ = self._kennung_vorn()
             pz = self._ziel or self.io.cursor()
-            if K.fremd_fenster_pruefen({"art_vorn": "browser_fremd", "art_ziel": body.get("ziel_art"), "hwnd_vorn": hv, "profil_vorn": pv_,
+            if K.fremd_fenster_pruefen({"art_vorn": "browser_fremd", "art_ziel": body.get("ziel_art"), "hwnd_vorn": hv, "profil_vorn": pv_, "puls_eigen": self._puls_eigen(),
                                         "hwnd_ziel": self._kennung_bei(*pz)[0], "adresse_vorn": body["adresse"]}, self.cfg)[0]:
                 body["browser_erlaubt"] = False
         antwort = self.netz.post("/ki/helfer/melden", body)
         self._frei_merken(antwort)
         return antwort
+
+    def _puls_eigen(self):
+        """KA5c: läuft das Puls-Chrome als eigener Prozess mit eigenem Datenordner? Fehler → False (fail-closed)."""
+        try:
+            return K.puls_eigen_erkannt(self.io.browser_fenster())
+        except Exception:
+            return False
 
     def _kennung_vorn(self):
         """KA5: (Fenster-Kennung, Chrome-Profil) des Vordergrundfensters; Fehler → (None, '')."""

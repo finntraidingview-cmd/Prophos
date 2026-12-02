@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -512,9 +512,10 @@ def browser_freigabe_bauen(erlaubte_roh, chrome_profil_roh, mt5_cfg, profile):
     Anzeigename) bleibt es beim Standard. Gesperrt (tabu) sind die Prophos-Profile im Standard-Benutzerordner: tv_chrome_profil (UIA-Puls; ohne Eintrag
     „Default“) und tv_reader_profil (TV-Reader) aus der config.json des Bots. → (erlaubte_browser, chrome_profil (Verzeichnis, klein), tabu, hinweis)."""
     erlaubte = erlaubte_browser_lesen(erlaubte_roh)
-    m = mt5_cfg if isinstance(mt5_cfg, dict) else {}
-    # tv_chrome_profil leer = UIA-Puls nutzt „Default“ (order_bot); ob dieser PC per CDP-Puls läuft, weiß nur das Backend → lokal fail-closed: Default tabu
-    tabu = profil_verzeichnisse(m.get("tv_chrome_profil") or "Default", profile) | profil_verzeichnisse(m.get("tv_reader_profil"), profile)
+    tv_eigen, tv_reader = _bot_profile(mt5_cfg, profile)
+    # tv_chrome_profil leer = der UIA-Rückfallweg des Puls nutzt „Default“ (order_bot) → „Default“ gehört zu tabu. KA5c: freigebbar nur BEDINGT
+    # (puls_bedingung): wenn das Puls-Chrome als eigener Prozess mit eigenem Datenordner läuft bzw. am PC bestätigt ist — geprüft vor jeder Eingabe.
+    tabu = (tv_eigen or {"default"}) | tv_reader
     if "browser_fremd" not in erlaubte:
         return erlaubte, "", tabu, ""
     wahl = profil_verzeichnisse(chrome_profil_roh if isinstance(chrome_profil_roh, str) else "", profile)
@@ -523,9 +524,35 @@ def browser_freigabe_bauen(erlaubte_roh, chrome_profil_roh, mt5_cfg, profile):
     if len(wahl) != 1:
         return STANDARD_BROWSER, "", tabu, "normales Chrome NICHT freigegeben: chrome_profil fehlt oder ist kein eindeutiges Chrome-Profil"
     profil = next(iter(wahl))
+    if profil == "default" and not tv_eigen and profil not in tv_reader:   # KA5c: bedingt frei (puls_bedingung)
+        return erlaubte, profil, tabu - {"default"}, ("normales Chrome freigegeben: nur Profil default — und nur, solange das Puls-Chrome im eigenen "
+                                                     "Datenordner läuft (oder puls_im_eigenen_chrome am PC bestätigt)")
     if profil in tabu:
         return STANDARD_BROWSER, "", tabu, f"normales Chrome NICHT freigegeben: Profil {profil} gehört Puls/Reader (tv_chrome_profil/tv_reader_profil)"
     return erlaubte, profil, tabu, f"normales Chrome freigegeben: nur Profil {profil}"
+
+
+def _bot_profile(mt5_cfg, profile):
+    """REIN: tv_chrome_profil / tv_reader_profil aus einer oder mehreren Bot-Configs (config.json, config-*.json der Instanzen) → (eigen, reader)."""
+    liste = mt5_cfg if isinstance(mt5_cfg, (list, tuple)) else [mt5_cfg]
+    eigen, reader = set(), set()
+    for m in liste:
+        if isinstance(m, dict):
+            eigen |= profil_verzeichnisse(m.get("tv_chrome_profil"), profile)
+            reader |= profil_verzeichnisse(m.get("tv_reader_profil"), profile)
+    return eigen, reader
+
+
+def puls_bedingung(profil, mt5_cfg, profile):
+    """REIN RECHNEND (KA5c): braucht die Freigabe dieses Profils den Nachweis „Puls im eigenen Chrome“? Ja für „Default“, solange keine Bot-Config ein
+    tv_chrome_profil nennt (dann wäre Default der Platz des UIA-Puls)."""
+    return str(profil or "").strip().lower() == "default" and not _bot_profile(mt5_cfg, profile)[0]
+
+
+def puls_eigen_erkannt(browser_liste):
+    """REIN RECHNEND (KA5c): läuft das Puls-Chrome als eigener Prozess mit eigenem Datenordner (browser_art puls_chrome = Profil Prophos\puls-chrome
+    bzw. Port 9333)? browser_liste = [(art, prozess, titel)] aus windows_io.browser_fenster."""
+    return any((e or ("",))[0] == "puls_chrome" for e in (browser_liste or ()))
 
 
 def fremd_fenster_pruefen(lage, cfg, mit_adresse=True):
@@ -546,6 +573,9 @@ def fremd_fenster_pruefen(lage, cfg, mit_adresse=True):
         return "handelsfenster", "Chrome-Profil des Fensters nicht lesbar — im Zweifel gesperrt"
     if profil in tabu or profil != soll:
         return "handelsfenster", f"Chrome-Profil {profil} ist nicht das freigegebene ({soll}) bzw. gehört Puls/Reader — gesperrt"
+    if cfg.get("puls_eigen_noetig") and not (cfg.get("puls_im_eigenen_chrome") is True or lage.get("puls_eigen") is True):
+        return "handelsfenster", ("Profil default nur, wenn das Puls-Chrome im eigenen Datenordner läuft — jetzt nicht erkannt (oder am PC "
+                                  "puls_im_eigenen_chrome bestätigen) — gesperrt")
     if not mit_adresse:
         return "", ""
     return fremd_adresse_pruefen(lage.get("adresse_vorn"), cfg.get("erlaubte_domains") or ())

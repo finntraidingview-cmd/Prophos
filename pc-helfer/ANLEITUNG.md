@@ -118,7 +118,7 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
     `erlaubte_domains` ist die Liste der Seiten, auf denen er dort klicken darf (Unter-Domains eingeschlossen). Ohne Liste geht im normalen Chrome nichts.
     Zur Seite kommt er per Adresse öffnen (nur Domains aus der Liste), nicht über Lesezeichen. Prophos selbst (localhost, prophos.pages.dev, railway.app, supabase.co, Fenster „Prophos“) ist immer gesperrt, auch wenn es in der Liste steht.
     `chrome_profil` ist Pflicht: das Chrome-Profil mit den Firmen-Logins (Verzeichnis wie „Default“/„Profile 2“ oder der Anzeigename). Nur Fenster dieses Profils sind frei.
-    Nie frei sind die Profile von Puls und TV-Reader (`tv_chrome_profil`/`tv_reader_profil` aus der config.json des Bots). Ohne `tv_chrome_profil` gilt „Default“ als Puls-Profil.
+    Nie frei sind die Profile von Puls und TV-Reader (`tv_chrome_profil`/`tv_reader_profil` aus der config.json des Bots). Ohne `tv_chrome_profil` ist „Default“ nur frei, solange das Puls-Chrome im eigenen Datenordner läuft (der Helfer prüft das vor jedem Klick). Alternativ bestätigt man das am PC mit `"puls_im_eigenen_chrome": true`. Nennt eine Bot-Config (`config.json` oder `config-*.json`) „Default“ als `tv_chrome_profil`, bleibt es immer gesperrt.
     Adressen öffnet er dann in diesem Profil (neuer Tab). Das gilt nur für Chrome, nicht für Edge oder Firefox.
     Geklickt wird nur, wenn das Fenster unter dem Mauspunkt dasselbe ist wie vorn. Kassen-, Login-, Reset- und Auszahlungsseiten bleiben gesperrt, ebenso chrome://-Seiten und lokale Adressen.
     Immer gesperrt bleiben: das Puls-Chrome, Tabs mit TradingView, Tradovate, TopstepX und anderen Handels-Seiten, ein Tab mit unlesbarer Adresse, MT5, Konsolen und Systemfenster.

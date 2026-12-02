@@ -748,7 +748,7 @@ def t_ka5_browser():
     LS = {"Default": "Finn", "Profile 2": "Arbeit", "Profile 3": "TV Reader"}
     e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], "Arbeit", {"tv_reader_profil": "TV Reader"}, LS)
     check(e == F and p_ == "profile 2" and {"default", "profile 3"} <= tabu, f"KA5: chrome_profil per Anzeigename → Verzeichnis, Default (UIA-Puls) + Reader tabu ({h_})")
-    for roh, mt5, was in (("", {}, "ohne chrome_profil"), ("Finn", {}, "Default ohne tv_chrome_profil (UIA-Puls)"), ("Profile 3", {"tv_reader_profil": "TV Reader"}, "Reader-Profil"),
+    for roh, mt5, was in (("", {}, "ohne chrome_profil"), ("Finn", {"tv_chrome_profil": "Default"}, "Default als tv_chrome_profil (UIA-Puls)"), ("Profile 3", {"tv_reader_profil": "TV Reader"}, "Reader-Profil"),
                           ("Profile 2", {"tv_chrome_profil": "Arbeit"}, "Puls-Profil"), ("Gibtsnicht", {}, "unbekanntes Profil"), (["Profile 2"], {}, "falscher Typ")):
         e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], roh, mt5, LS)
         check(e == S and p_ == "" and "NICHT" in h_, f"KA5: {was} → normales Chrome nicht freigegeben")
@@ -940,6 +940,59 @@ def t_pruefer_ka5():
 
 
 
+def t_ka5c_default():
+    """KA5c (pc-2zc2we: Finns Chrome hat nur „Default“, Puls läuft im eigenen Puls-Chrome): Default bedingt frei, fail-closed."""
+    LS = {"Default": "Mein Chrome"}
+    e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], "Mein Chrome", {}, LS)
+    check(e == ("ki_browser", "browser_fremd") and p_ == "default" and "default" not in tabu and "nur Profil default" in h_
+          and K.puls_bedingung(p_, {}, LS), "KA5c: Default ohne tv_chrome_profil → bedingt frei (Nachweis Puls im eigenen Chrome nötig)")
+    for mt5, was in (({"tv_chrome_profil": "Default"}, "config.json nennt Default"), ([{}, {"tv_chrome_profil": "Mein Chrome"}], "config-*.json nennt Default"),
+                     ({"tv_reader_profil": "Default"}, "Reader nutzt Default")):
+        e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], "Default", mt5, LS)
+        check(e == K.STANDARD_BROWSER and p_ == "", f"KA5c: {was} → nie frei")
+    e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], "Default", {"tv_chrome_profil": "Profile 3"}, {"Default": "x", "Profile 3": "y"})
+    check(p_ == "default" and not K.puls_bedingung(p_, {"tv_chrome_profil": "Profile 3"}, {}), "KA5c: UIA-Puls nennt ein anderes Profil → Default frei ohne Bedingung")
+    check(K.puls_eigen_erkannt([("ki_browser", "chrome.exe", "x"), ("puls_chrome", "chrome.exe", "TradingView")]) and not K.puls_eigen_erkannt([("browser_fremd", "chrome.exe", "x")])
+          and not K.puls_eigen_erkannt(None) and not K.puls_eigen_erkannt([("unbekannt", "chrome.exe", "x")]), "KA5c: Puls-Chrome im eigenen Datenordner erkannt (nur puls_chrome)")
+    cfg = {"erlaubte_browser": ("ki_browser", "browser_fremd"), "chrome_profil": "default", "chrome_tabu": set(), "erlaubte_domains": ("tradeify.co",), "puls_eigen_noetig": True}
+    lage = {"art_vorn": "browser_fremd", "art_ziel": "browser_fremd", "hwnd_vorn": 3, "hwnd_ziel": 3, "profil_vorn": "Default", "adresse_vorn": "app.tradeify.co/dashboard"}
+    check(K.fremd_fenster_pruefen(dict(lage, puls_eigen=False), cfg)[0] == "handelsfenster" and K.fremd_fenster_pruefen(lage, cfg)[0] == "handelsfenster"
+          and K.fremd_fenster_pruefen(dict(lage, puls_eigen=True), cfg) == ("", "") and K.fremd_fenster_pruefen(lage, dict(cfg, puls_im_eigenen_chrome=True)) == ("", ""),
+          "KA5c: Default — ohne Nachweis gesperrt; frei mit erkanntem Puls-Chrome oder Bestätigung am PC")
+    check(K.fremd_fenster_pruefen(dict(lage, puls_eigen=True, adresse_vorn="www.tradingview.com/chart/x"), cfg)[0] == "handelsfenster",
+          "KA5c: auch mit Nachweis bleibt ein TradingView-Tab im normalen Chrome gesperrt")
+    # Ablauf am echten Helfer: Bot-Configs im mt5_ordner (config.json fehlt, config-*.json ohne tv_chrome_profil), Puls-Chrome läuft / läuft nicht
+    ordner, mt5 = tempfile.mkdtemp(prefix="ka5c-"), tempfile.mkdtemp(prefix="ka5cm-")
+    try:
+        with open(os.path.join(mt5, "config-1.json"), "w") as f:
+            json.dump({"tv_reader_profil": "Profile 9"}, f)
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w") as f:
+            json.dump({"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Default", "erlaubte_domains": ["tradeify.co"], "mt5_ordner": mt5}, f)
+        for puls_laeuft, soll in ((False, "handelsfenster"), (True, "")):
+            att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 300, "y": 300}},
+                                            {"aktion": {"typ": "url_oeffnen", "text": "https://app.tradeify.co/"}}])
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner)
+            io.art, io.url = "browser_fremd", "app.tradeify.co/dashboard"
+            io.kennung_vorn = lambda: (7, "Default")
+            io.kennung_bei = lambda x, y: (7, "Default")
+            io.browser = [("puls_chrome", "chrome.exe", "NQ1!")] if puls_laeuft else [("browser_fremd", "chrome.exe", "Tradeify")]
+            h.lauf(max_takte=3)
+            codes = [m["code"] for m in att.meldungen]
+            check(h.cfg["chrome_profil"] == "default" and h.cfg["puls_eigen_noetig"] is True and codes == ["", soll, soll]
+                  and bool([e for e in io.ereignisse if e[0] == "knopf"]) == (soll == "") and len(io.url_ziele) == (1 if soll == "" else 0)
+                  and att.meldungen[1].get("browser_erlaubt") is (soll == ""),
+                  f"KA5c Ablauf: Puls-Chrome {'läuft' if puls_laeuft else 'nicht erkannt'} → {'Klick + Adresse' if soll == '' else 'gesperrt'} ({codes})")
+            att.stoppen()
+        with open(os.path.join(mt5, "config-2.json"), "w") as f:
+            json.dump({"tv_chrome_profil": "Default"}, f)
+        check(KH.cfg_lesen(ordner)["chrome_profil"] == "" and KH.cfg_lesen(ordner)["erlaubte_browser"] == K.STANDARD_BROWSER,
+              "KA5c: eine Instanz-Config nennt Default als tv_chrome_profil → normales Chrome gesperrt")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+        shutil.rmtree(mt5, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
@@ -947,6 +1000,7 @@ if __name__ == "__main__":
     t_protokoll()
     t_ka5_browser()
     t_pruefer_ka5()
+    t_ka5c_default()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)
