@@ -615,6 +615,9 @@ def _kern(w):
     return w.strip(".,;:!?()[]{}\"'„“«»<>*").lower()
 
 
+_RE_MAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")   # Prüfer-Auflage zu KF1: E-Mail-Adressen nie im Klartext
+
+
 def text_maskieren(t):
     """Zugangsdaten/Codes → [geschwärzt] (nach und vor ihrem Stichwort, Ziffern-Gruppen); lange Nummern (External IDs, Logins) → „…1234“ (lesbar)."""
     teile = re.split(r"(\s+)", str(t or ""))
@@ -652,7 +655,7 @@ def text_maskieren(t):
             if not (_RE_KONTO_DAVOR.search(vor) or re.fullmatch(r"\s*[\[(#]\s*", vor)):
                 return _GESCHW
         return nummer_kurz(z)
-    return _RE_NUMMER.sub(_nr, s)
+    return _RE_NUMMER.sub(_nr, _RE_MAIL.sub("[Mail]", s))   # Prüfer-Auflage zu KF1 (02.12.2026, Slave 4): E-Mail-Adressen → [Mail]
 
 
 _RE_KONTO_DAVOR = re.compile(r"(?i)\b(?:account|konto|login|acc\.?|kontonummer|account\s*(?:no\.?|nr\.?|number|id))\s*(?:no\.?|nr\.?|number|#)?\s*[:#]?\s*$")

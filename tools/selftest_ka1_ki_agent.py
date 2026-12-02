@@ -668,6 +668,7 @@ check(len(tq) == 2 and all(q["user_id"] == f"in.({UA})" for q in tq) and tq[1]["
       "prophos_plaene_heute / prophos_review_liste fragen nur die IDs des PCs ab")
 T_ = K.text_maskieren
 check(T_("Passwort: abc123 Login 98765432109") == "Passwort: [geschwärzt] Login …2109", f"text_maskieren ({T_('Passwort: abc123 Login 98765432109')})")
+check(T_("Mail an finn.test@example.com, Konto 98765432109") == "Mail an [Mail], Konto …2109", f"Prüfer-Auflage KF1: E-Mail → [Mail] ({T_('Mail an finn.test@example.com, Konto 98765432109')})")
 for roh_, geheim_ in (("Your password is Xy9abQ", "Xy9abQ"), ("Passwort lautet: Geheim1", "Geheim1"), ("Kennwort - Ab12cd", "Ab12cd"), ("Pass: Hk29abc", "Hk29abc"),
                       ("PW: hunter2x", "hunter2x"), ("verification code is 4829", "4829"), ("Ihr Code 482913", "2913"), ("Konto ftmo1234567", "ftmo1234567")):
     check(geheim_ not in T_(roh_), f"Prüfer KB1 Schwärzung: „{roh_}“ → „{T_(roh_)}“")
