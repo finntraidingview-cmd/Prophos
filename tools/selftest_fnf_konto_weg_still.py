@@ -182,8 +182,12 @@ soll("JS rein rechnend: nur „prüfen“ ohne TP wird geblowt; Firma genau, Sch
      rein == ["blown", "pruefen", "pruefen", "bestanden", "blown", True, False, False, False, False])
 f = hblock("async function kontoWegFolge(", "window._kontoWegFolge")
 soll("PC-Tab: Schalter nach dem Urteil, vor dem Archivieren", f.index("kontoWegUrteilFirma(") < f.index("archiveAccount(id, 'blown')"))
-soll("PC-Tab: kontoWegFolge weiter nur nach Bot-Code konto_weg (drei Aufrufer + Definition)",
-     HTML.count("kontoWegFolge(") == 4 and "const tvV2KontoWegAntwort = r => !!(r && !r.ok && r.code === 'konto_weg')" in HTML)
+# KW1 (02.12.2026): dazu die Nachbewertung — ruft kontoWegFolge nur für Konten, die schon nach konto_weg mit „prüfen“ beurteilt wurden (_kontoWegOffen)
+nb = hblock("function kontoWegNachbewerten(){", "window._kontoWegOffen = _kontoWegOffen")
+soll("PC-Tab: kontoWegFolge weiter nur nach Bot-Code konto_weg (drei Aufrufer + Nachbewertung + Definition)",
+     HTML.count("kontoWegFolge(") == 5 and "const tvV2KontoWegAntwort = r => !!(r && !r.ok && r.code === 'konto_weg')" in HTML
+     and "for(const [id, o] of [..._kontoWegOffen]){" in nb and nb.count("kontoWegFolge(") == 1
+     and "if(urteil === 'pruefen' && quelle !== 'nachbewertung') _kontoWegOffen.set(id," in HTML)
 
 # 5) SQL
 soll("SQL: Spalte + nur FundedNext Futures an", "add column if not exists konto_weg_geblowt boolean" in SQL

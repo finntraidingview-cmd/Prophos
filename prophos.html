@@ -49162,6 +49162,7 @@
       }
       if(changed){
         tradePlans = fresh
+        try{ kontoWegNachbewerten() }catch(_){}   // KW1: offenes „prüfen“ einmal neu bewerten, wenn das Trade-Ende jetzt da ist
         renderTradePlans()
         if(typeof zielNachTradeCheck === 'function')
           zielCheckIds.forEach(id => { try{ zielNachTradeCheck(id) }catch(_){} })
@@ -49169,6 +49170,7 @@
         // Prüfer SW2: geholte Zeilen mit nur ungeprüften Änderungen (mt5_baseline, hedge_eur, notes …) trotzdem übernehmen — sonst blieben sie bis
         // zum nächsten vollen Abruf alt, weil die Probe sie schon als bekannt führt. Ohne Neuzeichnen, wie bisher bei „nichts Geprüftes geändert"
         tradePlans = fresh
+        try{ kontoWegNachbewerten() }catch(_){}   // KW1 (mt5_baseline.hedge/master_pl kommen oft nur als ungeprüfte Änderung)
       }
     }catch(_){
     }finally{ planPoll.inFlight = false }
@@ -65619,7 +65621,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2417'
+  const OS_TAB_BUILD = '2026-09-22.2418'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -65911,7 +65913,22 @@
     if(pl < 0 && sl > 0 && nah(-sl)) return 'sl'
     return null
   }
+  /* KW1-TOAST (Vorfall 02.12.2026, Mike Tradeify 150k …8511, Plan 3bbf1ae5): Master am TP zu 07:13:23 laut TradingView-Toast (hedge.master_exit art 'tp'),
+   * Tradeify nahm die bestandene Eval sofort aus dem Login, End-Lesung 07:15:06 „Konto weg“ — hedge.grund (tp_feed) kam erst mit dem Hedge-Close 07:25, master_pl
+   * war leer → kontoWegLetztesEnde null, Urteil „prüfen“ (Auto-Planer aus, kein ziel_erreicht). Das Toast-Ende zählt jetzt als erkanntes Ende, aber NUR zusammen
+   * mit der Rechnung aus Start-Lesung + Plan-Betrag (tv.balance_start + TP bzw. − SL): TP und Ziel erreicht → bestanden, SL und am Boden → geblowt, sonst prüfen.
+   * REIN RECHNEND → { ende: 'tp'|'sl', stand } | null */
+  function kontoWegToastEnde(p){
+    if(!p) return null
+    const n = v => (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : null
+    const b = p.mt5Baseline || {}, mx = (b.hedge && typeof b.hedge === 'object') ? b.hedge.master_exit : null
+    const art = mx && typeof mx === 'object' ? String(mx.art || '') : ''
+    if(art !== 'tp' && art !== 'sl') return null
+    const start = n(b.tv && b.tv.balance_start), betrag = art === 'tp' ? n(p.masterTp) : n(p.masterSl)
+    return { ende: art, stand: start != null && betrag != null && betrag > 0 ? Math.round((art === 'tp' ? start + betrag : start - betrag) * 100) / 100 : null }
+  }
   window._kontoWegLetztesEnde = kontoWegLetztesEnde   // Test-Haken
+  window._kontoWegToastEnde = kontoWegToastEnde   // Test-Haken
   function kontoWegStand(acc){
     const n = v => (v != null && v !== '' && isFinite(Number(v)) && Number(v) > 0) ? Number(v) : null
     const ts = v => Date.parse(v || '') || 0
@@ -65940,6 +65957,30 @@
     return best ? { stand: best.v, quelle: best.q } : null
   }
   const _kontoWegErledigt = new Set()
+  /* KW1-NACHBEWERTUNG (Vorfall 02.12.2026): stand das Urteil auf „prüfen“, weil das Ende des letzten Trades noch fehlte, und kommt es danach (Hedge-Close mit
+   * hedge.grund, master_pl, Toast), wird EINMAL neu bewertet — statt für immer erledigt. Merkt je Konto die Ende-Signatur zum Urteilszeitpunkt; der Plan-Abruf
+   * (planPollTick) ruft kontoWegNachbewerten, keine eigenen Lesungen. Hatte das erste Urteil den Auto-Planer ausgeschaltet und ist das neue nicht „prüfen“,
+   * kommt er wieder an (wie beim direkten Urteil, das ihn nie anfasst). */
+  const _kontoWegOffen = new Map()   // account_id → { sig, autoAus }
+  function kontoWegEndeSig(p){
+    if(!p) return ''
+    const e = kontoWegLetztesEnde(p) || '', t = kontoWegToastEnde(p)
+    return [e, t ? t.ende : '', p.masterPl != null && isFinite(Number(p.masterPl)) ? 'pl' : ''].join('|')
+  }
+  function kontoWegLetzterPlan(id){
+    const ts = v => Date.parse(v || '') || 0
+    return (tradePlans || []).filter(p => p && String(p.masterAccountId) === String(id) && p.startedAt).sort((a, b) => ts(b.startedAt) - ts(a.startedAt))[0] || null
+  }
+  function kontoWegNachbewerten(){
+    if(!_kontoWegOffen.size) return
+    for(const [id, o] of [..._kontoWegOffen]){
+      const sig = kontoWegEndeSig(kontoWegLetzterPlan(id))
+      if(!sig.replace(/\|/g, '') || sig === o.sig) continue
+      _kontoWegOffen.delete(id); _kontoWegErledigt.delete(id)   // genau einmal
+      kontoWegFolge(id, { msg: 'Nachbewertung: Ende des letzten Trades jetzt bekannt' }, 'nachbewertung', o).catch(e => console.warn('[konto-weg] Nachbewertung', (e && e.message) || e))
+    }
+  }
+  window._kontoWegOffen = _kontoWegOffen; window._kontoWegEndeSig = kontoWegEndeSig   // Test-Haken
   /* KONTO WEG = GEBLOWT JE FIRMA (KW1, Finn 01.12.2026: „ich bekomme grad oft meldung ans handy das ein FNF konto weg ist, aber das is einf dann immer
    * Liquidirt … das konto verschwindet direkt nachdem es liqui wurde bei fnf future“). Beleg alarm_log 22.11.–01.12.: 19 FundedNext-Futures-Konten, der letzte
    * Trade schloss jedes Mal mit −1.500 $ (= Max Drawdown); …6828 Julian und …6781 Emin blieben trotzdem auf „bitte prüfen“ (Lesung lag vor dem Trade, Ende
@@ -65953,7 +65994,7 @@
   }
   function kontoWegUrteilFirma(urteil, ende, schalter){ return (schalter && urteil === 'pruefen' && ende !== 'tp') ? 'blown' : urteil }
   window._kontoWegGeblowtFirma = kontoWegGeblowtFirma; window._kontoWegUrteilFirma = kontoWegUrteilFirma   // Test-Haken
-  async function kontoWegFolge(accountId, r, quelle){
+  async function kontoWegFolge(accountId, r, quelle, vorher){
     const id = String(accountId || ''); if(!id || _kontoWegErledigt.has(id)) return false
     const acc = (accounts || []).find(a => String(a.id) === id); if(!acc) return false
     _kontoWegErledigt.add(id)
@@ -65971,9 +66012,15 @@
       // Nur ein frischer Trade sagt etwas über das Verschwinden (Stopp S9): endete nach der letzten Konto-Lesung bzw. in den letzten 24 h, sonst Balance-Regel
       const endeAt = letzt ? ts(letzt.endedAt || (letzt.mt5Baseline && letzt.mt5Baseline.final && letzt.mt5Baseline.final.at)) : 0
       const frisch = !!endeAt && (endeAt > ts(acc.tvBalanceAt) || Date.now() - endeAt < 24 * 3600000)
-      const ende = frisch ? kontoWegLetztesEnde(letzt) : null
+      let ende = frisch ? kontoWegLetztesEnde(letzt) : null
       const pruefPhase = /^(challenge|phase1|phase2)$/.test(String(acc.type || ''))
-      if(ende === 'tp'){
+      const toast = frisch && !ende ? kontoWegToastEnde(letzt) : null   // KW1-Toast: nur ohne sonst erkanntes Ende
+      if(toast){
+        const u = toast.stand != null ? kontoWegUrteil(toast.stand, start, boden, acc.zielUsd) : 'pruefen'
+        urteil = toast.ende === 'tp' ? (u === 'bestanden' && pruefPhase ? 'bestanden' : 'pruefen') : (u === 'blown' ? 'blown' : 'pruefen')
+        if(toast.stand != null) st = { stand: toast.stand, quelle: 'Start-Lesung ' + (toast.ende === 'tp' ? '+ TP' : '− SL') + ' des letzten Trades (Toast)' }
+        ende = toast.ende   // für die Firmen-Regel unten: ein TP-Ende bleibt, wie es ist
+      }else if(ende === 'tp'){
         urteil = pruefPhase ? 'bestanden' : 'pruefen'   // Funded „besteht" nicht
         // Stand nach dem TP: lag die Lesung vor dem Trade und fehlt sein P&L, kommt der TP dazu (Ina: 157.051 + 1.989)
         if(st && st.unsicher && Number(letzt.masterTp) > 0) st = { stand: Number(st.stand) + Number(letzt.masterTp), quelle: st.quelle + ' + TP des letzten Trades' }
@@ -65991,7 +66038,7 @@
         urteil = kontoWegUrteilFirma(urteil, ende, kontoWegGeblowtFirma(lr, acc.firm))
       }
     }catch(e){ console.warn('[konto-weg] Urteil', (e && e.message) || e); urteil = 'pruefen' }
-    let archiviert = false
+    let archiviert = false, autoAus = false
     if(urteil === 'blown'){
       try{
         if(!(typeof isAccountArchived === 'function' && isAccountArchived(id))){ archiveAccount(id, 'blown'); archiviert = true }
@@ -66013,8 +66060,16 @@
         try{
           const { error } = await supabase.from('accounts').update({ auto_planer: false }).eq('id', id).select('id')
           if(error) throw error
-          acc.autoPlaner = false
+          acc.autoPlaner = false; autoAus = true
         }catch(e){ console.warn('[konto-weg] Auto-Planer aus', (e && e.message) || e) }
+      }
+      // KW1-Nachbewertung: das erste Urteil hatte den Auto-Planer ausgeschaltet, das neue ist nicht „prüfen“ → wieder an
+      if(urteil !== 'pruefen' && vorher && vorher.autoAus && acc.autoPlaner === false){
+        try{
+          const { error } = await supabase.from('accounts').update({ auto_planer: true }).eq('id', id).select('id')
+          if(error) throw error
+          acc.autoPlaner = true
+        }catch(e){ console.warn('[konto-weg] Auto-Planer wieder an', (e && e.message) || e) }
       }
     }
     // URTEIL AM PLAN (29.10.2026, Master: Chip „Konto weg · vermutlich bestanden / bitte prüfen / vermutlich geblowt"): final.konto_weg_urteil
@@ -66046,6 +66101,8 @@
       : (archiviert ? 'als geblowt archiviert' : 'war schon archiviert') + standTxt
     const t = `${name} nicht mehr in der TradingView-Kontoliste → ${folge}${n ? ` · ${n} laufende${n === 1 ? 'r Trade' : ' Trades'} unter „Überprüfen"` : ''}`
     if(typeof atToast === 'function') atToast((urteil === 'bestanden' ? '🎯 ' : urteil === 'pruefen' ? '⚠ ' : '🗄 ') + t, 'end')
+    // KW1: „prüfen“ ohne Nachbewertung → merken; kommt das Ende des letzten Trades später, einmal neu bewerten (kontoWegNachbewerten)
+    if(urteil === 'pruefen' && quelle !== 'nachbewertung') _kontoWegOffen.set(id, { sig: kontoWegEndeSig(kontoWegLetzterPlan(id)), autoAus })
     try{
       const tok = typeof _pushTok === 'function' ? await _pushTok() : ''
       if(tok) await fetch(`${WATCHER_HOME}/konto-weg/melden`, { method: 'POST', headers: { 'sb-token': tok, 'Content-Type': 'application/json' },
