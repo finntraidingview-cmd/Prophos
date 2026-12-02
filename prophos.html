@@ -6608,15 +6608,9 @@
   /* AK1 „Zu kündigen“ (Finn 01.12.2026, Demo demo/abo-kuendigen.html freigegeben 02.12.): geblowte Challenges von Abo-Firmen (Topstep, FTMO Futures)
      bleiben in „Erledigt“ stehen, bis „✓ gekündigt“ — amber wie Rest von Hand (von Hand noch etwas zu tun). Eigenes Raster: Konto · Kauf/Frist · Timer · Knopf. */
   #dashboard-view .wdl-tab-sek-kuendigen{--wdl-sek:#B45309}
-  /* AK3-F (02.12.2026): zwei Gruppen + Filter im Kasten „Abo kündigen“ */
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-filter{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:2px 12px 10px}
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-filter .adm-vl-chip{padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font-size:12px;line-height:1.4;color:var(--sub);cursor:pointer}
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-filter .adm-vl-chip.is-on{color:var(--ink);font-weight:600;background:var(--violet-tint);border-color:transparent}
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-fl{font-size:11.5px;color:var(--sub);margin-left:6px} #dashboard-view .wdl-tab-ak1 .wdl-ak3-fl:first-child{margin-left:0}
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-id{border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:12px;padding:3px 6px}
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-gr{border-top:1px solid var(--border-soft);padding-top:8px}
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-grt{padding:2px 12px 0;font-size:13.5px;font-weight:650;color:var(--ink)}
-  #dashboard-view .wdl-tab-ak1 .wdl-ak3-leer{padding:4px 12px 10px;font-size:12.5px;color:var(--sub)}
+  #af-view .af-ak4-um{display:flex;gap:6px;flex-wrap:wrap;padding:2px 0 6px}
+  #af-view .af-ak4-chip{padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font:inherit;font-size:12px;line-height:1.4;color:var(--sub);cursor:pointer}
+  #af-view .af-ak4-chip.is-on{color:var(--ink);font-weight:600;background:var(--violet-tint);border-color:transparent}
   #af-view .af-ak3-grt{padding:8px 0 2px;font-size:13px;font-weight:650;color:var(--ink)}
   #dashboard-view .wdl-tab-ak1 .wdl-z{grid-template-columns:minmax(130px,1fr) 80px minmax(150px,250px) max-content;grid-template-areas:"wer kauf timer mi";column-gap:12px;cursor:default}
   /* AK2 (02.12.2026, Finn: „voll schlecht beschriftet … cleaner“): Titel „Abo kündigen · n“ mit Zählern rechts, EIN Satz in Lesegröße, Spaltenköpfe
@@ -21095,7 +21089,8 @@
         for(const r of g.warten.sort(nach)) k.appendChild(afZeile(r, 'warten'))
       // AK1 „Zu kündigen“ (Finn 01.12.2026, Demo freigegeben 02.12.): geblowte Challenges von Abo-Firmen über dem Archiv, dringendstes oben.
       // AK3-F (Finn 02.12.2026: „… auch unter der jeweiligen ID unter Konten, sodass das auch ganz unten angezeigt wird und man [dort] nicht abhaken kann“):
-      // zwei Gruppen „Geblowt — Abo läuft noch“ und „Aktiv — Abo läuft“ (aktive Konten dieser Gruppe mit offenem Abo); „✓ gekündigt“ wie im Radar nach darf_abhaken
+      // zwei Gruppen „Geblowt — Abo läuft noch“ und „Aktiv — Abo läuft“ (aktive Konten dieser Gruppe mit offenem Abo); „✓ gekündigt“ nach darf_abhaken.
+      // AK4 (Finn 02.12.2026: „… pack das ab jetzt zu den jeweiligen Kunden immer runter“): einziger Ort — mit kleiner Umschaltung Alle · Geblowt · Aktiv (lokal gemerkt)
       const A = window._ak1 || {}
       // Gegenblick AK3-F: wie im Radar nur nach zustand aufteilen — aus ALLEN Zeilen der Gruppe (auch ein geblowtes Konto mit Trade heute steht in 'fertig')
       const mitFall = A.fall ? [...g.kuend, ...g.offen, ...g.lauf, ...g.fertig, ...g.warten, ...g.arch].filter((r, i, l) => l.indexOf(r) === i && A.fall(r.id)) : []
@@ -21108,8 +21103,18 @@
         const ht = document.createElement('span'); ht.textContent = `${A.titel || 'Abo kündigen'} · ${fl.length}`; h.appendChild(ht)
         const hz = document.createElement('span'); hz.className = 'af-ak1-zaehler'; hz.textContent = A.zaehler3 ? A.zaehler3(fl) : (A.zaehler ? A.zaehler(fl) : ''); h.appendChild(hz)
         k.appendChild(h)
-        for(const [titel, l, satz] of [['Geblowt — Abo läuft noch', gbRows, A.erklGb || A.erkl], ['Aktiv — Abo läuft', akRows, A.erklAk]]){
-          if(!l.length) continue
+        const zw = afAboZustand()
+        if(gbRows.length && akRows.length){   // Umschaltung nur, wenn es beide Gruppen gibt
+          const u = document.createElement('div'); u.className = 'af-ak4-um'
+          for(const [v, txt] of [['alle', 'Alle'], ['geblowt', `Geblowt · ${gbRows.length}`], ['aktiv', `Aktiv · ${akRows.length}`]]){
+            const b = document.createElement('button'); b.type = 'button'; b.className = 'af-ak4-chip' + (zw === v ? ' is-on' : ''); b.textContent = txt
+            b.addEventListener('click', ev => { ev.stopPropagation(); afAboZustandSetzen(v); try{ afRender() }catch(e){ console.warn('[ak4] Umschaltung', e) } })
+            u.appendChild(b)
+          }
+          k.appendChild(u)
+        }
+        for(const [titel, l, satz, z] of [['Geblowt — Abo läuft noch', gbRows, A.erklGb || A.erkl, 'geblowt'], ['Aktiv — Abo läuft', akRows, A.erklAk, 'aktiv']]){
+          if(!l.length || (gbRows.length && akRows.length && zw !== 'alle' && zw !== z)) continue
           const t = document.createElement('div'); t.className = 'af-ak3-grt'; t.textContent = `${titel} · ${l.length}`; k.appendChild(t)
           const ek = document.createElement('div'); ek.className = 'af-ak1-erkl'; ek.textContent = satz || ''; k.appendChild(ek)
           for(const r of l.slice().sort((a, b) => kauf(a).localeCompare(kauf(b)) || nach(a, b))) k.appendChild(afZeile(r, 'kuend'))
@@ -21119,6 +21124,10 @@
       if(!k.children.length){ const l = document.createElement('div'); l.className = 'af-leer'; l.textContent = 'Keine Konten.'; k.appendChild(l) }
       return k
     }
+    // AK4: Zustand-Umschaltung im Abschnitt „Abo kündigen“ (Alle · Geblowt · Aktiv), lokal gemerkt; unbekannter Wert → Alle
+    const AF_ABO_KEY = 'prophos_ak4_abo_zustand'
+    function afAboZustand(){ let v = 'alle'; try{ v = localStorage.getItem(AF_ABO_KEY) || 'alle' }catch(_){} return ['alle', 'geblowt', 'aktiv'].includes(v) ? v : 'alle' }
+    function afAboZustandSetzen(v){ try{ localStorage.setItem(AF_ABO_KEY, v) }catch(_){} }
     // Eine Konto-Zeile im gemeinsamen Raster: Typ · Name · Firma · Balance · Status. P&L seit Start, Payout-Datum im Tooltip.
     function afZeile(r, z){
       const d = document.createElement('div')
@@ -46080,59 +46089,8 @@
     }
   }
   window._wdlRestVorgaengerTick = wdlRestVorgaengerTick   // Test-Haken
-  /* AK1 „Zu kündigen“ im Radar (Finn 01.12.2026, Demo freigegeben 02.12.): eigener Kasten in „Erledigt“ direkt unter „Geblowt · archivieren“ — geblowte
-   * Challenges von Abo-Firmen (window._ak1.faelle, Topstep + FTMO Futures aus liq_regeln), dringendstes oben, je Zeile Kauf · Frist (Kauf + 25 Tage), Timer
-   * und „✓ gekündigt“. Folgt dem Personen-Filter des Radars. Keine Trade-Zeilen: kein Chart-Klick, kein Sammel-Knopf. */
-  function ak1RadarZeilen(){
-    const A = window._ak1; if(!A) return []
-    // AK2: nach „Kündigen bis“, ältestes oben, bei gleichem Tag nach Person. AK3-F: zählt in „Erledigt“ nur die geblowten (aktive sind kein Abhaken-Fall)
-    return ak1RadarAlle().filter(f => !A.zustand || A.zustand(f) === 'geblowt')
-  }
-  function ak1RadarAlle(){
-    const A = window._ak1; if(!A) return []
-    return A.faelle().filter(f => !wdl.person || String(f.user_id) === wdl.person)
-      .sort((a, b) => String(a.frist_am || '').localeCompare(String(b.frist_am || '')) || String(a.person || '').localeCompare(String(b.person || ''), 'de'))
-  }
-  /* AK3-F (Finn 02.12.2026: „… dass er es nur von seiner Admin-ID abhaken kann. Wenn er Accounts kündigt, ohne dass sie geblowt werden, kann er auch hier
-   * hingehen und direkt auf Kündigen drücken … einmal geblowte Accounts und einmal noch aktive Accounts, mit mehr Filterung“): Filter Zustand · Firma · ID
-   * (Standard Geblowt, lokal gemerkt), zwei Gruppen mit eigener Überschrift + Satz, „✓ gekündigt“ nur mit darf_abhaken. */
-  const AK3_FILTER_KEY = 'prophos_ak3_filter'
-  let ak3F = { z: 'geblowt', firma: '', id: '' }
-  try{ const s = JSON.parse(localStorage.getItem(AK3_FILTER_KEY) || 'null'); if(s && typeof s === 'object') ak3F = Object.assign(ak3F, s) }catch(_){}
-  function ak3FilterSetzen(k, v){ ak3F[k] = v; try{ localStorage.setItem(AK3_FILTER_KEY, JSON.stringify(ak3F)) }catch(_){} }
-  window._ak3F = () => ak3F   // Test-Haken
-  // REIN RECHNEND (Test-Haken): Liste + Filter → { gb, ak } (je Gruppe, Reihenfolge wie die Liste)
-  function ak3Filtern(liste, F, A){
-    const l = (liste || []).filter(f => (!F.firma || f.firma === F.firma) && (!F.id || String(f.user_id) === String(F.id)))
-    return { gb: F.z === 'aktiv' ? [] : l.filter(f => A.zustand(f) === 'geblowt'), ak: F.z === 'geblowt' ? [] : l.filter(f => A.zustand(f) === 'aktiv') }
-  }
-  window._ak3Filtern = ak3Filtern
-  function ak1RadarHtml(){
-    const alle = ak1RadarAlle(); if(!alle.length) return ''
-    const A = window._ak1, darf = f => A.darf ? A.darf(f) : true
-    // Gegenblick AK3-F: gemerkter Filter, den es nicht mehr gibt (ID ohne Fälle, Firma weg, kaputter Wert), wirkt wie „Alle“ — sonst leerer Kasten ohne Ausweg
-    const firmen = [...new Set(alle.map(f => String(f.firma || '')).filter(Boolean))].sort()
-    const personen = [...new Map(alle.map(f => [String(f.user_id), String(f.person || '?')])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'de'))
-    const F = { z: ['alle', 'geblowt', 'aktiv'].includes(ak3F.z) ? ak3F.z : 'geblowt', firma: firmen.includes(ak3F.firma) ? ak3F.firma : '',
-                id: personen.some(([u]) => u === String(ak3F.id)) ? String(ak3F.id) : '' }
-    const { gb, ak } = ak3Filtern(alle, F, A)
-    const zeile = f => `<div class="wdl-z wdl-z-ak1${A.zustand(f) === 'geblowt' && Number(f.rest_tage) < 0 ? ' is-ak1-rot' : ''}" style="--wdl-id:${idFarbe(f.user_id)}">`
-      + `<span class="wdl-z-wer" title="${escapeHtml(String(f.konto || ''))}"><span class="wdl-z-punkt"></span><b>${escapeHtml(String(f.person || '?'))}</b><small>${escapeHtml(A.konto(f))}</small></span>`
-      + `<span class="wdl-ak1-kauf" title="Kaufdatum">${A.datum(f.kauf)}</span><span class="wdl-ak1-timer">${A.timerHtml(f, true)}</span>`
-      + `<span class="wdl-z-mi">${darf(f) ? `<button type="button" class="btn btn-ghost el-knopf" data-wdl-abo-gekuendigt="${escapeHtml(String(f.konto_id))}" title="Abo bei ${escapeHtml(String(f.firma || ''))} gekündigt — das Konto verschwindet endgültig aus dieser Liste">✓ gekündigt</button>` : ''}</span></div>`
-    const kopf = `<div class="wdl-z wdl-z-kopf"><span class="wdl-z-wer">Konto</span><span class="wdl-ak1-kauf">Gekauft am</span><span class="wdl-ak1-timer">Kündigen bis</span><span class="wdl-z-mi"></span></div>`
-    const block = (titel, satz, l) => `<div class="wdl-ak3-gr"><div class="wdl-ak3-grt">${escapeHtml(titel)} · ${l.length}</div><div class="wdl-ak1-erkl">${escapeHtml(satz)}</div>`
-      + (l.length ? kopf + l.map(zeile).join('') : '<div class="wdl-ak3-leer">Keine Konten für diesen Filter.</div>') + '</div>'
-    // Filter-Chips (Chip-Muster wie die ID-Leiste): Zustand · Firma (nur vorkommende) · ID (Auswahl)
-    const chip = (k, v, txt) => `<button type="button" class="adm-vl-chip${F[k] === v ? ' is-on' : ''}" data-wdl-ak3="${k}" data-wert="${escapeHtml(v)}">${escapeHtml(txt)}</button>`
-    const filter = `<div class="wdl-ak3-filter"><span class="wdl-ak3-fl">Zustand</span>${chip('z', 'alle', 'Alle')}${chip('z', 'geblowt', 'Geblowt')}${chip('z', 'aktiv', 'Aktiv')}`
-      + `<span class="wdl-ak3-fl">Firma</span>${chip('firma', '', 'Alle')}${firmen.map(f => chip('firma', f, f)).join('')}`
-      + `<span class="wdl-ak3-fl">ID</span><select class="wdl-ak3-id" data-wdl-ak3-id><option value="">Alle</option>${personen.map(([u, n]) => `<option value="${escapeHtml(u)}"${F.id === u ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select></div>`
-    return `<div class="wdl-tab wdl-tab-ak1 wdl-tab-sek-kuendigen"><div class="wdl-ak1-titel"><b>${escapeHtml(A.titel || 'Abo kündigen')} · ${alle.length}</b><span class="wdl-ak1-zaehler">${A.zaehler3 ? A.zaehler3(alle) : ''}</span></div>`
-      + filter
-      + (F.z !== 'aktiv' ? block('Geblowt — Abo läuft noch', A.erklGb || A.erkl || '', gb) : '')
-      + (F.z !== 'geblowt' ? block('Aktiv — Abo läuft', A.erklAk || '', ak) : '') + '</div>'
-  }
+  // AK4 (Finn 02.12.2026: „Und das gekündigt bitte aus Radar rausnehmen … Kunden immer an die Accounts, nicht mehr in Radar. In Radar nervt's immer.“):
+  // der Kasten „Abo kündigen“ (AK1–AK3) ist aus dem Radar raus — er steht nur noch unter Accounts bei der jeweiligen ID (afKonten).
   // VM1: EINE ruhige Zeile unten in „Erledigt“ — „Überprüfen · ohne Lesung seit über 24 h“ mit je Konto Grund; Klick öffnet das Popup (von Hand nachtragen)
   function wdlOhneLesungHtml(arr){
     if(!arr || !arr.length) return ''
@@ -46536,7 +46494,6 @@
   function wdlRender(){
     const kopf = document.getElementById('wdl-kopf'), liste = document.getElementById('wdl-liste'); if(!kopf || !liste) return
     wdl.renderAt = Date.now()
-    try{ window._ak1 && window._ak1.laden() }catch(_){}   // AK1: „Zu kündigen“-Fälle (gedrosselt 10 min, zeichnet über 'ak1-faelle' nach)
     // Geplante raus (30.09.2026, Finn: „Geplante Trades komplett rausmachen. Die gehören nur unter die jeweilige ID in die
     // Trade-Planung") — Liste, ID-Chips und Auswahl sehen status planned nicht mehr; das Backend liefert sie weiter
     const alleTrades = ((wdl.daten && wdl.daten.trades) || []).filter(t => t.status !== 'planned')
@@ -47212,7 +47169,7 @@
       }
       // Zu laut Kurs-Feed (29.10.2026): zuoberst in Erledigt, neuester Durchlauf oben
       const feZeit = t => String((wdlFeedEnde(t) || {}).at || ''), nachFeed = arr => arr.sort((x, y) => feZeit(y).localeCompare(feZeit(x)))
-      const erledigtN = g.fe.length + norm.length + g.wa.length + blow.length + g.ma.length + ak1RadarZeilen().length   // + AK1 „Zu kündigen“
+      const erledigtN = g.fe.length + norm.length + g.wa.length + blow.length + g.ma.length
       /* RB2 (Finn 11.11.2026 21:06: „Wenn ein Funded-Trade erledigt wird, will ich ihn nicht mehr unter ‚Abhaken‘ sehen, sondern ich möchte für ‚Abhaken Funded CFD‘
        * etwas Eigenes haben, und ‚Abhaken‘ für Winning Days einzeln“): „Abhaken“ nach Planer getrennt (wdlAbhakGruppe) — Challenge · Funded · Winning Days, je
        * Kasten eigener Kopf mit Zahl, dieselben Zeilen und Knöpfe, darin die Modell-Blöcke wie bisher. Personen-Chips nur einmal (erster Kasten mit Zeilen), sie
@@ -47228,7 +47185,6 @@
         + gruppe('Abhaken · Winning Days', abhG.wd, kopf4, 'wdl-tab-konto wdl-tab-sek-pruef wdl-tab-abh-wd', null, abhErst === 'wd' ? normA : [])
         + gruppe('Wartet auf Balance', nachEnde(g.wa), ['Nachlesung', 'P&amp;L', 'Zu'], 'wdl-tab-sek-wartet', null, a.wa)
         + gruppe('Geblowt · archivieren', nachEnde(blow), kopf4, 'wdl-tab-konto wdl-tab-sek-geblowt', null, blowA)
-        + ak1RadarHtml()   // AK1 (02.12.2026): „Zu kündigen“ — geblowte Abo-Konten bleiben hier, bis „✓ gekündigt“
         + manuell(g, a)
       const best = bestanden(g.pr.filter(istBest), a.pr.filter(istBest), nachAblage(gep), [...g.pr, ...g.er])   // Rest von Hand (20.10.2026): beendete + abgehakte Zeilen
       return og3('Läuft', g.la.length, 'Trades am Markt', 'wdl-og3-lauf', gruppe('Am Markt', nachStart(g.la), ['Spanne', 'P&amp;L', 'Seit'], 'wdl-tab-lauf wdl-tab-sek-lauf', null, a.la) || '<div class="wdl-og3-leer">Gerade läuft nichts.</div>')
@@ -47240,7 +47196,7 @@
     // Wischstand der Chip-Reihen (Handy) über den Neuaufbau retten — die Liste wird im Lade-Takt komplett neu gezeichnet
     const kpScroll = new Map([...liste.querySelectorAll('[data-wdl-kp]')].map(e => [e.getAttribute('data-wdl-kp'), e.scrollLeft]))
     // Bestanden-Zeilen (08.10.2026, seit 09.10.2026 eigener Abschnitt) auch ohne Trades im Zeitraum zeigen — sonst stünde nur „Keine Trades"
-    liste.innerHTML = (trades.length || bstZeilen().length || wtZeilen().length || ohneLesungLang.length || ak1RadarAlle().length) ? gruppen(trades, modellTrades.filter(t => !wdlVorgemerktVersteckt(t) && !wdlOhneLesungLang(t)))   // VM1: Chips ohne still/ruhige
+    liste.innerHTML = (trades.length || bstZeilen().length || wtZeilen().length || ohneLesungLang.length) ? gruppen(trades, modellTrades.filter(t => !wdlVorgemerktVersteckt(t) && !wdlOhneLesungLang(t)))   // VM1: Chips ohne still/ruhige
       : `<div class="mwd-leer">${wdl.daten ? (wdl.modell ? `Keine ${escapeHtml(wdl.modell)}-Trades im Zeitraum.` : 'Keine Trades im Zeitraum.') : (wdl.fehler ? 'Nicht ladbar: ' + escapeHtml(wdl.fehler) : 'Lade Radar…')}</div>`
     for(const e of liste.querySelectorAll('[data-wdl-kp]')){ const x = kpScroll.get(e.getAttribute('data-wdl-kp')); if(x) e.scrollLeft = x }
     // Offenes Notiz-Feld (Manuelle Arbeit) nach dem Neuaufbau wieder fokussieren — Cursor ans Ende
@@ -47248,14 +47204,7 @@
     if(_wdlManNotiz){ const i = liste.querySelector('[data-wdl-man-notiz]'); if(i){ i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length) }catch(_){} } else _wdlManNotiz = null }
     try{ if(wdlAktiv() && typeof mklChartZeichnen === 'function') mklChartZeichnen() }catch(_){}
   }
-  // AK1 (02.12.2026): neue/weggefallene „Zu kündigen“-Fälle → Radar neu zeichnen (eigener Lauscher; steht hier und nicht bei ak1RadarHtml, weil der
-  // Ein-Klick-Selbsttest jenen Abschnitt ohne DOM ausführt)
-  document.addEventListener('ak1-faelle', () => { try{ if(wdlAktiv()) wdlRender() }catch(e){ console.warn('[ak1] Radar neu zeichnen', e) } })
   // Klick auf eine Karte (oder ihren Punkt) schaltet die Linien dieses Trades — eigener Handler am Listen-Container
-  document.getElementById('wdl-liste')?.addEventListener('change', ev => {   // AK3-F: nur die ID-Auswahl im Kasten „Abo kündigen“
-    const s = ev.target && ev.target.closest && ev.target.closest('[data-wdl-ak3-id]'); if(!s) return
-    ak3FilterSetzen('id', s.value || ''); try{ wdlRender() }catch(e){ console.warn('[ak3] ID-Filter', e) }
-  })
   document.getElementById('wdl-liste')?.addEventListener('click', ev => {
     // Notiz je Konto in Review (30.10.2026): Klick öffnet das Feld in der Zeile; Klick ins Feld bleibt dort
     if(ev.target.closest('[data-wdl-bst-notiz-feld]')) return
@@ -47301,20 +47250,6 @@
       }, neu)
       return
     }
-    // AK3-F: Filter-Chips im Kasten „Abo kündigen“ (lokal gemerkt), nur neu zeichnen
-    const ak3c = ev.target.closest('[data-wdl-ak3]')
-    if(ak3c){ ak3FilterSetzen(ak3c.getAttribute('data-wdl-ak3'), ak3c.getAttribute('data-wert') || ''); try{ wdlRender() }catch(e){ console.warn('[ak3] Filter', e) } return }
-    if(ev.target.closest('[data-wdl-ak3-id]')) return   // Auswahl: wirkt über 'change'
-    // AK1 (02.12.2026): „✓ gekündigt“ im Kasten „Zu kündigen“ → Marke am Konto (Railway), Zeile weg; Fehler → Knopf zurück + Toast
-    const akn = ev.target.closest('[data-wdl-abo-gekuendigt]')
-    if(akn){
-      if(akn.disabled) return
-      akn.disabled = true; akn.textContent = 'speichert …'
-      window._ak1.gekuendigt(akn.getAttribute('data-wdl-abo-gekuendigt'))
-        .catch(err => { akn.disabled = false; akn.textContent = '✓ gekündigt'; if(typeof atToast === 'function') atToast('Abo-Marke: ' + ((err && err.message) || err), 'end') })
-      return
-    }
-    if(ev.target.closest('.wdl-z-ak1')) return   // Zeile ohne Trade: kein Chart-Klick
     // Personen-Chip im Gruppen-Kopf (05.10.2026): derselbe Filter wie die ID-Leiste oben
     const kp = ev.target.closest('[data-wdl-person]')
     if(kp){ wdlPersonUmschalten(kp.getAttribute('data-wdl-person')); return }
@@ -65541,7 +65476,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2413'
+  const OS_TAB_BUILD = '2026-09-22.2414'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -76100,7 +76035,7 @@
     try{ fk1Laden() }catch(_){}   // gedrosselt (10 min), zeichnet bei neuen Fällen über tplSpaeter nach
     for(const f of ((window._fk1 && window._fk1.faelle) || [])){
       if(f.zustand === 'aktiv') continue   // AK3-F: laufende Abos (Konto aktiv) sind kein Fall für „Braucht dich“
-      if(f.hinweis === false) continue   // AK1 (02.12.2026): andere Abo-Firmen (Topstep) stehen nur in „Zu kündigen“ (Radar, Accounts) — „Braucht dich“ bleibt FK1
+      if(f.hinweis === false) continue   // AK1 (02.12.2026): andere Abo-Firmen (Topstep) stehen nur in „Abo kündigen“ unter Accounts (AK4) — „Braucht dich“ bleibt FK1
       add(f.user_id, f.person, { art: 'abo', firma: f.firma, konto: f.konto, typ: 'challenge', ende4: f.ende4 || '', abo: String(f.konto_id || ''), aboRot: !!f.rot,
         aboTage: Number(f.tage), aboAm: f.verlaengert_am, text: `Abo kündigen — verlängert sich am ${fk1Datum(f.verlaengert_am)}`,
         tun: 'FTMO verlängert geblowte Futures-Challenges alle 30 Tage automatisch — im FTMO-Dashboard kündigen, dann ✓ gekündigt drücken' })
@@ -76136,7 +76071,7 @@
    * erst als gekündigt abhaken muss … erst wenn ich auf ‚gekündigt' drücke, sind sie endgültig verschwunden. Das Gleiche in der Account Overview … ein
    * Timer, der runterläuft — mach 25 Tage." Nachtrag: „Also immer 25 Tage nach dem Accountkauf." Demo demo/abo-kuendigen.html, freigegeben 02.12.2026).
    * Dieselben Fälle wie FK1 (GET /konto/abo-kuendigen, _fk1.faelle) — die Abo-Firmen kommen aus liq_regeln.abo_kuendigen_tage (Topstep, FTMO Futures),
-   * jede Zeile trägt frist_am = Kauf + Frist und rest_tage. Radar (ak1RadarHtml) und Accounts (afZustand 'kuend') lesen über window._ak1; neu gezeichnet
+   * jede Zeile trägt frist_am = Kauf + Frist und rest_tage. Accounts (afZustand 'kuend', afKonten) liest über window._ak1 (Radar seit AK4 nicht mehr); neu gezeichnet
    * wird über das Ereignis 'ak1-faelle' (je Ansicht ein eigener Lauscher, kein Sammel-Handler). */
   const ak1Neu = () => { try{ document.dispatchEvent(new CustomEvent('ak1-faelle')) }catch(_){} }
   const ak1Faelle = () => (_fk1.faelle || []).filter(f => f && f.konto_id && f.frist_am && isFinite(Number(f.rest_tage)))
