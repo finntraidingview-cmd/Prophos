@@ -418,9 +418,11 @@ def cors(r):
 LB1_PRUEF_S = 120          # Hintergrund-Prüfung höchstens alle 2 min (der Wächter fragt VERSION ohnehin alle ~2 min)
 LB1_FEHL_S = 120           # Abruf erreichte die neue VERSION nicht (Netz weg, pages.dev hinkt) → 2 min lang kein neuer 5-MB-Abruf
 LB1_WARTE_S = 30           # „/" wartet höchstens so lange auf einen Abruf (insgesamt), dann die letzte gute Fassung — der Abruf läuft weiter
+LB1_STAND_S = 60           # LB1b: VERSION älter als 60 s → vor dem Ausliefern frisch fragen (nach Neustart leer)
+LB1_STAND_TIMEOUT = 5      # LB1b: dafür höchstens 5 s (kleine JSON-Antwort)
 LB1_DATEI = "prophos.cache.html"
 _LB1_BUILD_RE = re.compile(rb"const OS_TAB_BUILD = '(\d{4}-\d{2}-\d{2}\.\d+)'")
-_lb1 = {"inhalt": None, "build": None, "fuer": None, "platte": False, "pruef_at": 0.0, "fehl_at": 0.0}
+_lb1 = {"inhalt": None, "build": None, "fuer": None, "platte": False, "pruef_at": 0.0, "fehl_at": 0.0, "stand_fehl_at": 0.0}
 _lb1_lock = threading.Lock()    # schützt _lb1
 _lb1_abruf = threading.Lock()   # Single-Flight: nie zwei Seiten-Abrufe gleichzeitig
 
@@ -487,6 +489,9 @@ def _lb1_speichern(inhalt, fuer=None):
         return None
     fuer = fuer if lb1_neuer(fuer, build) else build
     with _lb1_lock:
+        # LB1b (Prüfer 02.12.2026): nie rückwärts — ein ÄLTERER Build (pages.dev hinkt nach, Railway fiel aus) überschreibt den Speicher nicht
+        if _lb1["build"] and lb1_neuer(_lb1["build"], build):
+            return None
         _lb1.update(inhalt=bytes(inhalt), build=build, fuer=fuer, platte=True)
     pfad, meta = _lb1_dateien()
     tmp = f".{os.getpid()}.{threading.get_ident()}.tmp"   # eigener Name je Schreiber (Schreiben läuft ohnehin nur unter _lb1_abruf)
@@ -532,17 +537,10 @@ def _lb1_pruefen(remote, version=None):
         return
     try:
         v = version
+        if not v and _frontend_ver.get("wert") and time.time() - (_frontend_ver.get("at") or 0) < LB1_STAND_S:
+            v = _frontend_ver["wert"]   # LB1b: eben erst gefragt (z. B. von _lb1_stand_frisch) — nicht doppelt
         if not v:
-            r0 = _code_holen("/code/stand", timeout=8)
-            try:
-                js = (r0.json() or {}) if r0 is not None else {}
-                v = str(js.get("version") or "").strip()
-            except Exception:
-                js, v = {}, ""
-            if _FRONTEND_VER_RE.match(v or ""):
-                _frontend_ver.update(at=time.time(), wert=v, sha=str(js.get("sha") or "") or None)
-            else:
-                v = ""
+            v = _lb1_stand_holen(8) or ""
         with _lb1_lock:
             fuer, fehl_at = _lb1["fuer"], _lb1["fehl_at"]
         if v and lb1_neuer(v, fuer) and time.time() - fehl_at >= LB1_FEHL_S:
@@ -565,9 +563,40 @@ def _lb1_hintergrund(remote, version=None, sofort=False):
     threading.Thread(target=_lb1_pruefen, args=(remote, version), daemon=True).start()
 
 
+def _lb1_stand_holen(timeout):
+    """Kleine Abfrage /code/stand → VERSION (setzt _frontend_ver samt sha) oder None (Netz/Railway antwortet nicht). Nach einem Fehlschlag
+    LB1_STAND_S lang kein neuer Versuch — gilt für Vordergrund („/") und Hintergrund-Prüfung gemeinsam."""
+    with _lb1_lock:
+        if time.time() - _lb1["stand_fehl_at"] < LB1_STAND_S:
+            return None
+    r0 = _code_holen("/code/stand", timeout=timeout)
+    try:
+        js = (r0.json() or {}) if r0 is not None else {}
+        v = str(js.get("version") or "").strip()
+    except Exception:
+        js, v = {}, ""
+    if not _FRONTEND_VER_RE.match(v or ""):
+        with _lb1_lock:
+            _lb1["stand_fehl_at"] = time.time()
+        return None
+    _frontend_ver.update(at=time.time(), wert=v, sha=str(js.get("sha") or "") or None)
+    return v
+
+
+def _lb1_stand_frisch():
+    """LB1b (Prüfer-Stopp 02.12.2026 zu 473b867b): nach einem Backend-Neustart war _frontend_ver leer und „/" lieferte die (evtl. Tage alte)
+    Platten-Kopie ohne Versionsabfrage — bwGrund sperrt das Neuladen bei „Start in ≤ 2 min"/„Puls läuft", ein Start kurz danach liefe mit
+    altem Code. Darum: VERSION leer oder älter als LB1_STAND_S → erst /code/stand synchron (LB1_STAND_TIMEOUT). Antwortet das Netz nicht,
+    LB1_STAND_S lang kein neuer Versuch (sonst kostete jedes „/" die Wartezeit) — dann bleibt es bei der letzten guten Fassung."""
+    if _frontend_ver.get("wert") and time.time() - (_frontend_ver.get("at") or 0) < LB1_STAND_S:
+        return
+    _lb1_stand_holen(LB1_STAND_TIMEOUT)   # Fehlschlag-Sperre steckt in _lb1_stand_holen
+
+
 def _lb1_ausliefern(remote):
     """→ Inhalt aus dem Zwischenspeicher (ggf. erst frisch, wenn VERSION neuer) oder None (kein Speicher → heutiger Weg)."""
     _lb1_platte_laden()
+    _lb1_stand_frisch()   # LB1b: Speicher nur ausliefern, wenn er zur bekannten (frischen) VERSION passt
     with _lb1_lock:
         inhalt, fuer, fehl_at = _lb1["inhalt"], _lb1["fuer"], _lb1["fehl_at"]
     if not inhalt:

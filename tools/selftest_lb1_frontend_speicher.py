@@ -27,7 +27,7 @@ def check(ok, name):
 
 
 NAMEN = {"LB1_PRUEF_S", "LB1_FEHL_S", "LB1_DATEI", "_LB1_BUILD_RE", "_lb1", "_lb1_lock", "_lb1_abruf", "lb1_seite_ok", "lb1_neuer", "_lb1_dateien",
-         "_lb1_platte_laden", "_lb1_speichern", "_lb1_holen", "_lb1_pruefen", "_lb1_hintergrund", "_lb1_ausliefern", "_lb1_kalt", "LB1_WARTE_S", "index", "frontend_version",
+         "_lb1_platte_laden", "_lb1_speichern", "_lb1_holen", "_lb1_pruefen", "_lb1_hintergrund", "_lb1_ausliefern", "_lb1_kalt", "LB1_WARTE_S", "LB1_STAND_S", "LB1_STAND_TIMEOUT", "_lb1_stand_holen", "_lb1_stand_frisch", "index", "frontend_version",
          "_frontend_ver", "_FRONTEND_VER_RE"}
 teile = []
 for n in ast.parse(SRC).body:
@@ -116,7 +116,7 @@ def aufruf():
 
 
 def neustart():
-    L.update(inhalt=None, build=None, fuer=None, platte=False, pruef_at=0.0, fehl_at=0.0)
+    L.update(inhalt=None, build=None, fuer=None, platte=False, pruef_at=0.0, fehl_at=0.0, stand_fehl_at=0.0)
     ns["_frontend_ver"].update(at=0.0, wert=None, sha=None)
 
 
@@ -255,6 +255,26 @@ r2 = aufruf()
 check(r2 == "2026-12-02.21" and time.time() - t0 < 0.4, "zweiter Aufruf während des Abrufs: startet keinen zweiten, wartet nur die Restzeit")
 time.sleep(1.2)
 check(aufruf() == "2026-12-02.22" and zaehler()[0] == a4[0] + 2, "Abruf lief weiter und ist fertig → danach die neue Seite (genau 1 weiterer Abruf)")
+
+# ── 10. LB1b (Prüfer-Stopp 02.12.2026): nach Neustart erst die VERSION fragen; Speicher nie rückwärts ──
+ns["LB1_WARTE_S"] = 30
+NETZ.update(langsam=0.0, stand="2026-12-02.40", sha="s9", datei_sha="s9", seite=seite("2026-12-02.40"), pages=None)
+neustart()
+check(ok_fn(open(CACHE, "rb").read()) == "2026-12-02.22", "Ausgang: alte Platten-Kopie .22, im Netz schon .40")
+s0, a5 = NETZ["stand_abrufe"], zaehler()
+check(aufruf() == "2026-12-02.40" and NETZ["stand_abrufe"] == s0 + 1 and zaehler()[0] == a5[0] + 1,
+      "Neustart + alte Platten-Kopie + neue VERSION im Netz → erst /code/stand, dann die NEUE Seite (nicht die alte Kopie)")
+check(ok_fn(open(CACHE, "rb").read()) == "2026-12-02.40", "… und die Platte trägt jetzt .40")
+s1 = NETZ["stand_abrufe"]
+check(aufruf() == "2026-12-02.40" and NETZ["stand_abrufe"] == s1, "zweiter Aufruf innerhalb LB1_STAND_S: keine neue Versionsabfrage, sofort aus dem Speicher")
+neustart()
+NETZ.update(stand=None, seite=None, pages=None)
+s2, a6 = NETZ["stand_abrufe"], zaehler()
+check(aufruf() == "2026-12-02.40" and NETZ["stand_abrufe"] == s2 + 1 and zaehler() == a6, "Neustart ohne Netz → letzte gute Kopie (einziger Fall ohne Prüfung)")
+check(aufruf() == "2026-12-02.40" and NETZ["stand_abrufe"] == s2 + 1, "Netz weg: LB1_STAND_S lang kein neuer Versuch (kein 5-s-Warten je Aufruf)")
+check(ns["_lb1_speichern"](seite("2026-12-02.35")) is None and L["build"] == "2026-12-02.40" and ok_fn(open(CACHE, "rb").read()) == "2026-12-02.40",
+      "älterer Build (.35, z. B. pages.dev hinkt) überschreibt weder Speicher noch Platte")
+check(ns["_lb1_speichern"](seite("2026-12-02.40")) == "2026-12-02.40" and ns["_lb1_speichern"](seite("2026-12-02.41")) == "2026-12-02.41", "gleicher/neuerer Build wird gespeichert")
 
 # ── Quelltext: heutiger Weg bleibt Rückfall ──
 ix = SRC[SRC.index("def index():"):SRC.index("# ── Frontend-Version für den Build-Wächter")]
