@@ -594,6 +594,9 @@ check(all(f"alter table public.{t} enable row level security" in sql for t in ("
 import json as _json
 UA, UB = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"
 K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []))
+DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_user_id": None}]
+DB["id_gruppe_mitglied"] = [{"user_id": UA, "gruppe_id": "g-ht"}, {"user_id": UB, "gruppe_id": "g-ht"}]
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
 DB["accounts"] = [{"id": "acc-a", "user_id": UA, "name": "150k LFE15084019460007 → Challenge", "firm": "Lucid Trading", "account_type": "challenge",
                    "account_size": 150000, "external_id": "LFE15084019460007", "balance": 150000, "tv_balance": 151234.5, "cred_password": "GEHEIM-pw-1",
                    "cred_login": "LFE15084019460007", "meta_api_token": "tok-geheim"},
@@ -671,7 +674,7 @@ K.einrichten(pc_frei=_pf)
 UE = "eeeeeeee-0000-4000-8000-000000000005"
 K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA, UE], "pc-mike02": [UB]}.get(pc, []))
 DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_user_id": None}, {"id": "g-emin", "name": "Emin", "verwalter_user_id": UE}]
-DB["id_gruppe_mitglied"] = [{"user_id": UE, "gruppe_id": "g-emin"}]
+DB["id_gruppe_mitglied"] = [{"user_id": UE, "gruppe_id": "g-emin"}, {"user_id": UA, "gruppe_id": "g-ht"}, {"user_id": UB, "gruppe_id": "g-ht"}]
 app._admin_gruppe_cache.update(bis=0.0, daten=None)
 DB["accounts"].append({"id": "acc-e", "user_id": UE, "name": "Emin 100k 77665544", "firm": "FundingPips", "external_id": "77665544"})
 check([k["id"] for k in K.prophos_konten(AF["id"])] == ["acc-a"], "KB1b: Auftrag einer HT-ID sieht am gemischten PC nur HT-Konten")
@@ -701,13 +704,26 @@ try:
 except PermissionError:
     r_ = True
 check(r_, "KB1b: Auftrag ohne ID → PermissionError")
-DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
+# Prüfer KB1b KANN: ID ohne Gruppenzeile → nichts sichtbar (fail-closed)
+DB["id_gruppe_mitglied"] = [{"user_id": UB, "gruppe_id": "g-ht"}]
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+try:
+    K.prophos_konten(AF["id"])
+    r_ = False
+except PermissionError:
+    r_ = True
+check(r_, "Prüfer KB1b: Auftrags-ID ohne Gruppenzeile → PermissionError (fail-closed)")
+DB["id_gruppe_mitglied"] = [{"user_id": UA, "gruppe_id": "g-ht"}, {"user_id": UB, "gruppe_id": "g-ht"}]
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
 app._admin_gruppe_cache.update(bis=0.0, daten=None)
 K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []))
 # (2) Schwärzung: Zugangsdaten/Codes weg, Kontonummern lesbar
 for roh_, geheim_ in (("Ihr Passwort für Konto lautet Xy9!", "Xy9"), ("AB12CD is your login code", "AB12CD"), ("Code: 12-34-56", "34-56"),
                       ("482913 is your verification code", "482913"), ("Use Code XYZ12 for 10% off", "XYZ12"), ("Your PIN 0815 for login", "0815")):
     check(geheim_ not in T_(roh_), f"KB1b Schwärzung: „{roh_}“ → „{T_(roh_)}“")
+for roh_, geheim_ in (("876543 is your Sumsub ID sign-in code", "6543"), ("G-482913 is your login code", "2913"), ("Verify with 551122", "1122")):
+    check(geheim_ not in T_(roh_), f"Prüfer-Stopp KB1b: „{roh_}“ → „{T_(roh_)}“")
+check(T_("Account 265489 passed") == "Account …5489 passed" and T_("Login: 98765432") == "Login: …5432", "Prüfer-Stopp KB1b: Kontonummern mit Account/Login davor bleiben …4")
 check(T_("[21178534] Phase 1 passed") == "[…8534] Phase 1 passed" and K.konto_im_text("[21178534] Phase 1 passed") == "21178534",
       "KB1b: Kontonummer im Betreff bleibt lesbar (…4) und wird erkannt")
 check(T_("Password reset requested") == "Password reset requested" and T_("Ihr Passwort wurde geändert") == "Ihr Passwort wurde geändert",

@@ -495,7 +495,7 @@ KI_LESE_MAX = 200
 _RE_NUMMER = re.compile(r"(?i)\b(?=[A-Z0-9]*\d)[A-Z]*[0-9][A-Z0-9]{4,}\b")
 _RE_STICHWORT = re.compile(r"(?i)^(passw\w*|kennw\w*|pass|pw|pwd|code|codes|otp|pin|tan|token|zugangsdaten|credentials|sicherheitscode|bestätigungscode|"
                            r"einmalcode|anmeldecode|verifizierungscode|2fa)$")
-_FUELL = {"für", "fuer", "for", "des", "der", "die", "das", "the", "your", "you", "ihr", "ihre", "ihren", "dein", "deine", "konto", "account", "accounts",
+_FUELL = {"id", "sumsub", "für", "fuer", "for", "des", "der", "die", "das", "the", "your", "you", "ihr", "ihre", "ihren", "dein", "deine", "konto", "account", "accounts",
           "lautet", "lauten", "is", "ist", "are", "sind", "neues", "neue", "new", "login", "log-in", "sign-in", "signin", "anmelde", "anmeldung", "verification",
           "bestätigungs", "einmal", "one-time", "temporary", "temporäres", "zum", "zur", "to", "of", "here", "hier", "below", "unten", "and", "und", "with",
           "mit", "this", "dies", "dieser", "will", "wird", "dashboard", "platform", "plattform", "e-mail", "email", "mail", "security", "sicherheits", "follow",
@@ -548,7 +548,20 @@ def text_maskieren(t):
     for i in schwarz:
         teile[i] = _GESCHW
     s = _RE_ZIFFERN_GRUPPEN.sub(_GESCHW, "".join(teile))
-    return _RE_NUMMER.sub(lambda m: nummer_kurz(m.group(0)), s)
+    # Prüfer-Stopp KB1b (02.12.2026): eine REINE 5–8-stellige Zahl ist meist ein Code („876543 is your Sumsub ID sign-in code“, „Verify with 551122“) — sie
+    # bleibt nur als „…1234“ lesbar, wenn sie als Konto erkennbar ist (Klammer am Anfang, Account/Login/Konto/Nr davor); sonst ganz geschwärzt.
+    # Längere Nummern und Buchstaben+Ziffern (External IDs wie LFE…, ftmo…) → „…1234“ wie bisher.
+    def _nr(m):
+        z = m.group(0)
+        if z.isdigit() and len(z) <= 8:
+            vor = s[:m.start()]
+            if not (_RE_KONTO_DAVOR.search(vor) or re.fullmatch(r"\s*[\[(#]\s*", vor)):
+                return _GESCHW
+        return nummer_kurz(z)
+    return _RE_NUMMER.sub(_nr, s)
+
+
+_RE_KONTO_DAVOR = re.compile(r"(?i)\b(?:account|konto|login|acc\.?|kontonummer|account\s*(?:no\.?|nr\.?|number|id))\s*(?:no\.?|nr\.?|number|#)?\s*[:#]?\s*$")
 
 
 def konto_im_text(roh):
@@ -574,9 +587,11 @@ def _ki_scope(auftrag_id):
         raise PermissionError("Gruppen nicht prüfbar (gruppe_von fehlt)")
     try:
         g0 = gv(str(au["user_id"]))
-        ids = {i for i in ids if gv(i) == g0}
+        ids = {i for i in ids if g0 is not None and gv(i) == g0}
     except Exception as e:
         raise PermissionError(f"Gruppen nicht lesbar ({type(e).__name__})")
+    if not ids:
+        raise PermissionError("ID ohne Gruppe — nichts sichtbar (fail-closed)")
     return au, sorted(ids)
 
 

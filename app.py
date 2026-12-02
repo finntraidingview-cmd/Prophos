@@ -24271,7 +24271,11 @@ def _ki_gruppe_von(uid):
     d = admin_gruppen_daten()
     ht = {g["id"] for g in d.get("gruppen") or () if not g.get("verwalter_id")}
     g = next((m["gruppe_id"] for m in d.get("mitglieder") or () if m["user_id"] == str(uid)), None)
-    return "ht" if (g is None or g in ht) else g
+    # Prüfer KB1b (KANN, 02.12.2026): ohne Gruppenzeile → None = keine Gruppe, der Lese-Bereich zeigt dann nichts (fail-closed; Stand: alle aktiven IDs
+    # haben eine Zeile — 17 HT, 7 Emin). Das übrige Prophos zählt solche IDs weiter als HT.
+    if g is None:
+        return None
+    return "ht" if g in ht else g
 
 
 def admin_ki_status():
