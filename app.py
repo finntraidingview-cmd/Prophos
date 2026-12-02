@@ -24208,6 +24208,19 @@ KI_ZONEN_HEIKEL = ("shell", "system", "installer")   # Prüfung dazu: _ki_pc_akt
 _ki_archiv_merk = {"bis": 0.0, "wert": None}
 
 
+def _ki_fehlerbild_holen(praefix, art):
+    """KC4 (für prophos_fehlstart_foto): Puls-Fehlerfoto <praefix>-<art>.png|jpg aus dem privaten Bucket puls-fehlerbilder (Service-Key) → (Bytes, mime) |
+    None. Der Präfix kommt nur aus puls_fehlstarts.bild_pfad und muss dem Ablage-Muster entsprechen; der Inhalt muss JPEG/PNG sein."""
+    if not PULS_FEHLERBILD_PRAEFIX_RE.fullmatch(str(praefix or "")) or art not in ("bildschirm", "tab") or not SUPABASE_SERVICE_KEY:
+        return None
+    for endung, mime, kopf in PULS_FEHLERBILD_TYPEN[::-1]:   # Bildschirm meist PNG, Tab JPEG — beide probieren
+        r = _SB_SESSION.get(f"{SUPABASE_URL}/storage/v1/object/{PULS_FEHLERBILD_BUCKET}/{praefix}-{art}.{endung}", timeout=20,
+                            headers={"apikey": SUPABASE_SERVICE_KEY, "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}"})
+        if r.status_code == 200 and r.content.startswith(kopf) and len(r.content) <= 2 * PULS_FEHLERBILD_MAX:
+            return r.content, mime
+    return None
+
+
 def _ki_archiv_info():
     """KC3: {konto_id: {reason, successor, at}} aus user_settings key archive (Nachfolger-Assistent trägt successorId ein) — gleiche Lesart wie _admin_basis
     (Einträge mehrerer Profile, erster Grund/Nachfolger gilt). 60 s gemerkt. Fehler fliegen durch (der Speicher liefert dann {})."""
@@ -24474,6 +24487,20 @@ def admin_ki_auftrag_neu():
         kontext = dict(b.get("kontext")) if isinstance(b.get("kontext"), dict) else {}
         kontext.pop("neustart_erlaubt", None)
         kontext["nur_lesen"] = True
+        # KC4: fehlstart_ansehen als nur-lesen-Variante — der Fehlstart muss zur gewählten ID gehören (sonst sieht Atlas ihn ohnehin nicht)
+        if b.get("fehlstart_id") not in (None, ""):
+            try:
+                fid = int(b.get("fehlstart_id"))
+                fs = (sb_select("puls_fehlstarts", {"select": "id,user_id,plan_id,schritt,firma", "id": f"eq.{fid}"}) or [None])[0]
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "msg": "fehlstart_id ungültig"}), 400
+            except Exception as e:
+                return jsonify({"ok": False, "msg": f"Fehlstart nicht lesbar ({type(e).__name__})"}), 502
+            if not fs or str(fs.get("user_id")) != uid:
+                return jsonify({"ok": False, "msg": "Fehlstart gehört nicht zu dieser ID"}), 400
+            kontext.update(fehlstart_id=fid, plan_id=fs.get("plan_id"), schritt=fs.get("schritt"), firma=kontext.get("firma") or fs.get("firma"),
+                           aufgabe="fehlstart_ansehen")
+            art = "fehlstart_ansehen"
         zeile = {"pc_id": None, "art": art if re.fullmatch(r"[a-z0-9_]{2,40}", art) else "nur_lesen", "auftrag": text, "status": "offen",
                  "kontext": kontext, "user_id": uid}
         try:
@@ -24778,6 +24805,23 @@ def ki_impulse_rechnen(d, jetzt, e, quellen=None):
         pc = str(f.get("pc") or "")
         if anlass in vorhanden or not platz("fehlstart", anlass):
             continue
+        if e.get("impuls_fehlstart_vorstufe", True):
+            # KC4: Vorstufe OHNE PC wie bei review — Atlas liest Fehlertext, Diagnose, Muster und das Puls-Foto (prophos_fehlstart_foto) nur aus Prophos;
+            # kein Helfer, keine PC-Sperre, kein „einer je PC“
+            uid = str(f.get("user_id") or "")
+            if (d.get("gruppe") or {}).get(uid) is None:
+                aus.append({"quelle": "fehlstart", "grund": "ID ohne Gruppe — nichts (fail-closed)", "anlass": anlass})
+                continue
+            fid = f.get("fehlstart_id") or f.get("id")
+            anlegen("fehlstart", {"pc_id": None, "user_id": uid, "art": KI_IMPULS_ARTEN["fehlstart"], "status": "offen",
+                                  "auftrag": "Sieh dir diesen Fehlstart NUR in Prophos an (Fehlertext, Diagnose, Muster, Puls-Foto) und beschreibe, was auf dem "
+                                             "Bildschirm stand und woran der Start gescheitert ist. Ändere nichts.",
+                                  "kontext": {"quelle": "fehlstart", "anlass": anlass, "stufe": "vorstufe", "nur_lesen": True, "fehlstart_id": fid,
+                                              "plan_id": f.get("plan_id"), "pc": pc or None, "firma": f.get("firma"),
+                                              "konto": ki_speicher.text_maskieren(f.get("konto")), "fehler": ki_speicher.text_maskieren(f.get("msg"))[:400],
+                                              "schritt": f.get("schritt"), "befund_doktor": str(f.get("befund") or "")[:300], "aufgabe": "fehlstart_ansehen",
+                                              "nur_nachsehen": True}})
+            continue
         if pc not in (d.get("pcs") or ()):
             aus.append({"quelle": "fehlstart", "grund": "PC nicht freigegeben", "anlass": anlass})
             continue
@@ -24848,7 +24892,10 @@ def _ki_impulse_laden(jetzt, e):
     d["konten"] = [a for a in alle if str(a.get("id")) not in archiv and not a.get("deaktiviert_at")
                    and (a.get("ziel_erreicht_at") or a.get("waiting_payout_since"))]
     dok = sb_select("fehlstart_doktor", {"select": "id,at,fehlstart_id,plan_id,user_id,pc,rezept,befund", "rezept": "in.(unbekannt,unklar)",
-                                         "at": f"gte.{(jetzt - timedelta(hours=24)).isoformat()}", "pc": "in.(" + ",".join(pcs) + ")", "limit": "200"}) or []
+                                         "at": f"gte.{(jetzt - timedelta(hours=24)).isoformat()}",
+                                         # KC4: mit Vorstufe (ohne PC) zählen die Fehlstarts der IDs, nicht nur die an freigegebenen PCs
+                                         **({"user_id": u} if e.get("impuls_fehlstart_vorstufe", True) else {"pc": "in.(" + ",".join(pcs) + ")"}),
+                                         "limit": "200"}) or []
     fs_ids = sorted({str(x["fehlstart_id"]) for x in dok if x.get("fehlstart_id")})
     fs = {str(x.get("id")): x for x in (sb_select("puls_fehlstarts", {"select": "id,msg,bild_pfad,firma,konto,schritt", "id": "in.(" + ",".join(fs_ids) + ")"})
                                         or [])} if fs_ids else {}
@@ -61535,7 +61582,8 @@ def _ki_registrieren():
                                storage_holen=lambda pfad: _ki_foto_holen(pfad), rpc=_ki_rpc,
                                ids_des_pcs=lambda pc: _ki_ids_des_pcs(pc, None, seit_h=24),   # KB1: Lese-Werkzeuge sehen nur die IDs des Auftrags-PCs (24 h)
                                gruppe_von=_ki_gruppe_von,
-                               archiv=_ki_archiv_info,   # KC3: Nachfolger/Vorgänger aus der Archiv-Verknüpfung   # KB1b: und davon nur die der Gruppe der Auftrags-ID (HT / Emin getrennt)
+                               archiv=_ki_archiv_info,
+                               fehlerbild_holen=_ki_fehlerbild_holen, pc_namen=lambda: _pc_namen_daten() or {},   # KC4: Fehlstart-Foto + „PC von …“   # KC3: Nachfolger/Vorgänger aus der Archiv-Verknüpfung   # KB1b: und davon nur die der Gruppe der Auftrags-ID (HT / Emin getrennt)
                                pc_frei=lambda pc, uid=None: ki_pc_frei(pc, uid),   # Prüfer KB1: mit der ID des Auftrags (deren Pläne zählen mit)
                                einstellung=lambda: _ki_einstellung_roh())
 

@@ -29,7 +29,7 @@ KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_
                            "neustart_vorlauf_min": 30,   # KB1c: Neustart nur ohne Start in den nächsten 30 min (5–240)
                            # KC1 Impulse (Finn 02.12.2026: „Prophos gibt den Impuls“): Quellen Standard AUS, Tages-Deckel je Quelle und gesamt, Wiedervorlage
                            "quellen": [], "impuls_deckel": {"review": 10, "mail": 20, "fehlstart": 5, "payout": 10}, "impuls_deckel_gesamt": 20,
-                           "wiedervorlage_h": 24, "impuls_review_vorstufe": True}   # KC2: Review erst als nur_lesen-Vorstufe
+                           "wiedervorlage_h": 24, "impuls_review_vorstufe": True, "impuls_fehlstart_vorstufe": True}   # KC2: Review erst als nur_lesen-Vorstufe
 KI_QUELLEN = ("review", "mail", "fehlstart", "payout")
 # ZONEN je PC im Backend (Prüfer-Empfehlung 02.12.2026, Restlücke der lokalen Helfer-Config): offen ist nur, was die lokale Datei am PC UND die Admin-
 # Einstellung zonen_je_pc erlauben — weder eine lokale Manipulation noch das Backend allein öffnet etwas. browser_eigen ist immer offen (Standard).
@@ -140,7 +140,8 @@ def einstellung_norm(roh):
     return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d, "neustart_vorlauf_min": nv, "quellen": quellen, "impuls_deckel": deckel,
                  "zonen_je_pc": zjp,
                  "impuls_deckel_gesamt": _int("impuls_deckel_gesamt", 0, 500), "wiedervorlage_h": _int("wiedervorlage_h", 1, 168),
-                 "impuls_review_vorstufe": r.get("impuls_review_vorstufe") is not False}, **sek)
+                 "impuls_review_vorstufe": r.get("impuls_review_vorstufe") is not False,
+                 "impuls_fehlstart_vorstufe": r.get("impuls_fehlstart_vorstufe") is not False}, **sek)
 
 
 def aktion_pruefen(a):
@@ -920,15 +921,102 @@ def prophos_mails(auftrag_id, account_id=None, firma=None, seit=None, seite=1):
     return {"mails": teil, "postfach": {"verbunden": verbunden, "ohne": ohne}, "gesamt": len(alle), "seite": seite, "weitere": weitere, "hinweis": hinweis}
 
 
-def prophos_fehlstarts(auftrag_id, seit=None):
-    """Fehlstarts (puls_fehlstarts) der IDs des Auftrags seit (Standard 24 h): {at, firma, konto (…4), weg, schritt, msg (maskiert), pc}."""
-    _au, ids = _ki_scope(auftrag_id)
-    ab = seit or _iso(_jetzt() - timedelta(hours=24))
-    rows = _f("select")("puls_fehlstarts", {"select": "at,user_id,route,firma,konto,pc,schritt,msg", "user_id": _in(ids), "at": f"gte.{ab}",
-                                            "order": "at.desc", "limit": str(KI_LESE_MAX)}) or []
-    return [{"at": r.get("at"), "firma": r.get("firma"), "konto": text_maskieren(r.get("konto")), "weg": r.get("route"), "schritt": r.get("schritt"),
-             "msg": text_maskieren(r.get("msg"))[:400], "pc": r.get("pc")} for r in rows]
+def fehler_muster_text(schritt, msg):
+    """REIN (KC4): genau wie die SQL-Funktion puls_fehler_muster_text — „schritt: msg“ klein, Wörter mit Ziffern → #, „…“-Zitate → „…", Leerraum
+    zusammengefasst, höchstens 90 Zeichen. Damit passt jeder Fehlstart zu seiner Zeile in der Sicht puls_fehler_muster."""
+    t = re.sub(r"[a-z]*[0-9][a-z0-9.,:/-]*", "#", str(msg or "").lower())
+    t = re.sub(r"„[^“”\"]*[“”\"]", "„…\"", t)
+    t = re.sub(r"\s+", " ", t).strip()[:90]
+    return (str(schritt or "").strip() or "?") + ": " + t
 
+
+KI_FEHLSTARTS_SEITE = 25
+KI_FEHLERBILD_MAX = 600 * 1024     # Größen-Deckel des Fotos (der Bot lädt höchstens 400 KB hoch)
+
+
+def _muster_zahlen():
+    """{muster: {n_24h, n_7d, n_30d}} aus der Sicht puls_fehler_muster (gruppenübergreifend — nur Zahlen, keine Inhalte). Fehler → {}."""
+    try:
+        return {str(r.get("muster")): {k: r.get(k) for k in ("n_24h", "n_7d", "n_30d")}
+                for r in (_f("select")("puls_fehler_muster", {"select": "muster,n_24h,n_7d,n_30d", "limit": "2000"}) or [])}
+    except Exception:
+        return {}
+
+
+def prophos_fehlstarts(auftrag_id, seit=None, seite=1, fehlstart_id=None):
+    """Fehlstarts (puls_fehlstarts) der IDs des Auftrags seit (Standard 24 h) → {fehlstarts: [{id, at, plan_id8, pc („PC von … (pc-…)“), firma, konto (…4),
+    weg, schritt, fehler (maskiert), diagnose (Fehlstart-Doktor: Rezept · Befund kurz), muster, muster_7d, hat_foto}], gesamt, seite, weitere, hinweis}.
+    fehlstart_id = genau einer (nur, wenn er zu den IDs des Auftrags gehört). KC4 (KF1): Foto über prophos_fehlstart_foto(auftrag_id, id)."""
+    _au, ids = _ki_scope(auftrag_id)
+    q = {"select": "id,at,user_id,plan_id,route,firma,konto,pc,schritt,msg,unklar,bild_pfad", "user_id": _in(ids), "order": "at.desc", "limit": "500"}
+    if fehlstart_id not in (None, ""):
+        try:
+            q["id"] = f"eq.{int(fehlstart_id)}"
+        except (TypeError, ValueError):
+            raise PermissionError("fehlstart_id ungültig")
+    else:
+        q["at"] = f"gte.{seit or _iso(_jetzt() - timedelta(hours=24))}"
+    rows = _f("select")("puls_fehlstarts", q) or []
+    try:
+        namen = _db["pc_namen"]() if callable(_db.get("pc_namen")) else {}
+    except Exception:
+        namen = {}
+    fids = [str(r.get("id")) for r in rows if r.get("id") is not None]
+    dok = {}
+    if fids:
+        try:
+            for d in (_f("select")("fehlstart_doktor", {"select": "fehlstart_id,rezept,befund,status,at", "fehlstart_id": _in(fids), "order": "at.desc"}) or []):
+                dok.setdefault(str(d.get("fehlstart_id")), d)
+        except Exception:
+            dok = {}
+    mz = _muster_zahlen() if rows else {}
+    alle = []
+    for r in rows:
+        pc = str(r.get("pc") or "")
+        name = (namen.get(pc) or {}).get("name") if isinstance(namen.get(pc), dict) else namen.get(pc)
+        d = dok.get(str(r.get("id")))
+        muster = fehler_muster_text(r.get("schritt"), r.get("msg"))
+        alle.append({"id": r.get("id"), "at": str(r.get("at") or "")[:19], "plan_id8": str(r.get("plan_id") or "")[:8] or None,
+                     "pc": (f"PC von {name} ({pc})" if name else pc) or None, "firma": r.get("firma"), "konto": text_maskieren(r.get("konto")),
+                     "weg": r.get("route"), "schritt": r.get("schritt"), "fehler": text_maskieren(r.get("msg"))[:300],
+                     "diagnose": (f"{d.get('rezept') or '?'} · {text_maskieren(d.get('befund'))[:120]}" if d else None),
+                     "muster": text_maskieren(muster), "muster_7d": (mz.get(muster) or {}).get("n_7d"), "hat_foto": bool(r.get("bild_pfad"))})
+    try:
+        seite = max(1, int(seite or 1))
+    except (TypeError, ValueError):
+        seite = 1
+    teil = alle[(seite - 1) * KI_FEHLSTARTS_SEITE: seite * KI_FEHLSTARTS_SEITE]
+    weitere = max(0, len(alle) - seite * KI_FEHLSTARTS_SEITE)
+    return {"fehlstarts": teil, "gesamt": len(alle), "seite": seite, "weitere": weitere,
+            "hinweis": (f"gekürzt: {weitere} weitere — nächste Seite mit seite={seite + 1}" if weitere else "vollständig")}
+
+
+def prophos_fehlstart_foto(auftrag_id, fehlstart_id, art="bildschirm"):
+    """KC4 (für KF1): Bildschirmfoto eines Fehlstarts → {fehlstart_id, art, mime, daten (Bytes), groesse} | {fehlstart_id, hat_foto: False}.
+    Nur Fehlstarts der IDs des Auftrags (Gruppe); der Speicherpfad kommt NUR aus puls_fehlstarts.bild_pfad dieser ID — nie vom Modell. art bildschirm|tab.
+    Größer als KI_FEHLERBILD_MAX → nicht geliefert."""
+    _au, ids = _ki_scope(auftrag_id)
+    try:
+        fid = int(fehlstart_id)
+    except (TypeError, ValueError):
+        raise PermissionError("fehlstart_id ungültig")
+    if art not in ("bildschirm", "tab"):
+        raise PermissionError("art bildschirm|tab")
+    r = (_f("select")("puls_fehlstarts", {"select": "id,user_id,bild_pfad", "id": f"eq.{fid}"}) or [None])[0]
+    if not r or str(r.get("user_id")) not in ids:
+        raise PermissionError("Fehlstart gehört nicht zu diesem Auftrag")
+    if not r.get("bild_pfad"):
+        return {"fehlstart_id": fid, "hat_foto": False, "hinweis": "zu diesem Fehlstart gibt es kein Foto"}
+    f = _db.get("fehlerbild_holen")
+    if not callable(f):
+        raise RuntimeError("fehlerbild_holen fehlt")
+    erg = f(str(r["bild_pfad"]), art)
+    if not erg:
+        return {"fehlstart_id": fid, "hat_foto": False, "hinweis": f"Foto ({art}) nicht gefunden"}
+    daten, mime = erg
+    if len(daten) > KI_FEHLERBILD_MAX:
+        return {"fehlstart_id": fid, "hat_foto": False, "hinweis": "Foto zu groß"}
+    return {"fehlstart_id": fid, "art": art, "mime": mime, "daten": daten, "groesse": len(daten), "hat_foto": True}
 
 
 KI_ABLEHNUNGEN_MAX = 50

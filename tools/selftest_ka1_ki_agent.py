@@ -659,8 +659,8 @@ try:
 except PermissionError:
     r_ = True
 check(r_ and all(m["von_domain"] != "audacitycapital.co.uk" for m in K.prophos_mails(AF["id"])["mails"]), "Rechte: fremdes Konto/fremde Mails → nicht sichtbar")
-fs = K.prophos_fehlstarts(AF["id"])
-check(len(fs) == 1 and fs[0]["konto"] == "…0007" and "LFE15084019460007" not in fs[0]["msg"], "prophos_fehlstarts: nur IDs des PCs, Nummern maskiert")
+fs = K.prophos_fehlstarts(AF["id"])["fehlstarts"]
+check(len(fs) == 1 and fs[0]["konto"] == "…0007" and "LFE15084019460007" not in fs[0]["fehler"], "prophos_fehlstarts: nur IDs des PCs, Nummern maskiert")
 ABFRAGEN.clear()
 K.prophos_plaene_heute(AF["id"]), K.prophos_review_liste(AF["id"])
 tq = [q for t_, q in ABFRAGEN if t_ == "trade_plans"]
@@ -845,7 +845,8 @@ check("_ki_neustart_feld(pc, wer[0], frei)" in mk_, "KB1c: melden liefert neusta
 
 # ══ KC1 „Prophos gibt den Impuls“: Aufträge aus Ereignissen (rein: app.ki_impulse_rechnen; Takt: app.ki_impulse_tick) ══
 JI = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
-EI = K.einstellung_norm({"an": True, "pcs": ["pc-finn01", "pc-emin03"], "quellen": list(K.KI_QUELLEN), "impuls_review_vorstufe": False})   # KC1-Fälle: direkter PC-Weg
+EI = K.einstellung_norm({"an": True, "pcs": ["pc-finn01", "pc-emin03"], "quellen": list(K.KI_QUELLEN), "impuls_review_vorstufe": False,
+                         "impuls_fehlstart_vorstufe": False})   # KC1-Fälle: direkter PC-Weg
 check(K.einstellung_norm({})["quellen"] == [] and K.einstellung_norm({"quellen": ["review", "kauf"]})["quellen"] == ["review"], "KC1: Quellen Standard leer, nur bekannte")
 
 
@@ -1129,6 +1130,84 @@ app._ki_pc_aktiv_14t = _akt
 DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
 DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
 app._admin_gruppe_cache.update(bis=0.0, daten=None)
+
+# ══ KC4: Fehlstart-Werkzeuge für KF1 (Foto, Diagnose, Muster), fehlstart als nur-lesen-Vorstufe ══
+for sch_, msg_, soll_ in (("konto", "Nichts platziert · Tradovate-Login 'LTT2B0TJ3H7' nicht geschafft (dialog): TradingView ist mit ?trade-now=TRADOVATE neu offen, aber der Tradovate-Dialog erscheint nicht (40 s). (auch nach frisch geöffnetem TradingView-Tab) [Liste 0: ]",
+                           "konto: nichts platziert · tradovate-login '#' nicht geschafft (dialog): tradingview ist mit ?trad"),
+                          ("big_trade_nah", "⛔ Big Trade Tradeify …2952 (BUY 3 NQ) ist 1.500 $ vor dem TP (Grenze 2.000 $) — Puls bleibt im Konto, nichts gesendet — Plan bleibt Geplant.",
+                           "big_trade_nah: ⛔ big trade tradeify …# (buy # nq) ist # $ vor dem tp (grenze # $) — puls bleibt im konto,"),
+                          ("asset", "Nichts platziert · Symbol NQ nicht einstellbar (Ticket zeigt 'MNQ', Watchlist-Treffer 0). — nichts gesendet.",
+                           "asset: nichts platziert · symbol nq nicht einstellbar (ticket zeigt 'mnq', watchlist-treffer #). ")):
+    check(K.fehler_muster_text(sch_, msg_) == soll_, f"KC4: Muster wie SQL puls_fehler_muster_text ({K.fehler_muster_text(sch_, msg_)!r})")
+DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_user_id": None}]
+DB["id_gruppe_mitglied"] = [{"user_id": UA, "gruppe_id": "g-ht"}, {"user_id": UB, "gruppe_id": "g-ht"}]
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []), pc_namen=lambda: {"pc-finn01": {"name": "Finn"}})
+DB["puls_fehlstarts"] = [{"id": 2126, "at": datetime.now(timezone.utc).isoformat(), "user_id": UA, "plan_id": "9ec3b724-d0e4-499c-bedf-84563f586346", "route": "tvv2",
+                          "firma": "Lucid Trading", "konto": "LFE15084019460006", "pc": "pc-finn01", "schritt": "asset",
+                          "msg": "Nichts platziert · Symbol NQ nicht einstellbar (Ticket zeigt 'MNQ', Watchlist-Treffer 0). — nichts gesendet.",
+                          "bild_pfad": "pc-finn01/2026-12-02/20261202-105956-61a313"},
+                         {"id": 2127, "at": datetime.now(timezone.utc).isoformat(), "user_id": UB, "plan_id": "x", "pc": "pc-mike02", "schritt": "konto", "msg": "y",
+                          "bild_pfad": "pc-mike02/2026-12-02/20261202-105956-61a314"}]
+DB["fehlstart_doktor"] = []
+DOKTOR[:] = []
+DB["puls_fehler_muster"] = [{"muster": "asset: nichts platziert · symbol nq nicht einstellbar (ticket zeigt 'mnq', watchlist-treffer #). ", "n_24h": 3, "n_7d": 9, "n_30d": 20}]
+_sel0 = app.sb_select
+def _sel_kc4(t, q):
+    if t == "fehlstart_doktor" and "fehlstart_id" in q:
+        return [{"fehlstart_id": 2126, "rezept": "unbekannt", "befund": "Ticket zeigt MNQ statt NQ", "status": "nichts", "at": datetime.now(timezone.utc).isoformat()}]
+    return _sel0(t, q)
+K.einrichten(select=_sel_kc4)
+fz_ = K.prophos_fehlstarts(AF["id"])
+f0_ = fz_["fehlstarts"][0] if fz_["fehlstarts"] else {}
+check(fz_["gesamt"] == 1 and f0_["id"] == 2126 and f0_["pc"] == "PC von Finn (pc-finn01)" and f0_["plan_id8"] == "9ec3b724" and f0_["hat_foto"] is True
+      and f0_["muster_7d"] == 9 and f0_["diagnose"].startswith("unbekannt · Ticket") and f0_["konto"] == "…0006" and "bild_pfad" not in f0_,
+      f"KC4: prophos_fehlstarts je Zeile id, Plan, PC von …, Fehler, Diagnose, Muster (+7 Tage), hat_foto — kein Pfad ({f0_})")
+check(K.prophos_fehlstarts(AF["id"], fehlstart_id=2127)["gesamt"] == 0, "KC4: Fehlstart einer anderen ID über fehlstart_id → nicht sichtbar")
+BILD_ = {}
+K.einrichten(fehlerbild_holen=lambda praefix, art: (BILD_.setdefault("gefragt", []).append((praefix, art)) or (PNG, "image/png")))
+fo_ = K.prophos_fehlstart_foto(AF["id"], 2126)
+check(fo_["hat_foto"] and fo_["daten"] == PNG and fo_["mime"] == "image/png" and BILD_["gefragt"] == [("pc-finn01/2026-12-02/20261202-105956-61a313", "bildschirm")],
+      "KC4: prophos_fehlstart_foto — Bytes + Typ, Pfad nur aus puls_fehlstarts der ID")
+for ziel_ in (2127, "../x", 999999):
+    try:
+        K.prophos_fehlstart_foto(AF["id"], ziel_)
+        r_ = False
+    except PermissionError:
+        r_ = True
+    check(r_, f"KC4: Foto eines fremden/ungültigen Fehlstarts ({ziel_!r}) → PermissionError")
+K.einrichten(fehlerbild_holen=lambda praefix, art: (b"\x89PNG\r\n\x1a\n" + b"0" * (K.KI_FEHLERBILD_MAX + 1), "image/png"))
+check(K.prophos_fehlstart_foto(AF["id"], 2126)["hat_foto"] is False, "KC4: Foto über dem Größen-Deckel → nicht geliefert")
+DB["puls_fehlstarts"][0]["bild_pfad"] = None
+check(K.prophos_fehlstart_foto(AF["id"], 2126) == {"fehlstart_id": 2126, "hat_foto": False, "hinweis": "zu diesem Fehlstart gibt es kein Foto"}, "KC4: ohne Foto → hat_foto false")
+check(app._ki_fehlerbild_holen("../geheim", "bildschirm") is None and app._ki_fehlerbild_holen("pc-finn01/2026-12-02/20261202-105956-61a313", "x") is None,
+      "KC4: _ki_fehlerbild_holen nimmt nur Ablage-Präfixe und bildschirm|tab")
+K.einrichten(select=sel_alles)
+# Admin-Tür: fehlstart_ansehen als nur-lesen-Variante
+r_ = C.post("/admin/ki/auftrag", json={"nur_lesen": True, "user_id": UA, "fehlstart_id": 2126, "auftrag": "Was stand bei diesem Fehlstart auf dem Bildschirm?"}).get_json()
+check(r_["ok"] and r_["auftrag"]["art"] == "fehlstart_ansehen" and r_["auftrag"]["pc_id"] is None and r_["auftrag"]["kontext"]["fehlstart_id"] == 2126
+      and r_["auftrag"]["kontext"]["nur_lesen"] is True, "KC4: Admin-Tür legt fehlstart_ansehen als nur-lesen an")
+check(C.post("/admin/ki/auftrag", json={"nur_lesen": True, "user_id": UA, "fehlstart_id": 2127, "auftrag": "fremder Fehlstart"}).status_code == 400,
+      "KC4: Fehlstart einer anderen ID → 400")
+for a_ in DB["ki_auftraege"]:
+    if a_.get("art") == "fehlstart_ansehen":
+        a_["status"] = "fertig"
+# Impuls fehlstart: Vorstufe ohne PC (Standard)
+EF = K.einstellung_norm({"an": True, "pcs": [], "quellen": ["fehlstart"]})
+FDK = [{"id": 11, "fehlstart_id": 501, "at": "2026-12-02T09:00:00+00:00", "pc": "pc-xyz", "user_id": UA, "rezept": "unbekannt", "plan_id": "plan-1",
+        "msg": "Konto LFE15084019460007 nicht gefunden", "firma": "Lucid Trading", "konto": "LFE15084019460007"},
+       {"id": 12, "fehlstart_id": 502, "at": "2026-12-02T09:05:00+00:00", "pc": "pc-xyz", "user_id": UA, "rezept": "unklar", "plan_id": "plan-2", "msg": "x"}]
+r_ = app.ki_impulse_rechnen(DI(doktor=FDK, pcs=[]), JI, EF)
+check(len(r_["neu"]) == 2 and all(z["pc_id"] is None and z["kontext"]["nur_lesen"] and z["kontext"]["stufe"] == "vorstufe" for z in r_["neu"])
+      and r_["neu"][0]["kontext"]["fehlstart_id"] == 501 and "LFE15084019460007" not in str(r_["neu"][0]["kontext"]),
+      "KC4: Impuls fehlstart als Vorstufe ohne PC (auch ohne freigegebenen PC, mehrere je PC)")
+check(app.ki_impulse_rechnen(DI(doktor=FDK, pcs=[], gruppe={UA: None}), JI, EF)["neu"] == [], "KC4: Vorstufe — ID ohne Gruppe → nichts")
+check(app.ki_impulse_rechnen(DI(doktor=FDK, pcs=[], auftraege=[{"id": "x", "art": "fehlstart_ansehen", "status": "fertig", "erstellt_at": "2026-11-01T00:00:00+00:00",
+                                                                  "kontext": {"anlass": "fehlstart:501"}}]), JI, EF)["neu"][0]["kontext"]["fehlstart_id"] == 502,
+      "KC4: kein Doppel je Fehlstart")
+DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []))
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)
