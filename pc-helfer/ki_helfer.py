@@ -136,6 +136,8 @@ def _cfg_aus(c):
             # chrome_profil, nie Puls-/Reader-Profil) — unten in cfg_lesen fertig gebaut
             "erlaubte_browser": K.erlaubte_browser_lesen(c.get("erlaubte_browser")), "_erlaubte_browser_roh": c.get("erlaubte_browser"),
             "_chrome_profil_roh": c.get("chrome_profil"),
+            # Prüfer-Stopp 2fd022e2 S2: Erlaubnisliste der Domains im normalen Chrome (Standard leer = nichts); Prophos/lokal/Handel fallen heraus
+            "erlaubte_domains": K.erlaubte_domains_lesen(c.get("erlaubte_domains")),
             "gesperrte_tasten": list(K.GESPERRTE_TASTEN_FEST) + [str(x) for x in c.get("gesperrte_tasten") or [] if str(x).strip()],
             "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier",
             # Prüfer-Hinweis 6: der PC-Schlüssel geht nur an Railway oder an eine LOKALE Attrappe — nie an eine andere https-Adresse aus der Datei
@@ -235,7 +237,7 @@ class Helfer:
                 l["fokus"] = self.io.fokus_art()
         return l
 
-    def _handels_pruefen(self, px=None, py=None, aktion=None, passwort=False):
+    def _handels_pruefen(self, px=None, py=None, aktion=None, passwort=False, fremd_adresse=True):
         """UNMITTELBAR vor JEDEM Eingabe-Ereignis (Klick, jede Taste, jedes Zeichen, Mausrad, Adresse öffnen):
         Panel/Puls arbeitet (S1) · Handels-Fenster bzw. Puls-Chrome/fremder Browser vorn oder unter dem Ziel (S2) · Passwortfeld (W1)."""
         laeuft, grund = self.io.puls_laeuft()
@@ -251,12 +253,10 @@ class Helfer:
             code, g = K.fenster_sperre(tz, pz, self.cfg, az)
         if not code and "browser_fremd" in (av, az):                   # KA5: normales Chrome — Fenster, Profil, Adresse unmittelbar vor der Eingabe
             hv, pv_ = self._kennung_vorn()
-            g = K.fremd_fenster_sperre({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_,
-                                        "hwnd_ziel": self._kennung_bei(px, py)[0] if px is not None else None,
-                                        "adresse_vorn": self._adresse(("browser_fremd",))}, self.cfg)
-            if g:
-                code = "handelsfenster"
-        if code:                                                        # handelsfenster | shell | system | dateidialog
+            code, g = K.fremd_fenster_pruefen({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_,
+                                               "hwnd_ziel": self._kennung_bei(px, py)[0] if px is not None else None,
+                                               "adresse_vorn": self._adresse(("browser_fremd",))}, self.cfg, mit_adresse=fremd_adresse)
+        if code:                                                        # handelsfenster | shell | system | dateidialog | domain_nicht_erlaubt
             raise Abbruch(code, g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
         if passwort:
             ok, code, grund = K.passwort_entscheid(self.io.passwortfeld(), self.io.fokus_art(), aktion)
@@ -308,7 +308,11 @@ class Helfer:
                     raise Abbruch("not_aus", self.not_aus())
             return
         if typ == "url_oeffnen":
-            self._handels_pruefen()
+            self._handels_pruefen(fremd_adresse=False)                  # tippt nicht ins Fenster; Ziel-Adresse prüft url_ziel_pruefen
+            u_ = str(aktion.get("text") or aktion.get("url"))
+            code, g = K.url_ziel_pruefen(u_, K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("erlaubte_domains"))
+            if code:
+                raise Abbruch(code, g)
             self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")), K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("chrome_profil") or "")
             return
         if typ == "tippen":
@@ -407,8 +411,8 @@ class Helfer:
         if body["browser_erlaubt"] and body.get("fenster_art") == "browser_fremd":   # Gegenblick 2/3: nur wenn Fenster, Profil und Adresse passen
             hv, pv_ = self._kennung_vorn()
             pz = self._ziel or self.io.cursor()
-            if K.fremd_fenster_sperre({"art_vorn": "browser_fremd", "art_ziel": body.get("ziel_art"), "hwnd_vorn": hv, "profil_vorn": pv_,
-                                       "hwnd_ziel": self._kennung_bei(*pz)[0], "adresse_vorn": body["adresse"]}, self.cfg):
+            if K.fremd_fenster_pruefen({"art_vorn": "browser_fremd", "art_ziel": body.get("ziel_art"), "hwnd_vorn": hv, "profil_vorn": pv_,
+                                        "hwnd_ziel": self._kennung_bei(*pz)[0], "adresse_vorn": body["adresse"]}, self.cfg)[0]:
                 body["browser_erlaubt"] = False
         antwort = self.netz.post("/ki/helfer/melden", body)
         self._frei_merken(antwort)

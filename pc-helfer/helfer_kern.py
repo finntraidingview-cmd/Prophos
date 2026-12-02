@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -397,39 +397,89 @@ def browser_freigegeben(art, prozess, erlaubte):
 FREMD_PFAD_SPERRE = re.compile(r"/(checkout|payment|payments|pay|billing|cart|purchase|order|orders|subscribe|subscription|reset|resets|payout|payouts|"
                                r"withdraw|withdrawal|withdrawals|kyc|login|log-in|signin|sign-in|signup|register|password|reset-password|2fa|mfa|otp|"
                                r"verify|verification|security|wallet)(?=[/?#._-]|$)", re.I)
-# KA5-Gegenblick 4: Prophos-eigene Hosts (Railway-Backend) nie im normalen Chrome bedienen
-PROPHOS_HOSTS = ("railway.app",)
+# Prüfer-Stopp 2fd022e2 S1: Prophos selbst (PC-Tab startet/schließt Orbit und hakt ab) ist HART gesperrt — nie freischaltbar, auch nicht über
+# erlaubte_domains: localhost/127.0.0.1/::1 (jeder Port), jede IP, prophos.pages.dev, *.railway.app, *.supabase.co, Fenstertitel „Prophos“
+PROPHOS_HOSTS = ("prophos.pages.dev", "railway.app", "supabase.co")
+RE_PROPHOS_TITEL = re.compile(r"\bprophos\b", re.I)
 
 
-def fremd_adresse_sperre(adresse):
-    """REIN RECHNEND (KA5): Adresse des aktiven Tabs im NORMALEN Chrome → Grund oder ''. Fail-closed: nur http(s) bzw. Adresse ohne Schema mit
-    echter Domain (Punkt, keine IP, kein localhost); chrome://, Erweiterungen, devtools:, view-source:, about: → gesperrt; Wort ohne Punkt (Text in der
-    Adressleiste statt Seite) → unlesbar; Handels-Host, Prophos-Host, Kassen-/Konto-/Anmelde-/Auszahlungs-Pfad → gesperrt."""
+def _host_aus(adresse):
+    """REIN: (host, pfad, grund) aus einer Adresse wie Chrome sie zeigt (mit oder ohne Schema). grund ≠ '' = keine lesbare Web-Adresse."""
     from urllib.parse import urlsplit
     a = adresse_bereinigen(adresse)
     if not a:
-        return "Adresse des normalen Chrome nicht lesbar — im Zweifel gesperrt"
+        return "", "", "Adresse nicht lesbar"
     schema = re.match(r"^([a-z][a-z0-9+.-]*):", a, re.I)
-    if schema and schema.group(1).lower() not in ("http", "https") and not re.match(r"^[^/:]+\.[^/:]+:\d+", a):
-        return f"Keine Web-Seite ({schema.group(1).lower()}:) im normalen Chrome — gesperrt"
+    if schema and schema.group(1).lower() not in ("http", "https") and not re.match(r"^[^/:]+:\d+", a):
+        return "", "", f"Keine Web-Seite ({schema.group(1).lower()}:)"
     try:
         u = urlsplit(a if "://" in a else "https://" + a)
         host = (u.hostname or "").lower().rstrip(".")
     except ValueError:
-        return "Adresse des normalen Chrome nicht lesbar — im Zweifel gesperrt"
-    if not host or "." not in host:
-        return "Adresse des normalen Chrome nicht lesbar (Text in der Adressleiste?) — im Zweifel gesperrt"
-    if host == "localhost" or host.endswith(".localhost") or re.fullmatch(r"[\d.]+|\[?[0-9a-f:]+\]?", host):
-        return f"Lokale Adresse/IP {host} im normalen Chrome — gesperrt"
-    for g in GESPERRTE_HOSTS:
-        if host == g or host.endswith("." + g):
-            return f"Handels-Seite {g} im normalen Chrome"
+        return "", "", "Adresse nicht lesbar"
+    if not host:
+        return "", "", "Adresse nicht lesbar"
+    return host, u.path or "", ""
+
+
+def hart_gesperrt_host(host):
+    """REIN RECHNEND (S1): Prophos/lokal — nie, egal welche Einstellung. → Grund oder ''."""
+    h = str(host or "").lower().strip("[]").rstrip(".")
+    if not h:
+        return ""
+    if h == "localhost" or h.endswith(".localhost") or re.fullmatch(r"[\d.]+|[0-9a-f:]+", h):
+        return f"Lokale Adresse/IP {h} (Prophos/Panel/Reader) — nie"
     for g in PROPHOS_HOSTS:
-        if host == g or host.endswith("." + g):
-            return f"Prophos-Seite {host} im normalen Chrome — gesperrt"
-    if FREMD_PFAD_SPERRE.search(u.path or ""):
-        return f"Kassen-/Konto-/Anmelde-Seite ({(u.path or '')[:40]}) im normalen Chrome — nur durch Finn"
+        if h == g or h.endswith("." + g):
+            return f"Prophos-Seite {h} — nie"
     return ""
+
+
+def domain_normal(roh):
+    """REIN: Eintrag aus erlaubte_domains → Domain (klein, ohne www./Schema/Pfad) oder '' (keine echte Domain, Prophos/lokal, Handel)."""
+    host = _host_aus(roh)[0] if "/" in str(roh or "") or ":" in str(roh or "") else str(roh or "").strip().lower().rstrip(".")
+    host = host.removeprefix("www.")
+    if not host or "." not in host or not re.fullmatch(r"[a-z0-9.-]+", host) or hart_gesperrt_host(host):
+        return ""
+    if any(host == g or host.endswith("." + g) for g in GESPERRTE_HOSTS):
+        return ""
+    return host
+
+
+def erlaubte_domains_lesen(roh):
+    """REIN RECHNEND (S2): lokale Erlaubnisliste der Domains für das normale Chrome (nur ki_helfer_config.json). Standard leer = dort nichts erlaubt.
+    Harte Sperren (Prophos/lokal) und Handels-Domains fallen still heraus — sie gewinnen immer."""
+    if not isinstance(roh, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(d for d in (domain_normal(x) for x in roh) if d))
+
+
+def fremd_adresse_pruefen(adresse, erlaubte_domains):
+    """REIN RECHNEND (KA5, Prüfer-Stopp 2fd022e2): Adresse des aktiven Tabs im NORMALEN Chrome → (code, grund) oder ('', '').
+    Reihenfolge: unlesbar/keine Web-Seite → domain_nicht_erlaubt · Prophos/lokal (hart) → domain_nicht_erlaubt · Handel → handelsfenster ·
+    Domain nicht in erlaubte_domains (inkl. Unter-Domains) → domain_nicht_erlaubt · Kassen-/Konto-/Anmelde-/Auszahlungs-Pfad → domain_nicht_erlaubt."""
+    host, pfad, g = _host_aus(adresse)
+    if g:
+        return "domain_nicht_erlaubt", g + " im normalen Chrome — im Zweifel gesperrt"
+    if "." not in host and not re.fullmatch(r"[0-9a-f:]+", host):
+        return "domain_nicht_erlaubt", "Adresse nicht lesbar (Text in der Adressleiste?) — im Zweifel gesperrt"
+    g = hart_gesperrt_host(host)
+    if g:
+        return "domain_nicht_erlaubt", g
+    for h in GESPERRTE_HOSTS:
+        if host == h or host.endswith("." + h):
+            return "handelsfenster", f"Handels-Seite {h} im normalen Chrome"
+    h0 = host.removeprefix("www.")
+    if not any(h0 == d or h0.endswith("." + d) for d in (erlaubte_domains or ())):
+        return "domain_nicht_erlaubt", f"Domain {h0[:60]} steht nicht in erlaubte_domains (lokale Erlaubnisliste)"
+    if FREMD_PFAD_SPERRE.search(pfad):
+        return "domain_nicht_erlaubt", f"Kassen-/Konto-/Anmelde-Seite ({pfad[:40]}) im normalen Chrome — nur durch Finn"
+    return "", ""
+
+
+def fremd_adresse_sperre(adresse, erlaubte_domains=()):
+    """Kurzform: Grund oder '' (für Log/Tests)."""
+    return fremd_adresse_pruefen(adresse, erlaubte_domains)[1]
 
 
 _RX_PROFIL_ARG = re.compile(r'--profile-directory=(?:"([^"]+)"|(\S+))', re.I)
@@ -478,24 +528,45 @@ def browser_freigabe_bauen(erlaubte_roh, chrome_profil_roh, mt5_cfg, profile):
     return erlaubte, profil, tabu, f"normales Chrome freigegeben: nur Profil {profil}"
 
 
-def fremd_fenster_sperre(lage, cfg):
-    """REIN RECHNEND (KA5-Gegenblick 2/3): im normalen Chrome nur, wenn vorn UND unter dem Ziel DASSELBE Fenster liegt (hwnd), dieses Fenster zum
-    eingestellten Profil gehört (nie Puls-/Reader-Profil, unlesbar = gesperrt) und die Adresse des aktiven Tabs passt. → Grund oder ''."""
+def fremd_fenster_pruefen(lage, cfg, mit_adresse=True):
+    """REIN RECHNEND (KA5, Prüfer-Stopp 2fd022e2 S3): im normalen Chrome nur, wenn vorn UND unter dem Ziel DASSELBE Fenster liegt (hwnd — die Adresse
+    wird nur vom Vordergrund gelesen), dieses Fenster zum eingestellten Profil gehört (nie Puls-/Reader-Profil, unlesbar = gesperrt) und die Adresse
+    des aktiven Tabs in erlaubte_domains liegt. → (code, grund) oder ('', ''). mit_adresse=False nur für url_oeffnen (tippt nicht ins Fenster)."""
     av, az = lage.get("art_vorn"), lage.get("art_ziel")
     if "browser_fremd" not in (av, az):
-        return ""
+        return "", ""
     if av != "browser_fremd" or az not in (None, "", "browser_fremd"):
-        return "Normales Chrome und ein anderes Fenster gemischt (vorn/Ziel) — gesperrt"
+        return "handelsfenster", "Normales Chrome und ein anderes Fenster gemischt (vorn/Ziel) — gesperrt"
     if az and (lage.get("hwnd_ziel") is None or lage.get("hwnd_ziel") != lage.get("hwnd_vorn")):
-        return "Ziel liegt in einem anderen Chrome-Fenster als vorn (Adresse dort nicht geprüft) — gesperrt"
+        return "handelsfenster", "Ziel liegt in einem anderen Chrome-Fenster als vorn (Adresse dort nicht geprüft) — gesperrt"
     profil, soll, tabu = str(lage.get("profil_vorn") or "").strip().lower(), str(cfg.get("chrome_profil") or "").strip().lower(), cfg.get("chrome_tabu") or set()
     if not soll:
-        return "Kein chrome_profil eingestellt — normales Chrome gesperrt"
+        return "handelsfenster", "Kein chrome_profil eingestellt — normales Chrome gesperrt"
     if not profil:
-        return "Chrome-Profil des Fensters nicht lesbar — im Zweifel gesperrt"
+        return "handelsfenster", "Chrome-Profil des Fensters nicht lesbar — im Zweifel gesperrt"
     if profil in tabu or profil != soll:
-        return f"Chrome-Profil {profil} ist nicht das freigegebene ({soll}) bzw. gehört Puls/Reader — gesperrt"
-    return fremd_adresse_sperre(lage.get("adresse_vorn"))
+        return "handelsfenster", f"Chrome-Profil {profil} ist nicht das freigegebene ({soll}) bzw. gehört Puls/Reader — gesperrt"
+    if not mit_adresse:
+        return "", ""
+    return fremd_adresse_pruefen(lage.get("adresse_vorn"), cfg.get("erlaubte_domains") or ())
+
+
+def fremd_fenster_sperre(lage, cfg, mit_adresse=True):
+    """Kurzform: Grund oder ''."""
+    return fremd_fenster_pruefen(lage, cfg, mit_adresse)[1]
+
+
+def url_ziel_pruefen(url, ziel, erlaubte_domains):
+    """REIN RECHNEND (S1/S2): url_oeffnen — Prophos/lokal nie (jedes Ziel); im normalen Chrome nur Domains aus erlaubte_domains. → (code, grund)."""
+    host = _host_aus(url)[0]
+    g = hart_gesperrt_host(host)
+    if g:
+        return "domain_nicht_erlaubt", g
+    if ziel == "browser_fremd":
+        h0 = host.removeprefix("www.")
+        if not h0 or not any(h0 == d or h0.endswith("." + d) for d in (erlaubte_domains or ())):
+            return "domain_nicht_erlaubt", f"Domain {h0[:60] or '?'} steht nicht in erlaubte_domains — im normalen Chrome nicht geöffnet"
+    return "", ""
 
 
 def browser_freigabe_wert(art_vorn, prozess_vorn, art_ziel, prozess_ziel, erlaubte):
@@ -593,6 +664,8 @@ def fenster_sperre(titel, prozess, cfg=None, art=None):
     g = handels_fenster(titel, prozess, cfg, art)
     if g:
         return "handelsfenster", g
+    if RE_PROPHOS_TITEL.search(str(titel or "")):   # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Tab — nie, nicht freischaltbar
+        return "domain_nicht_erlaubt", f"Prophos-Fenster „{str(titel)[:40]}“ — dort klickt der Helfer nie"
     t, p = str(titel or "").strip().lower(), os_basis(prozess)
     if p in SHELL_PROZESSE or any(re.search(m, t, re.I) for m in SHELL_TITEL_MUSTER):
         return "shell", f"Shell-Werkzeug ({p or '?'} · „{str(titel or '')[:40]}“) — dort klickt/tippt der Helfer nie"
@@ -722,10 +795,14 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
         code, g = fenster_sperre(lage.get(t), lage.get(p), cfg, lage.get(a))
         if code:
             return False, code, g + (" — Handels-Fenster, dort klickt nur Puls oder Finn" if code == "handelsfenster" else "")
-    # KA5: im freigegebenen normalen Chrome zusätzlich: dasselbe Fenster vorn/Ziel, eingestelltes Profil, Adresse des aktiven Tabs
-    g = fremd_fenster_sperre(lage, cfg)
-    if g:
-        return False, "handelsfenster", g + " — dort klickt nur Puls oder Finn"
+    # KA5: im freigegebenen normalen Chrome zusätzlich: dasselbe Fenster vorn/Ziel, eingestelltes Profil, Adresse in erlaubte_domains
+    code, g = fremd_fenster_pruefen(lage, cfg, mit_adresse=typ != "url_oeffnen")
+    if code:
+        return False, code, g
+    if typ == "url_oeffnen":   # S1/S2: Ziel-Adresse — Prophos/lokal nie, im normalen Chrome nur erlaubte Domains
+        code, g = url_ziel_pruefen((aktion or {}).get("text") or (aktion or {}).get("url"), url_ziel(cfg.get("erlaubte_browser")), cfg.get("erlaubte_domains"))
+        if code:
+            return False, code, g
     if typ in ("tippen", "taste") and taste_schreibt(aktion):
         ok, code, grund = passwort_entscheid(lage.get("passwortfeld"), lage.get("fokus"), aktion)
         if not ok:
@@ -891,6 +968,7 @@ VERWEIGERUNG = {
     "shell": "Konsole/Shell (cmd, PowerShell, Terminal, Python, Ausführen-Dialog, Explorer) vorn oder unter dem Ziel",
     "system": "System-Werkzeug (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …) vorn oder unter dem Ziel",
     "dateidialog": "Datei-Dialog (Speichern unter, Öffnen, Hochladen) vorn oder unter dem Ziel",
+    "domain_nicht_erlaubt": "normales Chrome: Adresse unlesbar, nicht in erlaubte_domains oder Prophos/lokal (hart) — auch Prophos-Fenstertitel",
     "passwort": "Passwort-/Code-/Kartenfeld hat den Fokus",
     "passwort_unklar": "nicht erkennbar, ob ein Passwortfeld den Fokus hat (ohne kein_passwortfeld vom Kopf)",
     "fehler": "unerwarteter Fehler beim Ausführen",

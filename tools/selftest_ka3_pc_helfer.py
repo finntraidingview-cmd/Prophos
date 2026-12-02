@@ -780,7 +780,8 @@ def t_ka5_browser():
                 "prozess_ziel": prozess, "art_ziel": art_z, "adresse_vorn": adresse, "hwnd_vorn": hv, "hwnd_ziel": hz, "profil_vorn": profil}
     kl = {"typ": "klick", "x": 5, "y": 5}
     std = {"erlaubte_browser": S}
-    frei_ = {"erlaubte_browser": F, "chrome_profil": "profile 2", "chrome_tabu": {"default", "profile 3"}}
+    ED = ("tradeify.co", "fundednext.com")
+    frei_ = {"erlaubte_browser": F, "chrome_profil": "profile 2", "chrome_tabu": {"default", "profile 3"}, "erlaubte_domains": ED}
     check(K.sperre_entscheid(lage(), kl, 101.0, std)[1] == "handelsfenster" and K.sperre_entscheid(lage(), kl, 101.0, {})[1] == "handelsfenster",
           "KA5: Standard (auch ohne Einstellung) → normales Chrome gesperrt wie bisher")
     check(K.sperre_entscheid(lage(), kl, 101.0, frei_)[0] is True, "KA5: mit Einstellung → Klick im normalen Chrome (eigenes Profil, dasselbe Fenster) erlaubt")
@@ -795,9 +796,9 @@ def t_ka5_browser():
                 "chrome://settings/passwords", "chrome-extension://abc/options.html", "devtools://devtools/x", "view-source:https://a.co", "about:blank",
                 "localhost:5000", "127.0.0.1:8790/x", "http://192.168.1.4/", "web-production-bec81.up.railway.app/pc", "tradeify", "TRADINGVIEW.COM.",
                 "app.tradeify.co/checkout/plan", "app.tradeify.co/account/reset", "app.fundednext.com/payouts", "app.tradeify.co/login"):
-        check(K.sperre_entscheid(lage(adresse=adr), kl, 101.0, frei_)[1] == "handelsfenster", f"KA5: Adresse {adr!r} → gesperrt")
-    check(K.fremd_adresse_sperre("app.tradeify.co/dashboard") == "" and K.fremd_adresse_sperre("https://app.fundednext.com/accounts?id=3") == "",
-          "KA5: normale Dashboard-Adressen frei")
+        check(K.sperre_entscheid(lage(adresse=adr), kl, 101.0, frei_)[1] in ("handelsfenster", "domain_nicht_erlaubt"), f"KA5: Adresse {adr!r} → gesperrt")
+    check(K.fremd_adresse_sperre("app.tradeify.co/dashboard", ED) == "" and K.fremd_adresse_sperre("https://app.fundednext.com/accounts?id=3", ED) == "",
+          "KA5: Dashboard-Adressen der erlaubten Domains frei")
     check(K.sperre_entscheid(lage(), {"typ": "tippen", "text": "a", "kein_passwortfeld": True}, 101.0, frei_)[0] is True
           and K.aktion_entscheid({"typ": "tippen", "text": "a"}, {"b": 10, "h": 10}, frei_)[1] == "aktion_nicht_erlaubt",
           "KA5: Tippen bleibt Standard aus (Erlaubnisliste), die Browser-Freigabe ändert daran nichts")
@@ -832,20 +833,21 @@ def t_ka5_browser():
         # (a) Standard + Backend schickt erlaubte_browser/chrome_profil in jeder Antwort → bleibt gesperrt
         att = Attrappe("geheim-test", list(schritte))
         alt_antwort = att._antwort
-        att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, erlaubte_browser=["browser_fremd"],
-                                               cfg={"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2"}, chrome_profil="Profile 2")
+        att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, erlaubte_browser=["browser_fremd"], erlaubte_domains=["tradeify.co"],
+                                               cfg={"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2", "erlaubte_domains": ["tradeify.co"]},
+                                               chrome_profil="Profile 2")
         port = att.starten()
         h, io, log = helfer_bauen(att, port, ordner)
         io_fremd(io)
         h.lauf(max_takte=3)
         codes = [m["code"] for m in att.meldungen]
         check(codes == ["", "handelsfenster", "handelsfenster"] and not any(e[0] == "knopf" for e in io.ereignisse) and h.cfg["erlaubte_browser"] == S
-              and not h.cfg.get("chrome_profil") and all(m.get("browser_erlaubt") is False and m.get("adresse") == "" for m in att.meldungen) and io.url_ziele == [],
+              and not h.cfg.get("chrome_profil") and not h.cfg.get("erlaubte_domains") and all(m.get("browser_erlaubt") is False and m.get("adresse") == "" for m in att.meldungen) and io.url_ziele == [],
               f"KA5: Standard — normales Chrome gesperrt (Klick, url_oeffnen), Backend kann nicht aufweiten ({codes})")
         att.stoppen()
         # (b) lokale Einstellung → Klick im normalen Chrome, Meldung browser_erlaubt + adresse, url_oeffnen dort im eingestellten Profil
         with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
-            f.write('{"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2"}')
+            f.write('{"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2", "erlaubte_domains": ["tradeify.co"]}')
         att = Attrappe("geheim-test", list(schritte))
         port = att.starten()
         h, io, log = helfer_bauen(att, port, ordner)
@@ -873,12 +875,78 @@ def t_ka5_browser():
         shutil.rmtree(ordner, ignore_errors=True)
 
 
+def t_pruefer_ka5():
+    """Prüfer-Stopp 2fd022e2: S1 Prophos/lokal hart gesperrt · S2 Domain-Erlaubnisliste im normalen Chrome · S3 Ziel = Vordergrund."""
+    F = ("ki_browser", "browser_fremd")
+    ED = K.erlaubte_domains_lesen(["https://www.Tradeify.co/dashboard", "fundednext.com", "localhost", "127.0.0.1", "prophos.pages.dev",
+                                   "web-production-bec81.up.railway.app", "x.supabase.co", "tradingview.com", "foo", "1.2.3.4"])
+    check(ED == ("tradeify.co", "fundednext.com"), f"S2: erlaubte_domains normalisiert; Prophos/lokal/Handel/Unsinn fallen heraus ({ED})")
+    check(K.erlaubte_domains_lesen(None) == () and K.erlaubte_domains_lesen("tradeify.co") == (), "S2: Standard leer = im normalen Chrome nichts erlaubt")
+    frei_ = {"erlaubte_browser": F, "chrome_profil": "profile 2", "chrome_tabu": {"default"}, "erlaubte_domains": ED}
+
+    def lage(adresse="app.tradeify.co/dashboard", titel="Tradeify – Google Chrome", art="browser_fremd", hz=11):
+        return {"frei": True, "frei_at": 100.0, "titel_vorn": titel, "prozess_vorn": "chrome.exe", "art_vorn": art, "titel_ziel": titel,
+                "prozess_ziel": "chrome.exe", "art_ziel": art, "adresse_vorn": adresse, "hwnd_vorn": 11, "hwnd_ziel": hz, "profil_vorn": "Profile 2"}
+    kl = {"typ": "klick", "x": 5, "y": 5}
+    check(K.sperre_entscheid(lage(), kl, 101.0, frei_)[0] is True, "S2: erlaubte Domain (Unter-Domain app.tradeify.co) → Klick frei")
+    # S1: hart — auch wenn jemand die Domains direkt in die Liste schreibt
+    hart = dict(frei_, erlaubte_domains=ED + ("localhost", "127.0.0.1", "prophos.pages.dev", "railway.app", "up.railway.app", "supabase.co"))
+    for adr in ("localhost:5000", "http://localhost:5000/pc", "127.0.0.1:5000", "http://[::1]:5000/", "prophos.pages.dev/pc", "https://prophos.pages.dev",
+                "web-production-bec81.up.railway.app/ki", "abc.supabase.co/rest/v1", "LOCALHOST:5000", "10.0.0.5:8790"):
+        r_ = K.sperre_entscheid(lage(adresse=adr), kl, 101.0, hart)
+        check(r_[0] is False and r_[1] == "domain_nicht_erlaubt", f"S1: {adr} → domain_nicht_erlaubt, auch wenn in der Liste")
+    for titel, art in (("Prophos – Google Chrome", "browser_fremd"), ("Prophos · PC Finn", "ki_browser"), ("Prophos", "kein_browser")):
+        r_ = K.sperre_entscheid(dict(lage(titel=titel, art=art), prozess_vorn="chrome.exe" if art != "kein_browser" else "notepad.exe"), kl, 101.0, hart)
+        check(r_[1] == "domain_nicht_erlaubt", f"S1: Fenstertitel „{titel}“ ({art}) → domain_nicht_erlaubt")
+    for u, z_, cfg_ in (("https://prophos.pages.dev/", "ki_browser", {}), ("https://web-production-bec81.up.railway.app/", "ki_browser", {}),
+                        ("https://localhost:5000/", "browser_fremd", hart)):
+        check(K.url_ziel_pruefen(u, z_, cfg_.get("erlaubte_domains"))[0] == "domain_nicht_erlaubt", f"S1: url_oeffnen {u} ({z_}) → nie")
+    # S2: Mail, Bank, Google-Konto, fremde Domain, Domain-Attrappe, unlesbar
+    for adr in ("mail.google.com/mail/u/0", "accounts.google.com", "app.wio.io/accounts", "evil-tradeify.co/x", "tradeify.co.evil.com", "", "tradeify"):
+        r_ = K.sperre_entscheid(lage(adresse=adr), kl, 101.0, frei_)
+        check(r_[0] is False and r_[1] == "domain_nicht_erlaubt", f"S2: {adr!r} nicht in der Liste/unlesbar → domain_nicht_erlaubt")
+    check(K.sperre_entscheid(lage(), kl, 101.0, dict(frei_, erlaubte_domains=()))[1] == "domain_nicht_erlaubt", "S2: leere Liste → auch Tradeify gesperrt")
+    check(K.url_ziel_pruefen("https://mail.google.com/", "browser_fremd", ED)[0] == "domain_nicht_erlaubt"
+          and K.url_ziel_pruefen("https://app.tradeify.co/dashboard", "browser_fremd", ED) == ("", ""),
+          "S2: url_oeffnen im normalen Chrome nur auf erlaubte Domains (Weg zur Seite ohne Lesezeichenleiste)")
+    check(K.sperre_entscheid(lage(adresse="newtab"), {"typ": "url_oeffnen", "text": "https://app.tradeify.co/"}, 101.0, frei_)[0] is True
+          and K.sperre_entscheid(lage(adresse="newtab"), {"typ": "url_oeffnen", "text": "https://mail.google.com/"}, 101.0, frei_)[1] == "domain_nicht_erlaubt",
+          "S2: url_oeffnen braucht keine erlaubte Vordergrund-Seite, aber ein erlaubtes Ziel")
+    # S3: Ziel ≠ Vordergrund
+    check(K.sperre_entscheid(lage(hz=12), kl, 101.0, frei_)[1] == "handelsfenster" and K.sperre_entscheid(lage(hz=None), kl, 101.0, frei_)[1] == "handelsfenster",
+          "S3: Ziel-Fenster ≠ Vordergrund (Adresse nur vorn gelesen) bzw. unlesbar → verweigert")
+    check("domain_nicht_erlaubt" in K.VERWEIGERUNG_KUERZEL, "Neues Kürzel domain_nicht_erlaubt in VERWEIGERUNG")
+    # Ablauf: echter Helfer, url_oeffnen auf Mail im normalen Chrome → verweigert, auf Tradeify → geöffnet
+    ordner = tempfile.mkdtemp(prefix="ka5p-")
+    try:
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            f.write('{"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2", "erlaubte_domains": ["tradeify.co", "localhost"]}')
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "url_oeffnen", "text": "https://mail.google.com/"}},
+                                        {"aktion": {"typ": "url_oeffnen", "text": "https://app.tradeify.co/"}}, {"aktion": {"typ": "klick", "x": 300, "y": 300}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.art, io.url = "browser_fremd", "localhost:5000/pc"
+        io.kennung_vorn = lambda: (7, "Profile 2")
+        io.kennung_bei = lambda x, y: (7, "Profile 2")
+        h.lauf(max_takte=4)
+        codes = [m["code"] for m in att.meldungen]
+        check(h.cfg["erlaubte_domains"] == ("tradeify.co",) and codes == ["", "domain_nicht_erlaubt", "", "domain_nicht_erlaubt"]
+              and [e[1] for e in io.ereignisse if e[0] == "url"] == ["https://app.tradeify.co/"] and not any(e[0] == "knopf" for e in io.ereignisse),
+              f"S1/S2 Ablauf: Mail nicht geöffnet, Tradeify geöffnet, Klick auf dem Prophos-Tab (localhost) verweigert ({codes})")
+        att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
     t_pruefen()
     t_protokoll()
     t_ka5_browser()
+    t_pruefer_ka5()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

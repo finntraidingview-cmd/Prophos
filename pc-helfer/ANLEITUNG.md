@@ -114,7 +114,9 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
   - `erlaubte_aktionen` legt fest, welche Aktions-Typen der Helfer überhaupt ausführt. Fehlt der Eintrag, gilt der Standard ohne Tippen, Tasten und Rechtsklick.
   - Welche Aktionen gerade erlaubt sind, steht in der ersten Log-Zeile beim Start.
   - `erlaubte_browser` (ab 0.6.0) legt fest, in welchen Browser-Fenstern der Helfer klicken darf. Fehlt der Eintrag, gilt nur das eigene KI-Chrome (ohne Firmen-Logins).
-    Mit `{"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2"}` darf er auch im **normalen Chrome** des Benutzers klicken und scrollen, dort sind die Firmen angemeldet.
+    Mit `{"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2", "erlaubte_domains": ["tradeify.co"]}` darf er auch im **normalen Chrome** des Benutzers klicken und scrollen, dort sind die Firmen angemeldet.
+    `erlaubte_domains` ist die Liste der Seiten, auf denen er dort klicken darf (Unter-Domains eingeschlossen). Ohne Liste geht im normalen Chrome nichts.
+    Zur Seite kommt er per Adresse öffnen (nur Domains aus der Liste), nicht über Lesezeichen. Prophos selbst (localhost, prophos.pages.dev, railway.app, supabase.co, Fenster „Prophos“) ist immer gesperrt, auch wenn es in der Liste steht.
     `chrome_profil` ist Pflicht: das Chrome-Profil mit den Firmen-Logins (Verzeichnis wie „Default“/„Profile 2“ oder der Anzeigename). Nur Fenster dieses Profils sind frei.
     Nie frei sind die Profile von Puls und TV-Reader (`tv_chrome_profil`/`tv_reader_profil` aus der config.json des Bots). Ohne `tv_chrome_profil` gilt „Default“ als Puls-Profil.
     Adressen öffnet er dann in diesem Profil (neuer Tab). Das gilt nur für Chrome, nicht für Edge oder Firefox.

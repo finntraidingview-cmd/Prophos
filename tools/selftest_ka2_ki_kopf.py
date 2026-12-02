@@ -97,7 +97,8 @@ def helfer_meldung(lage, ok=True, code="", fehler=""):
         eb = lage.get("erlaubte_browser", HK.STANDARD_BROWSER)
         if HK.fremd_fenster_sperre({"art_vorn": art_v, "art_ziel": art_z, "hwnd_vorn": 1, "hwnd_ziel": lage.get("hwnd_ziel", 1),
                                     "profil_vorn": lage.get("profil", "Profile 2"), "adresse_vorn": b["adresse"]},
-                                   {"chrome_profil": "profile 2" if "browser_fremd" in eb else "", "chrome_tabu": {"default"}}):
+                                   {"chrome_profil": "profile 2" if "browser_fremd" in eb else "", "chrome_tabu": {"default"},
+                                    "erlaubte_domains": lage.get("erlaubte_domains", ("tradeify.co",))}):
             b["browser_erlaubt"] = False
     b["fenster_titel"] = b["fenster"]
     return b
@@ -126,7 +127,7 @@ def helfer_schritt(aktion, lage):
         hl.update(hwnd_vorn=1, hwnd_ziel=lage.get("hwnd_ziel", 1), profil_vorn=lage.get("profil", "Profile 2"))
         eb = lage.get("erlaubte_browser", HK.STANDARD_BROWSER)
         ok_, c_, g_ = HK.sperre_entscheid(hl, a_, 101.0, dict(HK_CFG, erlaubte_browser=eb, chrome_profil="profile 2" if "browser_fremd" in eb else "",
-                                                               chrome_tabu={"default"}))
+                                                               chrome_tabu={"default"}, erlaubte_domains=lage.get("erlaubte_domains", ("tradeify.co",))))
         if not ok_:
             code, fehler = c_, g_
     body = helfer_meldung(lage, not code, code, fehler)
@@ -783,6 +784,23 @@ st, sp = regel_ab_start(FR, [zug(tu("type", {"text": "Mike"}), text="Ich tippe i
 check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA5: Tippen bleibt im Probe-Standard aus, auch im freigegebenen Chrome")
 os.environ["KI_KOPF_AKTIONEN"] = _alt
 check("normalen Chrome" in K.SYSTEM_PROMPT and "nicht angemeldet" in K.SYSTEM_PROMPT, "KA5: Prompt nennt das lokal freigegebene normale Chrome")
+
+# ── Prüfer-Stopp 2fd022e2 (Kopf): S1 Prophos/lokal hart · S2 Kürzel domain_nicht_erlaubt · S3 über den echten Helfer ──
+for adr in ("localhost:5000/pc", "127.0.0.1:5000", "http://[::1]:5000/", "prophos.pages.dev/pc", "web-production-bec81.up.railway.app/ki", "abc.supabase.co/rest/v1"):
+    check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(NC, adresse=adr), "Klick auf Weiter", E | {"localhost", "prophos.pages.dev", "railway.app", "supabase.co"})[0] == "braucht_finn"
+          and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse=adr), "Klick auf Weiter", E | {"prophos.pages.dev", "railway.app"})[0] == "braucht_finn",
+          f"S1 Kopf: Seite {adr} → braucht_finn (normales und KI-Chrome, auch wenn im Auftrag erlaubt)")
+for u in ("https://prophos.pages.dev/", "https://localhost:5000/", "https://web-production-bec81.up.railway.app/"):
+    check(K.pruefe_aktion({"typ": "url_oeffnen", "text": u}, VOLL, "öffnen", E | {"prophos.pages.dev", "railway.app", "localhost"})[0] == "braucht_finn", f"S1 Kopf: url_oeffnen {u} → nie")
+for f_ in ("Prophos – Google Chrome", "Prophos · PC Finn"):
+    check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(NC, fenster=f_, fenster_ziel=f_), "Klick", E)[0] == "braucht_finn"
+          and K.pruefe_aktion({"typ": "scrollen", "menge": -3}, dict(VOLL, fenster_ziel=f_), "Scrollen", E)[0] == "braucht_finn", f"S1 Kopf: Fenstertitel „{f_}“ → braucht_finn")
+check(K.helfer_reaktion({"status": "fehler", "code": "domain_nicht_erlaubt"})[0] == "braucht_finn", "S2 Kopf: Kürzel domain_nicht_erlaubt → braucht_finn")
+st, sp = regel_ab_start(dict(FR, adresse="mail.google.com/mail/u/0"), [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")] * 3)
+check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], "S2 Kopf: Mail im normalen Chrome (nicht erlaubt) → kein Klick, braucht_finn")
+st, sp = regel_ab_start(dict(FR, erlaubte_domains=()), [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")] * 3)
+check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], "S2 Kopf: leere Domain-Liste am PC → kein Klick")
+check("Prophos selbst" in K.SYSTEM_PROMPT, "Prompt nennt die harte Prophos-Sperre")
 
 
 class W:

@@ -77,6 +77,32 @@ KI_KOPF_AKTIONEN_STANDARD = ("foto", "maus_bewegen", "klick", "doppelklick", "sc
 _AKTIONS_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten")
 
 
+# Prüfer-Stopp 2fd022e2 S1: Prophos selbst nie bedienen (der PC-Tab startet/schließt Orbit und hakt ab) — hart, nicht über kontext/Einstellung
+# aufweitbar: localhost/127.0.0.1/::1 (jeder Port), jede IP, prophos.pages.dev, *.railway.app, *.supabase.co, Fenstertitel „Prophos“
+PROPHOS_HOSTS_HART = ("prophos.pages.dev", "railway.app", "supabase.co")
+RE_PROPHOS_TITEL = re.compile(r"\bprophos\b", re.I)
+
+
+def prophos_hart(adresse):
+    """REIN (Selbsttest): Adresse/URL zeigt auf Prophos oder etwas Lokales → Grund oder ''. Liest auch Adressen ohne Schema und mit Port."""
+    from urllib.parse import urlsplit
+    t_ = str(adresse or "").strip()
+    if not t_:
+        return ""
+    try:
+        h = (urlsplit(t_ if "://" in t_ else "https://" + t_).hostname or "").lower().strip("[]").rstrip(".")
+    except ValueError:
+        return ""
+    if not h:
+        return ""
+    if h == "localhost" or h.endswith(".localhost") or re.fullmatch(r"[\d.]+|[0-9a-f:]+", h):
+        return f"Lokale Adresse/IP {h} (Prophos/Panel/Reader) — nie"
+    for g in PROPHOS_HOSTS_HART:
+        if h == g or h.endswith("." + g):
+            return f"Prophos-Seite {h} — nie"
+    return ""
+
+
 def nur_ki_chrome():
     """Gegenblick 2b08e2a2 C (Desktop/Taskleiste/Startmenü/Explorer-Doppelklick starten Programme): Version 0 greift NUR im KI-Chrome ein
     (vorn und unter dem Ziel); url_oeffnen öffnet der Helfer selbst dort. Abschalten nur bewusst mit KI_KOPF_NUR_KI_CHROME=0."""
@@ -338,6 +364,14 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     for p_ in (prozess, prozess_ziel):
         if p_ and any(s in p_ for s in GESPERRTE_PROZESSE):
             return "braucht_finn", f"Prozess {p_[:40]} ist gesperrt (Handel) — dort klickt nur Puls oder Finn"
+    # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Seiten und Lokales — hart, vor allem anderen
+    for t_ in (fenster, ziel):
+        if RE_PROPHOS_TITEL.search(t_):
+            return "braucht_finn", f"Prophos-Fenster („{t_[:50]}“) — die KI bedient Prophos nie"
+    for a_ in (adresse if typ != "url_oeffnen" else "", str(aktion.get("text") or "") if typ == "url_oeffnen" else ""):
+        g_ = prophos_hart(a_)
+        if g_:
+            return "braucht_finn", g_
     # Prüfer-Stopp 72bb377d (1): Shell/System vorn UND unter dem Ziel, Win-/System-Kürzel, Schreiben im Explorer (Adresszeile = Befehl)
     for f_, p_ in ((fenster, prozess), (ziel, prozess_ziel)):
         g_ = system_fenster(f_, p_, any(b_ in p_ for b_ in BROWSER_PROZESSE))
@@ -442,7 +476,8 @@ HELFER_CODE = {"mensch": "wartet", "puls": "wartet", "gesperrt": "wartet", "frei
                # Helfer 0.5.0 (4b0bd247, helfer_kern.VERWEIGERUNG): Konsole/Shell, System-Werkzeug, lokal nicht freigegebener Aktions-Typ,
                # gesperrte Taste → nie zurück ans Modell (Master 02.12.2026)
                "shell": "braucht_finn", "system": "braucht_finn", "aktion_nicht_erlaubt": "braucht_finn", "taste_gesperrt": "braucht_finn",
-               "dateidialog": "braucht_finn"}   # 0.5.1 (6947edcb): Speichern unter/Öffnen/Hochladen entscheidet nur ein Mensch
+               "dateidialog": "braucht_finn",
+               "domain_nicht_erlaubt": "braucht_finn"}   # 0.6.1 (Prüfer-Stopp 2fd022e2): normales Chrome — Domain nicht erlaubt / Prophos / lokal   # 0.5.1 (6947edcb): Speichern unter/Öffnen/Hochladen entscheidet nur ein Mensch
 # KA2c: Handel → später (Stelle merken); unbekannt → neues Foto, dann braucht_finn. Abgleich mit helfer_kern.VERWEIGERUNG_KUERZEL im Selbsttest.
 HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "gesperrt": "Prophos sperrt den PC", "frei_alt": "Freigabe veraltet",
                     "bildschirm_gesperrt": "Bildschirm gesperrt", "pc_nicht_frei": "PC nicht frei", "sperrliste": "Fenster auf der Sperrliste des Helfers",
@@ -450,7 +485,8 @@ HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "ges
                     "fenster_unbekannt": "Vordergrundfenster nicht feststellbar", "passwort_unklar": "Passwortfeld nicht erkennbar (ohne Kopf-Freigabe)",
                     "shell": "Konsole/Shell vorn oder unter dem Ziel", "system": "System-Werkzeug vorn oder unter dem Ziel",
                     "aktion_nicht_erlaubt": "Aktions-Typ auf diesem PC nicht freigegeben", "taste_gesperrt": "Tastenkombination gesperrt",
-                    "dateidialog": "Datei-Dialog (Speichern/Öffnen/Hochladen)"}
+                    "dateidialog": "Datei-Dialog (Speichern/Öffnen/Hochladen)",
+                    "domain_nicht_erlaubt": "Seite nicht in der lokalen Domain-Liste bzw. Prophos/lokal"}
 
 
 def normales_chrome_frei(lage):
@@ -639,7 +675,7 @@ Feste Regeln (werden zusätzlich vom Rahmenprogramm geprüft):
 3. Kein Kauf, keine Payout-Anfrage, kein Senden oder Bestätigen einer Zahlung.
 4. Captcha oder Bot-Abfrage: abbrechen.
 5. Bei Unklarheit lieber braucht_finn als raten. Störe keine laufenden Trades; schließe keine Fenster, die du nicht selbst geöffnet hast.
-6. Du arbeitest im eigenen KI-Chrome (eigenes Profil ohne gespeicherte Anmeldungen) — dort bist du bei KEINER Firma angemeldet. Nur wenn der PC es lokal freigegeben hat, auch im normalen Chrome des Benutzers (dort können Firmen angemeldet sein; Adressen öffnen sich dann dort in einem neuen Tab). Zeigt eine Seite eine Anmeldung, „Login with Google“, einen Passwort- oder Code-Schritt: nicht anmelden, sondern braucht_finn mit Grund „nicht angemeldet“. Das Puls-Chrome und jeder andere Browser sind tabu.
+6. Du arbeitest im eigenen KI-Chrome (eigenes Profil ohne gespeicherte Anmeldungen) — dort bist du bei KEINER Firma angemeldet. Nur wenn der PC es lokal freigegeben hat, auch im normalen Chrome des Benutzers (dort können Firmen angemeldet sein; Adressen öffnen sich dann dort in einem neuen Tab). Zeigt eine Seite eine Anmeldung, „Login with Google“, einen Passwort- oder Code-Schritt: nicht anmelden, sondern braucht_finn mit Grund „nicht angemeldet“. Das Puls-Chrome und jeder andere Browser sind tabu. Prophos selbst (Prophos-Fenster, localhost, prophos.pages.dev, railway.app, supabase.co) bedienst du nie. Im normalen Chrome gehen nur die Seiten, die der PC lokal erlaubt; zu einer Seite kommst du dort per Adresse öffnen, nicht über Lesezeichen.
 7. Tippen (nur wenn angeboten): höchstens 60 Zeichen je Eingabe, kein Enter/Tab im Text (dafür eine eigene Taste). Nenne im Satz davor das Feld (z. B. „ins Suchfeld“, „in die Adressleiste“, „ins Notizfeld“) — ohne harmloses Feld wird nicht getippt.
 8. Nie in Eingabeaufforderung, PowerShell, Windows Terminal, Python-Konsole, Ausführen-Dialog, Registry-Editor, Task-Manager, Systemsteuerung/Einstellungen; keine Windows-Taste und keine System-Kürzel. Dann braucht_finn.
 9. Es gibt nur die Werkzeuge, die dir angeboten werden (Probe: schauen, Maus, Klick, Scrollen, Warten, Adresse öffnen). Geht es ohne Tippen nicht weiter: braucht_finn.
