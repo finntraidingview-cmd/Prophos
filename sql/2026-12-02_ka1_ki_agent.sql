@@ -71,7 +71,7 @@ revoke all on function public.ki_wissen_freigeben(uuid, text) from public, anon,
 
 create table if not exists public.ki_einstellung (
   id int primary key check (id = 1),
-  wert jsonb not null default '{"an": false, "pcs": [], "start_vorlauf_min": 10, "tagesdeckel_usd": 10}'::jsonb,
+  wert jsonb not null default '{"an": false, "pcs": [], "start_vorlauf_min": 45, "tagesdeckel_usd": 10}'::jsonb,
   updated_at timestamptz not null default now()
 );
 insert into public.ki_einstellung (id) values (1) on conflict (id) do nothing;
@@ -96,7 +96,7 @@ insert into storage.buckets (id, name, public) values ('ki-fotos', 'ki-fotos', f
 on conflict (id) do update set public = false;
 
 -- Kontrolle:
--- select wert from ki_einstellung where id = 1;   → {"an": false, "pcs": [], "start_vorlauf_min": 10, "tagesdeckel_usd": 10}
+-- select wert from ki_einstellung where id = 1;   → {"an": false, "pcs": [], "start_vorlauf_min": 45, "tagesdeckel_usd": 10}
 -- select relrowsecurity from pg_class where relname in ('ki_auftraege', 'ki_schritte', 'ki_wissen', 'ki_einstellung');   → alle true
 -- select id, public from storage.buckets where id = 'ki-fotos';   → public false
 -- Einschalten für Finns Test-PC (erst nach Freigabe):

@@ -23826,14 +23826,43 @@ def _ki_ids_des_pcs(pc_id, uid):
     return sorted(i for i in ids if re.fullmatch(r"[0-9a-fA-F-]{36}", i))
 
 
+KI_HERZ_MAX_S = 180   # Prüfer KA1 W3: jüngste mt5_live-Zeile des PCs höchstens so alt, sonst ist das Backend blind
+
+
+def ki_start_im_vorlauf(plaene, jetzt, vorlauf_min):
+    """REIN RECHNEND (Prüfer KA1 W1, 02.12.2026): EIGENE Startprüfung für die KI — jeder geplante, noch nicht geclaimte Plan mit start_um von 60 min
+    überfällig bis vorlauf_min voraus zählt, egal ob bestätigt, unbestätigter Auto-Plan oder Vorschlag (ein Plan kann kurz vor dem Start bestätigt werden).
+    Die Neustart-Regel pc_neustart_unruhe nimmt unbestätigte Auto-Pläne bewusst aus — die bleibt unangetastet. → Grund | ''."""
+    for p in plaene or ():
+        if str(p.get("status") or "") != "planned" or p.get("start_um_gestartet_at"):
+            continue
+        su = _ap_ts(p.get("start_um"))
+        if su is not None and -3600 <= (su - jetzt).total_seconds() <= vorlauf_min * 60:
+            art = " (unbestätigter Auto-Plan)" if p.get("auto_plan") and not p.get("auto_bestaetigt_at") else ""
+            return f"Start in {max(0, int((su - jetzt).total_seconds() // 60))} min{art}"
+    return ""
+
+
 def ki_pc_unruhe(pc_id, uid, vorlauf_min, jetzt):
     """Warum der PC gerade nicht angefasst werden darf ('' = ruhig). DIESELBE Ruhe-Regel wie der tägliche PC-Neustart (DR1: _pc_neustart_laden +
     pc_neustart_unruhe — alle IDs des PCs, Trade open, Überprüfen-Plan mit Hedge offen/öffnet/schließt/unklar, Claim < 15 min, Start bis vorlauf_min voraus
     bzw. bis 60 min überfällig, Polar-Lauf, laufendes Signal des PCs) und dazu: wartende/laufende order_signale der IDs (Balance-/Lese-/Puls-Aufträge,
-    jünger als KI_SIGNAL_FRISCH_MIN) und offene Fehlstart-Doktor-Aufträge des PCs. Keine ID bekannt → Fehler (der Aufrufer sperrt)."""
+    jünger als KI_SIGNAL_FRISCH_MIN) und offene Fehlstart-Doktor-Aufträge des PCs. Keine ID bekannt → Fehler (der Aufrufer sperrt).
+
+    GRENZE (Prüfer KA1 W4, 02.12.2026) — diese Sperre ist NICHT lückenlos: Läufe, die der PC-Tab selbst anstößt (Orbit-Start, Balance-/End-Lesung,
+    TV-Konten lesen, Tab neu laden, Selbstheiler, Rundgang, Heimweg …), stehen meist erst NACH ihrem Ende in order_signale (in 2 Tagen kein einziges
+    „laeuft“) — das Backend sieht sie also während des Laufs nicht, erst der Nachlauf (KI_SIGNAL_NACHLAUF_S) greift. Abgedeckt sind hier Starts, Trades,
+    Hedges, Polar, Fehlstart-Doktor und eben Beendetes. Während eines Tab-Laufs schützt NUR der Helfer lokal (Panel-Tür /api/beschaeftigt vor jeder
+    Eingabe, fremde Eingabe → Abbruch) — diese Linie ist Pflicht, nie abschalten. Auch zwischen „frei“ (Cache KI_FREI_CACHE_S) und der Auslieferung kann
+    ein Lauf beginnen; das fängt ebenfalls nur der Helfer."""
     ids = _ki_ids_des_pcs(pc_id, uid)
     if not ids:
         raise ValueError("keine ID an diesem PC bekannt")
+    # Prüfer KA1 W3: Herzschlag — ist die jüngste mt5_live-Zeile des PCs alt (Tab tot/hängt), ist das Backend blind → nicht frei
+    herz = (sb_select("mt5_live", {"select": "updated_at", "pc_name": f"eq.{pc_id}", "order": "updated_at.desc", "limit": "1"}) or [{}])[0].get("updated_at")
+    herz_t = _ap_ts(herz)
+    if herz_t is None or (jetzt - herz_t).total_seconds() > KI_HERZ_MAX_S:
+        return f"PC-Stand zu alt (letzter Stand {int((jetzt - herz_t).total_seconds() // 60)} min) — Backend blind" if herz_t else "PC-Stand zu alt (kein Stand)"
     u = "in.(" + ",".join(ids) + ")"
     # Puls-Aufträge (order_signale — Start, Close, Auto-Close, Justage, Balance-/End-Lesung, Rundgang, Neuladen/Selbstheiler, Konto-weg-Prüfung …): jeder
     # LAUFENDE des PCs oder seiner IDs zählt immer (im Zweifel nicht frei), jeder WARTENDE der IDs, solange er jünger als KI_SIGNAL_FRISCH_MIN ist.
@@ -23842,7 +23871,7 @@ def ki_pc_unruhe(pc_id, uid, vorlauf_min, jetzt):
     seit = (jetzt - timedelta(minutes=ki_speicher.KI_SIGNAL_FRISCH_MIN)).isoformat()
     sig += sb_select("order_signale", {"select": "id", "status": "eq.wartet", "user_id": u, "created_at": f"gte.{seit}", "limit": "5"}) or []
     plaene, polar, sig = _pc_neustart_laden(ids, sig, jetzt, pc_id)(vorlauf_min)
-    grund = pc_neustart_unruhe(plaene, sig, polar, jetzt, vorlauf_min, pc_id)
+    grund = pc_neustart_unruhe(plaene, sig, polar, jetzt, vorlauf_min, pc_id) or ki_start_im_vorlauf(plaene, jetzt, vorlauf_min)
     if grund:
         return grund
     # Nachlauf (Master KA1): ein eben beendeter Puls-Auftrag — Puls räumt danach noch auf (Fenster, Heimweg ins Big-Trade-Konto)

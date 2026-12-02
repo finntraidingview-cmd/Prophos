@@ -19,7 +19,9 @@ KI_STATUS_ENDE = ("fertig", "fehler", "abgebrochen")
 KI_SCHRITT_STATUS = ("wartet_helfer", "beim_helfer", "erledigt", "verworfen")
 AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten")
 AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
-KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "start_vorlauf_min": 10, "tagesdeckel_usd": 10.0}   # Tagesdeckel: Prüfung Kopf KA2 (Standard 10 $)
+KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "start_vorlauf_min": 45, "tagesdeckel_usd": 10.0}   # Tagesdeckel: Prüfung Kopf KA2 (Standard 10 $)
+# Prüfer KA1 W2 (02.12.2026): Start-Vorlauf 45 min (Zielbild KI2-C; Fusion-Hedge öffnet 20 min vor dem Start) — kleiner wird auf 45 angehoben
+KI_VORLAUF_MIN_MIN = 45
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
 KI_TIPPEN_MAX = 2000
 KI_TIPPEN_SCHRITT_MAX = 60   # KA3-Helfer helfer_kern.TEXT_MAX            # Zeichen je tippen-Schritt
@@ -66,13 +68,13 @@ def _ts(x):
 # ── REIN RECHNEND (testbar) ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def einstellung_norm(roh):
-    """ki_einstellung.wert → {an, pcs, start_vorlauf_min, tagesdeckel_usd}. Nur an = echtes true schaltet ein; pcs nur Texte; Vorlauf 0–240 min,
+    """ki_einstellung.wert → {an, pcs, start_vorlauf_min, tagesdeckel_usd}. Nur an = echtes true schaltet ein; pcs nur Texte; Vorlauf 45–240 min (kleiner → 45),
     Tagesdeckel 0–1000 $ — sonst Standard."""
     r = roh if isinstance(roh, dict) else {}
     pcs = [str(p).strip() for p in (r.get("pcs") if isinstance(r.get("pcs"), list) else []) if str(p).strip()]
     try:
         v = float(r.get("start_vorlauf_min"))
-        v = v if 0 <= v <= 240 else KI_EINSTELLUNG_STANDARD["start_vorlauf_min"]
+        v = max(KI_VORLAUF_MIN_MIN, v) if 0 <= v <= 240 else KI_EINSTELLUNG_STANDARD["start_vorlauf_min"]
     except (TypeError, ValueError):
         v = KI_EINSTELLUNG_STANDARD["start_vorlauf_min"]
     try:

@@ -54,7 +54,18 @@ check(U([{"status": "planned", "start_um": iso(-50)}]) != "" and U([{"status": "
       "überfällig bis 60 min (Nachholen/Farmer-Fenster) → unruhig, danach nicht")
 check(U([{"status": "planned", "start_um": iso(5), "auto_plan": True}]) == "", "unbestätigter Auto-Vorschlag startet nie → zählt nicht (wie DR1)")
 check(U(signale=[{"id": 1}]) != "" and U(polar=[{"id": 1}]) != "", "laufendes Signal / Polar-Lauf → unruhig")
-check(K.einstellung_norm({"an": True, "pcs": ["x"], "start_vorlauf_min": 999})["start_vorlauf_min"] == 10, "Vorlauf außerhalb 0–240 → Standard 10")
+check(K.einstellung_norm({"an": True, "pcs": ["x"], "start_vorlauf_min": 999})["start_vorlauf_min"] == 45, "Vorlauf außerhalb 0–240 → Standard 45")
+# Prüfer KA1 W2: Standard 45 min, kleiner wird angehoben (Fusion-Hedge öffnet 20 min vorher)
+check(K.einstellung_norm({})["start_vorlauf_min"] == 45 and K.einstellung_norm({"start_vorlauf_min": 10})["start_vorlauf_min"] == 45
+      and K.einstellung_norm({"start_vorlauf_min": 90})["start_vorlauf_min"] == 90, "W2: Vorlauf Standard 45, 10 → 45, 90 bleibt")
+# Prüfer KA1 W1: eigene KI-Startprüfung — auch unbestätigte Auto-Pläne/Vorschläge zählen; die Neustart-Regel bleibt wie sie ist
+S = lambda plaene: app.ki_start_im_vorlauf(list(plaene), J, 45)   # noqa: E731
+check(S([{"status": "planned", "start_um": iso(30), "auto_plan": True}]) != "" and U([{"status": "planned", "start_um": iso(5), "auto_plan": True}]) == "",
+      "W1: unbestätigter Auto-Plan in 30 min → KI unfrei; Neustart-Regel unverändert (zählt ihn nicht)")
+check(S([{"status": "planned", "start_um": iso(40)}]) != "" and S([{"status": "planned", "start_um": iso(50)}]) == ""
+      and S([{"status": "planned", "start_um": iso(-50)}]) != "" and S([{"status": "planned", "start_um": iso(-70)}]) == ""
+      and S([{"status": "planned", "start_um": iso(5), "start_um_gestartet_at": iso(-1)}]) == "" and S([{"status": "completed", "start_um": iso(5)}]) == "",
+      "W1: Fenster −60 … +45 min, geclaimte (die zählt DR1) und andere Status außen vor")
 
 # ══ 2) Aktionen ══
 A = K.aktion_pruefen
@@ -163,6 +174,8 @@ def sel_alles(t, params):
             return [z for z in PLAENE if z.get("ended_at") and z["ended_at"] >= params["ended_at"][4:]]
         if t == "trade_plans" and params.get("mt5_baseline->hedge->>pc"):
             return []
+        if t == "mt5_live":   # Herzschlag (Prüfer KA1 W3): ohne Angabe frisch
+            return [dict({"updated_at": datetime.now(timezone.utc).isoformat()}, **z) for z in MT5LIVE]
         return [dict(z) for z in ZUSTAND[t]]
     return sel(t, params)
 
@@ -447,6 +460,23 @@ check("End-Lesung" in app.ki_pc_frei("pc-finn01")[1], "Trade vor 2 min beendet (
 PLAENE[:] = [{"status": "completed", "ended_at": vor(400)}]
 check(app.ki_pc_frei("pc-finn01")[0] is True, "Trade vor 6,5 min beendet → frei")
 PLAENE.clear()
+# Prüfer KA1 W3: Herzschlag — alte mt5_live-Zeile → Backend blind → unfrei
+MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001", "updated_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()}]
+f_ = app.ki_pc_frei("pc-finn01")
+check(f_[0] is False and "PC-Stand zu alt" in f_[1], f"W3: letzter PC-Stand vor 5 min → unfrei ({f_[1]})")
+MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001", "updated_at": (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()}]
+check(app.ki_pc_frei("pc-finn01")[0] is True, "W3: Stand vor 60 s → frei")
+MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001"}]
+# Prüfer KA1 W1 in der echten Kette: unbestätigter Auto-Plan in 30 min (Standard-Vorlauf 45) sperrt
+PLAENE[:] = [{"status": "planned", "start_um": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(), "auto_plan": True}]
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+f_ = app.ki_pc_frei("pc-finn01")
+check(f_[0] is False and "unbestätigter Auto-Plan" in f_[1], f"W1: Kette — Auto-Vorschlag in 30 min, Standard-Vorlauf 45 → unfrei ({f_[1]})")
+PLAENE.clear()
+# Prüfer KA1 W4: Grenze der Sperre im Kopf der Funktion dokumentiert
+import inspect as _insp
+doc_ = app.ki_pc_unruhe.__doc__ or ""
+check("NICHT lückenlos" in doc_ and "/api/beschaeftigt" in doc_ and "nie abschalten" in doc_, "W4: Grenze der Backend-Sperre im Kopf von ki_pc_unruhe dokumentiert")
 # Kopf-Thread: ohne ANTHROPIC_API_KEY wird ki_kopf nie geladen
 src = open(os.path.join(os.path.dirname(HIER), "app.py"), encoding="utf-8").read()
 kl = src[src.index("def _ki_kopf_loop("):src.index("\n\n\n", src.index("def _ki_kopf_loop("))]
