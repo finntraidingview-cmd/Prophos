@@ -630,6 +630,192 @@ def _stand_fortschreiben(auszug_id):
         return None
 
 
+# ── FI7 Stufe 3 (02.12.2026): Payout-Suche beim Import ────────────────────────────────────────────────────────────────────────────
+# Jeder Eingang > 0 eines gelesenen Auszugs wird gegen die offenen/genehmigten/erhaltenen Payouts derselben ID ohne Bank-Eingang gehalten:
+# Betrag ±7 % (USD über den Tageskurs, Kartenzahlung über den Originalbetrag), Datum Anfrage … +21 Tage, Text (Firmenname/Rise/Deel …).
+# Automatisch NUR, wenn das Paar in beide Richtungen eindeutig ist, der Text passt, der Payout erhalten ist und die Firma auf die Bank auszahlt —
+# genau die Fälle, die „✓ auf Bank“ (PATCH /admin/zahlungsmittel/payout-bank) auch von Hand setzen und mit {zurueck:true} zurücknehmen kann.
+# Alles andere ist ein Vorschlag (ein Klick = derselbe PATCH). Nie zwei Payouts auf eine Buchung: Zeilen, auf die schon ein Payout zeigt
+# (gleiches Zahlungsmittel, gleicher Tag, Betrag ±7 %), sind belegt. Beträge werden nie umgebucht — nur Zuordnung/Ankunftstag.
+PAYOUT_SUCH_TOL = 0.07
+PAYOUT_SUCH_TAGE = 21
+PAYOUT_SUCH_STATUS = ("pending", "approved", "received")
+
+
+def _anfrage_tag(p):
+    return str(p.get("requested_at") or p.get("created_at") or "")[:10] or None
+
+
+def _betrag_passt(z, p, fx, tol=PAYOUT_SUCH_TOL):
+    """→ relative Abweichung (0 … tol) oder None. Gleiche Währung direkt, Originalbetrag (Kartenzahlung) direkt, sonst über € umgerechnet."""
+    pb, pw = abs(float(K._num(p.get("amount")))), str(p.get("currency") or "EUR").upper()
+    if not pb:
+        return None
+    kand = []
+    zw = str(z.get("waehrung") or "EUR").upper()
+    if zw == pw:
+        kand.append(abs(float(z["betrag"])))
+    og = z.get("original") if isinstance(z.get("original"), dict) else None
+    if og and str(og.get("waehrung") or "").upper() == pw and og.get("betrag") is not None:
+        kand.append(abs(float(og["betrag"])))
+    if not kand:
+        ze, pe = in_eur(abs(float(z["betrag"])), zw, fx), in_eur(pb, pw, fx)
+        if ze is None or pe is None or not pe:
+            return None
+        rel = abs(ze - pe) / pe
+        return round(rel, 6) if rel <= tol else None
+    rel = min(abs(b - pb) / pb for b in kand)
+    return round(rel, 6) if rel <= tol else None
+
+
+def payout_suche(zeilen, payouts, fx_usd_eur=0.86, wege=None, belegt=(), tol=PAYOUT_SUCH_TOL, tage=PAYOUT_SUCH_TAGE):
+    """REIN RECHNEND (Selbsttest), FI7 Stufe 3. zeilen = [{i, datum, betrag ±, waehrung, text, gegenseite?, original?}] eines Auszugs,
+    payouts = pending_payouts derselben ID (id, account_firm, account_name, amount, currency, status, requested_at, bank_angekommen_at),
+    wege = {firma: weg}, belegt = Zeilen-i, auf die schon ein Payout zeigt.
+    → {"auto": [treffer], "vorschlaege": [treffer]}; treffer = {pending_id, i, datum, betrag, waehrung, text, firma, konto, payout_betrag,
+    payout_waehrung, status, abweichung_pct, text_passt, bestaetigbar, grund}. auto nur eindeutig (Zeile ↔ Payout) + Text + erhalten + Bank-Firma."""
+    wege = wege or {}
+    offen = [p for p in payouts or [] if p.get("status") in PAYOUT_SUCH_STATUS and not p.get("bank_angekommen_at") and _anfrage_tag(p)]
+    paare = []
+    for z in zeilen or []:
+        try:
+            if float(z.get("betrag") or 0) <= 0 or z.get("i") in belegt or not z.get("datum"):
+                continue
+        except (TypeError, ValueError):
+            continue
+        zt = _tag(z["datum"])
+        text = " · ".join(x for x in (z.get("text"), z.get("gegenseite")) if x)
+        for p in offen:
+            at = _tag(_anfrage_tag(p))
+            if not (at <= zt <= at + timedelta(days=tage)):
+                continue
+            rel = _betrag_passt(z, p, fx_usd_eur, tol)
+            if rel is None:
+                continue
+            paare.append((z, p, rel, text_passt(text, p.get("account_firm")), text))
+    # eindeutig zählt unter den Paaren mit passendem Text (der Text unterscheidet „apex payout“ 1.783 von Topstep 1.830); ein Paar, das nur über
+    # den Betrag passt, bleibt Vorschlag — und entfällt, wenn seine Zeile oder sein Payout schon automatisch vergeben ist
+    je_zeile, je_payout = {}, {}
+    for z, p, rel, tp, _ in paare:
+        if tp:
+            je_zeile[z["i"]] = je_zeile.get(z["i"], 0) + 1
+            je_payout[str(p["id"])] = je_payout.get(str(p["id"]), 0) + 1
+    def _auto_ok(z, p, tp):
+        return (tp and je_zeile.get(z["i"]) == 1 and je_payout.get(str(p["id"])) == 1 and p.get("status") == "received"
+                and wege.get(str(p.get("account_firm") or "").strip()) == "bank")
+    auto_i = {z["i"] for z, p, _, tp, _ in paare if _auto_ok(z, p, tp)}
+    auto_p = {str(p["id"]) for z, p, _, tp, _ in paare if _auto_ok(z, p, tp)}
+    auto, vor = [], []
+    for z, p, rel, tp, text in sorted(paare, key=lambda x: (x[0]["i"], 0 if x[3] else 1, x[2], str(x[1]["id"]))):
+        bank = wege.get(str(p.get("account_firm") or "").strip()) == "bank"
+        erhalten = p.get("status") == "received"
+        eindeutig = _auto_ok(z, p, tp)
+        if not eindeutig and (z["i"] in auto_i or str(p["id"]) in auto_p):
+            continue
+        grund = ("" if bank and erhalten else
+                 "Firma zahlt nicht aufs Bankkonto aus" if not bank else "Payout noch nicht erhalten — erst abhaken")
+        t = {"pending_id": str(p["id"]), "i": z["i"], "datum": str(z["datum"])[:10], "betrag": round(float(z["betrag"]), 2),
+             "waehrung": str(z.get("waehrung") or "EUR").upper(), "text": text[:160], "firma": p.get("account_firm") or "",
+             "konto": p.get("account_name") or "", "payout_betrag": abs(float(K._num(p.get("amount")))),
+             "payout_waehrung": str(p.get("currency") or "EUR").upper(), "status": p.get("status"),
+             "abweichung_pct": round(100 * rel, 1), "text_passt": tp, "bestaetigbar": bank and erhalten, "grund": grund}
+        (auto if eindeutig else vor).append(t)
+    return {"auto": auto, "vorschlaege": vor}
+
+
+def _payout_wege_lesen():
+    try:
+        return {str(r.get("firma") or "").strip(): r.get("weg") for r in (K._sb("GET", "payout_wege", {"select": "firma,weg"}) or [])}
+    except Exception:
+        return {}
+
+
+def _fx():
+    try:
+        return float(K.tageskurs()["fx"])
+    except Exception:
+        return 0.86
+
+
+def _auszug_zeilen_je_zm(a, zm_je):
+    """Zeilen eines Auszugs mit Index i und Währung (Zeile, sonst Auszug/Konto), nur Währungen mit Konto-Zahlungsmittel."""
+    w_def = str(a.get("waehrung") or "").upper() or (next(iter(zm_je)) if len(zm_je) == 1 else "EUR")
+    out = []
+    for i, z in enumerate(a.get("zeilen") or []):
+        if not isinstance(z, dict):
+            continue
+        w = str(z.get("waehrung") or w_def).upper()
+        if w in zm_je:
+            out.append(dict(z, i=i, waehrung=w))
+    return out
+
+
+def payout_lage(a):
+    """IO: (zeilen, payouts, wege, belegt, zm_je, uid) für einen gelesenen Auszug. belegt = Zeilen, auf die schon ein angekommener Payout
+    (gleiches Zahlungsmittel, gleicher Tag, Betrag ±7 %) zeigt."""
+    zm_je, uid = _zm_je_waehrung(a["konto_id"])
+    if not zm_je or not uid:
+        return [], [], {}, set(), zm_je, uid
+    zeilen = _auszug_zeilen_je_zm(a, zm_je)
+    try:
+        payouts = A["_sb_all"]("pending_payouts", {"select": "id,user_id,account_firm,account_name,amount,currency,status,requested_at,created_at,"
+                                                             "received_at,received_tx_id,bank_angekommen_at,bank_zahlungsmittel_id",
+                                                   "user_id": f"eq.{uid}", "order": "id.asc"}) or []
+    except Exception as e:
+        print(f"[bank-auszug] ⚠️ Payout-Suche lesen: {type(e).__name__}", flush=True)
+        return zeilen, [], {}, set(), zm_je, uid
+    fx = _fx()
+    belegt = set()
+    for p in payouts:
+        if not p.get("bank_angekommen_at") or not p.get("bank_zahlungsmittel_id"):
+            continue
+        for z in zeilen:
+            if z["i"] in belegt or str(zm_je[z["waehrung"]]["id"]) != str(p["bank_zahlungsmittel_id"]) \
+                    or str(z.get("datum"))[:10] != str(p["bank_angekommen_at"])[:10] or float(z.get("betrag") or 0) <= 0:
+                continue
+            if _betrag_passt(z, p, fx) is not None:
+                belegt.add(z["i"])
+                break
+    return zeilen, payouts, _payout_wege_lesen(), belegt, zm_je, uid
+
+
+def payout_treffer(a, anwenden=False):
+    """FI7 Stufe 3: Payout-Suche für einen gelesenen Auszug. anwenden=True (nur beim Import) setzt die eindeutigen Treffer wie „✓ auf Bank“:
+    bank_angekommen_at = Buchungstag, bank_zahlungsmittel_id = Konto-Zahlungsmittel der Zeile, Zahlungsmittel an der Payout-Buchung.
+    → {"auto": [...], "vorschlaege": [...]} (jeder Treffer mit zahlungsmittel_id); Fehler → None."""
+    try:
+        if not a or a.get("status") != "gelesen":
+            return None
+        zeilen, payouts, wege, belegt, zm_je, uid = payout_lage(a)
+        if not zeilen or not payouts:
+            return {"auto": [], "vorschlaege": []}
+        erg = payout_suche(zeilen, payouts, _fx(), wege, belegt)
+        for t in erg["auto"] + erg["vorschlaege"]:
+            t["zahlungsmittel_id"] = str(zm_je[t["waehrung"]]["id"])
+            t["auszug_id"] = str(a.get("id") or "")
+        if anwenden:
+            p_je = {str(p["id"]): p for p in payouts}
+            jetzt = datetime.now(timezone.utc).isoformat()
+            for t in erg["auto"]:
+                # bedingt: nur solange noch kein Eingang steht (zwei Importe gleichzeitig → der zweite schreibt nichts)
+                if not A["sb_update"]("pending_payouts", {"id": f"eq.{t['pending_id']}", "bank_angekommen_at": "is.null", "status": "eq.received"},
+                                      {"bank_angekommen_at": t["datum"], "bank_zahlungsmittel_id": t["zahlungsmittel_id"], "updated_at": jetzt}):
+                    t["gesetzt"] = False
+                    continue
+                t["gesetzt"] = True
+                tx = p_je[t["pending_id"]].get("received_tx_id")
+                if tx:
+                    try:
+                        A["sb_update"]("transactions", {"id": f"eq.{tx}", "kind": "eq.payout"}, {"zahlungsmittel_id": t["zahlungsmittel_id"]})
+                    except Exception as e:
+                        print(f"[bank-auszug] ⚠️ Payout-Buchung Zahlungsmittel: {type(e).__name__}", flush=True)
+                print(f"[bank-auszug] Payout {t['pending_id'][:8]} automatisch angekommen am {t['datum']} ({t['firma']} {t['payout_betrag']})", flush=True)
+        return erg
+    except Exception as e:
+        print(f"[bank-auszug] ⚠️ Payout-Suche: {type(e).__name__}", flush=True)
+        return None
+
+
 def faellig(letzter, heute=None):
     """Tage seit dem letzten Auszug (Ende des Zeitraums, sonst Upload-Tag); fällig ab FAELLIG_TAGE. Kein Auszug → None (keine Erinnerung)."""
     if not letzter:
@@ -703,6 +889,10 @@ def _lesen(auszug_id, roh, typ):
                 zeile["endsaldo"], zeile["waehrung"] = erg["teile"][0].get("endsaldo"), erg["teile"][0]["waehrung"]
             A["sb_update"]("bank_auszuege", {"id": f"eq.{auszug_id}"}, zeile)
         _stand_fortschreiben(auszug_id)   # FI7 Stufe 2: Endsaldo → Stand (eigener try, das Lesen bleibt gültig)
+        try:   # FI7 Stufe 3: eindeutige Payout-Eingänge setzen — Fehler nur Log, das Lesen bleibt gültig
+            payout_treffer((K._sb("GET", "bank_auszuege", {"select": "*", "id": f"eq.{auszug_id}"}) or [None])[0], anwenden=True)
+        except Exception as e:
+            print(f"[bank-auszug] ⚠️ Payout-Suche: {type(e).__name__}", flush=True)
     except Exception as e:
         # nur eigene, feste Texte; JSON-Fehler tragen Auszugsinhalt in der Meldung → nur der Typ
         eigen = isinstance(e, (ValueError, RuntimeError)) and not isinstance(e, json.JSONDecodeError)
@@ -950,6 +1140,9 @@ def registrieren(app, ns, bank_app):
                     a["status"], a["fehler"] = "fehler", "Auslesen nicht fertig geworden — bitte nochmal hochladen"
                     A["sb_update"]("bank_auszuege", {"id": f"eq.{a['id']}"}, {"status": "fehler", "fehler": a["fehler"]})
                 erg, _ = _abgleich_fuer(a)
+                if erg is not None:
+                    pt = payout_treffer(a)   # FI7 Stufe 3: Vorschläge (Klick = PATCH /admin/zahlungsmittel/payout-bank {pending_id, zahlungsmittel_id, am})
+                    erg["payout_vorschlaege"] = (pt or {}).get("vorschlaege") or []
                 aktuell = {k: a.get(k) for k in ("id", "status", "fehler", "von", "bis", "endsaldo", "waehrung", "datei_name",
                                                  "datei_typ", "created_at", "zeilen", "vorschlag", "uebersprungen")}
                 return jsonify({"ok": True, "auszuege": liste, "aktuell": aktuell, "abgleich": erg})
