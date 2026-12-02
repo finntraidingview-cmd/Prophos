@@ -24,6 +24,7 @@ import ki_helfer as KH  # noqa: E402
 from attrappe import Attrappe  # noqa: E402
 
 FEHLER = []
+K_MARKE = 0x4B41334B
 
 
 def check(ok, name):
@@ -120,7 +121,12 @@ def t_pruefen():
     check(not ok({"typ": "klick", "x": 10, "y": 10}, None), "klick ohne vorheriges Foto verweigert")
     check(not ok({"typ": "klick", "x": 5000, "y": 10}), "klick außerhalb des Fotos verweigert")
     check(not ok({"typ": "loeschen"}), "unbekannte Aktion verweigert")
-    check(not ok({"typ": "tippen", "text": "x" * 501}), "tippen > 500 Zeichen verweigert")
+    check(not ok({"typ": "tippen", "text": "x" * 61}) and ok({"typ": "tippen", "text": "x" * 60}), "W2: tippen höchstens 60 Zeichen je Schritt")
+    check(not ok({"typ": "tippen", "text": "abc\n"}) and not ok({"typ": "tippen", "text": "a\tb"}), "S2: kein Enter/Tab im tippen-Text")
+    check(not ok({"typ": "url_oeffnen", "text": "https://www.tradingview.com/chart/x"}) and not ok({"typ": "url_oeffnen", "text": "https://trader.tradovate.com/"})
+          and not ok({"typ": "url_oeffnen", "text": "https://topstepx.com"}) and not ok({"typ": "url_oeffnen", "text": "https://127.0.0.1:5000/"}),
+          "S3: Handels-Domains, Unter-Domains, IP/localhost nie geöffnet")
+    check(ok({"typ": "url_oeffnen", "text": "https://app.fundednext.com/dashboard"}), "S3: Firmen-Dashboard erlaubt")
     check(not ok({"typ": "taste", "tasten": "F9"}), "F9 (MT5 neuer Auftrag) gesperrt")
     check(not ok({"typ": "taste", "tasten": "Umschalt+B"}), "Umschalt+B (TradingView Kaufen) gesperrt")
     check(ok({"typ": "taste", "tasten": "Strg+A"}) and ok({"typ": "taste", "tasten": "enter"}), "Strg+A / Enter erlaubt")
@@ -166,7 +172,36 @@ def t_pruefen():
           "Kartenfeld im Fokus → auch kein Einfügen per Taste")
     check(K.sperre_entscheid(dict(basis, fokus="otp"), tip, jetzt)[1] == "passwort", "Code-Feld (otp) → kein Tippen")
     check(K.sperre_entscheid(dict(basis, fokus="edit"), tip, jetzt)[0], "normales Eingabefeld → Tippen erlaubt")
-    check(K.sperre_entscheid(dict(basis, passwortfeld=None), tip, jetzt)[0], "Passwortfeld nicht prüfbar → tippen erlaubt (Kopf haftet)")
+    check(K.sperre_entscheid(dict(basis, passwortfeld=None), tip, jetzt)[1] == "passwort_unklar", "W1: Passwortfeld nicht prüfbar → nicht tippen (fail-closed)")
+    check(K.sperre_entscheid(dict(basis, passwortfeld=None), dict(tip, kein_passwortfeld=True), jetzt)[0],
+          "W1: nicht prüfbar, aber Kopf markiert kein_passwortfeld → erlaubt")
+    check(K.sperre_entscheid(dict(basis, passwortfeld=None), {"typ": "taste", "tasten": "enter"}, jetzt)[0]
+          and K.sperre_entscheid(dict(basis, passwortfeld=None), {"typ": "taste", "tasten": "ctrl+v"}, jetzt)[1] == "passwort_unklar",
+          "Navigationstaste ohne Passwort-Prüfung, Einfügen (Strg+V) wie Tippen")
+    # S2: Puls-Chrome / fremder Browser / KI-Browser
+    check(e(art_vorn="puls_chrome")[1] == "handelsfenster", "S2: Puls-Chrome vorn (egal welcher Tab) → gesperrt")
+    check(e(art_ziel="puls_chrome", titel_ziel="Dashboard")[1] == "handelsfenster", "S2: Puls-Chrome unter dem Ziel → gesperrt")
+    check(e(art_vorn="browser_fremd")[1] == "handelsfenster" and e(art_vorn="unbekannt")[1] == "handelsfenster",
+          "S2: fremdes oder unklares Browser-Profil → gesperrt (im Zweifel)")
+    check(K.sperre_entscheid(dict(basis, art_vorn="ki_browser", art_ziel="ki_browser"), klick, jetzt)[0], "S2: eigenes KI-Chrome erlaubt")
+    check(K.sperre_entscheid(dict(basis, prozess_vorn="notepad.exe", art_vorn="kein_browser", titel_vorn="Unbenannt - Editor",
+                                  prozess_ziel="notepad.exe", art_ziel="kein_browser", titel_ziel="Unbenannt - Editor"), klick, jetzt)[0],
+          "Editor (kein Browser) erlaubt")
+    cl = "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --user-data-dir=C:\\Users\\finn\\AppData\\Local\\Prophos\\"
+    check(K.browser_art("chrome.exe", cl + "puls-chrome --remote-debugging-port=9333") == "puls_chrome"
+          and K.browser_art("chrome.exe", "chrome.exe --remote-debugging-port=9333") == "puls_chrome"
+          and K.browser_art("chrome.exe", cl + "ki-chrome --new-window") == "ki_browser"
+          and K.browser_art("chrome.exe", "chrome.exe") == "browser_fremd" and K.browser_art("msedge.exe", None) == "unbekannt"
+          and K.browser_art("notepad.exe", None) == "kein_browser",
+          "S2: Browser-Art aus der Befehlszeile (Profil/Debug-Port), unlesbar = unbekannt")
+    # S1 Puls-Grund in der Sperre
+    g = K.sperre_entscheid(dict(basis, puls_laeuft=True, puls_grund="Panel: TradingView-/TopstepX-Lauf (TV_ORDER_LOCK)"), klick, jetzt)
+    check(g[1] == "puls" and "TV_ORDER_LOCK" in g[2], "S1: Panel meldet TradingView-Lauf → gesperrt, Grund sichtbar")
+    # W3
+    check(K.eingabe_von_mensch(0, K_MARKE) and K.eingabe_von_mensch(12345, K_MARKE) and not K.eingabe_von_mensch(K_MARKE, K_MARKE),
+          "W3: jede Eingabe ohne unsere Marke (auch eingespeist: Parsec, Puls) = jemand anderes")
+    check(K.haken_tot(10_000, 5_000) and not K.haken_tot(10_000, 9_000) and not K.haken_tot(5_000, 10_000)
+          and K.haken_tot(500, 0xFFFFF000), "W3: Haken tot, wenn Windows eine Eingabe sah, die der Haken nicht sah (auch über den Tick-Überlauf)")
     check(K.sperre_entscheid(dict(basis, puls_laeuft=True), {"typ": "foto"}, jetzt)[0], "foto ist auch bei laufendem Puls erlaubt (keine Eingabe)")
     check(not K.sperre_entscheid(dict(basis, frei=False), {"typ": "foto"}, jetzt)[0], "foto nie bei frei:false")
     check(K.handlauf_frisch(100, 100 + 60) and not K.handlauf_frisch(100, 100 + 16 * 60), "Handlauf-Sperre ≤ 15 min")
@@ -203,7 +238,13 @@ class FakeIO:
         self.vorn = "Google Chrome"
         self.ziel = "Google Chrome"
         self.prozess = "chrome.exe"
+        self.art = "ki_browser"
         self.fokus = "edit"
+        self.puls_grund = "Panel: TradingView-/TopstepX-Lauf (TV_ORDER_LOCK)"
+        self.puls_ab_aufruf = None         # Puls beginnt nach n Abfragen (mitten im Schritt)
+        self._puls_n = 0
+        self.tot = False
+        self.sperre_gehalten = []
         self.ziel_beim_klick = None        # Fenster wechselt zwischen Prüfung und Klick (z. B. TopstepX schiebt sich davor)
         self.gesperrt, self.puls, self.pw = False, False, False
         self._mensch_at = 0.0
@@ -217,11 +258,25 @@ class FakeIO:
         return K.png_rgb(bytes(3 * 4), 2, 2), "png", {"b": f[0], "h": f[1]}
     def titel_vorn(self): return self.vorn
     def titel_bei(self, x, y): return self.ziel
-    def fenster_vorn(self): return self.vorn, self.prozess
-    def fenster_bei(self, x, y): return self.ziel, self.prozess
+    def fenster_vorn(self): return self.vorn, self.prozess, self.art
+    def fenster_bei(self, x, y): return self.ziel, self.prozess, self.art
     def fokus_art(self): return self.fokus
     def bildschirm_gesperrt(self): return self.gesperrt
-    def puls_laeuft(self): return self.puls
+    def puls_laeuft(self):
+        self._puls_n += 1
+        if self.puls or (self.puls_ab_aufruf and self._puls_n >= self.puls_ab_aufruf):
+            return True, self.puls_grund
+        return False, ""
+    def wache_tot(self): return self.tot
+    def eingabe_sperre(self):
+        io = self
+
+        class _S:
+            def __enter__(s):
+                io.sperre_gehalten.append(True)
+            def __exit__(s, *a):
+                io.sperre_gehalten.append(False)
+        return _S()
     def passwortfeld(self): return self.pw
     def cursor(self): return self.pos
     def maus_auf(self, x, y, bild):
@@ -350,6 +405,106 @@ def t_protokoll():
         h.lauf(max_takte=2)
         check(att.meldungen[-1]["code"] == "passwort" and not any(e[0] == "zeichen" for e in io.ereignisse),
               "Fokus springt vor dem ersten Zeichen ins Kartenfeld → nichts getippt")
+
+        att.stoppen()
+
+        # (S1) Panel meldet mitten im Tippen einen TradingView-Lauf → Abbruch vor dem nächsten Zeichen, Meldung code puls
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "abcdefgh", "kein_passwortfeld": True}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.puls_ab_aufruf = 5                       # 1× Lage, dann je Zeichen eine Abfrage → nach 3 Zeichen kommt Puls
+        h.lauf(max_takte=2)
+        zeichen = [e for e in io.ereignisse if e[0] == "zeichen"]
+        check(att.meldungen[-1]["code"] == "puls" and 0 < len(zeichen) < 8 and "TV_ORDER_LOCK" in att.meldungen[-1]["fehler"],
+              f"S1: Puls/Panel beginnt mitten im Tippen → Abbruch vor dem nächsten Zeichen ({len(zeichen)} von 8 getippt)")
+        check(io.sperre_gehalten == [True, False], "S1: Helfer hält während der Eingabe die Sperre Local\\ProphosKiEingabe (und gibt sie frei)")
+        att.stoppen()
+
+        # (S2) Puls-Chrome kommt zwischen zwei Tasten nach vorn → zweite Taste nicht gedrückt, erste losgelassen
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "taste", "tasten": "Strg+A"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        orig = io.fenster_vorn
+        n = {"x": 0}
+
+        def vorn_wechselt():
+            n["x"] += 1
+            return ("NQ1! 27,241.25 ▼ −1.17% Nicht benannt", "chrome.exe", "puls_chrome") if n["x"] > 3 else orig()
+        io.fenster_vorn = vorn_wechselt
+        h.lauf(max_takte=2)
+        tasten = [e for e in io.ereignisse if e[0] == "taste"]
+        check(att.meldungen[-1]["code"] == "handelsfenster" and tasten == [("taste", 0x11, True), ("taste", 0x11, False)],
+              f"S2: Puls-Chrome vor der zweiten Taste → A nie gedrückt, Strg wieder losgelassen ({tasten})")
+        att.stoppen()
+
+        # (S2) Klick auf ein Ziel im Puls-Chrome (Titel harmlos, Art puls_chrome) → kein Klick
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 100, "y": 100}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.art = "puls_chrome"
+        io.vorn = io.ziel = "Prophos – Google Chrome"
+        h.lauf(max_takte=2)
+        check(att.meldungen[-1]["code"] == "handelsfenster" and not any(e[0] in ("knopf", "maus") for e in io.ereignisse),
+              "S2: Puls-Chrome mit harmlosem Tab-Titel → gesperrt, Maus nicht einmal bewegt")
+        att.stoppen()
+
+        # (S3) url_oeffnen: Handels-Domain verweigert, erlaubte Adresse geht an das KI-Chrome (url_oeffnen der IO), nie os.startfile
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "url_oeffnen", "text": "https://www.tradingview.com/"}},
+                                        {"aktion": {"typ": "url_oeffnen", "text": "https://app.fundednext.com/"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        h.lauf(max_takte=3)
+        urls = [e[1] for e in io.ereignisse if e[0] == "url"]
+        check(att.meldungen[1]["code"] == "aktion_ungueltig" and urls == ["https://app.fundednext.com/"],
+              "S3: tradingview.com verweigert, Firmen-Dashboard geöffnet")
+        wsrc = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+        check("os.startfile" not in wsrc.replace("NIE os.startfile", "") and "--user-data-dir=" in wsrc and "ki-chrome" in wsrc,
+              "S3: windows_io öffnet nur im eigenen Profil ki-chrome, kein os.startfile")
+        att.stoppen()
+
+        # (W1) Passwortfeld nicht erkennbar → kein Zeichen; mit kein_passwortfeld → getippt; Fokus kippt nach 8 Zeichen → Abbruch
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "abc"}},
+                                        {"aktion": {"typ": "tippen", "text": "abc", "kein_passwortfeld": True}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.pw = None
+        h.lauf(max_takte=3)
+        z = [e[1] for e in io.ereignisse if e[0] == "zeichen"]
+        check(att.meldungen[1]["code"] == "passwort_unklar" and att.meldungen[2]["ok"] and z == list("abc"),
+              "W1: unklar → verweigert; mit kein_passwortfeld vom Kopf → getippt")
+        att.stoppen()
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "x" * 20}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        pw_n = {"x": 0}
+
+        def pw_kippt():
+            pw_n["x"] += 1
+            return pw_n["x"] > 2                    # 1× Lage, 1× erstes Zeichen → danach Passwortfeld
+        io.passwortfeld = pw_kippt
+        h.lauf(max_takte=2)
+        z = [e for e in io.ereignisse if e[0] == "zeichen"]
+        check(att.meldungen[-1]["code"] == "passwort" and len(z) == 8, f"W1: Fokus springt ins Passwortfeld → spätestens nach 8 Zeichen Schluss ({len(z)})")
+        att.stoppen()
+
+        # (W3) Haken tot → Helfer stoppt
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.tot = True
+        grund = h.lauf(max_takte=3)
+        check(grund and "Haken" in grund and not att.abfragen, "W3: Eingabe-Haken abgehängt → Helfer stoppt, fragt nicht einmal ab")
+        att.stoppen()
+
+        # (W4) Probe nur mit Bestätigung; Probe-Schritte ohne Klick/Tippen
+        bat = open(os.path.join(HIER, "..", "pc-helfer", "start-ki-helfer-probe.bat"), encoding="utf-8").read()
+        probe = json.load(open(os.path.join(HIER, "..", "pc-helfer", "schritte-probe.json"), encoding="utf-8"))
+        check("set /p" in bat and '"PROBE"' in bat and "exit /b 1" in bat, "W4: Probe startet nur nach eingetipptem PROBE")
+        check({p["aktion"]["typ"] for p in probe} <= {"foto", "maus_bewegen", "warten"}, "W4: Probe-Schritte ohne Klick/Tippen")
+        # Hinweis 6: backend aus der Datei nur lokal
+        json.dump({"backend": "https://boese.example"}, open(os.path.join(ordner, "ki_helfer_config.json"), "w"))
+        check(KH.cfg_lesen(ordner)["backend"] == KH.BACKEND, "Hinweis 6: fremde Backend-Adresse aus der Einstellung wird ignoriert")
+        os.remove(os.path.join(ordner, "ki_helfer_config.json"))
 
         # (e) frei kippt beim Melden → nächster Schritt läuft nicht ohne neue Freigabe; Stopp-Datei beendet
         att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])

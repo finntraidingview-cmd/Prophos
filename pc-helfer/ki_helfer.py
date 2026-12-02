@@ -103,7 +103,9 @@ def cfg_lesen(ordner):
             "sperr_muster": [str(x) for x in c.get("sperr_muster") or [] if str(x).strip()],
             "sperr_prozesse": [str(x) for x in c.get("sperr_prozesse") or [] if str(x).strip()],
             "gesperrte_tasten": list(K.GESPERRTE_TASTEN_FEST) + [str(x) for x in c.get("gesperrte_tasten") or [] if str(x).strip()],
-            "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier", "backend": c.get("backend") or BACKEND}
+            "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier",
+            # Prüfer-Hinweis 6: der PC-Schlüssel geht nur an Railway oder an eine LOKALE Attrappe — nie an eine andere https-Adresse aus der Datei
+            "backend": c.get("backend") if str(c.get("backend") or "").startswith(("http://127.0.0.1", "http://localhost")) else BACKEND}
 
 
 # ── Helfer ──────────────────────────────────────────────────────────────────
@@ -144,6 +146,11 @@ class Helfer:
     def not_aus(self):
         if self.io.not_aus():
             return "Not-Aus-Taste"
+        try:
+            if self.io.wache_tot():
+                return "Eingabe-Haken von Windows abgehängt — Mensch-Erkennung und Not-Aus-Taste fehlen, Helfer stoppt (neu starten)"
+        except Exception:
+            return "Eingabe-Haken nicht prüfbar"
         heim = os.path.expanduser("~")
         for o in (self.ordner, os.path.join(heim, "Desktop"), os.path.join(heim, "OneDrive", "Desktop"),   # OneDrive leitet den Schreibtisch oft um
                   os.path.join(heim, "OneDrive", "Schreibtisch")):
@@ -176,12 +183,12 @@ class Helfer:
              "gesperrt_bildschirm": self.io.bildschirm_gesperrt(), "mensch_bis": self.mensch_bis}
         typ = (aktion or {}).get("typ")
         if typ not in ("foto", "warten"):
-            l["puls_laeuft"] = self.io.puls_laeuft()
-            l["titel_vorn"], l["prozess_vorn"] = self.io.fenster_vorn()
+            l["puls_laeuft"], l["puls_grund"] = self.io.puls_laeuft()
+            l["titel_vorn"], l["prozess_vorn"], l["art_vorn"] = self.io.fenster_vorn()
             if typ in K.MIT_KOORDINATEN and self.foto and self.bild:
                 try:
                     px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
-                    l["titel_ziel"], l["prozess_ziel"] = self.io.fenster_bei(px, py)
+                    l["titel_ziel"], l["prozess_ziel"], l["art_ziel"] = self.io.fenster_bei(px, py)
                 except (ValueError, KeyError):
                     pass
             if typ in ("tippen", "taste"):
@@ -189,19 +196,25 @@ class Helfer:
                 l["fokus"] = self.io.fokus_art()
         return l
 
-    def _handels_pruefen(self, px=None, py=None, tippen=False):
-        """KA3b: UNMITTELBAR vor dem Klick bzw. dem ersten Zeichen noch einmal: Handels-Fenster vorn oder unter dem Zielpunkt, Passwortfeld."""
-        tv, pv = self.io.fenster_vorn()
+    def _handels_pruefen(self, px=None, py=None, aktion=None, passwort=False):
+        """UNMITTELBAR vor JEDEM Eingabe-Ereignis (Klick, jede Taste, jedes Zeichen, Mausrad, Adresse öffnen):
+        Panel/Puls arbeitet (S1) · Handels-Fenster bzw. Puls-Chrome/fremder Browser vorn oder unter dem Ziel (S2) · Passwortfeld (W1)."""
+        laeuft, grund = self.io.puls_laeuft()
+        if laeuft:
+            raise Abbruch("puls", f"Puls/Panel arbeitet ({grund}) — direkt vor der Eingabe erkannt, abgebrochen")
+        tv, pv, av = self.io.fenster_vorn()
         if not str(tv or "").strip() and not str(pv or "").strip():
             raise Abbruch("fenster_unbekannt", "Vordergrundfenster nicht feststellbar — nichts geklickt/getippt")
-        g = K.handels_fenster(tv, pv, self.cfg)
+        g = K.handels_fenster(tv, pv, self.cfg, av)
         if not g and px is not None:
-            tz, pz = self.io.fenster_bei(px, py)
-            g = K.handels_fenster(tz, pz, self.cfg)
+            tz, pz, az = self.io.fenster_bei(px, py)
+            g = K.handels_fenster(tz, pz, self.cfg, az)
         if g:
             raise Abbruch("handelsfenster", g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
-        if tippen and (self.io.passwortfeld() is True or str(self.io.fokus_art() or "").lower() in K.GEHEIM_FOKUS):
-            raise Abbruch("passwort", "Passwort-/Code-/Kartenfeld hat den Fokus — nichts getippt")
+        if passwort:
+            ok, code, grund = K.passwort_entscheid(self.io.passwortfeld(), self.io.fokus_art(), aktion)
+            if not ok:
+                raise Abbruch(code, grund + " — nichts getippt")
 
     # Aktionen
     def _pruef_waehrend(self, t0, soll=None):
@@ -223,8 +236,10 @@ class Helfer:
     def _klick(self, art, t0, doppelt=False):
         self.schlaf(self.rnd.uniform(0.06, 0.18))                       # kurze Pause vor dem Klick
         self._pruef_waehrend(t0)
-        self._handels_pruefen(*self.io.cursor())                        # KA3b: Fenster unter der echten Mausposition, jetzt
+        self._handels_pruefen(*self.io.cursor())                        # Fenster unter der echten Mausposition, jetzt
         for i in range(2 if doppelt else 1):
+            if i:
+                self._handels_pruefen(*self.io.cursor())                # auch vor dem zweiten Klick eines Doppelklicks
             self._knopf_unten = art
             self.io.knopf(art, True)
             self.schlaf(self.rnd.uniform(0.05, 0.12))
@@ -250,21 +265,23 @@ class Helfer:
             self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")))
             return
         if typ == "tippen":
-            self._handels_pruefen(tippen=True)
             for i, c in enumerate(aktion["text"]):
                 self._pruef_waehrend(t0)
-                if i and i % 15 == 0 and self.io.puls_laeuft():
-                    raise Abbruch("puls", "Puls/Echo begann zu arbeiten — Tippen abgebrochen")
+                # vor JEDEM Zeichen: Puls/Panel + Fenster; das Passwortfeld beim ersten und dann alle 8 Zeichen (UI Automation ist teurer)
+                self._handels_pruefen(aktion=aktion, passwort=(i % 8 == 0))
+                if self.uhr() - (self.frei_at or 0) > K.FREI_TIPPEN_MAX_S:
+                    raise Abbruch("frei_alt", f"Tippen dauert länger als {K.FREI_TIPPEN_MAX_S:g} s seit der Freigabe — Rest in einem neuen Schritt")
                 self.io.zeichen(c)
                 self.schlaf(self.rnd.uniform(0.04, 0.16) + (self.rnd.uniform(0.15, 0.4) if self.rnd.random() < 0.06 else 0))
             return
         if typ == "taste":
-            self._handels_pruefen(tippen=True)
             mods, haupt = K.taste_zerlegen(aktion["tasten"])
             vks = [K.VK[m] for m in mods] + [K.VK[haupt]]
             gedrueckt = []
             try:
                 for vk in vks:
+                    self._pruef_waehrend(t0)
+                    self._handels_pruefen(aktion=aktion, passwort=K.taste_schreibt(aktion))   # vor JEDER Taste
                     self.io.taste_unten_oben(vk, True)
                     gedrueckt.append(vk)
                     self.schlaf(self.rnd.uniform(0.03, 0.08))
@@ -282,10 +299,10 @@ class Helfer:
         elif typ == "rechtsklick":
             self._klick("rechts", t0)
         elif typ == "scrollen":
-            self._handels_pruefen(*self.io.cursor())                    # Mausrad über einer Order-Maske ändert Lots
             m = int(aktion.get("menge", -3))
             for _ in range(abs(m)):
                 self._pruef_waehrend(t0)
+                self._handels_pruefen(*self.io.cursor())                # Mausrad über einer Order-Maske ändert Lots — vor JEDEM Rad-Schritt
                 self.io.rad(1 if m > 0 else -1)
                 self.schlaf(self.rnd.uniform(0.05, 0.14))
 
@@ -308,12 +325,14 @@ class Helfer:
             try:
                 v = wert()
             except Exception:
-                v = ("", "") if feld != "fokus" else ""
+                v = ("", "", "") if feld != "fokus" else ""
+            if feld != "fokus":
+                v = tuple(v or ()) + ("", "", "")
             if feld == "fenster":
-                body["fenster"], body["prozess"] = str(v[0] or "")[:200], str(v[1] or "")[:80]
+                body["fenster"], body["prozess"], body["fenster_art"] = str(v[0] or "")[:200], str(v[1] or "")[:80], str(v[2] or "")[:20]
                 body["fenster_titel"] = body["fenster"]                 # alter Name (Attrappe/Slave 1)
             elif feld == "ziel":
-                body["fenster_ziel"], body["prozess_ziel"] = str(v[0] or "")[:200], str(v[1] or "")[:80]
+                body["fenster_ziel"], body["prozess_ziel"], body["ziel_art"] = str(v[0] or "")[:200], str(v[1] or "")[:80], str(v[2] or "")[:20]
             else:
                 body["fokus"] = str(v or "")[:40]
         antwort = self.netz.post("/ki/helfer/melden", body)
@@ -367,7 +386,11 @@ class Helfer:
                 self._status("mensch")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
         try:
-            self.ausfuehren(aktion)
+            if aktion.get("typ") in ("foto", "warten"):
+                self.ausfuehren(aktion)
+            else:
+                with self.io.eingabe_sperre():
+                    self.ausfuehren(aktion)
             self.schritte += 1
             self.log(f"Schritt {sid} ok: {self._kurz(aktion)}")
             self._melden_sicher(sid, True, "", "", True)
@@ -433,6 +456,8 @@ class WindowsIO:
     def fokus_art(self): return self.W.fokus_art()
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
+    def eingabe_sperre(self): return self.W.EingabeSperre()
+    def wache_tot(self): return self.wache.tot()
     def passwortfeld(self): return self.W.passwortfeld_im_fokus()
     def cursor(self): return self.W.cursor()
     def maus_auf(self, x, y, bild): self.W.maus_auf(x, y, bild)

@@ -140,21 +140,67 @@ def _prozess(hwnd):
         k32.CloseHandle(h)
 
 
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", wt.USHORT), ("MaximumLength", wt.USHORT), ("Buffer", ctypes.c_void_p)]
+
+
+_BEFEHLSZEILE = {}                                                      # pid → (Zeit, Befehlszeile|None)
+
+
+def _befehlszeile(pid):
+    """Befehlszeile eines Prozesses (NtQueryInformationProcess, ProcessCommandLineInformation = 60, ab Windows 8.1) → str | None.
+    Nur für Browser-Fenster gebraucht (Puls-Chrome-Profil bzw. Debug-Port 9333 erkennen). 10 s zwischengespeichert."""
+    jetzt = time.time()
+    alt = _BEFEHLSZEILE.get(pid)
+    if alt and jetzt - alt[0] < 10:
+        return alt[1]
+    wert = None
+    h = k32.OpenProcess(0x1000, False, pid)                             # PROCESS_QUERY_LIMITED_INFORMATION
+    if h:
+        try:
+            nt = ctypes.WinDLL("ntdll")
+            nt.NtQueryInformationProcess.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.ULONG, ctypes.POINTER(wt.ULONG)]
+            nt.NtQueryInformationProcess.restype = ctypes.c_long
+            n = wt.ULONG(0)
+            nt.NtQueryInformationProcess(h, 60, None, 0, ctypes.byref(n))
+            if 0 < n.value < 1 << 20:
+                puf = ctypes.create_string_buffer(n.value)
+                if nt.NtQueryInformationProcess(h, 60, puf, n.value, ctypes.byref(n)) == 0:
+                    us = _UNICODE_STRING.from_buffer(puf)
+                    wert = ctypes.wstring_at(us.Buffer, us.Length // 2) if us.Buffer and us.Length else ""
+        except Exception:
+            wert = None
+        finally:
+            k32.CloseHandle(h)
+    _BEFEHLSZEILE[pid] = (jetzt, wert)
+    return wert
+
+
+def _fenster_info(hwnd):
+    """(Titel, Prozess, Art) — Art = helfer_kern.browser_art (Puls-Chrome / KI-Browser / fremder Browser / kein Browser)."""
+    titel, prozess = _titel(hwnd), _prozess(hwnd)
+    if not prozess:
+        return titel, prozess, "unbekannt" if hwnd else ""
+    if K.os_basis(prozess) not in K.BROWSER_PROZESSE:
+        return titel, prozess, "kein_browser"
+    pid = wt.DWORD(0)
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return titel, prozess, K.browser_art(prozess, _befehlszeile(pid.value) if pid.value else None)
+
+
 def titel_vorn():
     return _titel(u32.GetForegroundWindow())
 
 
 def fenster_vorn():
-    """(Titel, Prozess) des Vordergrundfensters."""
-    h = u32.GetForegroundWindow()
-    return _titel(h), _prozess(h)
+    """(Titel, Prozess, Art) des Vordergrundfensters."""
+    return _fenster_info(u32.GetForegroundWindow())
 
 
 def fenster_bei(px, py):
-    """(Titel, Prozess) des obersten Fensters unter dem Punkt (Wurzelfenster, nicht das Kind-Steuerelement)."""
+    """(Titel, Prozess, Art) des obersten Fensters unter dem Punkt (Wurzelfenster, nicht das Kind-Steuerelement)."""
     h = u32.WindowFromPoint(wt.POINT(int(px), int(py)))
-    w = u32.GetAncestor(h, 2) if h else None                            # GA_ROOT
-    return _titel(w), _prozess(w)
+    return _fenster_info(u32.GetAncestor(h, 2) if h else None)          # GA_ROOT
 
 
 def titel_bei(px, py):
@@ -206,18 +252,59 @@ def echo_tipp_belegt():
         k32.CloseHandle(h)
 
 
+def panel_beschaeftigt():
+    """S1: das Panel meldet über seine vorhandene Tür GET 127.0.0.1:8770/api/beschaeftigt jeden Halter von TV_ORDER_LOCK (alle TradingView-/
+    TopstepX-Läufe: Orbit-Start, Close, Lesungen, Neuladen), MT5-Orders, Polar, K3, laufende Panel-Aufrufe. → (belegt, gründe).
+    Nicht erreichbar / unlesbar → belegt (fail-closed)."""
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8770/api/beschaeftigt", timeout=1.5) as r:
+            d = json.loads(r.read().decode("utf-8") or "{}")
+        if d.get("ok") is True and d.get("frei") is True:
+            return False, []
+        return True, [str(x) for x in (d.get("gruende") or ["Panel meldet belegt"])][:4]
+    except Exception as e:
+        return True, [f"Panel nicht erreichbar ({type(e).__name__})"]
+
+
 def puls_laeuft(mt5_ordner):
-    """Handlauf-Sperre von Puls frisch (≤ 15 min) oder Echo-Tipp-Sperre belegt."""
+    """→ (läuft, grund). Panel meldet Arbeit, Handlauf-Sperre von Puls frisch (≤ 15 min) oder Echo-Tipp-Sperre belegt."""
+    belegt, gruende = panel_beschaeftigt()
+    if belegt:
+        return True, "Panel: " + "; ".join(gruende)[:120]
     p = os.path.join(mt5_ordner, "puls_handlauf.lock")
     try:
         if K.handlauf_frisch(os.path.getmtime(p), time.time()):
-            return True
+            return True, "Puls-Handlauf-Sperre"
     except OSError:
         pass
     try:
-        return echo_tipp_belegt()
+        return (True, "Echo-Tipp-Sperre") if echo_tipp_belegt() else (False, "")
     except Exception:
-        return True                                                     # nicht feststellbar → wie belegt
+        return True, "Echo-Tipp-Sperre nicht lesbar"                    # nicht feststellbar → wie belegt
+
+
+class EingabeSperre:
+    """S1 (Gegenrichtung): solange der Helfer Eingaben macht, hält er den benannten Mutex Local\\ProphosKiEingabe. Panel und Bot kennen ihn
+    HEUTE NICHT — damit Puls wartet, müsste das Panel ihn vor jedem TV_ORDER_LOCK-Lauf prüfen (wie die Echo-Tipp-Sperre); getrennt beauftragt."""
+
+    def __init__(self):
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
+        k32.CreateMutexW.restype = wt.HANDLE
+        self.h = k32.CreateMutexW(None, False, "Local\\ProphosKiEingabe")
+
+    def __enter__(self):
+        if self.h:
+            k32.WaitForSingleObject(self.h, 2000)
+        return self
+
+    def __exit__(self, *a):
+        if self.h:
+            try:
+                k32.ReleaseMutex(self.h)
+            except Exception:
+                pass
 
 
 # ── Passwortfeld im Fokus? ───────────────────────────────────────────────────
@@ -270,6 +357,9 @@ def passwortfeld_im_fokus():
     except Exception as e:
         _UIA["fehler"] = f"{type(e).__name__}"
     try:
+        vorn = _prozess(u32.GetForegroundWindow())
+        if K.os_basis(vorn) in K.BROWSER_PROZESSE:
+            return None                                                 # W1: Web-Felder sieht ES_PASSWORD nie → ehrlich „nicht prüfbar“
         gi = _GUITHREADINFO()
         gi.cbSize = ctypes.sizeof(gi)
         u32.GetGUIThreadInfo.argtypes = [wt.DWORD, ctypes.POINTER(_GUITHREADINFO)]
@@ -365,8 +455,30 @@ def rad(menge):
     _senden(_maus(M_WHEEL, data=int(menge) * 120))
 
 
+KI_CHROME_PROFIL = os.path.join(os.environ.get("LOCALAPPDATA", r"C:\Users\Public"), "Prophos", "ki-chrome")
+
+
+def chrome_pfad():
+    for basis in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
+        if basis:
+            p = os.path.join(basis, "Google", "Chrome", "Application", "chrome.exe")
+            if os.path.isfile(p):
+                return p
+    return None
+
+
 def url_oeffnen(url):
-    os.startfile(url)                                                   # Standard-Browser des Nutzers (nicht das Puls-Chrome)
+    """S3: NIE os.startfile (könnte im Puls-Chrome landen). Eigenes Chrome-Profil %LOCALAPPDATA%\\Prophos\\ki-chrome, neues Fenster,
+    ohne Debug-Port. Adresse vorher von helfer_kern.url_erlaubt geprüft."""
+    import subprocess
+    ok, grund = K.url_erlaubt(url)
+    if not ok:
+        raise RuntimeError(grund)
+    exe = chrome_pfad()
+    if not exe:
+        raise RuntimeError("Google Chrome nicht gefunden — url_oeffnen geht nur im eigenen KI-Chrome")
+    os.makedirs(KI_CHROME_PROFIL, exist_ok=True)
+    subprocess.Popen([exe, "--user-data-dir=" + KI_CHROME_PROFIL, "--no-first-run", "--new-window", url], close_fds=True)
 
 
 def konsolen_titel(text):
@@ -400,6 +512,7 @@ class Wache:
     def __init__(self):
         self.mensch_at = 0.0
         self.not_aus = False
+        self.haken_tick = None                                          # Windows-Tick der letzten Eingabe, die ein Haken sah
         self._nt = K.NotAusTaste()
         self._lock = threading.Lock()
         self._procs = []
@@ -412,7 +525,8 @@ class Wache:
         try:
             if n == 0:
                 d = ctypes.cast(l, ctypes.POINTER(_MSLL)).contents
-                if not (d.flags & 0x01) and d.dwExtraInfo != MARKE:     # LLMHF_INJECTED
+                self.haken_tick = d.time
+                if K.eingabe_von_mensch(d.dwExtraInfo, MARKE):          # W3: auch eingespeiste fremde Eingaben (Parsec, Puls) = jemand anderes
                     self._mensch()
         except Exception:
             pass
@@ -422,7 +536,8 @@ class Wache:
         try:
             if n == 0:
                 d = ctypes.cast(l, ctypes.POINTER(_KBLL)).contents
-                if not (d.flags & 0x10) and d.dwExtraInfo != MARKE:     # LLKHF_INJECTED
+                self.haken_tick = d.time
+                if K.eingabe_von_mensch(d.dwExtraInfo, MARKE):
                     self._mensch()
                     if w in (0x0100, 0x0104):                           # WM_KEYDOWN / WM_SYSKEYDOWN
                         name = "pause" if d.vkCode == 0x13 else "f12" if d.vkCode == 0x7B else "x"
@@ -445,3 +560,15 @@ class Wache:
             while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 pass
         threading.Thread(target=lauf, name="wache", daemon=True).start()
+
+    def tot(self):
+        """W3: hat Windows eine Eingabe gesehen, die kein Haken mitbekam? (Haken wegen Zeitüberschreitung abgehängt) → True."""
+        class _LII(ctypes.Structure):
+            _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+        lii = _LII(ctypes.sizeof(_LII), 0)
+        if not u32.GetLastInputInfo(ctypes.byref(lii)):
+            return False
+        if self.haken_tick is None:
+            self.haken_tick = lii.dwTime                                # Start: Stand übernehmen
+            return False
+        return K.haken_tot(lii.dwTime, self.haken_tick)

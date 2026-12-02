@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -22,12 +22,13 @@ ABHOLEN_NACH_SCHRITT_S = (0.3, 0.9)     # nach einer Meldung gleich wieder frage
 ABHOLEN_FEHLER_S = (20.0, 60.0)         # Backend nicht erreichbar → länger warten
 NACH_AKTION_S = (0.4, 1.2)              # nach jeder Aktion kurz warten, dann Foto
 FREI_MAX_ALTER_S = 4.0                  # frei-Stand vom Backend höchstens so alt
+FREI_TIPPEN_MAX_S = 20.0                # W2: ein tippen-Schritt endet spätestens so lange nach der Freigabe
 MENSCH_PAUSE_S = (180.0, 300.0)         # Mensch am PC → so lange nichts tun
 HANDLAUF_SPERRE_S = 15 * 60.0           # wie order_bot.HANDLAUF_SPERRE_S
 
 FOTO_MAX_BREITE = 1280                  # Foto für den Kopf: höchstens so breit
 FOTO_MAX_BYTES = 600 * 1024
-TEXT_MAX = 500                          # tippen: höchstens so viele Zeichen je Schritt
+TEXT_MAX = 60                           # tippen: höchstens so viele Zeichen je Schritt (W2: kurze Schritte, frei bleibt frisch)
 WARTEN_MAX_S = 30.0
 SCROLL_MAX = 15
 
@@ -37,7 +38,7 @@ MIT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "scrol
 # Harte Sperrliste (zweite Linie neben dem Kopf, in ki_helfer_config.json erweiterbar, nie verkürzbar): Fenstertitel, in denen der
 # Helfer nichts klickt und nichts tippt — TopstepX (Klickverbot) und die Order-/Handelsdialoge von MetaTrader 5.
 SPERR_TITEL_FEST = (
-    "topstepx", "topstep x",
+    "topstepx", "topstep x", "topstep", "tradovate", "tradingview", "metatrader", "fusion markets", "fusionmarkets",
     "neuer auftrag", "new order", "order ändern", "modify order", "position ändern", "modify position", "auftrag ändern",
     "one click trading", "one-click trading", "market watch: trade", "handelsfenster",
 )
@@ -52,6 +53,13 @@ SPERR_TITEL_MUSTER_FEST = (
 )
 # Prozesse, in deren Fenstern der Helfer nie klickt/tippt (wie ki_kopf.GESPERRTE_PROZESSE)
 SPERR_PROZESSE_FEST = ("terminal64", "terminal.exe", "metatrader", "metaeditor", "topstepx", "tradingview")
+# Browser: deren Fenster sind nur im eigenen KI-Profil erlaubt (S2) — das Puls-Chrome und jedes andere Profil sind gesperrt
+BROWSER_PROZESSE = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe")
+PULS_CHROME_KENNUNG = ("prophos\\puls-chrome", "prophos/puls-chrome", "remote-debugging-port=9333")
+KI_CHROME_KENNUNG = ("prophos\\ki-chrome", "prophos/ki-chrome")
+# S3: Handels-Adressen öffnet der Helfer nie (auch nicht im KI-Profil)
+GESPERRTE_HOSTS = ("tradingview.com", "topstepx.com", "tradovate.com", "fusionmarkets.com", "metatrader5.com", "metaquotes.net",
+                   "projectx.com", "rithmic.com", "ninjatrader.com")
 # Fokus-Arten, in die nie getippt wird (wie ki_kopf.GEHEIM_FOKUS)
 GEHEIM_FOKUS = ("password", "passwort", "kennwort", "kreditkarte", "card", "cc", "otp", "code")
 
@@ -247,7 +255,9 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
         if not isinstance(t, str) or not t:
             return False, "text fehlt"
         if len(t) > TEXT_MAX:
-            return False, f"text länger als {TEXT_MAX} Zeichen"
+            return False, f"text länger als {TEXT_MAX} Zeichen (mehr in mehreren Schritten)"
+        if any(c in t for c in "\r\n\t"):
+            return False, "Enter/Tab nie im Text — dafür eine eigene taste-Aktion (S2)"
     if typ == "taste":
         try:
             if taste_gesperrt(aktion.get("tasten"), gesperrte_tasten):
@@ -255,9 +265,9 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
         except ValueError as e:
             return False, str(e)
     if typ == "url_oeffnen":
-        u = str(aktion.get("text") or aktion.get("url") or "")
-        if not re.fullmatch(r"https://[^\s\"'<>]{4,500}", u):
-            return False, "url_oeffnen nur mit https://-Adresse"
+        ok, g = url_erlaubt(aktion.get("text") or aktion.get("url"))
+        if not ok:
+            return False, g
     if typ == "warten":
         try:
             s = float(aktion.get("sekunden"))
@@ -304,14 +314,60 @@ def prozess_gesperrt(prozess, extra=()):
     return ""
 
 
-def handels_fenster(titel, prozess, cfg=None):
-    """REIN RECHNEND: liegt hier ein Handels-Fenster (Titel oder Prozess)? → Grund oder ''."""
+def browser_art(prozess, befehlszeile):
+    """REIN RECHNEND (S2): welches Browser-Fenster? → 'kein_browser' | 'puls_chrome' | 'ki_browser' | 'browser_fremd' | 'unbekannt'.
+    Unterschieden wird über die Befehlszeile des Browser-Prozesses (Profilordner bzw. Debug-Port), nie über den Titel. Nicht lesbar →
+    'unbekannt' (wird gesperrt)."""
+    p = str(prozess or "").strip().lower()
+    if not p or os_basis(p) not in BROWSER_PROZESSE:
+        return "kein_browser" if p else "unbekannt"
+    if befehlszeile is None:
+        return "unbekannt"
+    b = str(befehlszeile).lower()
+    if any(k in b for k in PULS_CHROME_KENNUNG):
+        return "puls_chrome"
+    if any(k in b for k in KI_CHROME_KENNUNG):
+        return "ki_browser"
+    return "browser_fremd"
+
+
+def os_basis(pfad):
+    return re.split(r"[\\/]", str(pfad or ""))[-1].lower()
+
+
+def handels_fenster(titel, prozess, cfg=None, art=None):
+    """REIN RECHNEND: liegt hier ein Handels-Fenster (Titel, Prozess oder Browser außerhalb des KI-Profils)? → Grund oder ''.
+    art = browser_art(…) des Fensters; None = alte Aufrufer ohne Kennung (dann nur Titel/Prozess)."""
     cfg = cfg or {}
+    if art == "puls_chrome":
+        return "Puls-Chrome (ganzes Fenster gesperrt)"
+    if art == "browser_fremd":
+        return f"Browser {os_basis(prozess)} außerhalb des KI-Profils (nur das KI-Chrome ist erlaubt)"
+    if art == "unbekannt":
+        return f"Fenster/Prozess {os_basis(prozess) or '?'} nicht sicher zuzuordnen (Browser-Profil bzw. Prozess unlesbar) — im Zweifel gesperrt"
     g = titel_gesperrt(titel, cfg.get("sperr_titel") or (), cfg.get("sperr_muster") or ())
     if g:
         return f"Fenster „{str(titel)[:60]}“ ({g[:40]})"
     g = prozess_gesperrt(prozess, cfg.get("sperr_prozesse") or ())
     return f"Prozess {str(prozess)[:40]} ({g})" if g else ""
+
+
+def url_erlaubt(url):
+    """REIN RECHNEND (S3): nur https, kein Handels-Host (auch keine Unter-Domain), kein localhost/IP. → (ok, grund)."""
+    from urllib.parse import urlsplit
+    u = str(url or "")
+    if not re.fullmatch(r"https://[^\s\"'<>]{4,500}", u):
+        return False, "url_oeffnen nur mit https://-Adresse"
+    try:
+        host = (urlsplit(u).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False, "Adresse nicht lesbar"
+    if not host or "." not in host or re.fullmatch(r"[\d.]+|\[?[0-9a-f:]+\]?", host) or host == "localhost":
+        return False, "nur echte Domains (kein localhost, keine IP)"
+    for g in GESPERRTE_HOSTS:
+        if host == g or host.endswith("." + g):
+            return False, f"{g} ist eine Handels-Adresse — öffnet der Helfer nie"
+    return True, ""
 
 
 def handlauf_frisch(mtime, jetzt):
@@ -327,7 +383,8 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
     """REIN RECHNEND: darf diese Aktion JETZT laufen? lage = Momentaufnahme des PCs:
       frei (bool vom Backend), frei_at (Zeitpunkt der Antwort), not_aus (bool), gesperrt_bildschirm (bool), mensch_bis (Zeitpunkt),
       puls_laeuft (bool: Handlauf-Sperre frisch oder Echo-Tipp-Sperre belegt), titel_vorn, titel_ziel (Fenster unter dem Zielpunkt),
-      passwortfeld (True/False/None = nicht prüfbar).
+      passwortfeld (True/False/None = nicht prüfbar), fokus, art_vorn/art_ziel (browser_art), puls_laeuft (Datei-Sperre, Echo-Mutex
+      oder Panel meldet Arbeit über /api/beschaeftigt — nicht erreichbar zählt als Arbeit).
     → (ok, code, grund). Reihenfolge: Not-Aus, Sperre Backend, Bildschirm gesperrt, Mensch, Puls, Sperrliste, Passwort."""
     cfg = cfg or {}
     typ = (aktion or {}).get("typ")
@@ -345,17 +402,65 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
     if typ in ("foto", "warten"):
         return True, "", ""                                          # nur schauen/warten: keine Eingabe am PC
     if lage.get("puls_laeuft"):
-        return False, "puls", "Puls/Echo arbeitet gerade auf diesem PC"
+        return False, "puls", "Puls/Panel arbeitet gerade auf diesem PC" + (f" ({str(lage.get('puls_grund'))[:120]})" if lage.get("puls_grund") else "")
     if not str(lage.get("titel_vorn") or "").strip() and not str(lage.get("prozess_vorn") or "").strip():
         return False, "fenster_unbekannt", "Vordergrundfenster nicht feststellbar — ohne das wird nicht geklickt/getippt"
-    for t, p in (("titel_vorn", "prozess_vorn"), ("titel_ziel", "prozess_ziel")):
-        g = handels_fenster(lage.get(t), lage.get(p), cfg)
+    for t, p, a in (("titel_vorn", "prozess_vorn", "art_vorn"), ("titel_ziel", "prozess_ziel", "art_ziel")):
+        g = handels_fenster(lage.get(t), lage.get(p), cfg, lage.get(a))
         if g:
             return False, "handelsfenster", g + " — Handels-Fenster, dort klickt nur Puls oder Finn"
-    if typ in ("tippen", "taste"):
-        if lage.get("passwortfeld") is True or str(lage.get("fokus") or "").lower() in GEHEIM_FOKUS:
-            return False, "passwort", "Passwort-/Code-/Kartenfeld hat den Fokus — Version 0 tippt dort nicht"
+    if typ in ("tippen", "taste") and taste_schreibt(aktion):
+        ok, code, grund = passwort_entscheid(lage.get("passwortfeld"), lage.get("fokus"), aktion)
+        if not ok:
+            return False, code, grund
     return True, "", ""
+
+
+def taste_schreibt(aktion):
+    """REIN RECHNEND: erzeugt diese Aktion Text im fokussierten Feld? tippen immer; taste bei Buchstabe/Ziffer/Leertaste ohne Strg/Alt/Win
+    oder Strg+V/Umschalt+Einfg (Einfügen). Navigation (Enter, Tab, Pfeile, Esc, Strg+A …) nicht."""
+    if (aktion or {}).get("typ") == "tippen":
+        return True
+    try:
+        mods, haupt = taste_zerlegen((aktion or {}).get("tasten"))
+    except ValueError:
+        return True
+    if "ctrl" in mods and haupt == "v":
+        return True
+    if any(m in mods for m in ("ctrl", "alt", "win")):
+        return False
+    return len(haupt) == 1 or haupt == "space"
+
+
+def passwort_entscheid(passwortfeld, fokus, aktion):
+    """REIN RECHNEND (W1, fail-closed): darf in das fokussierte Feld geschrieben werden?
+      · Passwort-/Code-/Kartenfeld (UI Automation oder Name des Felds) → nie
+      · nicht erkennbar (None, z. B. Chrome ohne UI Automation) → nur, wenn der Kopf den Schritt ausdrücklich mit kein_passwortfeld: true
+        markiert (er sieht das Foto und sagt damit: kein Passwortfeld sichtbar)
+      · erkennbar kein Passwortfeld → ja. → (ok, code, grund)"""
+    if passwortfeld is True or str(fokus or "").lower() in GEHEIM_FOKUS:
+        return False, "passwort", "Passwort-/Code-/Kartenfeld hat den Fokus — Version 0 schreibt dort nicht"
+    if passwortfeld is None:
+        if (aktion or {}).get("kein_passwortfeld") is True:
+            return True, "", ""
+        return False, "passwort_unklar", ("Nicht erkennbar, ob ein Passwortfeld den Fokus hat — nur mit kein_passwortfeld: true vom Kopf "
+                                          "(Foto zeigt kein Passwortfeld)")
+    return True, "", ""
+
+
+def eingabe_von_mensch(extra, marke):
+    """REIN RECHNEND (W3): jede Eingabe, die NICHT unsere Marke trägt, zählt als „jemand anderes am PC“ — auch eingespeiste (Parsec,
+    Fernsteuerung, Puls selbst). Lieber zu oft Pause als ein Klick zwischen fremde Eingaben."""
+    return int(extra or 0) != int(marke)
+
+
+def haken_tot(letzte_eingabe_ms, haken_ms, toleranz_ms=1500):
+    """REIN RECHNEND (W3): Windows meldet eine Eingabe (GetLastInputInfo), die der Haken nicht gesehen hat → Haken abgehängt.
+    Werte in ms des Windows-Tick-Zählers (32 Bit, Überlauf nach ~49 Tagen beachten)."""
+    if letzte_eingabe_ms is None or haken_ms is None:
+        return False
+    d = (int(letzte_eingabe_ms) - int(haken_ms)) & 0xFFFFFFFF
+    return toleranz_ms < d < 0x7FFFFFFF
 
 
 def mensch_erkannt(soll, ist, toleranz=4):
