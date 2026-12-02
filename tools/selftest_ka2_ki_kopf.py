@@ -44,9 +44,9 @@ def _ref_modul(name, lokal, commit, pfad):
     return m, quelle
 
 
-# Helfer 0.5.0 (Branch ka3-pc-helfer, 4b0bd247) und Speicher von Slave 1 auf origin/main (c9bb8dda)
-HK, HK_QUELLE = _ref_modul("helfer_kern_ref", os.path.join(os.path.dirname(HIER), "pc-helfer", "helfer_kern.py"), "4b0bd247", "pc-helfer/helfer_kern.py")
-KH_QUELLE = _ref_quelle(os.path.join(os.path.dirname(HIER), "pc-helfer", "ki_helfer.py"), "4b0bd247", "pc-helfer/ki_helfer.py")[0]   # nur lesen (Windows-Code)
+# Helfer (lokal pc-helfer/, sonst Branch ka3-pc-helfer 6947edcb = 0.5.1) und Speicher von Slave 1 (lokal, sonst origin/main c9bb8dda)
+HK, HK_QUELLE = _ref_modul("helfer_kern_ref", os.path.join(os.path.dirname(HIER), "pc-helfer", "helfer_kern.py"), "6947edcb", "pc-helfer/helfer_kern.py")
+KH_QUELLE = _ref_quelle(os.path.join(os.path.dirname(HIER), "pc-helfer", "ki_helfer.py"), "6947edcb", "pc-helfer/ki_helfer.py")[0]   # nur lesen (Windows-Code)
 KS, _ = _ref_modul("ki_speicher_ref", os.path.join(os.path.dirname(HIER), "ki_speicher.py"), "c9bb8dda", "ki_speicher.py")
 HK_CFG = {"erlaubte_aktionen": ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten")}
 SPEICHER_ABGELEHNT = []   # Aktionen, die der echte ki_speicher.aktion_pruefen abgelehnt hätte (muss leer bleiben)
@@ -120,7 +120,7 @@ def helfer_schritt(aktion, lage):
     foto = lage.get("foto", FOTO)
     # Foto wie der echte Helfer: ok/aktion_ungueltig/fehler immer, Sperre nur bei handelsfenster/fenster_unbekannt/passwort/frei_alt
     mit_foto = not code or code in ("aktion_ungueltig", "aktion_nicht_erlaubt", "taste_gesperrt", "fehler", "handelsfenster", "fenster_unbekannt",
-                                    "shell", "system", "passwort", "frei_alt")
+                                    "shell", "system", "dateidialog", "passwort", "frei_alt")
     return KS._antwort("ok" if not code else "fehler", "s", 1, body, foto if mit_foto else None, "" if not code else fehler)
 
 
@@ -607,7 +607,7 @@ check(K.pruefe_aktion({"typ": "url_oeffnen", "text": "https://app.fusionmarkets.
       "KA2e: Handels-Domains wie im Helfer (Fusion) nie öffnen")
 
 # ── Prüfer-Stopp 72bb377d: (1) Probe-Modus + Shell/System · (2) echte Helfer-/Speicher-Felder · (3) jedes Kürzel fest ──
-check(HK is not None and KS is not None, "Referenz: helfer_kern 0.5.0 (4b0bd247) und ki_speicher (origin/main c9bb8dda) geladen")
+check(HK is not None and KS is not None, f"Referenz: helfer_kern {getattr(HK, 'VERSION', '?')} und ki_speicher geladen")
 check(tuple(int(x) for x in HK.VERSION.split(".")[:2]) >= (0, 5), f"Referenz-Helfer ist ≥ 0.5 ({HK.VERSION})")
 # Kürzel-Konstante des Helfers: JEDES Kürzel braucht eine feste Reaktion; die neuen (0.5.0) gehen nie zurück ans Modell
 check(len(HK.VERWEIGERUNG_KUERZEL) >= 16, f"helfer_kern.VERWEIGERUNG_KUERZEL eingelesen ({len(HK.VERWEIGERUNG_KUERZEL)})")
@@ -615,7 +615,7 @@ for c in HK.VERWEIGERUNG_KUERZEL:
     check(c in K.HELFER_CODE or c in K.HELFER_CODE_MODELL, f"VERWEIGERUNG {c}: feste Reaktion im Kopf")
     if c not in K.HELFER_CODE_MODELL:
         check(K.helfer_reaktion({"status": "fehler", "code": c})[0] is not None, f"VERWEIGERUNG {c}: beendet/pausiert den Lauf (nicht ans Modell)")
-for c in ("shell", "system", "aktion_nicht_erlaubt", "taste_gesperrt"):
+for c in ("shell", "system", "aktion_nicht_erlaubt", "taste_gesperrt", "dateidialog"):
     check(K.helfer_reaktion({"status": "fehler", "code": c})[0] == "braucht_finn", f"0.5.0-Kürzel {c} → braucht_finn")
 check(set(K.HELFER_CODE_MODELL) <= set(HK.VERWEIGERUNG_KUERZEL), "Nur echte Helfer-Kürzel gehen ans Modell (aktion_ungueltig, fehler)")
 check(set(HK.STANDARD_ERLAUBT) == set(K.KI_KOPF_AKTIONEN_STANDARD), "Probe-Erlaubnisliste Kopf = Helfer-Standard (STANDARD_ERLAUBT)")
