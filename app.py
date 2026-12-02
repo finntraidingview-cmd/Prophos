@@ -41124,6 +41124,92 @@ def ap_firma_key(firmen, firm):
     return _ap_norm(_firm_norm(firm))
 
 
+# ══ XH5 VERBUNDENE FIRMEN (03.12.2026, Finn: „bei HT ID müssen wir das so umbauen, dass die beiden Propfirms nie wieder gehedged werden“) ══
+# Anlass: Julian (Emin) — Tradeify CFD …2456 und das Funded …3018 gesperrt, weil Blue Guardian …4068 long und TCFD …2456 gleichzeitig short liefen
+# (XH1: 51 solche Überschneidungen). Einstellung = Tabelle firmen_verbund (sql/2026-12-03_xh5_firmen_verbund.sql, gilt für alle Unternehmen):
+# Firmen eines Verbunds zählen je ID für die GEGENRICHTUNG als eine Firma. Nur dafür — Firmen-Abstand, Waage-Rechnung, Ein-finaler bleiben je Firma.
+# Harte Sperre in der DB (prophos_gegenrichtung_frei_konto, Planer-Trigger trade_plans_a00_verbund_richtung); hier: Richtungsschutz am Start
+# (V2-Wege) und der Ausgleichs-Bot dreht keine Verbund-Tranche gegen einen Partner. Gleiche Firma: bitgleich wie bisher.
+AP_VERBUND_STANDARD = (("blueguardian", "tradeifycfd"),)   # Rückfall, solange firmen_verbund nicht lesbar ist (eher sperren als hedgen)
+AP_VERBUND_FENSTER_MIN = 180                              # ± min um einen Partner-Start (p90 der Haltedauer BG/TCFD, XH1)
+_ap_verbund_cache = {"bis": 0.0, "liste": None}
+
+
+def ap_verbund_aus_zeilen(rows):
+    """REIN RECHNEND (testbar): firmen_verbund-Zeilen [{firmen, an}] → Tupel von Tupeln der Firmen-Schlüssel (_ap_norm(_firm_norm(name))),
+    nur eingeschaltete mit mindestens zwei Firmen."""
+    out = []
+    for r in rows or ():
+        if not isinstance(r, dict) or r.get("an") is False or not isinstance(r.get("firmen"), (list, tuple)):
+            continue
+        ks = tuple(sorted({_ap_norm(_firm_norm(f)) for f in r["firmen"] if str(f or "").strip()}))
+        if len(ks) >= 2:
+            out.append(ks)
+    return tuple(out)
+
+
+def ap_verbund_liste():
+    """Verbünde aus firmen_verbund (60 s gemerkt). Nicht lesbar → AP_VERBUND_STANDARD (fail-safe: die Sperre bleibt)."""
+    jetzt = time.time()
+    with _kurz_cache_lock:
+        if _ap_verbund_cache["liste"] is not None and _ap_verbund_cache["bis"] > jetzt:
+            return _ap_verbund_cache["liste"]
+    try:
+        liste = ap_verbund_aus_zeilen(sb_select("firmen_verbund", {"select": "firmen,an"}) or [])
+    except Exception as e:
+        print(f"[verbund] ⚠️ firmen_verbund nicht lesbar: {type(e).__name__}: {str(e)[:120]} — Standard BG + TCFD", flush=True)
+        liste = AP_VERBUND_STANDARD
+    with _kurz_cache_lock:
+        _ap_verbund_cache.update(bis=jetzt + 60, liste=liste)
+    return liste
+
+
+def ap_gegen_key(firma_key, verbund=None):
+    """REIN RECHNEND mit verbund: Schlüssel für die GEGENRICHTUNG — Firmen eines Verbunds teilen einen Schlüssel ("verbund:a+b"), sonst
+    der Firmen-Schlüssel selbst (bitgleich). verbund None → ap_verbund_liste()."""
+    k = str(firma_key or "")
+    for v in (ap_verbund_liste() if verbund is None else verbund) or ():
+        if k in v:
+            return "verbund:" + "+".join(v)
+    return k
+
+
+def ap_verbund_fest(geplant_rows, offen_rows, verbund, fenster_min=AP_VERBUND_FENSTER_MIN):
+    """REIN RECHNEND (testbar): Richtungsschutz durch VERBUNDENE Firmen → {user_id|firma_key: {richtung, durch, plan_id}} für den
+    Ausgleichs-Bot (wie ap_id_fest): Eine Verbund-Firma einer ID ist fest, wenn bei derselben ID eine ANDERE Firma desselben Verbunds
+    läuft (offen) oder in ± fenster_min startet, alle diese Partner dieselbe Richtung haben UND die Tranche selbst schon in dieser Richtung
+    steht (sonst würde das Festlegen auch die lösende Drehung sperren). Gleiche Firma legt hier nichts fest."""
+    fest = {}
+    vb = [set(v) for v in verbund or ()]
+    if not vb:
+        return fest
+    for z in geplant_rows or ():
+        fk, uid = str(z.get("firma_key") or ""), str(z.get("user_id") or "")
+        v = next((x for x in vb if fk in x), None)
+        if not v or z.get("start_min") is None:
+            continue
+        rs, wer = set(), None
+        for o in offen_rows or ():
+            ok = str(o.get("firma_key") or "")
+            if str(o.get("user_id") or "") == uid and ok in v and ok != fk and o.get("richtung") in ("buy", "sell"):
+                rs.add(o["richtung"])
+                wer = wer or (o.get("plan_id"), "läuft gerade")
+        for p in geplant_rows or ():
+            pk = str(p.get("firma_key") or "")
+            if (str(p.get("user_id") or "") == uid and pk in v and pk != fk and p.get("richtung") in ("buy", "sell")
+                    and p.get("start_min") is not None and abs(float(p["start_min"]) - float(z["start_min"])) < float(fenster_min)):
+                rs.add(p["richtung"])
+                wer = wer or (p.get("plan_id"), "startet in ± %d min" % int(fenster_min))
+        # Prüfer XH5: nur festlegen, wenn die GANZE Tranche (ID × Firma, heute geplant) schon in Partner-Richtung steht — dann würde jede Drehung
+        # (Ausgleich, „Richtung tauschen") den Selbst-Hedge bauen. Steht sie gegenläufig, bleibt sie frei: die Drehung auf den Partner löst ihn.
+        tranche = {str(p.get("richtung")) for p in geplant_rows or ()
+                   if str(p.get("user_id") or "") == uid and str(p.get("firma_key") or "") == fk}
+        if len(rs) == 1 and tranche == rs:
+            fest.setdefault(f"{uid}|{fk}", {"richtung": next(iter(rs)), "plan_id": wer[0],
+                                             "durch": f"verbundene Firma {wer[1]} ({' + '.join(sorted(v))})"})
+    return fest
+
+
 def ap_ppl_karte(rows, norm=None):
     """REIN RECHNEND: firm_specs-Zeilen [{user_id, name, ppl, symbol, unit}] → (je_id {(user_id, firma): (ppl, symbol, unit)},
     je_firma {firma: (ppl, symbol, unit)} — der häufigste Wert über alle IDs, bei Gleichstand der erste). norm = Firmen-Schlüssel."""
@@ -43647,6 +43733,9 @@ def _ap_stand_laden(reg, jetzt=None, tag=None, ersetzt=None, extra_konten=(), ec
     # Pläne anderer Tage überlappen nie und legen heute nichts mehr fest (vorher: andere_tage = ganzer Tag gesperrt)
     # 08.10.2026 (Finn: „nicht selbst gegeneinander hedgen"): dazu jeder Plan, der in ≤ 30 min wirklich startet (ap_id_fest)
     id_fest = ap_id_fest(offen_rows, geplant_rows, jetzt_min)
+    # XH5 (03.12.2026): verbundene Firmen (Blue Guardian + Tradeify CFD) — der Ausgleich dreht keine Verbund-Tranche gegen einen Partner derselben ID
+    for _k, _v in ap_verbund_fest(geplant_rows, offen_rows, ap_verbund_liste()).items():
+        id_fest.setdefault(_k, _v)
     for z in geplant_rows:
         ff = id_fest.get(f"{z['user_id']}|{z['firma_key']}")
         z["richtung_fest_durch"] = ff["durch"] if ff else None
@@ -44487,6 +44576,13 @@ def _ap_aenderungen_anwenden(stand, aenderungen, quelle, nur_unbestaetigt=False)
         rows = sb_update("trade_plans", guard, upd)
         if not rows:
             continue                  # inzwischen gestartet/bestätigt/geändert — Guard hat gegriffen, nichts protokolliert
+        # XH5 (03.12.2026): der DB-Trigger trade_plans_a00_verbund_richtung lehnt eine Drehung in die Gegenrichtung eines verbundenen
+        # Partners derselben ID ab (Richtung bleibt) — dann keine falsche Protokoll-Zeile; eine gleichzeitige Zeitänderung bleibt protokolliert
+        _r_ist = rows[0].get("richtung") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+        if "richtung" in upd and _r_ist in ("buy", "sell") and _r_ist != upd["richtung"]:
+            if "start_um" not in upd:
+                continue
+            a = dict(a, nach_richtung=_r_ist, grund=str(a.get("grund") or "") + " — Drehung abgelehnt (verbundene Firma)")
         zeile = {"um": um, "plan_id": a["plan_id"], "user_id": a["user_id"], "firma": z.get("firma"),
                  "von_richtung": a["von_richtung"], "nach_richtung": a["nach_richtung"], "von_start": von_start, "nach_start": nach_start,
                  "grund": a["grund"][:500], "quelle": quelle}
@@ -44522,9 +44618,12 @@ def ap_richtungsschutz(stand, trocken=False, quelle="bot"):
     (quelle 'bot') — der Delta-Monitor zeigt es. Ein Bot-Flag ohne Konflikt wird gelöscht; Flags des PC-Tabs (quelle 'start'/'puls')
     fasst der Bot nicht an. Danach steht die neue Richtung auch im Stand (für den Ausgleich im selben Lauf).
     → {gedreht [Umplanungen], markiert [plan_id …], frei [plan_id …], fehler}"""
-    offen = [{"user_id": z["user_id"], "firma": z["firma_key"], "richtung": z.get("richtung"), "start_min": z.get("start_min")}
+    # XH5 (03.12.2026): Firmen eines Verbunds (firmen_verbund) zählen hier als EINE Firma — gleiche Firma bitgleich
+    _vb = ap_verbund_liste()
+    offen = [{"user_id": z["user_id"], "firma": ap_gegen_key(z["firma_key"], _vb), "richtung": z.get("richtung"), "start_min": z.get("start_min")}
              for z in stand["offen"]]
-    erg = ap_richtung_konflikte([x for x in _ap_stand_plaene(stand) if not x["folgetag"]], offen, max(0.0, stand["jetzt_min"]),
+    erg = ap_richtung_konflikte([dict(x, firma=ap_gegen_key(x["firma"], _vb)) for x in _ap_stand_plaene(stand) if not x["folgetag"]], offen,
+                                max(0.0, stand["jetzt_min"]),
                                 netto_eur=stand.get("basis_einsatz"))   # Saldo-Riegel (.1501)
     je = {z["plan_id"]: z for z in stand["geplant"]}
     out = {"gedreht": [], "markiert": [], "frei": [], "fehler": None, "konflikte": erg}
@@ -47403,6 +47502,12 @@ def _ap_richtung_plan(pid):
                                      "or": f"(auto_bestaetigt_at.is.null,start_um.gt.{faellig})"}, {"richtung": neu})
     if not rows:
         return jsonify({"ok": False, "msg": "Plan hat sich inzwischen geändert (gestartet/gedreht) — nichts geändert"}), 409
+    # XH5 (03.12.2026, Prüfer): der DB-Trigger trade_plans_a00_verbund_richtung lehnt eine Drehung in die Gegenrichtung eines verbundenen
+    # Partners derselben ID ab (Blue Guardian ↔ Tradeify CFD) — dann nicht „gedreht“ melden, kein Merker, kein Protokoll
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and rows[0].get("richtung") in ("buy", "sell") and rows[0]["richtung"] != neu:
+        return jsonify({"ok": False, "gesperrt": True,
+                        "msg": "Nicht gedreht: bei dieser ID läuft eine verbundene Firma (Blue Guardian ↔ Tradeify CFD) in der "
+                               f"Richtung {AP_RICHTUNG_TXT[alt]} — {AP_RICHTUNG_TXT[neu]} wäre ein Selbst-Hedge über die Firmen"}), 409
     zeile = {"um": jetzt.isoformat(), "plan_id": pid, "user_id": str(plan.get("user_id")), "firma": plan.get("master_firm"),
              "von_richtung": alt, "nach_richtung": neu, "von_start": plan.get("start_um"), "nach_start": plan.get("start_um"),
              "grund": f"von Hand (Admin-Planer): {AP_RICHTUNG_TXT[alt]} → {AP_RICHTUNG_TXT[neu]}", "quelle": "hand"}

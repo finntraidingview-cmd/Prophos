@@ -15,4 +15,6 @@ def unt_stub(ns):
     ns.setdefault("tw_pause_grund", lambda planer, a, tag, werte=None, ktx=None: None)
     ns.setdefault("tw_werte", lambda frisch=False: {})
     ns.setdefault("tw_nachplan_filter", lambda kand, konten, tag, firmen: kand)
+    # XH5 (03.12.2026): verbundene Firmen — im Test der Standard (BG + TCFD) ohne DB; den Verbund selbst prüft tools/selftest_xh5_firmen_verbund.py
+    ns.setdefault("ap_verbund_liste", lambda: ns.get("AP_VERBUND_STANDARD", ()))
     return ns

@@ -31864,6 +31864,29 @@
     return roh(raw)
   }
   window._firmNormRichtung = firmNormRichtung
+  /* XH5 VERBUNDENE FIRMEN (03.12.2026, Finn: „dass die beiden Propfirms nie wieder gehedged werden“ — Anlass Julians Tradeify-CFD-Sperre wegen
+   * Cross-Hedge mit Blue Guardian): Firmen eines Verbunds (Tabelle firmen_verbund) zählen für die GEGENRICHTUNG derselben ID als eine Firma — wie
+   * DB prophos_gegen_key und app.py ap_gegen_key. Nur für Richtungs-Prüfungen; firmNormRichtung selbst bleibt (Mengen, Listen, Regeln je Firma).
+   * Bis die Tabelle gelesen ist bzw. wenn sie nicht lesbar ist: Startwert BG + TCFD (eher sperren als hedgen). */
+  let _firmenVerbund = [['Blue Guardian', 'Tradeify CFD']], _firmenVerbundAt = 0
+  async function firmenVerbundLaden(){
+    if(Date.now() - _firmenVerbundAt < 10 * 60000) return
+    _firmenVerbundAt = Date.now()
+    try{
+      const { data, error } = await supabase.from('firmen_verbund').select('firmen,an')
+      if(!error && Array.isArray(data)) _firmenVerbund = data.filter(v => v && v.an !== false && Array.isArray(v.firmen) && v.firmen.length >= 2).map(v => v.firmen)
+    }catch(_){ /* Startwert bleibt */ }
+  }
+  function firmGegenKey(f, verbund){
+    const k = firmNormRichtung(f)
+    if(!k) return k
+    for(const v of (verbund || _firmenVerbund)){
+      const ks = [...new Set((v || []).map(firmNormRichtung))].sort()
+      if(ks.length >= 2 && ks.includes(k)) return 'verbund:' + ks.join('+')
+    }
+    return k
+  }
+  window._firmGegenKey = firmGegenKey   // Test-Haken
   const _dirNorm = f => firmNormRichtung(f)   // seit 08.10.2026 dieselben Schreibweisen-Regeln wie das Backend (vorher nur a–z0–9)
   /* FLOTTEN-ZEILEN SCHLANK (SB2b, 16.11.2026, Supabase-Rechnung 232 $, Befund SB1): die drei Flotten-Leser (mt5FleetRenderTick,
    * hedgeCloudRowsNachladen, firmLiveRichtungen) zogen an Handelstagen ~65.000-mal am Tag alle frischen mt5_live-Zeilen mit
@@ -65315,7 +65338,10 @@
    * Hinweis. frisch = Pläne direkt aus der DB (Start/Speichern), sonst aus tradePlans (Popup). Kein Treffer → null.
    * → { lauf:'long'|'short'|null, widerspruch, text } */
   async function v2RichtungKonflikt(o){
-    const norm = f => (typeof firmNormRichtung === 'function') ? firmNormRichtung(f) : String(f || '').toLowerCase().replace(/[^a-z0-9]/g, '')   // 08.10.2026: Schreibweisen wie app.py ap_firma_key
+    // XH5 (03.12.2026): verbundene Firmen (Blue Guardian + Tradeify CFD) zählen als eine Firma — gleiche Firma unverändert
+    // Prüfer XH5 H2: nie länger als 3 s auf die Tabelle warten — der Startwert (BG + TCFD) gilt sofort, Firmen ohne Verbund hängen nie daran
+    try{ await Promise.race([firmenVerbundLaden(), new Promise(r => setTimeout(r, 3000))]) }catch(_){}
+    const norm = f => (typeof firmGegenKey === 'function') ? firmGegenKey(f) : String(f || '').toLowerCase().replace(/[^a-z0-9]/g, '')   // 08.10.2026: Schreibweisen wie app.py ap_firma_key
     const ziel = norm(o && o.firm), ohne = o && o.ohneId != null ? String(o.ohneId) : null
     let liste = null
     if(o && o.frisch){
@@ -65366,9 +65392,14 @@
     }
     try{
       if(ziel && typeof window.firmLiveRichtungen === 'function'){
-        const d = await window.firmLiveRichtungen(o.firm)
-        for(const x of (d.long || [])) lauf.long.push({ name: x.wer, firm: o.firm, verb: 'läuft gerade' })
-        for(const x of (d.short || [])) lauf.short.push({ name: x.wer, firm: o.firm, verb: 'läuft gerade' })
+        // XH5: bei verbundenen Firmen auch die Live-Richtungen der Partner-Firmen (z. B. Blue Guardian zu Tradeify CFD)
+        const _vbF = [o.firm, ...((_firmenVerbund || []).find(v => (v || []).some(x => firmNormRichtung(x) === firmNormRichtung(o.firm))) || [])
+          .filter(x => firmNormRichtung(x) !== firmNormRichtung(o.firm))]
+        for(const _f of _vbF){
+          const d = await window.firmLiveRichtungen(_f)
+          for(const x of (d.long || [])) lauf.long.push({ name: x.wer, firm: _f, verb: 'läuft gerade' })
+          for(const x of (d.short || [])) lauf.short.push({ name: x.wer, firm: _f, verb: 'läuft gerade' })
+        }
       }
     }catch(_){ /* keine Flotten-Daten → nur die Pläne */ }
     const quelle = (lauf.long.length || lauf.short.length) ? lauf : gep
@@ -65859,7 +65890,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2423'
+  const OS_TAB_BUILD = '2026-09-22.2424'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
