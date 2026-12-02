@@ -32,7 +32,7 @@ def stueck(a, b):
 
 
 kern = stueck("    const ZM_STICHTAG = '2026-12-01'", "    window._zmEinrStatus = zmEinrStatus")
-js = ("let zmDaten = null; const zmSaldo = z => ({ wert: z._chain }); const zmWallets = z => z._ws || []; const zmWalWert = w => w.v;\n"
+js = ("let zmDaten = null; const zmSaldo = z => ({ wert: z._chain }); const zmWallets = z => z._ws || []; const zmWalWert = w => w.v; const zmKonto = z => z._k || null;\n"
       "const S = (b, w, tag) => ({ staende: [{ betrag: b, waehrung: w || 'EUR', stichtag: tag || '2026-12-01' }] });\n" + kern + "\n"
       "const P = (uid, extra) => Object.assign({ user_id: uid, aktiv: true, buchungen: 0 }, extra);\n"
       "const D = (zms, firmen, std) => ({ zahlungsmittel: zms, firmen: firmen || {}, firmen_std: std || {} });\n"
@@ -48,9 +48,13 @@ js = ("let zmDaten = null; const zmSaldo = z => ({ wert: z._chain }); const zmWa
       " { u3: ['Tradeify', 'FTMO'] }, { u3: [{ firma: 'FTMO', zahlungsmittel_id: 'x' }] });\n"
       "aus.u3 = zmEinrStatus('u3');\n"
       # u4: mit Backend-Spalte, Payout-Eingang fehlt bzw. gesetzt
-      "zmDaten = D([P('u4', Object.assign({ id: 'e', name: 'W', art: 'wallet', payout_eingang: false }, S(1)))], {}, {});\n"
+      "zmDaten = D([P('u4', Object.assign({ id: 'e', name: 'K', art: 'konto', waehrung: 'EUR', payout_eingang: false }, S(1))), P('u4', Object.assign({ id: 'f', name: 'W', art: 'wallet', payout_eingang: false }, S(1)))], {}, {});\n"
       "aus.u4 = zmEinrStatus('u4');\n"
+      "zmDaten.zahlungsmittel[1].payout_eingang = true; aus.u4w = zmEinrStatus('u4'); zmDaten.zahlungsmittel[1].payout_eingang = false;\n"
       "zmDaten.zahlungsmittel[0].payout_eingang = true; aus.u4b = zmEinrStatus('u4');\n"
+      "aus.zahl = ['1.234,56', '1234,56', '1234.56', '−50', '-50,5', '1,234.56', '1.234', '0', ' 12 € ', 'abc', '1,2,3', '12.34.5', '1.23,4', ''].map(zmEinrZahl);\n"
+      "const zA = { id: 'aaaa1111', name: 'Revolut', art: 'konto', waehrung: 'EUR', _k: { iban: 'DE00 1234 5678 9012' } }, zB = { id: 'bbbb2222', name: 'Revolut', art: 'konto', waehrung: 'EUR' }, zC = { id: 'c', name: 'Meta', art: 'wallet', waehrung: 'USDT', wallet_adresse: '0xabcdef12' };\n"
+      "aus.opt = [zmEinrOptText(zA, [zA, zB, zC]), zmEinrOptText(zB, [zA, zB, zC]), zmEinrOptText(zC, [zA, zB, zC])];\n"
       # Gegenblick: EUR+USD braucht beide Währungen; alter Stand vor dem Stichtag zählt nicht
       "aus.beides = [zmEinrStaende(Object.assign({ waehrung: 'EUR+USD' }, S(5, 'EUR'))).ok, zmEinrStaende({ waehrung: 'EUR+USD', staende: [{ betrag: 1, waehrung: 'USD', stichtag: '2026-12-01' }, { betrag: 2, waehrung: 'EUR', stichtag: '2026-12-01' }] }).ok,"
       " zmEinrStaende(Object.assign({ waehrung: 'EUR' }, S(5, 'EUR', '2026-11-15'))).ok, zmEinrStaende({ waehrung: 'EUR', stand: { betrag: 3, aus_start: true } }).ok];\n"
@@ -75,6 +79,9 @@ check(ok(e.get("u3", {"schritte": [{"ok": 0}] * 4})) == [True, False, False, Non
       and "2 Firmen" in e["u3"]["schritte"][2]["text"], f"gedachter Startsaldo (aus_start) zählt nicht als Anfangsstand, Firmen-Standard auf archiviertem zählt nicht → 2 Firmen offen {e.get('u3')}")
 check(e.get("beides") == [False, True, False, False], f"EUR+USD braucht beide Stände; Stand vor 01.12. / gedachter Start zählt nicht → {e.get('beides')}")
 check(e.get("u4", {}).get("fertig") is False and ok(e["u4"])[3] is False and e.get("u4b", {}).get("fertig") is True, "mit Backend-Spalte: Payout-Eingang Pflicht")
+check(ok(e.get("u4w", {"schritte": [{"ok": 0}] * 4}))[3] is False, "Payout-Eingang auf einer Wallet zählt nicht (FI7 wertet nur Konten aus)")
+check(e.get("zahl") == [1234.56, 1234.56, 1234.56, -50, -50.5, 1234.56, 1234, 0, 12, None, None, None, None, None], f"Betrags-Parser deutsch/englisch, Unsinn → null {e.get('zahl')}")
+check(e.get("opt") == ["Revolut · Konto · EUR · …9012", "Revolut · Konto · EUR · …2222", "Meta · Wallet · USDT"], f"Auswahl eindeutig: Name · Art · Währung, bei gleichem Text Kennung {e.get('opt')}")
 check(e.get("leer") == [True, False, False, True, False, False, False, True], f"leer = ohne Buchung/echten Stand, Wallet bekannt < 1 $; Bestand unbekannt → nie leer → {e.get('leer')}")
 
 # ── Quelltext ──
@@ -84,7 +91,8 @@ check("if(!zmDaten || zmFinAn || zmFinRo || !uid){ box.hidden = true" in r and "
       "nur im Admin, nie auf der Haupt-Seite / nur lesen")
 check("const body = { zahlungsmittel_id: zid, betrag: wert, stichtag: ZM_STICHTAG" in k and "zmStandSenden('POST', body" in k and "const ZM_STICHTAG = '2026-12-01'" in html
       and "if(z.waehrung === 'EUR+USD') body.waehrung = w" in k, "Anfangsstand über POST …/stand mit Stichtag 01.12.2026, bei EUR+USD je Währung")
-check("placeholder" not in k and "const wert = String(inp.value || '').trim()" in k and 'placeholder="0,00"' in r and "data-zm-einr-chain" in r,
+check("placeholder" not in k.split("focusout")[0] and "zahl = zmEinrZahl(roh)" in k and 'type="text" inputmode="decimal"' in r and "data-zm-einr-chain" in r
+      and "Zahl nicht erkannt" in k and "zm-feld-fehler" in k and "addEventListener('focusout'" in k and 'type="number"' not in r,
       "gespeichert wird nur ein eingetragener Wert — Chain nur als Knopf, der das Feld füllt")
 check("zmEinrLaeuft.has('stand:' + key)" in r and "zmEinrLaeuft.has('firma:' + f)" in r and "zmEinrLaeuft.has('pe')" in r and "async function zmEinrLos(key, fn)" in html and "zmEinrLos(" in k,
       "laufende Aktion bleibt über das Neuzeichnen gesperrt")
@@ -92,7 +100,8 @@ check("zmFirmaSetzen(firma, zid)" in k and "zmSenden('PATCH', { id: z.id, aktiv:
       and "zmNeuAuf('')" in k, "Firma, Archivieren, Payout-Eingang, Anlegen über die vorhandenen Wege")
 check("1 · Zahlungsmittel von" in r and "2 · Anfangsstand am 01.12.2026" in r and "3 · Womit kauft" in r and "4 · Wo kommen die Payouts" in r
       and r.count('</div>\n        <div class="zm-einr-hilfe">') == 4, "vier Schritte mit klarem Titel und je einem Satz Erklärung")
-check('<th>Zahlungsmittel</th><th class="m-weg">Stand jetzt</th><th>Anfangsstand</th>' in r and "<th>Firma</th><th>bezahlt mit</th>" in r and "Chain heute: " in r,
+check('<th>Zahlungsmittel</th><th class="m-weg">Eingetragen (Stand 01.12.)</th><th class="m-weg">Heute</th><th>Anfangsstand 01.12.</th>' in r
+      and "konten.map(z => " in r and "Wallets stehen hier deshalb nicht zur Wahl" in r and r.count("zmEinrOptText(z, zms)") == 2 and "<th>Firma</th><th>bezahlt mit</th>" in r and "Chain heute: " in r,
       "lesbare Spaltenköpfe, Chain-Stand als Vorschlag bei Wallets")
 check('id="zm-einr-panel"' in html and 'id="zm-einr-liste"' in html and 'id="zm-einr" class="zm-einr"' in html and "try{ zmEinrListeRender() }catch(_){}" in html
       and "try{ zmEinrRender(uid) }catch(e)" in html, "HTML-Anker + Aufrufe in fsRender/zmRender (mit try gegen TDZ)")
