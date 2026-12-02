@@ -267,6 +267,11 @@ def kennung_bei(px, py):
     return (int(r) if r else None), (_fenster_profil(r) if r else "")
 
 
+def vorn_hwnd():
+    """KB2: Handle des Vordergrundfensters (Wechsel während einer Aktion = loslassen)."""
+    return int(u32.GetForegroundWindow() or 0)
+
+
 def titel_vorn():
     return _titel(u32.GetForegroundWindow())
 
@@ -349,6 +354,11 @@ def panel_beschaeftigt():
 
 def puls_laeuft(mt5_ordner):
     """→ (läuft, grund). Panel meldet Arbeit, Handlauf-Sperre von Puls frisch (≤ 15 min) oder Echo-Tipp-Sperre belegt."""
+    try:
+        if puls_kommt():                                                # KB2: schnellster Weg — Puls/Echo hat „ich komme“ gesetzt
+            return True, "Puls/Echo kommt (Vorrang-Signal)"
+    except Exception:
+        return True, "Vorrang-Signal nicht lesbar"
     belegt, gruende = panel_beschaeftigt()
     if belegt:
         return True, "Panel: " + "; ".join(gruende)[:120]
@@ -364,26 +374,56 @@ def puls_laeuft(mt5_ordner):
         return True, "Echo-Tipp-Sperre nicht lesbar"                    # nicht feststellbar → wie belegt
 
 
+# ── KB2 KI-VORRANG, Helfer-Seite (02.12.2026; Puls-Seite: mt5-copier/panel.py + order_bot.py, Block „KB2 KI-VORRANG“) ──
+# Der Mutex Local\ProphosKiEingabe EXISTIERT, solange der Helfer läuft (ein Handle für die ganze Laufzeit) — daran erkennt Puls, dass es einen Helfer
+# gibt. BESESSEN wird er nur während einer Aktion. Vor jedem einzelnen Eingabe-Ereignis prüft der Helfer das Ereignis Local\ProphosPulsKommt: gesetzt →
+# sofort loslassen (Puls wartet höchstens 1,5 s und läuft dann in jedem Fall).
+KI_EINGABE_MUTEX = "Local\\ProphosKiEingabe"
+KI_PULS_KOMMT = "Local\\ProphosPulsKommt"
+_KI_MUTEX = {"h": None}
+k32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
+k32.CreateMutexW.restype = wt.HANDLE
+k32.OpenEventW.argtypes = [wt.DWORD, wt.BOOL, wt.LPCWSTR]
+k32.OpenEventW.restype = wt.HANDLE
+
+
+def ki_mutex_anlegen():
+    """Beim Start des Helfers einmal: Mutex anlegen (nicht besitzen) und den Handle bis zum Prozess-Ende halten."""
+    if not _KI_MUTEX["h"]:
+        _KI_MUTEX["h"] = k32.CreateMutexW(None, False, KI_EINGABE_MUTEX)
+    return bool(_KI_MUTEX["h"])
+
+
+def puls_kommt():
+    """Hat Puls/Echo „ich komme“ gesetzt? Das Ereignis wird je Prüfung nur kurz geöffnet (stirbt das Panel, verschwindet es)."""
+    h = k32.OpenEventW(0x00100000, False, KI_PULS_KOMMT)                # SYNCHRONIZE
+    if not h:
+        return False
+    try:
+        return k32.WaitForSingleObject(h, 0) == 0
+    finally:
+        k32.CloseHandle(h)
+
+
 class EingabeSperre:
-    """S1 (Gegenrichtung): solange der Helfer Eingaben macht, hält er den benannten Mutex Local\\ProphosKiEingabe. Panel und Bot kennen ihn
-    HEUTE NICHT — damit Puls wartet, müsste das Panel ihn vor jedem TV_ORDER_LOCK-Lauf prüfen (wie die Echo-Tipp-Sperre); getrennt beauftragt."""
+    """Besitz des Mutex für EINE Aktion. ok = False, wenn er nicht in 2 s zu bekommen war (dann keine Eingabe)."""
 
     def __init__(self):
-        k32.CreateMutexW.argtypes = [ctypes.c_void_p, wt.BOOL, wt.LPCWSTR]
-        k32.CreateMutexW.restype = wt.HANDLE
-        self.h = k32.CreateMutexW(None, False, "Local\\ProphosKiEingabe")
+        ki_mutex_anlegen()
+        self.h, self.ok = _KI_MUTEX["h"], False
 
     def __enter__(self):
         if self.h:
-            k32.WaitForSingleObject(self.h, 2000)
+            self.ok = k32.WaitForSingleObject(self.h, 2000) in (0, 0x80)
         return self
 
     def __exit__(self, *a):
-        if self.h:
+        if self.h and self.ok:
             try:
                 k32.ReleaseMutex(self.h)
             except Exception:
                 pass
+        self.ok = False
 
 
 # ── Passwortfeld im Fokus? ───────────────────────────────────────────────────

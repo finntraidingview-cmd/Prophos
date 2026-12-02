@@ -327,6 +327,11 @@ class FakeIO:
         self._not = False
         self.mensch_bei_schritt = None     # nach n Mausschritten zieht ein „Mensch“ die Maus weg
         self._schritte = 0
+        self.kommt_ab_schritt = None       # KB2: Puls setzt „ich komme“ ab dem n-ten Mausschritt
+        self.kommt = False
+        self.vorn_h = 1000
+        self.vorn_h_ab_schritt = None      # KB2: Vordergrund wechselt ab dem n-ten Mausschritt
+        self.sperre_ok = True
 
     def bildschirm(self): return dict(BILD)
     def foto(self, bild):
@@ -352,10 +357,16 @@ class FakeIO:
         class _S:
             def __enter__(s):
                 io.sperre_gehalten.append(True)
+                s.ok = io.sperre_ok
+                return s
             def __exit__(s, *a):
                 io.sperre_gehalten.append(False)
         return _S()
     def passwortfeld(self): return self.pw
+    def puls_kommt(self):
+        return self.kommt or bool(self.kommt_ab_schritt and self._schritte >= self.kommt_ab_schritt)
+    def vorn_hwnd(self):
+        return 2000 if (self.vorn_h_ab_schritt and self._schritte >= self.vorn_h_ab_schritt) else self.vorn_h
     def cursor(self): return self.pos
     def maus_auf(self, x, y, bild):
         self._schritte += 1
@@ -688,6 +699,69 @@ def t_protokoll():
         check(not fehlt and len(K.VERWEIGERUNG_KUERZEL) == len(set(K.VERWEIGERUNG_KUERZEL)) >= 16,
               f"KA3e: alle Kürzel in VERWEIGERUNG_KUERZEL ({len(K.VERWEIGERUNG_KUERZEL)}, fehlt: {fehlt})")
         check(set(K.VERWEIGERUNG_KUERZEL) >= {"shell", "system", "taste_gesperrt", "aktion_nicht_erlaubt"}, "KA3e: neue Kürzel shell, system, taste_gesperrt, aktion_nicht_erlaubt")
+
+        # (KB2) „ich komme“ mitten in der Bahn → Abbruch vor dem nächsten Bahnpunkt, kein Klick, Sperre frei; danach Nachlauf, dann wieder frei
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 900, "y": 500}},
+                                        {"aktion": {"typ": "klick", "x": 100, "y": 100}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.kommt_ab_schritt = 4
+        h.lauf(max_takte=2)
+        maus = [e for e in io.ereignisse if e[0] == "maus"]
+        check(att.meldungen[1]["code"] == "puls" and "Vorrang" in att.meldungen[1]["fehler"] and len(maus) == 4
+              and not any(e[0] == "knopf" for e in io.ereignisse) and io.sperre_gehalten[-1] is False,
+              f"KB2: „ich komme“ mitten in der Bahn → nach dem 4. Bahnpunkt Schluss, kein Klick, Sperre frei ({len(maus)} Punkte)")
+        io.kommt_ab_schritt, io.kommt = None, False
+        h.lauf(max_takte=1)
+        check(att.meldungen[2]["code"] == "puls" and "Nachlauf" in att.meldungen[2]["fehler"] and not any(e[0] == "knopf" for e in io.ereignisse),
+              "KB2: nach dem Puls-Lauf Nachlauf (20–60 s) — nächster Klick verweigert")
+        h.uhr.schlaf(61)
+        att.schritte.append({"aktion": {"typ": "klick", "x": 100, "y": 100}})
+        h.lauf(max_takte=1)
+        check(att.meldungen[-1]["ok"] and [e for e in io.ereignisse if e[0] == "knopf"] == [("knopf", "links", True), ("knopf", "links", False)],
+              "KB2: nach dem Nachlauf wieder frei — Klick ausgeführt")
+        att.stoppen()
+
+        # (KB2) „ich komme“ zwischen zwei Zeichen → Rest nicht getippt
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "abcdef", "kein_passwortfeld": True}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        orig_zeichen = io.zeichen
+
+        def zeichen_und_kommt(c):
+            orig_zeichen(c)
+            if len([e for e in io.ereignisse if e[0] == "zeichen"]) == 2:
+                io.kommt = True
+        io.zeichen = zeichen_und_kommt
+        h.lauf(max_takte=2)
+        z = [e for e in io.ereignisse if e[0] == "zeichen"]
+        check(att.meldungen[-1]["code"] == "puls" and len(z) == 2, f"KB2: „ich komme“ nach dem 2. Zeichen → kein weiteres Zeichen ({len(z)})")
+        att.stoppen()
+
+        # (KB2) Vordergrund wechselt mitten in der Bahn (Puls holt sein Fenster) → loslassen, nichts wiederherstellen
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 900, "y": 500}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.vorn_h_ab_schritt = 3
+        h.lauf(max_takte=2)
+        check(att.meldungen[-1]["code"] == "vordergrund_gewechselt" and not any(e[0] == "knopf" for e in io.ereignisse)
+              and len([e for e in io.ereignisse if e[0] == "maus"]) == 3,
+              "KB2: Vordergrund gewechselt → sofort losgelassen, kein Klick, kein Zurückholen")
+        att.stoppen()
+
+        # (KB2) Eingabe-Sperre in 2 s nicht zu bekommen → keine Eingabe
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 10, "y": 10}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.sperre_ok = False
+        h.lauf(max_takte=2)
+        check(att.meldungen[-1]["code"] == "puls" and not any(e[0] in ("maus", "knopf") for e in io.ereignisse),
+              "KB2: Eingabe-Sperre nicht frei → keine Bewegung, kein Klick")
+        att.stoppen()
+        check(K.nachlauf_lesen([30, 45]) == (30.0, 45.0) and K.nachlauf_lesen([1, 2]) == K.PULS_NACHLAUF_S
+              and K.nachlauf_lesen(None) == K.PULS_NACHLAUF_S and K.nachlauf_lesen([60, 20]) == K.PULS_NACHLAUF_S,
+              "KB2: Nachlauf lokal einstellbar 5–300 s, Unsinn = Standard 20–60 s")
+        check("vordergrund_gewechselt" in K.VERWEIGERUNG_KUERZEL, "KB2: Kürzel vordergrund_gewechselt in VERWEIGERUNG")
 
         # (W3) Haken tot → Helfer stoppt
         att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])

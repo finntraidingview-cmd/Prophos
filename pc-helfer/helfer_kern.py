@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -25,6 +25,7 @@ NACH_AKTION_S = (0.4, 1.2)              # nach jeder Aktion kurz warten, dann Fo
 FREI_MAX_ALTER_S = 4.0                  # frei-Stand vom Backend höchstens so alt
 FREI_TIPPEN_MAX_S = 20.0                # W2: ein tippen-Schritt endet spätestens so lange nach der Freigabe
 MENSCH_PAUSE_S = (180.0, 300.0)         # Mensch am PC → so lange nichts tun
+PULS_NACHLAUF_S = (20.0, 60.0)          # KB2: nach einem Puls-/Echo-Lauf (Vorrang-Signal oder Panel belegt) so lange nichts tun (lokal einstellbar)
 HANDLAUF_SPERRE_S = 15 * 60.0           # wie order_bot.HANDLAUF_SPERRE_S
 
 FOTO_MAX_BREITE = 1280                  # Foto für den Kopf: höchstens so breit
@@ -1112,6 +1113,15 @@ def ruhe_zone_offen(zone, zonen, neustart_erlaubt):
     return zone in (zonen or ()) and (zone not in ZONEN_NUR_MIT_RUHE or neustart_erlaubt is True)
 
 
+def nachlauf_lesen(roh):
+    """REIN RECHNEND (KB2): ki_helfer_config.json puls_nachlauf_s [von, bis] → Spanne in s; nur 5–300 s, von ≤ bis, sonst Standard (20–60 s)."""
+    try:
+        a, b = float(roh[0]), float(roh[1])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return PULS_NACHLAUF_S
+    return (a, b) if 5.0 <= a <= b <= 300.0 else PULS_NACHLAUF_S
+
+
 def erlaubte_aktionen_lesen(roh):
     """REIN RECHNEND (KA3e): Wert aus ki_helfer_config.json → Tupel bekannter Typen; fehlt/Unsinn → STANDARD_ERLAUBT. foto ist immer dabei."""
     if not isinstance(roh, (list, tuple)):
@@ -1531,6 +1541,7 @@ VERWEIGERUNG = {
     "datei_geschuetzt": "Programm-Fenster zeigt eine geschützte oder nicht vom Helfer geöffnete Datei (z. B. wiederhergestellter Editor-Tab mit der Config)",
     "passwort": "Passwort-/Code-/Kartenfeld hat den Fokus",
     "passwort_unklar": "nicht erkennbar, ob ein Passwortfeld den Fokus hat (ohne kein_passwortfeld vom Kopf)",
+    "vordergrund_gewechselt": "Vordergrundfenster hat während der Aktion gewechselt (z. B. Puls holt sein Fenster) — sofort losgelassen",
     "fehler": "unerwarteter Fehler beim Ausführen",
     "uac": "Setup verlangt Administratorrechte (UAC) — der sichere Desktop nimmt keine Eingaben von außen an, nur ein Mensch am PC",
     "keine_ruhe": "Prophos meldet den PC nicht als ruhig (neustart_erlaubt fehlt) — kein Neustart/Setup",

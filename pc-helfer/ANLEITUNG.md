@@ -80,7 +80,7 @@ Das geht erst, wenn Slave 1 die Prophos-Türen gebaut hat **und** Prophos den PC
 - Du sitzt dabei und hast die Hand an **Pause/F12**.
 - Der Helfer läuft dann mit `start-ki-helfer.bat`, nicht mit der Probe-Datei.
 
-Ohne Aufsicht darf der Helfer erst laufen, wenn das Panel seine Eingabe-Sperre kennt (getrennter Auftrag, noch nicht gebaut).
+Ohne Aufsicht darf der Helfer erst laufen, wenn der gegenseitige Ausschluss mit Puls/Echo (KB2, siehe Abschnitt 6) geprüft und auf dem PC ausgerollt ist.
 
 ## 3. Echter Betrieb mit Prophos (erst wenn Slave 1 die Türen gebaut hat)
 
@@ -191,9 +191,13 @@ Auch mit offenem Profil gilt: Prophos (der Kopf) kann enger sein — er bietet n
 - Jede Verweigerung meldet ein Kürzel (z. B. `shell`, `system`, `taste_gesperrt`, `aktion_nicht_erlaubt`, `handelsfenster`, `puls`, `mensch`). Die vollständige Liste steht in `helfer_kern.py` unter `VERWEIGERUNG`.
 
 ## 6. Bekannte Lücken (Stand 0.4.1)
-- **Puls weiß nichts vom Helfer.** Der Helfer prüft vor jedem Eingabe-Ereignis, ob das Panel arbeitet. Startet Puls genau in den Millisekunden zwischen Prüfung und Eingabe, laufen beide kurz gleichzeitig.
-  - Schließen kann das nur das Panel: Es müsste vor jedem TradingView-Lauf die Sperre `Local\ProphosKiEingabe` prüfen, die der Helfer während seiner Eingaben hält, so wie heute die Echo-Tipp-Sperre. Das ist getrennt beauftragt.
-  - Bis dahin: Ohne Prophos-Freigabe („kein Start in Kürze“) läuft nichts.
+- **Puls und Helfer kennen sich (KB2, ab Copier-Stand mit KB2 und Helfer 0.8.2; auf Windows noch ungeprüft).**
+  - Vor jedem Lauf mit echten Eingaben setzt Puls/Echo das Signal „ich komme“. Gemeint sind TradingView-/TopstepX-Läufe, Lesungen, Neuladen, MT5-Orders, Echo-Tippen und Polar.
+  - Puls wartet dann höchstens 1,5 s, bis der Helfer seine Eingabe losgelassen hat, und läuft danach in jedem Fall los. Ein Trade wird so nie verhindert.
+  - Der Helfer prüft das Signal vor jedem einzelnen Bahnpunkt, jeder Taste und jedem Zeichen und lässt sofort los.
+  - Danach wartet er einen Nachlauf von 20–60 s, einstellbar über `puls_nachlauf_s` in `ki_helfer_config.json`.
+  - Holt Puls sein Fenster nach vorn, lässt der Helfer ebenfalls los. Er stellt danach nichts wieder her.
+  - Ohne laufenden Helfer verhält sich das Panel wie vorher.
 - **Passwortfelder in Chrome** sind nur über UI Automation erkennbar (comtypes, kommt mit pywinauto). Ohne das tippt der Helfer nur mit dem ausdrücklichen „kein Passwortfeld“ vom Kopf, der das Foto sieht.
 - **Eingabe-Haken:** Hängt Windows die Haken ab (zu langsam), merkt der Helfer das über einen Abgleich mit der letzten Eingabe des Systems und **stoppt**. Er muss dann neu gestartet werden.
 - **Parsec und andere eingespeiste Eingaben** zählen als „jemand anderes am PC“, ebenso Puls' eigene Mausbewegungen. Dann pausiert der Helfer.

@@ -155,6 +155,7 @@ def _cfg_aus(c):
             "sperr_prozesse": [str(x) for x in c.get("sperr_prozesse") or [] if str(x).strip()],
             # KA3e: Erlaubnisliste der Aktions-Typen NUR aus dieser lokalen Datei (das Backend kann sie nicht aufweiten); Standard Version 0/Probe
             "erlaubte_aktionen": akt,
+            "puls_nachlauf_s": K.nachlauf_lesen(c.get("puls_nachlauf_s")),   # KB2
             # KA5: Browser-Freigabe NUR aus dieser lokalen Datei (Standard nur KI-Chrome; "browser_fremd" = normales Chrome des Benutzers, nur mit
             # chrome_profil, nie Puls-/Reader-Profil) — unten in cfg_lesen fertig gebaut
             "erlaubte_browser": K.erlaubte_browser_lesen(br_roh), "_erlaubte_browser_roh": br_roh,
@@ -337,6 +338,8 @@ class Helfer:
         self.stop_grund = None
         self._knopf_unten = None
         self._ziel = None
+        self._vorn_h = 0
+        self._puls_bis = 0.0
         self._browser_stand = None
         self.schritte = 0
 
@@ -366,6 +369,17 @@ class Helfer:
                 return f"Stopp-Datei {STOP_DATEI}"
         return None
 
+    def _puls_laeuft(self):
+        """KB2: Puls/Echo arbeitet (Vorrang-Signal, Panel-Tür, Sperren) → Nachlauf merken; im Nachlauf gilt der PC weiter als belegt. → (läuft, grund)"""
+        laeuft, grund = self.io.puls_laeuft()
+        jetzt = self.uhr()
+        if laeuft:
+            self._puls_bis = max(self._puls_bis, jetzt + K.gestreut(self.cfg.get("puls_nachlauf_s") or K.PULS_NACHLAUF_S, self.rnd))
+            return True, grund
+        if jetzt < self._puls_bis:
+            return True, f"Nachlauf nach Puls-Lauf (noch {int(self._puls_bis - jetzt)} s)"
+        return False, ""
+
     def _mensch_seit(self, t0):
         return self.io.mensch_at() > t0
 
@@ -391,7 +405,7 @@ class Helfer:
              "gesperrt_bildschirm": self.io.bildschirm_gesperrt(), "mensch_bis": self.mensch_bis}
         typ = (aktion or {}).get("typ")
         if typ not in ("foto", "warten"):
-            l["puls_laeuft"], l["puls_grund"] = self.io.puls_laeuft()
+            l["puls_laeuft"], l["puls_grund"] = self._puls_laeuft()
             l["titel_vorn"], l["prozess_vorn"], l["art_vorn"] = self.io.fenster_vorn()
             if l["art_vorn"] == "browser_fremd":   # KA5: Fenster-Kennung, Profil und Adresse des aktiven Tabs im normalen Chrome
                 l["hwnd_vorn"], l["profil_vorn"] = self._kennung_vorn()
@@ -412,7 +426,7 @@ class Helfer:
     def _handels_pruefen(self, px=None, py=None, aktion=None, passwort=False, fremd_adresse=True):
         """UNMITTELBAR vor JEDEM Eingabe-Ereignis (Klick, jede Taste, jedes Zeichen, Mausrad, Adresse öffnen):
         Panel/Puls arbeitet (S1) · Handels-Fenster bzw. Puls-Chrome/fremder Browser vorn oder unter dem Ziel (S2) · Passwortfeld (W1)."""
-        laeuft, grund = self.io.puls_laeuft()
+        laeuft, grund = self._puls_laeuft()
         if laeuft:
             raise Abbruch("puls", f"Puls/Panel arbeitet ({grund}) — direkt vor der Eingabe erkannt, abgebrochen")
         tv, pv, av = self.io.fenster_vorn()
@@ -441,6 +455,12 @@ class Helfer:
         g = self.not_aus()
         if g:
             raise Abbruch("not_aus", g)
+        # KB2: Vorrang für Puls/Echo — vor JEDEM einzelnen Eingabe-Ereignis (jeder Bahnpunkt, jede Taste, jedes Zeichen)
+        if self.io.puls_kommt():
+            self._puls_bis = self.uhr() + K.gestreut(self.cfg.get("puls_nachlauf_s") or K.PULS_NACHLAUF_S, self.rnd)
+            raise Abbruch("puls", "Puls/Echo kommt (Vorrang-Signal) — Eingabe sofort losgelassen")
+        if self._vorn_h and self.io.vorn_hwnd() not in (0, self._vorn_h):
+            raise Abbruch("vordergrund_gewechselt", "Vordergrundfenster hat gewechselt — Eingabe losgelassen, nichts wiederhergestellt")
         if self._mensch_seit(t0) or (soll is not None and K.mensch_erkannt(soll, self.io.cursor())):
             raise Abbruch("mensch", "Mensch am PC — Aktion abgebrochen")
 
@@ -471,6 +491,8 @@ class Helfer:
     def ausfuehren(self, aktion):
         typ, t0 = aktion["typ"], self.uhr()
         self._ziel, self._text = None, ""
+        # KB2: Vordergrund zu Beginn merken — url_oeffnen/programm_starten bringen absichtlich ein neues Fenster nach vorn, dort kein Vergleich
+        self._vorn_h = 0 if typ in ("foto", "warten", "url_oeffnen", "programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren") else self.io.vorn_hwnd()
         if typ == "foto":
             return
         if typ == "warten":
@@ -834,7 +856,7 @@ class Helfer:
             else:
                 # KA3c-Auflage 3a: im Leerlauf sichtbar „gesperrt“, solange Puls/Panel arbeitet (Panel-Tür) — zum Belegen bei der Probe
                 try:
-                    laeuft, grund = self.io.puls_laeuft()
+                    laeuft, grund = self._puls_laeuft()
                 except Exception as e:
                     laeuft, grund = True, f"nicht prüfbar ({type(e).__name__})"
                 self._status("gesperrt", grund="Puls/Panel: " + str(grund or "")[:50]) if laeuft else self._status("wartet")
@@ -857,7 +879,9 @@ class Helfer:
             if aktion.get("typ") in ("foto", "warten", "befehl_ausfuehren", "datei", "installer_starten"):   # keine Eingaben → ohne Eingabe-Sperre (Gegenblick Wichtig 4)
                 self.ausfuehren(aktion)
             else:
-                with self.io.eingabe_sperre():
+                with self.io.eingabe_sperre() as sp:
+                    if not getattr(sp, "ok", True):
+                        raise Abbruch("puls", "Eingabe-Sperre nicht in 2 s frei (Puls hält sie) — keine Eingabe")
                     self.ausfuehren(aktion)
             self.schritte += 1
             self.log(f"Schritt {sid} ok: {self._kurz(aktion)}")
@@ -925,6 +949,7 @@ class WindowsIO:
         self.dpi = W.dpi_bewusst()
         self.wache = W.Wache()
         self.wache.starten()
+        W.ki_mutex_anlegen()                                            # KB2: Mutex existiert ab jetzt = „es gibt einen Helfer“ (für Puls/Echo)
 
     def bildschirm(self): return self.W.bildschirm()
     def foto(self, bild): return self.W.foto(bild)
@@ -938,6 +963,8 @@ class WindowsIO:
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
     def eingabe_sperre(self): return self.W.EingabeSperre()
+    def puls_kommt(self): return self.W.puls_kommt()
+    def vorn_hwnd(self): return self.W.vorn_hwnd()
     def wache_tot(self): return self.wache.tot()
     def passwortfeld(self): return self.W.passwortfeld_im_fokus()
     def cursor(self): return self.W.cursor()

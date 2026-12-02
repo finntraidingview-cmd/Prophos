@@ -964,7 +964,8 @@ HELFER_CODE = {"mensch": "wartet", "puls": "wartet", "gesperrt": "wartet", "frei
                "domain_nicht_erlaubt": "braucht_finn",
                "datei_geschuetzt": "braucht_finn",
                "uac": "braucht_finn",
-               "keine_ruhe": "braucht_finn"}   # 0.9.0: Setup verlangt Administratorrechte — nur ein Mensch am PC   # 0.7.3 (S1 zu b32c0172): geschützte/nicht selbst geöffnete Datei im Programm-Fenster
+               "keine_ruhe": "braucht_finn",   # 0.9.0: Setup verlangt Administratorrechte — nur ein Mensch am PC   # 0.7.3 (S1 zu b32c0172): geschützte/nicht selbst geöffnete Datei im Programm-Fenster
+               "vordergrund_gewechselt": "wartet"}   # KB2 (Helfer 0.9.1): Vordergrund wechselte mitten in der Aktion (meist holt Puls sein Fenster) → wie puls warten
 # KA2c: Handel → später (Stelle merken); unbekannt → neues Foto, dann braucht_finn. Abgleich mit helfer_kern.VERWEIGERUNG_KUERZEL im Selbsttest.
 HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "gesperrt": "Prophos sperrt den PC", "frei_alt": "Freigabe veraltet",
                     "bildschirm_gesperrt": "Bildschirm gesperrt", "pc_nicht_frei": "PC nicht frei", "sperrliste": "Fenster auf der Sperrliste des Helfers",
@@ -975,7 +976,8 @@ HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "ges
                     "dateidialog": "Datei-Dialog (Speichern/Öffnen/Hochladen)",
                     "domain_nicht_erlaubt": "Seite nicht in der lokalen Domain-Liste bzw. Prophos/lokal",
                     "uac": "Setup verlangt Administratorrechte (UAC) — Finn am PC",
-                    "keine_ruhe": "Prophos meldet den PC nicht als ruhig — kein Neustart/Setup"}
+                    "keine_ruhe": "Prophos meldet den PC nicht als ruhig — kein Neustart/Setup",
+                    "vordergrund_gewechselt": "Vordergrundfenster wechselte während der Aktion (Puls?)"}
 
 
 def normales_chrome_frei(lage):
