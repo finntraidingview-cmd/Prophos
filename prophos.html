@@ -65541,7 +65541,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2412'
+  const OS_TAB_BUILD = '2026-09-22.2413'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -76123,14 +76123,11 @@
     try{
       const { data: { session } } = await supabase.auth.getSession(); const tok = session && session.access_token
       if(!tok) return
-      const r = await fetch(`${WATCHER_HOME}/konto/abo-kuendigen?alle=1`, { headers: { 'sb-token': tok } })
+      const r = await fetch(`${WATCHER_HOME}/konto/abo-kuendigen?alle=1&aktiv=1`, { headers: { 'sb-token': tok } })   // AK3-B: aktiv=1 bringt laufende Abos mit (altes Backend ignoriert den Parameter)
       const d = r.ok ? await r.json() : null
       if(d && d.ok && Array.isArray(d.faelle)){
         const neu = d.faelle.filter(f => !_fk1.weg.has(String(f.konto_id)))   // eben gekündigt, Antwort war schon unterwegs (Review) → nicht zurückholen
-        // AK3-F (02.12.2026): darf_abhaken vom Server (jede ID für eigene Konten, Admin-ID für alle; je Fall möglich); fehlt das Feld (altes Backend) → wie bisher (Server prüft beim POST)
-        const darf = typeof d.darf_abhaken === 'boolean' ? d.darf_abhaken : null
-        const alt = JSON.stringify([_fk1.faelle, _fk1.darf]); _fk1.faelle = neu; _fk1.darf = darf
-        if(alt !== JSON.stringify([neu, darf])){ if(typeof tplSpaeter === 'function') tplSpaeter(); ak1Neu() } }
+        const alt = JSON.stringify(_fk1.faelle); _fk1.faelle = neu; if(alt !== JSON.stringify(neu)){ if(typeof tplSpaeter === 'function') tplSpaeter(); ak1Neu() } }
     }catch(e){ console.warn('[fk1]', (e && e.message) || e) }
     finally{ _fk1.laedt = false }
   }
@@ -76175,8 +76172,8 @@
   const ak1Zaehler3 = liste => { const l = liste || [], gb = l.filter(f => ak1Zustand(f) === 'geblowt'), ue = gb.filter(f => Number(f.rest_tage) < 0).length
     return `${ue} überfällig · ${gb.length - ue} geblowt offen · ${l.length - gb.length} aktiv` }
   // AK3-F (Finn 02.12.2026: „Mach das Abhaken doch aus jeder einzelnen ID. Jede ID soll abhaken können.“): „✓ gekündigt“, wo der Server es erlaubt —
-  // je Fall darf_abhaken (eigene Konten jede ID, alle die Admin-ID), sonst das Feld der Antwort; ohne beides (altes Backend) wie bisher: Knopf da
-  const ak1Darf = f => (f && typeof f.darf_abhaken === 'boolean') ? f.darf_abhaken : _fk1.darf !== false
+  // darf_abhaken steht je Fall (AK3-B: eigene ID immer, fremde nur mit Admin-Gate); fehlt es (altes Backend) wie bisher: Knopf da, der Server prüft beim POST
+  const ak1Darf = f => (f && typeof f.darf_abhaken === 'boolean') ? f.darf_abhaken : true
   // Konto kurz wie im Radar: „Topstep 50k …7731" (Größe aus dem Namen „<Größe> <External ID> → <Phase>")
   const ak1Konto = f => { const gr = (/^\s*(\d+(?:[.,]\d+)?\s?k)\b/i.exec(String((f && f.konto) || '')) || [])[1]; return `${(f && f.firma) || '?'}${gr ? ' ' + gr.replace(/\s/g, '') : ''}${f && f.ende4 ? ' …' + f.ende4 : ''}` }
   // ✓ gekündigt → dieselbe Marke wie FK1 (POST, eigene ID oder Admin-Gate am Server); Erfolg: Zeile überall weg. Wirft bei Fehler (Aufrufer setzt den Knopf zurück).

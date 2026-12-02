@@ -218,8 +218,8 @@ js = ("const escapeHtml = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt
       "_fk1.faelle.push({ konto_id: 'a1', user_id: 'u1', person: 'Mike', firma: 'FTMO Futures', konto: '50k FTMO9001 → Challenge', ende4: '9001', kauf: '2026-11-01', frist_t: 25, frist_am: '2026-11-26', rest_tage: -6, zustand: 'aktiv' },\n"
       "                 { konto_id: 'a2', user_id: 'u2', person: 'Julian', firma: 'Topstep', konto: '50k 5005 → Phase 1', ende4: '5005', kauf: '2026-11-30', frist_t: 25, frist_am: '2026-12-25', rest_tage: 23, zustand: 'aktiv' });\n"
       "const s0 = ak1RadarHtml(); ak3F.z = 'alle'; const s1 = ak1RadarHtml(); ak3F.z = 'aktiv'; const s2 = ak1RadarHtml(); ak3F.firma = 'Topstep'; const s3 = ak1RadarHtml();\n"
-      "ak3F.firma = ''; ak3F.id = 'u1'; const s4 = ak1RadarHtml(); ak3F.id = ''; ak3F.z = 'alle'; _fk1.darf = false; const s5 = ak1RadarHtml(); _fk1.darf = true;\n"
-      "_fk1.faelle[0].darf_abhaken = false; _fk1.faelle[5].darf_abhaken = true; _fk1.darf = false; const s6 = ak1RadarHtml(); _fk1.darf = true; delete _fk1.faelle[0].darf_abhaken; delete _fk1.faelle[5].darf_abhaken;\n"
+      "ak3F.firma = ''; ak3F.id = 'u1'; const s4 = ak1RadarHtml(); ak3F.id = ''; ak3F.z = 'alle'; _fk1.faelle.forEach(f => f.darf_abhaken = false); const s5 = ak1RadarHtml(); _fk1.faelle.forEach(f => delete f.darf_abhaken);\n"
+      "_fk1.faelle.forEach(f => f.darf_abhaken = false); _fk1.faelle[5].darf_abhaken = true; const s6 = ak1RadarHtml(); _fk1.faelle.forEach(f => delete f.darf_abhaken); delete _fk1.faelle[0].darf_abhaken; delete _fk1.faelle[5].darf_abhaken;\n"
       "ak3F.id = 'u9'; ak3F.firma = 'Weg GmbH'; ak3F.z = 'kaputt'; const s7 = ak1RadarHtml(); ak3F.id = ''; ak3F.firma = ''; ak3F.z = 'alle';\n"
       "const zr = ak1RadarZeilen().map(f => f.konto_id), ta = ak1Timer(_fk1.faelle[4]), z3 = ak1Zaehler3(_fk1.faelle.filter(f => f.frist_am));\n"
       "print(JSON.stringify({ n: n0, fall: fall0, kein: ak1Fall('alt'), t19: T(19), t5: T(5), t1: T(1), t0: T(0), tm: T(-46), tx: ak1Timer(null),\n"
@@ -269,7 +269,9 @@ check("Aktiv — Abo läuft · 1" in s("s3") and "…5005" in s("s3") and "…90
 check("Aktiv — Abo läuft · 1" in s("s4") and "…9001" in s("s4") and "…5005" not in s("s4"), "ID-Filter")
 check("data-wdl-abo-gekuendigt" not in s("s5") and "Admin-ID" not in s("s5") and "Geblowt — Abo läuft noch · 3" in s("s5"), "darf_abhaken false → kein Knopf, kein Admin-Hinweis")
 # Finn 02.12.2026: „Mach das Abhaken doch aus jeder einzelnen ID. Jede ID soll abhaken können.“ → je Fall darf_abhaken vor dem Feld der Antwort
-check('data-wdl-abo-gekuendigt="k1"' not in s("s6") and 'data-wdl-abo-gekuendigt="a2"' in s("s6") and s("s6").count('data-wdl-abo-gekuendigt="') == 1, "darf_abhaken je Fall schlägt das Feld der Antwort")
+check('data-wdl-abo-gekuendigt="k1"' not in s("s6") and 'data-wdl-abo-gekuendigt="a2"' in s("s6") and s("s6").count('data-wdl-abo-gekuendigt="') == 1, "darf_abhaken je Fall (AK3-B): Knopf nur, wo erlaubt")
+check("/konto/abo-kuendigen?alle=1&aktiv=1" in HTML and "_fk1.darf" not in HTML and "const ak1Darf = f => (f && typeof f.darf_abhaken === 'boolean') ? f.darf_abhaken : true" in HTML,
+      "Abfrage mit aktiv=1 (AK3-B); darf nur je Fall, ohne Feld (altes Backend) Knopf wie bisher")
 check('data-wdl-ak3="z" data-wert="alle"' in s("s1") and 'data-wdl-ak3="firma" data-wert="Topstep"' in s("s1") and "data-wdl-ak3-id" in s("s1") and 'adm-vl-chip is-on' in s("s1"),
       "Filter-Chips Zustand · Firma · ID im Chip-Muster")
 check("Geblowt — Abo läuft noch · 3" in s("s7") and "Keine Konten für diesen Filter" not in s("s7") and 'data-wdl-ak3="z" data-wert="geblowt"' in s("s7")
