@@ -189,6 +189,27 @@ def _fenster_info(hwnd):
     return titel, prozess, K.browser_art(prozess, _befehlszeile(pid.value) if pid.value else None)
 
 
+def browser_fenster():
+    """KA3c-Auflage 3: alle sichtbaren Hauptfenster von Browsern mit ihrer Art (Puls-Chrome / KI-Chrome / fremd / unklar) → [(art, prozess, titel)]."""
+    WNDENUM = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    u32.EnumWindows.argtypes = [WNDENUM, wt.LPARAM]
+    u32.IsWindowVisible.argtypes = [wt.HWND]
+    u32.GetWindow.argtypes, u32.GetWindow.restype = [wt.HWND, wt.UINT], wt.HWND
+    out = []
+
+    def je(h, _):
+        try:
+            if u32.IsWindowVisible(h) and not u32.GetWindow(h, 4) and _titel(h):       # GW_OWNER: nur Hauptfenster
+                t, p, a = _fenster_info(h)
+                if K.os_basis(p) in K.BROWSER_PROZESSE:
+                    out.append((a, p, t))
+        except Exception:
+            pass
+        return True
+    u32.EnumWindows(WNDENUM(je), 0)
+    return out
+
+
 def titel_vorn():
     return _titel(u32.GetForegroundWindow())
 

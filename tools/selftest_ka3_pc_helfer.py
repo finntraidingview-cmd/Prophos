@@ -130,6 +130,11 @@ def t_pruefen():
     check(not ok({"typ": "taste", "tasten": "F9"}), "F9 (MT5 neuer Auftrag) gesperrt")
     check(not ok({"typ": "taste", "tasten": "Umschalt+B"}), "Umschalt+B (TradingView Kaufen) gesperrt")
     check(ok({"typ": "taste", "tasten": "Strg+A"}) and ok({"typ": "taste", "tasten": "enter"}), "Strg+A / Enter erlaubt")
+    check(not ok({"typ": "taste", "tasten": "Strg+V"}) and not ok({"typ": "taste", "tasten": "ctrl+v"}) and not ok({"typ": "taste", "tasten": "Umschalt+Einfg"})
+          and not ok({"typ": "taste", "tasten": "ctrl+shift+v"}), "KA3c-Auflage 4: Einfügen (Strg+V, Umschalt+Einfg, Strg+Umschalt+V) ganz gesperrt")
+    t = K.browser_liste_text([("ki_browser", "C:\\x\\chrome.exe", "FundedNext"), ("puls_chrome", "chrome.exe", "NQ1! 27,241")])
+    check(t.startswith("Browser erkannt: ") and "puls_chrome · chrome.exe" in t and "ki_browser · chrome.exe" in t
+          and K.browser_liste_text([]) == "Browser erkannt: keiner offen", "KA3c-Auflage 3b: Log-Zeile mit der Browser-Art je Fenster")
     check(not ok({"typ": "taste", "tasten": "hyper+q"}), "unbekannte Taste verweigert")
     check(not ok({"typ": "url_oeffnen", "text": "http://x.de"}) and ok({"typ": "url_oeffnen", "text": "https://example.com/a"}),
           "url_oeffnen nur https")
@@ -256,6 +261,7 @@ class FakeIO:
         self.tot = False
         self.sperre_gehalten = []
         self.url = "app.fundednext.com/dashboard"
+        self.browser = [("puls_chrome", "chrome.exe", "NQ1! 27,241.25 ▼ −1.17% Nicht benannt"), ("ki_browser", "chrome.exe", "FundedNext – Dashboard")]
         self.ziel_beim_klick = None        # Fenster wechselt zwischen Prüfung und Klick (z. B. TopstepX schiebt sich davor)
         self.gesperrt, self.puls, self.pw = False, False, False
         self._mensch_at = 0.0
@@ -280,6 +286,7 @@ class FakeIO:
         return False, ""
     def wache_tot(self): return self.tot
     def adresse(self): return self.url
+    def browser_fenster(self): return list(self.browser)
     def eingabe_sperre(self):
         io = self
 
@@ -521,6 +528,26 @@ def t_protokoll():
               "KA3d: unter dem Ziel kein KI-Chrome → agent_fenster False, keine Adresse")
         att.stoppen()
 
+        # (KA3c-Auflage 3a/3b) Leerlauf: Panel arbeitet → Status „gesperrt (Puls/Panel …)“; Browser-Erkennung einmal und bei Änderung im Log
+        att = Attrappe("geheim-test", [])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        h.lauf(max_takte=2)
+        check(h.status == "KI-Helfer: wartet", "Leerlauf ohne Puls → wartet")
+        io.puls = True
+        h.lauf(max_takte=1)
+        check("gesperrt (Puls/Panel: Panel: TradingView" in h.status, f"Auflage 3a: Puls-Lauf im Leerlauf sichtbar als gesperrt ({h.status})")
+        io.puls = False
+        h.lauf(max_takte=1)
+        b_zeilen = [z for z in log if z.startswith("Browser erkannt")]
+        check(len(b_zeilen) == 1 and "puls_chrome" in b_zeilen[0] and "ki_browser" in b_zeilen[0],
+              "Auflage 3b: Browser-Erkennung einmal ins Log (nicht jeden Takt)")
+        io.browser.append(("browser_fremd", "chrome.exe", "Gmail"))
+        h.lauf(max_takte=1)
+        b_zeilen = [z for z in log if z.startswith("Browser erkannt")]
+        check(len(b_zeilen) == 2 and "browser_fremd" in b_zeilen[1], "Auflage 3b: neues Browser-Fenster → neue Log-Zeile")
+        att.stoppen()
+
         # (W3) Haken tot → Helfer stoppt
         att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])
         port = att.starten()
@@ -535,6 +562,10 @@ def t_protokoll():
         probe = json.load(open(os.path.join(HIER, "..", "pc-helfer", "schritte-probe.json"), encoding="utf-8"))
         check("set /p" in bat and '"PROBE"' in bat and "exit /b 1" in bat, "W4: Probe startet nur nach eingetipptem PROBE")
         check({p["aktion"]["typ"] for p in probe} <= {"foto", "maus_bewegen", "warten"}, "W4: Probe-Schritte ohne Klick/Tippen")
+        beob = open(os.path.join(HIER, "..", "pc-helfer", "start-ki-helfer-beobachten.bat"), encoding="utf-8").read()
+        leer = json.load(open(os.path.join(HIER, "..", "pc-helfer", "schritte-leer.json"), encoding="utf-8"))
+        check(leer == [] and "schritte-leer.json" in beob and "127.0.0.1:8799" in beob,
+              "Auflage 3a: Beobachten-Modus = Attrappe ohne Schritte (keine einzige Eingabe)")
         # Hinweis 6: backend aus der Datei nur lokal
         json.dump({"backend": "https://boese.example"}, open(os.path.join(ordner, "ki_helfer_config.json"), "w"))
         check(KH.cfg_lesen(ordner)["backend"] == KH.BACKEND, "Hinweis 6: fremde Backend-Adresse aus der Einstellung wird ignoriert")

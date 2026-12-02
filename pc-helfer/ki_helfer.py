@@ -130,6 +130,7 @@ class Helfer:
         self.stop_grund = None
         self._knopf_unten = None
         self._ziel = None
+        self._browser_stand = None
         self.schritte = 0
 
     # Zustand
@@ -370,13 +371,22 @@ class Helfer:
             self._status("fehler", grund=str(e))
             return K.gestreut(K.ABHOLEN_FEHLER_S, self.rnd)
         self._frei_merken(antwort)
+        self._browser_loggen()
         schritt = (antwort or {}).get("schritt")
         if not self.frei:
             self._status("gesperrt", grund=self.frei_grund)
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
         if not schritt:
             self._mensch_nachziehen()
-            self._status("mensch" if self.mensch_bis > self.uhr() else "wartet")
+            if self.mensch_bis > self.uhr():
+                self._status("mensch")
+            else:
+                # KA3c-Auflage 3a: im Leerlauf sichtbar „gesperrt“, solange Puls/Panel arbeitet (Panel-Tür) — zum Belegen bei der Probe
+                try:
+                    laeuft, grund = self.io.puls_laeuft()
+                except Exception as e:
+                    laeuft, grund = True, f"nicht prüfbar ({type(e).__name__})"
+                self._status("gesperrt", grund="Puls/Panel: " + str(grund or "")[:50]) if laeuft else self._status("wartet")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
         sid, aktion = schritt.get("id"), schritt.get("aktion") or {}
         self._status("arbeitet", auftrag=f"{sid} · {aktion.get('typ')}")
@@ -421,6 +431,17 @@ class Helfer:
             self.frei, self.frei_at = False, self.uhr()
             self._status("fehler", grund=f"Melden: {e}")
 
+    def _browser_loggen(self):
+        """KA3c-Auflage 3b: welches Chrome hält der Helfer für das Puls-Chrome, welches für das KI-Chrome? Beim Start und bei jeder Änderung ins Log."""
+        try:
+            liste = self.io.browser_fenster()
+        except Exception as e:
+            liste = [("unbekannt", "", f"Liste nicht lesbar ({type(e).__name__})")]
+        stand = sorted((str(a), str(p).lower()) for a, p, _ in liste)
+        if stand != self._browser_stand:
+            self._browser_stand = stand
+            self.log(K.browser_liste_text(liste))
+
     @staticmethod
     def _kurz(a):
         t = a.get("typ")
@@ -462,6 +483,7 @@ class WindowsIO:
     def fenster_bei(self, x, y): return self.W.fenster_bei(x, y)
     def fokus_art(self): return self.W.fokus_art()
     def adresse(self): return self.W.adresse_ki_chrome()
+    def browser_fenster(self): return self.W.browser_fenster()
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
     def eingabe_sperre(self): return self.W.EingabeSperre()

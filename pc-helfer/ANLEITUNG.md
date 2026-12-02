@@ -1,13 +1,13 @@
 # KI-Helfer Version 0: Test am PC von Finn
 
-Stand 02.12.2026 (KA3, Version 0.4.0).
+Stand 02.12.2026 (KA3, Version 0.4.1).
 
 **Was es ist:** ein kleines Programm auf dem Windows-PC. Es macht Bildschirmfotos und bewegt die echte Maus und Tastatur, aber nur genau den einen Schritt, den Prophos gerade schickt. Es denkt nicht selbst und kennt keine Firmen.
 
 **Was es nicht kann:**
 - Es klickt und tippt nie in Handels-Fenstern: TopstepX, MetaTrader 5 (ganzes Programm), TradingView (auch Chart-Tabs wie „NQ1! 27,238 ▼ …“). Geprüft wird am Fenster vorn und am Fenster unter dem Mauszeiger, nach Titel, Programmname und Browser-Profil.
 - Es drückt keine Handels-Tasten (F9, Umschalt+B/S, Alt+B/S, Strg+B/S).
-- Es tippt nicht (auch kein Einfügen per Taste), wenn ein Passwort-, Code- oder Kartenfeld aktiv ist.
+- Es tippt nicht, wenn ein Passwort-, Code- oder Kartenfeld aktiv ist. **Einfügen (Strg+V, Umschalt+Einfg) ist immer gesperrt**, denn die Zwischenablage kann Zugangsdaten enthalten.
 - **Browser:** Klicken und Tippen geht nur im eigenen KI-Chrome (Profil `%LOCALAPPDATA%\Prophos\ki-chrome`). Das **Puls-Chrome ist ganz gesperrt**, egal welcher Tab vorn ist; erkannt wird es am Profil bzw. am Debug-Port 9333, nicht am Titel. Jedes andere Browser-Fenster und jedes Fenster, das sich nicht sicher zuordnen lässt, ist ebenfalls gesperrt.
 - **Adressen** öffnet er nur im KI-Chrome und nie TradingView, TopstepX, Tradovate, Fusion oder MetaTrader.
 - **Tippen:** höchstens 60 Zeichen je Schritt, kein Enter und kein Tab im Text (dafür gibt es eine eigene Taste).
@@ -33,16 +33,41 @@ git -C /Applications/Prophos archive --format=zip -o "$HOME/Desktop/ki-helfer.zi
 
 Der Helfer liest den Schlüssel dieses PCs selbst aus `C:\mt5-copier` (`code_token.txt` und `pc_id.json`). Beide Dateien sind auf diesem PC schon da. Du musst nichts eintippen.
 
-## 2. Probe ohne Prophos (geht schon heute)
+## 2. Probe unter Aufsicht: Reihenfolge
 
-Die Probe macht nur Fotos und bewegt die Maus an ein paar Stellen. Sie **klickt nicht und tippt nicht**.
+Der Prüfer hat die Probe nur **unter Aufsicht und in einer Trade-Lücke** freigegeben. Die Schritte bitte genau in dieser Reihenfolge, und erst zum nächsten, wenn der vorige stimmt. Wenn etwas nicht wie beschrieben aussieht: aufhören, `ki_helfer.log` an den Master schicken.
 
-1. In Prophos prüfen: In der nächsten Stunde steht kein Start auf diesem PC. Panel und Puls **pausieren, nicht beenden** (ohne Panel macht der Helfer nichts). Das Puls-Chrome minimieren und ein harmloses Fenster maximiert nach vorn holen, z. B. den Editor; über dem Puls-Chrome bewegt der Helfer die Maus nicht.
-2. Im Ordner `C:\mt5-copier\pc-helfer` **`start-ki-helfer-probe.bat`** doppelklicken und auf die Frage **PROBE** eintippen.
-3. Es öffnen sich ein schwarzes Fenster „KI-Helfer Attrappe“ und oben rechts ein kleines Fenster **„Prophos KI-Helfer“**.
-4. Die Maus fährt jetzt in ruhigen, leicht geschwungenen Bögen an 4 Stellen. **Die Maus dabei nicht anfassen.** Sobald du sie bewegst, bricht der Helfer ab und zeigt „Pause — Mensch am PC“. Das ist gewollt.
-5. **Fertig, wenn** im kleinen Fenster „KI-Helfer: wartet“ steht und in `ki_helfer.log` 7 Zeilen „Schritt probe-… ok“ stehen.
-6. Danach das kleine Fenster schließen. Damit stoppt der Helfer. Das schwarze Attrappe-Fenster auch schließen.
+### 2a. Nur beobachten (Helfer gibt nichts ein): Puls-Erkennung belegen
+Hier laufen Panel und Puls **normal** weiter.
+1. `start-ki-helfer-beobachten.bat` doppelklicken. Oben rechts erscheint das kleine Fenster „Prophos KI-Helfer“. Der Helfer bewegt in diesem Modus **nichts**.
+2. In `ki_helfer.log` (im Helfer-Ordner, mit dem Editor öffnen) steht eine Zeile **„Browser erkannt: …“**. Prüfen:
+   - Das Puls-Chrome (das mit TradingView) steht dort als **puls_chrome**.
+   - Ein normales Chrome, falls offen, steht als **browser_fremd**.
+   - Später das KI-Chrome als **ki_browser** (siehe 2c). Öffnet oder schließt sich ein Browser-Fenster, kommt eine neue Zeile.
+3. In Prophos für ein Konto **dieses PCs** einmal „↻ Balance lesen“ drücken. Solange Puls liest, muss im kleinen Fenster **„KI-Helfer: gesperrt (Puls/Panel: …)“** stehen, danach wieder „wartet“.
+   - Steht auch ohne Puls-Lauf oft „gesperrt“, ist das kein Fehler: Das Panel meldet jeden laufenden Auftrag.
+4. Das kleine Fenster schließen und das schwarze Attrappe-Fenster auch schließen.
+
+### 2b. Not-Aus und „Mensch am PC“ belegen (Maus bewegt sich nur, kein Klick)
+1. In Prophos prüfen: In der nächsten Stunde steht **kein Start** auf diesem PC. Sonst Puls für diesen PC pausieren.
+   - Panel **nicht beenden**, sonst macht der Helfer nichts.
+   - Das Puls-Chrome minimieren und den **Editor** maximiert nach vorn holen; über dem Puls-Chrome bewegt der Helfer die Maus nicht.
+2. `start-ki-helfer-probe.bat` doppelklicken und auf die Frage **PROBE** eintippen. Die Maus fährt in ruhigen Bögen an 4 Stellen.
+3. Belegen, dass jeder dieser Wege den Helfer stoppt (jedes Mal die Probe neu starten):
+   - **Pause** oder **F12** dreimal schnell drücken → kleines Fenster „gestoppt (Not-Aus-Taste)“, die Maus steht.
+   - Das **kleine Fenster schließen** → der Helfer endet.
+   - Die eigene Maus kurz bewegen → „Pause — Mensch am PC“.
+   - **Über Parsec** die Maus bewegen und eine Taste drücken → ebenfalls „Pause — Mensch am PC“.
+4. **Fertig, wenn** alle vier Wege gestoppt bzw. pausiert haben und im Log je Weg eine Zeile steht.
+
+### 2c. Erste Klicks (erst wenn die Prophos-Sperre live ist)
+Das geht erst, wenn Slave 1 die Prophos-Türen gebaut hat **und** Prophos den PC frei meldet (kein Trade, kein Start in 45 min).
+- **Erlaubt:** Fotos, Mausbewegung, **Klick nur im KI-Chrome** und **Tippen nur im Editor** (Notepad).
+- **Kein Tippen im Browser** in dieser Probe. Einfügen (Strg+V) ist ohnehin immer gesperrt.
+- Du sitzt dabei und hast die Hand an **Pause/F12**.
+- Der Helfer läuft dann mit `start-ki-helfer.bat`, nicht mit der Probe-Datei.
+
+Ohne Aufsicht darf der Helfer erst laufen, wenn das Panel seine Eingabe-Sperre kennt (getrennter Auftrag, noch nicht gebaut).
 
 ## 3. Echter Betrieb mit Prophos (erst wenn Slave 1 die Türen gebaut hat)
 
@@ -73,7 +98,7 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
 - `C:\mt5-copier\pc-helfer\ki_helfer.log`: jede Zeile mit Uhrzeit. Was getippt wurde, steht nie darin, nur die Zahl der Zeichen. Der Schlüssel steht nie darin.
 - Einstellungen (optional): `ki_helfer_config.json` im Helfer-Ordner. Damit lassen sich weitere gesperrte Fenstertitel und Tasten **hinzufügen**. Die festen Sperren kann man damit nicht abschalten.
 
-## 6. Bekannte Lücken (Stand 0.3.0)
+## 6. Bekannte Lücken (Stand 0.4.1)
 - **Puls weiß nichts vom Helfer.** Der Helfer prüft vor jedem Eingabe-Ereignis, ob das Panel arbeitet. Startet Puls genau in den Millisekunden zwischen Prüfung und Eingabe, laufen beide kurz gleichzeitig.
   - Schließen kann das nur das Panel: Es müsste vor jedem TradingView-Lauf die Sperre `Local\ProphosKiEingabe` prüfen, die der Helfer während seiner Eingaben hält, so wie heute die Echo-Tipp-Sperre. Das ist getrennt beauftragt.
   - Bis dahin: Ohne Prophos-Freigabe („kein Start in Kürze“) läuft nichts.

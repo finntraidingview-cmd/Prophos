@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -64,13 +64,14 @@ GESPERRTE_HOSTS = ("tradingview.com", "topstepx.com", "tradovate.com", "fusionma
 GEHEIM_FOKUS = ("password", "passwort", "kennwort", "kreditkarte", "card", "cc", "otp", "code")
 
 # Tasten, die der Helfer nie drückt: Handels-Kürzel (MT5 F9 = neuer Auftrag; TradingView Umschalt+B/S, Alt+B/S = Kaufen/Verkaufen)
-GESPERRTE_TASTEN_FEST = ("f9", "shift+b", "shift+s", "alt+b", "alt+s", "ctrl+b", "ctrl+s")
+# KA3c-Auflage 4: Einfügen (Strg+V, Umschalt+Einfg) ganz gesperrt — die Zwischenablage kann Zugangsdaten enthalten
+GESPERRTE_TASTEN_FEST = ("f9", "shift+b", "shift+s", "alt+b", "alt+s", "ctrl+b", "ctrl+s", "ctrl+v", "shift+insert", "ctrl+shift+v")
 
 VK = {
     "enter": 0x0D, "return": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B, "backspace": 0x08, "delete": 0x2E, "entf": 0x2E,
     "space": 0x20, "leer": 0x20, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "hoch": 0x26, "runter": 0x28, "links": 0x25,
     "rechts": 0x27, "home": 0x24, "pos1": 0x24, "end": 0x23, "ende": 0x23, "pageup": 0x21, "pagedown": 0x22, "bildauf": 0x21,
-    "bildab": 0x22, "ctrl": 0x11, "strg": 0x11, "alt": 0x12, "shift": 0x10, "umschalt": 0x10, "win": 0x5B,
+    "bildab": 0x22, "insert": 0x2D, "einfg": 0x2D, "ctrl": 0x11, "strg": 0x11, "alt": 0x12, "shift": 0x10, "umschalt": 0x10, "win": 0x5B,
 }
 for _i in range(1, 13):
     VK[f"f{_i}"] = 0x6F + _i
@@ -78,7 +79,8 @@ for _c in "abcdefghijklmnopqrstuvwxyz0123456789":
     VK[_c] = ord(_c.upper())
 MODIFIKATOREN = {"ctrl", "strg", "alt", "shift", "umschalt", "win"}
 _KANON = {"strg": "ctrl", "umschalt": "shift", "return": "enter", "escape": "esc", "entf": "delete", "leer": "space", "hoch": "up",
-          "runter": "down", "links": "left", "rechts": "right", "pos1": "home", "ende": "end", "bildauf": "pageup", "bildab": "pagedown"}
+          "runter": "down", "links": "left", "rechts": "right", "pos1": "home", "ende": "end", "bildauf": "pageup", "bildab": "pagedown",
+          "einfg": "insert"}
 
 
 def gestreut(spanne, rnd=None):
@@ -502,6 +504,14 @@ class NotAusTaste:
         z = [x for x in self.zeiten.get(name, []) if t - x <= self.fenster_s] + [t]
         self.zeiten = {name: z}
         return len(z) >= self.n
+
+
+def browser_liste_text(fenster):
+    """REIN RECHNEND (KA3c-Auflage 3): Log-Zeile, welches Browser-Fenster der Helfer wofür hält — [(art, prozess, titel)] → Text."""
+    if not fenster:
+        return "Browser erkannt: keiner offen"
+    teile = [f"{a or '?'} · {os_basis(p) or '?'} · „{str(t or '')[:40]}“" for a, p, t in sorted(fenster, key=lambda x: (str(x[0]), str(x[2])))]
+    return "Browser erkannt: " + " | ".join(teile)
 
 
 # ── Status-Zeile ─────────────────────────────────────────────────────────────
