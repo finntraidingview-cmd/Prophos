@@ -81,7 +81,27 @@ P = [po("p-x", "Topstep", 1000, "2026-11-01")]
 zf = lambda d, b=1000: AZ.payout_suche([{"i": 0, "datum": d, "betrag": b, "text": "topstep"}], P, 0.86, WEGE)
 pruef("Tag der Anfrage und +21 Tage zählen", len(zf("2026-11-01")["auto"]) == 1 and len(zf("2026-11-22")["auto"]) == 1)
 pruef("vor der Anfrage und +22 Tage → nichts", zf("2026-10-31") == {"auto": [], "vorschlaege": []} and zf("2026-11-23") == {"auto": [], "vorschlaege": []})
-pruef("−7 % zählt, −8 % nicht", len(zf("2026-11-05", 930)["auto"]) == 1 and zf("2026-11-05", 920) == {"auto": [], "vorschlaege": []})
+pruef("−2,5 % automatisch, −7 % nur Vorschlag, −8 % nichts", len(zf("2026-11-05", 975)["auto"]) == 1
+      and zf("2026-11-05", 930)["auto"] == [] and len(zf("2026-11-05", 930)["vorschlaege"]) == 1 and zf("2026-11-05", 920) == {"auto": [], "vorschlaege": []})
+
+# (5b) Prüfer-Stopp 02.12.2026: Kauf-Prozessoren nie automatisch, enge Toleranz
+AP = [po("p-ap", "Apex Trader", 2000, "2026-11-01")]
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2100, "text": "PayPal Europe", "gegenseite": "PAYPAL"}], AP, 0.86, WEGE)
+pruef("PayPal-Eingang 2.100 € ↔ Apex-Payout 2.000 € → nur Vorschlag (text_art prozessor)", e["auto"] == [] and len(e["vorschlaege"]) == 1
+      and e["vorschlaege"][0]["text_art"] == "prozessor")
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2000, "text": "PAYPAL *STRIPE"}], AP, 0.86, WEGE)
+pruef("PayPal/Stripe auf den Cent → trotzdem nur Vorschlag", e["auto"] == [] and len(e["vorschlaege"]) == 1)
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2100, "text": "APEX TRADER FUNDING"}], AP, 0.86, WEGE)
+pruef("5 % Abweichung bei gleicher Währung, Firmenwort → nur Vorschlag", e["auto"] == [] and len(e["vorschlaege"]) == 1)
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 1990, "text": "Rise Works Inc"}], AP, 0.86, WEGE)
+pruef("Auszahlungsdienst (Rise) + 0,5 % → automatisch", len(e["auto"]) == 1 and e["auto"][0]["text_art"] == "dienst")
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2440, "waehrung": "USD", "text": "APEX"}], AP, 0.86, WEGE)
+pruef("über den Kurs: USD 2.440 × 0,86 = 2.098 € (4,9 %) + Firmenwort → automatisch", len(e["auto"]) == 1)
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2440, "waehrung": "USD", "text": "PAYPAL"}], AP, 0.86, WEGE)
+pruef("über den Kurs mit PayPal → nur Vorschlag", e["auto"] == [] and len(e["vorschlaege"]) == 1)
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2000, "text": "apex payout"},
+                     {"i": 1, "datum": "2026-11-11", "betrag": 2010, "text": "PAYPAL"}], AP, 0.86, WEGE)
+pruef("Firmenwort-Zeile + PayPal-Zeile auf denselben Payout → mehrdeutig, nichts automatisch", e["auto"] == [] and len(e["vorschlaege"]) == 2)
 
 # (6) Währungen: USD-Zeile gegen EUR-Payout über Kurs, Kartenzahlung über Originalbetrag
 e = AZ.payout_suche([{"i": 0, "datum": "2026-11-05", "betrag": 1163, "waehrung": "USD", "text": "TOPSTEP"}], P, 0.86, WEGE)
@@ -104,6 +124,7 @@ DB = {
     "zahlungsmittel": [{"id": ZID, "user_id": U, "waehrung": "EUR", "bank_konto_id": KID, "aktiv": True, "art": "konto"}],
     "pending_payouts": [dict(MIKE[4], user_id=U, received_tx_id="tx-1"), dict(SIMON[0], user_id=U)],
     "payout_wege": [{"firma": f, "weg": w} for f, w in WEGE.items()],
+    "transactions": [{"id": "tx-1", "kind": "payout", "zahlungsmittel_id": "z-vorher"}],
 }
 upd = []
 
@@ -152,6 +173,16 @@ upd.clear()
 e = AZ.payout_treffer(a, anwenden=True)
 pruef("IO zweiter Lauf: Zeile belegt → kein zweiter Payout darauf, nichts geschrieben",
       upd == [] and e["auto"] == [] and all(t["i"] != 0 for t in e["vorschlaege"]))
+m = (a.get("vorschlag") or {}).get("payout_auto") or []
+pruef("IO: Merker am Auszug (vorschlag.payout_auto) mit Vorwert der Payout-Buchung",
+      len(m) == 1 and m[0]["pending_id"] == MIKE[4]["id"] and m[0]["tx_id"] == "tx-1" and m[0]["tx_zm_vorher"] == "z-vorher")
+pruef("IO Rücknahme: payout_tx_vorher → Vorwert z-vorher, Merker verbraucht, zweite Rücknahme → leer",
+      AZ.payout_tx_vorher(MIKE[4]["id"]) == "z-vorher" and DB["bank_auszuege"][0]["vorschlag"]["payout_auto"] == []
+      and AZ.payout_tx_vorher(MIKE[4]["id"]) is None)
+src = open(os.path.join(os.path.dirname(AZ.__file__), "zahlungsmittel_app.py"), encoding="utf-8").read()
+zur = src.split('if body.get("zurueck") is True:')[1].split("return jsonify")[0]
+pruef("Rücknahme-Weg (payout-bank zurueck) setzt die Payout-Buchung auf payout_tx_vorher(pid), nicht fest auf leer",
+      "bank_auszug.payout_tx_vorher(pid)" in zur and '{"zahlungsmittel_id": None}' not in zur)
 pruef("IO: ungelesener Auszug → None", AZ.payout_treffer(dict(a, status="fehler")) is None)
 
 print("\nALLES GRÜN" if not fehler else f"\n{len(fehler)} FEHLER")

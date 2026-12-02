@@ -888,7 +888,9 @@ def registrieren(app, ns, bank_app):
                 hinweis = ""
                 if p.get("received_tx_id"):
                     try:
-                        A["sb_update"]("transactions", {"id": f"eq.{p['received_tx_id']}", "kind": "eq.payout"}, {"zahlungsmittel_id": None})
+                        # FI7-Nachbesserung: hat die Payout-Suche (Stufe 3) den Eingang automatisch gesetzt, kommt der Vorwert zurück (sonst leer)
+                        A["sb_update"]("transactions", {"id": f"eq.{p['received_tx_id']}", "kind": "eq.payout"},
+                                       {"zahlungsmittel_id": bank_auszug.payout_tx_vorher(pid)})
                     except Exception as e:
                         hinweis = f"Payout-Buchung behält ihr Zahlungsmittel ({type(e).__name__})"   # wie beim Setzen: der Eingang ist trotzdem weg
                 return jsonify({"ok": True, "zurueck": True, "hinweis": hinweis})

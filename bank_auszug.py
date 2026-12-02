@@ -736,7 +736,10 @@ def _stand_fortschreiben(auszug_id=None, a=None, schreiben=True):
 # genau die Fälle, die „✓ auf Bank“ (PATCH /admin/zahlungsmittel/payout-bank) auch von Hand setzen und mit {zurueck:true} zurücknehmen kann.
 # Alles andere ist ein Vorschlag (ein Klick = derselbe PATCH). Nie zwei Payouts auf eine Buchung: Zeilen, auf die schon ein Payout zeigt
 # (gleiches Zahlungsmittel, gleicher Tag, Betrag ±7 %), sind belegt. Beträge werden nie umgebucht — nur Zuordnung/Ankunftstag.
-PAYOUT_SUCH_TOL = 0.07
+PAYOUT_SUCH_TOL = 0.07          # Vorschlag
+PAYOUT_AUTO_TOL = 0.03          # Prüfer-Stopp 02.12.2026: automatisch bei gleicher Währung/Originalbetrag nur ≤ 3 % (Mike 2.271 → 2.250 = 0,9 %)
+PAYOUT_AUTO_TOL_KURS = 0.07     # … über den Tageskurs umgerechnet ≤ 7 %
+PAYOUT_DIENSTE = ("rise", "deel", "wise")   # echte Auszahlungsdienste — Kauf-Prozessoren (stripe/paypal/checkout …) machen nur Vorschläge
 PAYOUT_SUCH_TAGE = 21
 PAYOUT_SUCH_STATUS = ("pending", "approved", "received")
 
@@ -745,8 +748,21 @@ def _anfrage_tag(p):
     return str(p.get("requested_at") or p.get("created_at") or "")[:10] or None
 
 
+def text_art(text, firma):
+    """REIN: woran der Buchungstext den Payout erkennt → 'firma' (Firmenwort) · 'dienst' (Rise/Deel/Wise) · 'prozessor' (Kauf-Zahlungsdienst wie
+    PayPal/Stripe — passt zu jeder Firma, daher nie automatisch) · None."""
+    t = str(text or "").lower()
+    if any(w in re.sub(r"[^a-z0-9]", "", t) for w in firmen_woerter(firma)):
+        return "firma"
+    wort = lambda p: re.search(r"(?<![a-z0-9])" + re.escape(p) + r"(?![a-z0-9])", t)
+    if any(wort(p) for p in PAYOUT_DIENSTE):
+        return "dienst"
+    return "prozessor" if any(wort(p) for p in PROZESSOREN) else None
+
+
 def _betrag_passt(z, p, fx, tol=PAYOUT_SUCH_TOL):
-    """→ relative Abweichung (0 … tol) oder None. Gleiche Währung direkt, Originalbetrag (Kartenzahlung) direkt, sonst über € umgerechnet."""
+    """→ (relative Abweichung 0 … tol, ueber_kurs) oder None. Gleiche Währung direkt, Originalbetrag (Kartenzahlung) direkt, sonst über €
+    umgerechnet (ueber_kurs=True)."""
     pb, pw = abs(float(K._num(p.get("amount")))), str(p.get("currency") or "EUR").upper()
     if not pb:
         return None
@@ -762,9 +778,9 @@ def _betrag_passt(z, p, fx, tol=PAYOUT_SUCH_TOL):
         if ze is None or pe is None or not pe:
             return None
         rel = abs(ze - pe) / pe
-        return round(rel, 6) if rel <= tol else None
+        return (round(rel, 6), True) if rel <= tol else None
     rel = min(abs(b - pb) / pb for b in kand)
-    return round(rel, 6) if rel <= tol else None
+    return (round(rel, 6), False) if rel <= tol else None
 
 
 def payout_suche(zeilen, payouts, fx_usd_eur=0.86, wege=None, belegt=(), tol=PAYOUT_SUCH_TOL, tage=PAYOUT_SUCH_TAGE):
@@ -788,27 +804,31 @@ def payout_suche(zeilen, payouts, fx_usd_eur=0.86, wege=None, belegt=(), tol=PAY
             at = _tag(_anfrage_tag(p))
             if not (at <= zt <= at + timedelta(days=tage)):
                 continue
-            rel = _betrag_passt(z, p, fx_usd_eur, tol)
-            if rel is None:
+            bp = _betrag_passt(z, p, fx_usd_eur, tol)
+            if bp is None:
                 continue
-            paare.append((z, p, rel, text_passt(text, p.get("account_firm")), text))
+            ta = text_art(text, p.get("account_firm"))
+            # stark = darf automatisch: Firmenwort/Auszahlungsdienst UND enge Toleranz (≤ 3 % direkt, ≤ 7 % nur über den Kurs)
+            stark = ta in ("firma", "dienst") and bp[0] <= (PAYOUT_AUTO_TOL_KURS if bp[1] else PAYOUT_AUTO_TOL)
+            paare.append((z, p, bp[0], ta is not None, text, ta, stark))
     # eindeutig zählt unter den Paaren mit passendem Text (der Text unterscheidet „apex payout“ 1.783 von Topstep 1.830); ein Paar, das nur über
-    # den Betrag passt, bleibt Vorschlag — und entfällt, wenn seine Zeile oder sein Payout schon automatisch vergeben ist
+    # den Betrag oder einen Kauf-Prozessor passt, bleibt Vorschlag — und entfällt, wenn seine Zeile oder sein Payout schon automatisch vergeben ist.
+    # Prüfer-Stopp 02.12.2026: ein Prozessor-/Betrags-Paar auf derselben Zeile bzw. demselben Payout macht das starke Paar mehrdeutig
     je_zeile, je_payout = {}, {}
-    for z, p, rel, tp, _ in paare:
+    for z, p, rel, tp, *_ in paare:
         if tp:
             je_zeile[z["i"]] = je_zeile.get(z["i"], 0) + 1
             je_payout[str(p["id"])] = je_payout.get(str(p["id"]), 0) + 1
-    def _auto_ok(z, p, tp):
-        return (tp and je_zeile.get(z["i"]) == 1 and je_payout.get(str(p["id"])) == 1 and p.get("status") == "received"
+    def _auto_ok(z, p, stark):
+        return (stark and je_zeile.get(z["i"]) == 1 and je_payout.get(str(p["id"])) == 1 and p.get("status") == "received"
                 and wege.get(str(p.get("account_firm") or "").strip()) == "bank")
-    auto_i = {z["i"] for z, p, _, tp, _ in paare if _auto_ok(z, p, tp)}
-    auto_p = {str(p["id"]) for z, p, _, tp, _ in paare if _auto_ok(z, p, tp)}
+    auto_i = {z["i"] for z, p, *_r, stark in paare if _auto_ok(z, p, stark)}
+    auto_p = {str(p["id"]) for z, p, *_r, stark in paare if _auto_ok(z, p, stark)}
     auto, vor = [], []
-    for z, p, rel, tp, text in sorted(paare, key=lambda x: (x[0]["i"], 0 if x[3] else 1, x[2], str(x[1]["id"]))):
+    for z, p, rel, tp, text, ta, stark in sorted(paare, key=lambda x: (x[0]["i"], 0 if x[6] else 1 if x[3] else 2, x[2], str(x[1]["id"]))):
         bank = wege.get(str(p.get("account_firm") or "").strip()) == "bank"
         erhalten = p.get("status") == "received"
-        eindeutig = _auto_ok(z, p, tp)
+        eindeutig = _auto_ok(z, p, stark)
         if not eindeutig and (z["i"] in auto_i or str(p["id"]) in auto_p):
             continue
         grund = ("" if bank and erhalten else
@@ -817,9 +837,32 @@ def payout_suche(zeilen, payouts, fx_usd_eur=0.86, wege=None, belegt=(), tol=PAY
              "waehrung": str(z.get("waehrung") or "EUR").upper(), "text": text[:160], "firma": p.get("account_firm") or "",
              "konto": p.get("account_name") or "", "payout_betrag": abs(float(K._num(p.get("amount")))),
              "payout_waehrung": str(p.get("currency") or "EUR").upper(), "status": p.get("status"),
-             "abweichung_pct": round(100 * rel, 1), "text_passt": tp, "bestaetigbar": bank and erhalten, "grund": grund}
+             "abweichung_pct": round(100 * rel, 1), "text_passt": tp, "text_art": ta, "bestaetigbar": bank and erhalten, "grund": grund}
         (auto if eindeutig else vor).append(t)
     return {"auto": auto, "vorschlaege": vor}
+
+
+def payout_tx_vorher(pending_id):
+    """Rücknahme eines automatischen Treffers (PATCH /admin/zahlungsmittel/payout-bank {zurueck:true}): Zahlungsmittel, das die Payout-Buchung
+    VOR dem automatischen Setzen hatte (Merker am Auszug, vorschlag.payout_auto). Der Merker wird dabei verbraucht. Kein Merker/Fehler → None
+    (= bisheriges Verhalten: Zahlungsmittel leer)."""
+    try:
+        pid = str(pending_id)
+        rows = K._sb("GET", "bank_auszuege", {"select": "id,vorschlag",
+                                              "vorschlag": 'cs.{"payout_auto":[{"pending_id":"' + pid.replace('"', '') + '"}]}'}) or []
+        for r in rows:
+            v = dict(r.get("vorschlag") or {})
+            liste = list(v.get("payout_auto") or [])
+            treffer = [m for m in liste if str(m.get("pending_id")) == pid]
+            if not treffer:
+                continue
+            m = treffer[-1]
+            v["payout_auto"] = [x for x in liste if x is not m]
+            A["sb_update"]("bank_auszuege", {"id": f"eq.{r['id']}"}, {"vorschlag": v})
+            return m.get("tx_zm_vorher")
+    except Exception as e:
+        print(f"[bank-auszug] ⚠️ Payout-Vorwert: {type(e).__name__}", flush=True)
+    return None
 
 
 def _payout_wege_lesen():
@@ -872,7 +915,7 @@ def payout_lage(a):
             if z["i"] in belegt or str(zm_je[z["waehrung"]]["id"]) != str(p["bank_zahlungsmittel_id"]) \
                     or str(z.get("datum"))[:10] != str(p["bank_angekommen_at"])[:10] or float(z.get("betrag") or 0) <= 0:
                 continue
-            if _betrag_passt(z, p, fx) is not None:
+            if _betrag_passt(z, p, fx) is not None:   # (rel, ueber_kurs) — weite Toleranz: lieber belegt als doppelt
                 belegt.add(z["i"])
                 break
     return zeilen, payouts, _payout_wege_lesen(), belegt, zm_je, uid
@@ -895,6 +938,7 @@ def payout_treffer(a, anwenden=False):
         if anwenden:
             p_je = {str(p["id"]): p for p in payouts}
             jetzt = datetime.now(timezone.utc).isoformat()
+            merker = []
             for t in erg["auto"]:
                 # bedingt: nur solange noch kein Eingang steht (zwei Importe gleichzeitig → der zweite schreibt nichts)
                 if not A["sb_update"]("pending_payouts", {"id": f"eq.{t['pending_id']}", "bank_angekommen_at": "is.null", "status": "eq.received"},
@@ -903,12 +947,27 @@ def payout_treffer(a, anwenden=False):
                     continue
                 t["gesetzt"] = True
                 tx = p_je[t["pending_id"]].get("received_tx_id")
+                m = {"pending_id": t["pending_id"], "datum": t["datum"], "zahlungsmittel_id": t["zahlungsmittel_id"], "at": jetzt, "tx_id": None,
+                     "tx_zm_vorher": None}
                 if tx:
                     try:
-                        A["sb_update"]("transactions", {"id": f"eq.{tx}", "kind": "eq.payout"}, {"zahlungsmittel_id": t["zahlungsmittel_id"]})
+                        alt = (K._sb("GET", "transactions", {"select": "id,zahlungsmittel_id", "id": f"eq.{tx}", "kind": "eq.payout"}) or [None])[0]
+                        if alt is not None:
+                            # Prüfer-Stopp: Vorwert merken — die Rücknahme (payout-bank zurueck) stellt ihn wieder her (payout_tx_vorher)
+                            m["tx_id"], m["tx_zm_vorher"] = str(tx), (str(alt["zahlungsmittel_id"]) if alt.get("zahlungsmittel_id") else None)
+                            A["sb_update"]("transactions", {"id": f"eq.{tx}", "kind": "eq.payout"}, {"zahlungsmittel_id": t["zahlungsmittel_id"]})
                     except Exception as e:
                         print(f"[bank-auszug] ⚠️ Payout-Buchung Zahlungsmittel: {type(e).__name__}", flush=True)
+                merker.append(m)
                 print(f"[bank-auszug] Payout {t['pending_id'][:8]} automatisch angekommen am {t['datum']} ({t['firma']} {t['payout_betrag']})", flush=True)
+            if merker and a.get("id"):
+                try:   # Merker am Auszug (jsonb vorschlag.payout_auto, ohne neue Spalte)
+                    v = dict(a.get("vorschlag") or {})
+                    v["payout_auto"] = list(v.get("payout_auto") or []) + merker
+                    A["sb_update"]("bank_auszuege", {"id": f"eq.{a['id']}"}, {"vorschlag": v})
+                    a["vorschlag"] = v
+                except Exception as e:
+                    print(f"[bank-auszug] ⚠️ Payout-Merker: {type(e).__name__}", flush=True)
         return erg
     except Exception as e:
         print(f"[bank-auszug] ⚠️ Payout-Suche: {type(e).__name__}", flush=True)
