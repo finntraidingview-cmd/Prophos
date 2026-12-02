@@ -29,8 +29,8 @@ update public.funded_cfd_plan_regeln
    and exists (select 1 from jsonb_array_elements(firmen) f where f->'namen' ?| array['blueguardian', 'tradeifycfd'] and coalesce((f->>'an')::boolean, false));
 
 -- ═══ 3) Geplante BG-/TCFD-Pläne aller Unternehmen herausnehmen (sichern, dann löschen mit Guard) ═══
--- Nur status 'planned', nie gestartet, kein Claim, nie an Orbit gesendet; Fusion-Hedge steht in derselben Zeile. Stand beim Schreiben 56–57 Pläne
--- (HT 34, Emin 22 inkl. 2 Funded-CFD-Pläne ohne Startzeit: Artur BG …9110, Emin BG …7100). Sicherung mit RLS (nur Service-Key).
+-- Nur status 'planned', nie gestartet, kein Claim, nie an Orbit gesendet; Fusion-Hedge steht in derselben Zeile. Stand beim Schreiben 57 Pläne
+-- (HT 38, Emin 19 inkl. 2 Funded-CFD-Pläne ohne Startzeit: Artur BG …9110, Emin BG …7100). Sicherung mit RLS (nur Service-Key).
 create table if not exists public.xh7_bg_tcfd_plaene_20261203 as
   select t.* from public.trade_plans t
    where t.master_firm in ('Blue Guardian', 'Tradeify CFD') and t.status = 'planned'
