@@ -85,7 +85,7 @@ if shutil.which("osascript"):
         return html[i:html.index("\n  }\n", i) + 5]
     js = """function run(){ var window = {}, tradePlans = %s;
 function tvV2Handelstag(d){ var ms = d == null ? Date.now() : (typeof d === 'number' ? d : Date.parse(d)); var t = new Date(ms + 7*3600*1000 - 6*3600*1000); return t.toISOString().slice(0,10) }
-""" % json.dumps([{"masterAccountId": "m2", "status": "completed", "masterPl": v, "endedAt": t} for t, v in PL]) + fn("zielWdMin") + fn("zielWdAuto") + """
+""" % json.dumps([{"masterAccountId": "m2", "status": "completed", "masterPl": v, "endedAt": t} for t, v in PL]) + fn("zielWdMin") + fn("hdZaehlTag") + fn("zielWdAuto") + """
 var a = { id: 'm2', firm: 'Apex Trader', name: '100k PAAPEX6708370000002', goalWdKorrektur: 0, goalWdSeit: null, createdAt: '2026-10-26T10:00:00+00:00', goalWdHandTage: [] };
 return JSON.stringify({ n: zielWdAuto(a).count, k: zielWdAuto(Object.assign({}, a, { goalWdKorrektur: -1 })).count, fremd: zielWdAuto(Object.assign({}, a, { goalWdStand: 4 })).count, min: zielWdMin(a),
   hand: zielWdAuto(Object.assign({}, a, { goalWdHandTage: ['2026-10-30', '2026-11-03'] })).count }) }"""
