@@ -44650,7 +44650,7 @@ def tt_tick(jetzt=None, rnd=None):
                 # rechnet den Teil wieder, ein abgelaufenes Fenster schließt dann der vorhandene Weg
                 continue
             regel = ap_regel_unternehmen(p.get("user_id"), firmen, p.get("master_firm"), streng=False)
-            bal_tag0 =_wd_num(k.get("balance_start_tag")) or (echt[0] if echt else None)
+            bal_tag0 = _wd_num(k.get("balance_start_tag")) or (echt[0] if echt else None)
             ende_code = ende_text = None
             zs = (p.get("mt5_baseline") or {}).get("zschluss") or {}
             bis = tt_fenster_bis(zeiten_r, route, p.get("ended_at"), tz,
