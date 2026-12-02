@@ -91,6 +91,9 @@ async function push(R: Raum, an: string, titel: string, text: string, tag: strin
 // Spalten audio_pfad/audio_dauer gibt es erst mit sql/2026-11-30_todo_audio.sql — fehlen sie (Function vor dem SQL deployt),
 // läuft die Liste ohne Audio weiter statt ganz auszufallen
 let OHNE_AUDIO = false, OHNE_AUDIO_SEIT = 0;
+// TD1 (Finn 02.12.2026: „dass man manche Aufgaben flaggen kann mit hoher Priorität“): Spalte hoch gibt es erst mit sql/2026-12-02_td1_todo_prioritaet.sql —
+// fehlt sie, läuft die Liste ohne Flag weiter (gleiches Muster wie Audio, nach 5 min neu versuchen)
+let OHNE_HOCH = false, OHNE_HOCH_SEIT = 0;
 async function liste(R: Raum) {
   const basis = "id, fuer, von, text, bild_pfad, erstellt_at, erledigt_at, erledigt_von, erinnert_at";
   const lesen = (feld: string) => Promise.all([
@@ -99,9 +102,15 @@ async function liste(R: Raum) {
   ]);
   // nach 5 min neu versuchen — wird das SQL nach dem Deploy eingespielt, zeigt eine warme Instanz Audio sonst nie (Gegenblick TA1)
   if (OHNE_AUDIO && Date.now() - OHNE_AUDIO_SEIT > 300_000) OHNE_AUDIO = false;
-  let [offen, zu] = await lesen(OHNE_AUDIO ? basis : basis + ", audio_pfad, audio_dauer");
-  if (!OHNE_AUDIO && (offen.error || zu.error) && /audio_/.test(String((offen.error || zu.error)!.message))) {
-    OHNE_AUDIO = true; OHNE_AUDIO_SEIT = Date.now(); [offen, zu] = await lesen(basis);
+  if (OHNE_HOCH && Date.now() - OHNE_HOCH_SEIT > 300_000) OHNE_HOCH = false;
+  const felder = () => basis + (OHNE_HOCH ? "" : ", hoch") + (OHNE_AUDIO ? "" : ", audio_pfad, audio_dauer");
+  let [offen, zu] = await lesen(felder());
+  for (let i = 0; i < 2 && (offen.error || zu.error); i++) {
+    const m = String((offen.error || zu.error)!.message);
+    if (!OHNE_HOCH && /hoch/.test(m)) { OHNE_HOCH = true; OHNE_HOCH_SEIT = Date.now(); }
+    else if (!OHNE_AUDIO && /audio_/.test(m)) { OHNE_AUDIO = true; OHNE_AUDIO_SEIT = Date.now(); }
+    else break;
+    [offen, zu] = await lesen(felder());
   }
   // deno-lint-ignore no-explicit-any
   const zeilen = [...(offen.data || []), ...(zu.data || [])] as any[];
@@ -123,7 +132,8 @@ async function liste(R: Raum) {
   // audio = befristeter Link, ak = fester Schlüssel (Pfad) — die App merkt sich den Link je ak, sonst zeichnet sie alle 15 s neu
   const tonFeld = (pfad: string | null, dauer: number | null) => pfad && ton[pfad] ? { audio: ton[pfad], ak: pfad, dauer: dauer || undefined } : {};
   return zeilen.map((z) => ({
-    id: z.id, fuer: z.fuer, von: z.von, text: z.text, bild: z.bild_pfad ? url[z.bild_pfad] : undefined, ...tonFeld(z.audio_pfad, z.audio_dauer),
+    id: z.id, fuer: z.fuer, von: z.von, text: z.text, hoch: z.hoch === true || undefined,
+    bild: z.bild_pfad ? url[z.bild_pfad] : undefined, ...tonFeld(z.audio_pfad, z.audio_dauer),
     erstellt: ms(z.erstellt_at), erledigt_am: ms(z.erledigt_at), erledigt_von: z.erledigt_von || undefined, erinnert_am: ms(z.erinnert_at),
     chat: nz.filter((n) => n.todo_id === z.id).map((n) => ({ von: n.von, text: n.text, ts: ms(n.erstellt_at), frage: n.frage || undefined, system: n.system || undefined, ...tonFeld(n.audio_pfad, n.audio_dauer) })),
     seen: Object.fromEntries((gel.data || []).filter((g) => g.todo_id === z.id).map((g) => [g.wer, ms(g.gelesen_at)])),
@@ -172,14 +182,15 @@ Deno.serve(async (req) => {
           return antwort({ fehler: "Bild: " + up.error.message }, 500);
         }
       }
+      const hoch = b.hoch === true;   // TD1: Flag „Hohe Priorität“ — nur mitschicken, wenn an (ohne Spalte geht ein normales To-do weiter)
       const ins = await sb.from("todo_eintraege").insert({ id, raum: R.raum, fuer: b.fuer, von: wer, text, bild_pfad,
-        ...(audio_pfad ? { audio_pfad, audio_dauer: dauerZahl(b.dauer) } : {}) });
+        ...(hoch ? { hoch: true } : {}), ...(audio_pfad ? { audio_pfad, audio_dauer: dauerZahl(b.dauer) } : {}) });
       if (ins.error) {
         if (audio_pfad) await sb.storage.from(AUDIO).remove([audio_pfad]);
         return antwort({ fehler: ins.error.message }, 500);
       }
       await gelesen(id, wer);
-      if (b.fuer !== wer) p = await push(R, b.fuer, `Neues To-do von ${wer}`, text, id);   // ohne Text: „🎤 Sprachnachricht"
+      if (b.fuer !== wer) p = await push(R, b.fuer, `${hoch ? "Wichtig: " : ""}Neues To-do von ${wer}`, text, id);   // ohne Text: „🎤 Sprachnachricht"
     } else if (b.a === "haken") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       if (b.zu) {
@@ -208,7 +219,16 @@ Deno.serve(async (req) => {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       await sb.from("todo_eintraege").update({ erinnert_at: new Date().toISOString() }).eq("id", t.id);
       await system("hat erinnert");
-      p = await push(R, t.fuer, `Erinnerung von ${wer}`, t.text, t.id);
+      p = await push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}`, t.text, t.id);   // TD1: geflaggt → „Wichtig:“
+    } else if (b.a === "flag") {
+      // TD1: Hohe Priorität an/aus — wie Abhaken/Erinnern darf das jede Person des Raums (Ersteller und Empfänger)
+      const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
+      const an = b.an === true;
+      if ((t.hoch === true) !== an) {
+        const up = await sb.from("todo_eintraege").update({ hoch: an }).eq("id", t.id);
+        if (up.error) return antwort({ fehler: /hoch/.test(up.error.message) ? "Priorität noch nicht verfügbar" : up.error.message }, 500);
+        await system(an ? "hat als hohe Priorität markiert" : "hat die hohe Priorität entfernt");
+      }
     } else if (b.a === "gelesen") {
       const t = await todo(); if (t) await gelesen(t.id, wer);
     } else if (b.a === "loeschen") {
