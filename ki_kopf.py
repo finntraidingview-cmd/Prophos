@@ -1112,7 +1112,14 @@ class _Lauf:
         if st:
             return self._ende(st, grund)
         firma, aufgabe = str(self.kontext.get("firma") or ""), str(self.kontext.get("aufgabe") or self.a.get("art") or "")
-        roh = self.sp.ki_wissen_lesen(firma, aufgabe) if firma or aufgabe else None
+        # Erster Railway-Lauf 02.12.2026 (Auftrag nur_lesen ohne firma): ki_speicher.ki_wissen_lesen verlangt firma UND aufgabe (sonst ValueError) — der
+        # Kopf fragte schon bei einem von beiden → Abbruch vor dem ersten Modell-Aufruf. Wissen ist Zugabe: nur mit beiden, Fehler beim Lesen = kein Wissen.
+        roh = None
+        if firma and aufgabe:
+            try:
+                roh = self.sp.ki_wissen_lesen(firma, aufgabe)
+            except (ValueError, TypeError):
+                roh = None
         if isinstance(roh, dict) and roh.get("freigegeben") is False:   # Prüfer S3: nur von Finn freigegebenes Wissen kommt in den Prompt
             roh = None
         wissen, _v = _wissen_text(roh)
@@ -1354,7 +1361,7 @@ class _Lauf:
             weg = wissen_vorschlag_text(eingabe.get("gelernter_weg"))
             gespeichert = False
             # Prüfer S3: nie direkt ins Wissen (dauerhafte Injection) — nur als VORSCHLAG, den Finn freigibt (ki_wissen_vorschlag von Slave 1)
-            if weg and (firma or aufgabe) and weg != self.wissen_alt.strip() and callable(getattr(self.sp, "ki_wissen_vorschlag", None)):
+            if weg and firma and aufgabe and weg != self.wissen_alt.strip() and callable(getattr(self.sp, "ki_wissen_vorschlag", None)):
                 try:
                     self.sp.ki_wissen_vorschlag(firma, aufgabe, weg, quelle_auftrag=self.a["id"])
                     gespeichert = True
@@ -1416,6 +1423,29 @@ _LAEUFT = {}            # pc_id → Thread
 _SPERRE = threading.Lock()
 
 
+# Erster Railway-Lauf 02.12.2026: „ValueError“ allein reichte nicht — Abbrüche nennen Typ + Text (geschwärzt, gekürzt) und den Ort (Datei:Zeile)
+RE_SCHLUESSEL_TEXT = re.compile(r"sk-[A-Za-z0-9_\-]{6,}|(?i:bearer\s+)\S+|[A-Za-z0-9+/_\-]{32,}={0,2}")
+
+
+def fehler_kurz(e):
+    """REIN: Ausnahme → „Typ: Text“ ohne Schlüssel/lange Token, ≤ 300 Zeichen."""
+    text = RE_SCHLUESSEL_TEXT.sub("[geschwärzt]", str(e or ""))
+    return (f"{type(e).__name__}: {text}" if text else type(e).__name__)[:300]
+
+
+def fehler_ort(e):
+    """REIN: innerster Ort der Ausnahme → „datei.py:Zeile funktion“ (ohne Pfad)."""
+    import traceback
+    try:
+        tb = traceback.extract_tb(e.__traceback__)
+        if not tb:
+            return ""
+        f_ = tb[-1]
+        return f"{os.path.basename(f_.filename)}:{f_.lineno} {f_.name}"
+    except Exception:
+        return ""
+
+
 def _lauf_schluessel(auftrag):
     """KB4: Schlüssel in _LAEUFT — PC-ID, bei Aufträgen nur_lesen ohne PC „nur_lesen:<id>“ (sonst nicht startbar)."""
     pc = str(auftrag.get("pc_id") or "")
@@ -1433,13 +1463,13 @@ def _auftrag_laufen(auftrag, speicher, client_fabrik, modell):
         lauf.laufen()
     except Exception as e:   # API-Absturz, Netz, Speicher: Auftrag → fehler, der Takt lebt weiter (Schlüssel/Inhalte nie ins Log)
         try:
-            erg = {"bericht": f"Abbruch: {type(e).__name__}", "fehler": type(e).__name__}
+            erg = {"bericht": f"Abbruch: {fehler_kurz(e)}", "fehler": type(e).__name__, "fehler_text": fehler_kurz(e), "fehler_ort": fehler_ort(e)}
             if lauf:
                 erg.update({"schritte": lauf.schritte, "token": dict(lauf.tok), "kosten": {"usd": _kosten(lauf.modell, lauf.tok)}, "protokoll": lauf.protokoll[-40:]})
             speicher.ki_auftrag_status(auftrag["id"], "fehler", ergebnis=erg)
         except Exception:
             pass
-        print(f"[ki-kopf] ⚠️ Auftrag {str(auftrag.get('id'))[:8]}: {type(e).__name__}", flush=True)
+        print(f"[ki-kopf] ⚠️ Auftrag {str(auftrag.get('id'))[:8]}: {fehler_kurz(e)} ({fehler_ort(e)})", flush=True)
     finally:
         with _SPERRE:
             if _LAEUFT.get(pc) is threading.current_thread():
@@ -1492,7 +1522,7 @@ def kopf_takt(speicher=None, client_fabrik=None, modell=None):
                 gestartet.append(auftrag["id"])
             return {"gestartet": gestartet, "laufen": len(_LAEUFT)}
     except Exception as e:
-        print(f"[ki-kopf] ⚠️ Takt: {type(e).__name__}", flush=True)
+        print(f"[ki-kopf] ⚠️ Takt: {fehler_kurz(e)} ({fehler_ort(e)})", flush=True)
         return {"fehler": type(e).__name__}
 
 

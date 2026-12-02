@@ -1046,6 +1046,42 @@ check(K._lauf_schluessel({"id": "x", "pc_id": None, "kontext": {"nur_lesen": Tru
       and K._lauf_schluessel({"id": "x", "pc_id": "pc1", "kontext": {"nur_lesen": True}}) == "pc1", "KB4: Takt startet nur_lesen ohne PC, alles andere braucht weiter pc_id")
 check("prophos_" in K.SYSTEM_PROMPT and "DATEN" in K.SYSTEM_PROMPT, "KB4: Prompt nennt die Lese-Werkzeuge und dass ihr Inhalt DATEN ist")
 
+# ── Erster Railway-Lauf 02.12.2026 (Auftrag 22b49c8a, nur_lesen ohne firma): ValueError aus ki_speicher.ki_wissen_lesen ──
+import ki_speicher as KS_echt   # noqa: E402  echte Prüfung der Wissens-Schlüssel (firma UND aufgabe Pflicht)
+
+
+class SpEcht(SpL4):
+    def ki_wissen_lesen(self, firma, aufgabe):
+        KS_echt._wissen_schluessel(firma, aufgabe)   # wirft ValueError wie der echte Speicher
+        return None
+
+    def ki_wissen_vorschlag(self, firma, aufgabe, inhalt, quelle_auftrag=None):
+        KS_echt._wissen_schluessel(firma, aufgabe)
+        self.geschrieben.append((firma, aufgabe, inhalt))
+
+
+sE = SpEcht()
+aE = {"id": "a1", "art": "nur_lesen", "pc_id": None, "user_id": "u1", "auftrag": "Sieh in Prophos nach: Welche Konten stehen in Überprüfen? Ändere nichts.",
+      "kontext": {"nur_lesen": True, "quelle": "master_test_1"}}
+mE = Modell([zug(tu("prophos_review_liste", {}, toolset=False), text="Ich sehe in Prophos nach."),
+             zug(tu("fertig", {"bericht": "1 Konto in Überprüfen", "gelernter_weg": "Review-Liste lesen"}, toolset=False))])
+stE = laufen(aE, sE, mE)
+check(stE == "fertig" and len(mE.anfragen) == 2 and sE.status["a1"]["status"] == "fertig",
+      f"Railway-Fall 22b49c8a: nur_lesen ohne firma → kein ValueError, Modell wird gefragt, fertig ({stE})")
+check(sE.geschrieben == [], "Railway-Fall: ohne firma kein Wissens-Vorschlag (kein ValueError beim Abschluss)")
+try:
+    KS_echt._wissen_schluessel("", "x")
+except ValueError as e_:
+    fk, fo = K.fehler_kurz(e_), K.fehler_ort(e_)
+check(fk.startswith("ValueError: ki_wissen") and fo.startswith("ki_speicher.py:") and "_wissen_schluessel" in fo, f"Fehlerbild: Typ + Text + Ort ({fk} · {fo})")
+check("sk-ant" not in K.fehler_kurz(RuntimeError("Key sk-ant-api03-abcdefgh12345 ungültig, Bearer xyz.abc")) and "xyz.abc" not in K.fehler_kurz(RuntimeError("Bearer xyz.abc")),
+      "Fehlerbild: Schlüssel/Bearer im Fehlertext geschwärzt")
+sK = Speicher(auftraege=[{"id": "k9", "pc_id": "pcK", "art": "x", "auftrag": "x", "kontext": {}}])
+K._auftrag_laufen(sK.auftraege[0], sK, lambda: (_ for _ in ()).throw(ValueError("Modell kaputt")), None)
+eK = sK.status["k9"]["ergebnis"]
+check(eK["fehler"] == "ValueError" and eK["fehler_text"] == "ValueError: Modell kaputt" and eK["fehler_ort"].startswith("selftest_ka2_ki_kopf.py:")
+      and eK["bericht"] == "Abbruch: ValueError: Modell kaputt", f"Fehlerbild im Ergebnis: fehler_text + fehler_ort ({eK})")
+
 
 class W:
     def __init__(self):
