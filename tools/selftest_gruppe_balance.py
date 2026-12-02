@@ -14,7 +14,7 @@ def fn(n):
 ns = {"re": re, "time": time, "datetime": datetime, "timedelta": timedelta, "timezone": timezone, "AP_BAL_AUTO_TAKT_S": 600, "AP_TYPEN": ("challenge",),
       "_ap_bal_auto_gr": {"at": 0.0, "tag": "", "versuche": {}, "gesendet": [], "uebersprungen": []}}
 exec(fn("ap_bal_auto_gruppen_kandidaten"), ns); exec(fn("ap_bal_auto_gruppen_tick"), ns)
-ns["ap_bal_auto_kandidaten"] = lambda lauf, tag, pl, accs, letzt, e, dd, ar=None: {str(p["master_account_id"]): "Plan" for p in pl if p["status"] == "planned"}
+ns["ap_bal_auto_kandidaten"] = lambda lauf, tag, pl, accs, letzt, e, dd, ar=None, payout=None: {str(p["master_account_id"]): "Plan" for p in pl if p["status"] == "planned"}
 ns["ap_bal_auto_nie_gelesen"] = lambda l, schon, e, dd, ar=None: {a["id"]: "nie" for a in l if a.get("nie") and a["id"] not in schon}
 ns["ap_bal_auto_ohne_wert"] = lambda l, schon, e, dd, ar=None: {}
 konten = {"k1": {"id": "k1", "user_id": "julian", "nie": True}, "k2": {"id": "k2", "user_id": "amir"}, "k3": {"id": "k3", "user_id": "ht", "nie": True}}

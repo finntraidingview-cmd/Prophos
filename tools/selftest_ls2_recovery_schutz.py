@@ -36,6 +36,11 @@ html = open(os.path.join(W, "prophos.html"), encoding="utf-8").read()
 fehler = []
 
 
+# SL2 (02.12.2026): reine Grund-Notiz am Plan (wd_sl.nach_grund, Rückfall bleibt, kein SL) zählt hier nicht als „geschrieben“ — eigener Test selftest_sl2_*
+_sl2_nur_grund = lambda upd: (set(upd) == {'mt5_baseline'} and isinstance((upd['mt5_baseline'] or {}).get('wd_sl'), dict)
+                              and upd['mt5_baseline']['wd_sl'].get('nach_grund') and upd['mt5_baseline']['wd_sl'].get('grund') == 'Rückfall ohne Würfel')
+
+
 def check(bed, text):
     print(("✓ " if bed else "✗ ") + text)
     if not bed:
@@ -342,7 +347,7 @@ def takt(M, schutz, regel, fest, seed=11):
                                       "_liq_verlauf_laden")}
     M.sb_select = _fake
     M._liq_verlauf_laden = lambda ids, streng=False: []   # TL4: Live-Verlauf ohne Netz (frisches Live-Konto: Boden = Stand − 4.500)
-    M.sb_update = lambda tab, filt, upd: (geschrieben.append((filt["id"].split(".")[1], upd)) or [{"id": 1}])
+    M.sb_update = lambda tab, filt, upd: ((None if _sl2_nur_grund(upd) else geschrieben.append((filt["id"].split(".")[1], upd))) or [{"id": 1}])
     M._liq_regeln_laden = lambda: LIQ
     M._wd_fruehere_trades = lambda mids, streng=False: [dict(f) for f in FR_X]
     M._wd_sl_wuerfel_lesen = lambda: (regel, "db" if regel else "aus")

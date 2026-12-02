@@ -136,7 +136,10 @@ app.sb_select = sb_select_fake
 _alt = (app._liq_regeln_laden, app._wd_fruehere_trades, app.sb_update)
 app._liq_regeln_laden = lambda *a, **k: LIQ
 app._wd_fruehere_trades = lambda mids, streng=False: FR2   # KK1b: Aufrufer fragen streng=True
-app.sb_update = lambda t, f, u: DBU.append((f["id"], u)) or [dict(u)]
+# SL2 (02.12.2026): reine Grund-Notiz am Plan (wd_sl.nach_grund, Rückfall bleibt, kein SL) zählt hier nicht als Schreiben — eigener Test selftest_sl2_wd_sl_haenger
+_sl2_nur_grund = lambda u: (set(u) == {"mt5_baseline"} and isinstance((u["mt5_baseline"] or {}).get("wd_sl"), dict) and u["mt5_baseline"]["wd_sl"].get("nach_grund")
+                            and u["mt5_baseline"]["wd_sl"].get("grund") == "Rückfall ohne Würfel")
+app.sb_update = lambda t, f, u: (None if _sl2_nur_grund(u) else DBU.append((f["id"], u))) or [dict(u)]
 if hasattr(app, "wd_sl_nach_kandidat"):
     _kand = app.wd_sl_nach_kandidat
     app.wd_sl_nach_kandidat = lambda p, j: True

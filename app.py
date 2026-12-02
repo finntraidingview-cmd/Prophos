@@ -15112,6 +15112,16 @@ WD_SL_NACH_SPERRE_S = 1800
 _wd_sl_nach = {"naechster": 0.0, "letztes": None, "fehler": ""}
 
 
+def _wd_sl_nach_zusatz(base):
+    """REIN RECHNEND (testbar, SL2 02.12.2026): Zusatz zur Startfehler-Meldung im Radar — warum Railway den SL nicht nachwürfeln konnte (wd_sl.nach_grund,
+    gesetzt von wd_sl_nach_tick), solange wd_sl noch der Rückfall ist. Sonst ''."""
+    ws = (base or {}).get("wd_sl") if isinstance((base or {}).get("wd_sl"), dict) else {}
+    g = str(ws.get("nach_grund") or "").strip()
+    if not g or ws.get("grund") != WD_SL_RUECKFALL_GRUND:
+        return ""
+    return f" · SL nicht nachgewürfelt: {g[:160]}"
+
+
 def _wd_sl_ohne(grund):
     return {"ohne": True, "stufe": None, "pct": None, "usd": None, "puffer": None, "balance": None, "liq_balance": None, "regel": "sl_wuerfel", "grund": grund}
 
@@ -15297,6 +15307,23 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
         out["gewuerfelt" if usd else "ohne"] += 1
         print(f"[wd-sl-nach] {pid[:8]} {p.get('master_name')}: " + (f"SL {usd} $ ({ws.get('pct')} % von {ws.get('puffer')} $)" if usd
                                                                      else f"ohne SL — {ws.get('grund')}"), flush=True)
+    # SL2 (02.12.2026, Tradeify-WDs …0826/…0887: übersprungen mit Grund nur im Railway-Log, der Plan wartete stumm bis zum Start und hing dann mit dem
+    # allgemeinen Tab-Text): der Grund kommt an den Plan — mt5_baseline.wd_sl.nach_grund + nach_versuch_at (wd_sl.grund bleibt der Rückfall-Schlüssel, der Tab
+    # startet so weiter nicht). Nur bei geändertem Grund geschrieben, gleicher Guard wie oben; das Radar hängt ihn an „nie gestartet · Grund …“ (_wd_zeile).
+    nach = {str(p["id"]): p for p in rows}
+    for u in out["uebersprungen"]:
+        p = nach.get(str(u.get("id")))
+        g = str(u.get("grund") or "")[:200]
+        bl0 = p.get("mt5_baseline") if p and isinstance(p.get("mt5_baseline"), dict) else None
+        ws0 = (bl0 or {}).get("wd_sl") if isinstance((bl0 or {}).get("wd_sl"), dict) else None
+        if not p or not g or not ws0 or not p.get("updated_at") or g.startswith(("inzwischen geändert", "updated_at fehlt")) or ws0.get("nach_grund") == g:
+            continue
+        try:
+            sb_update("trade_plans", {"id": f"eq.{p['id']}", "status": "eq.planned", "start_um_gestartet_at": "is.null", "started_at": "is.null",
+                                      "orbit_gesendet_at": "is.null", "mt5_baseline->wd_sl->>grund": f"eq.{WD_SL_RUECKFALL_GRUND}", "updated_at": f"eq.{p['updated_at']}"},
+                      {"mt5_baseline": dict(bl0, wd_sl=dict(ws0, nach_grund=g, nach_versuch_at=jetzt_iso))})
+        except Exception as e:
+            print(f"[wd-sl-nach] ⚠️ Grund nicht an den Plan geschrieben ({type(e).__name__})", flush=True)
     return out
 
 
@@ -15906,7 +15933,7 @@ def _wd_heute_zeile(p, acc, disp, vorher=None):
                                             "hinweis", "unklar_grund") if k in final},   # N2 (04.11.2026): Radar zeigt „nicht gelaufen"/Grund statt „–"
         # RA2/F3 (Master 11.11.2026, Befund RA1: zwei Echo-Pläne standen als „⚠ unklar: Plan … nie fertig“, der eigentliche Grund — Server „Only position
         # closing is allowed“ — stand nur in mt5_baseline.start_fehler): nur lesend, das Radar zeigt „nie gestartet · Grund: <msg>“. Fehlt start_fehler → kein Feld
-        **({"start_fehler": {"msg": str(base["start_fehler"].get("msg") or "")[:200], "schritt": base["start_fehler"].get("schritt"),
+        **({"start_fehler": {"msg": str(base["start_fehler"].get("msg") or "")[:200] + (globals().get("_wd_sl_nach_zusatz") or (lambda _b: ""))(base),   # SL2 "schritt": base["start_fehler"].get("schritt"),
                              "unklar": base["start_fehler"].get("unklar")}} if isinstance(base.get("start_fehler"), dict) else {}),
         # Endlesung (25.09.2026): Stand der Puls-Lesung nach dem Ende (Versuche, Fehler, Befund, Exit-Fill) — Statuszeile + „Jetzt lesen" (Design)
         "endlesung": _wd_endlesung_zeile(final),
@@ -50147,15 +50174,16 @@ def _ap_bal_auto_senden(kand, accs, d, tag, merk, uids_offen=None, wer=""):
 _ap_bal_auto_gr = {"at": 0.0, "tag": "", "versuche": {}, "gesendet": [], "uebersprungen": []}
 
 
-def ap_bal_auto_gruppen_kandidaten(gruppen, tag, plaene, konten, letzt, echo_bal, dup_bal, archiv=None):
+def ap_bal_auto_gruppen_kandidaten(gruppen, tag, plaene, konten, letzt, echo_bal, dup_bal, archiv=None, payout=None):
     """REIN RECHNEND (testbar): {konto_id: grund} je Gruppe aus den Quellen (A) Lauf der Gruppe (letzter_lauf), (B) geplante Pläne, (C) nie gelesen, (D) ohne Wert.
-    konten = {konto_id: accounts-Zeile} der Gruppen-IDs; Konten fremder IDs zählen nie, auch wenn ein Lauf sie nennt."""
+    konten = {konto_id: accounts-Zeile} der Gruppen-IDs; Konten fremder IDs zählen nie, auch wenn ein Lauf sie nennt. payout = {konto_id: Payout-Ereignis} wie im
+    HT-Takt (SL2 02.12.2026) — eine Lesung VOR dem Payout gilt bei (B) nicht als live; None = wie bisher."""
     out = {}
     for gr in gruppen or ():
         ids = {str(u) for u in gr.get("ids") or ()}
         accs = {k: a for k, a in (konten or {}).items() if str(a.get("user_id")) in ids}
         pl = [p for p in plaene or () if str(p.get("master_account_id")) in accs]
-        out.update({k: g for k, g in ap_bal_auto_kandidaten(gr.get("letzter_lauf"), tag, pl, accs, letzt, echo_bal, dup_bal, archiv).items() if k not in out})
+        out.update({k: g for k, g in ap_bal_auto_kandidaten(gr.get("letzter_lauf"), tag, pl, accs, letzt, echo_bal, dup_bal, archiv, payout=payout).items() if k not in out})
         liste = list(accs.values())
         out.update(ap_bal_auto_nie_gelesen(liste, set(out), echo_bal, dup_bal, archiv))
         out.update(ap_bal_auto_ohne_wert(liste, set(out), echo_bal, dup_bal, archiv))
@@ -50201,9 +50229,27 @@ def ap_bal_auto_gruppen_tick(jetzt, reg=None):
     uids_offen = {str(p.get("user_id")) for p in plaene if p.get("status") == "open"}
     plaene = [p for p in plaene if p.get("status") != "open"]
     konten = {str(a.get("id")): a for a in _ap_konten_laden({"user_id": in_uids, "account_type": "in.(" + ",".join(AP_TYPEN) + ")"})}
+    # SL2 (02.12.2026, Emin · Tradeify WD …0887: Plan f424e15e hing mit wd_sl „Rückfall ohne Würfel“, Liq-Schutz „Balance seit dem letzten Trade nicht nachgelesen“,
+    # und KEIN Lese-Auftrag): oben kommen nur Challenge-Typen — die Konten GEPLANTER Pläne (Winning Days, Funded …) fehlten, Quelle (B) sah sie nie. Wie im HT-Takt
+    # (ap_bal_auto_tick) jetzt jedes Konto eines geplanten Plans der Gruppen-IDs, dazu die Payout-Ereignisse (WP3 + LS1b), damit auch „Balance vor dem Payout gelesen“ zählt.
+    _pk = sorted({str(p.get("master_account_id") or "") for p in plaene if p.get("status") == "planned"} - set(konten))
+    _pk = [k for k in _pk if re.fullmatch(r"[0-9a-fA-F-]{36}", k)]
+    for i in range(0, len(_pk), 150):
+        for a in _ap_konten_laden({"id": "in.(" + ",".join(_pk[i:i + 150]) + ")", "user_id": in_uids}):
+            konten[str(a.get("id"))] = a
+    _gp = {str(p.get("master_account_id") or "") for p in plaene if p.get("status") == "planned"}
+    payout = None
+    try:
+        payout = _ap_payout_ereignisse(_gp)
+        _ls1 = globals().get("_wd_sl_schutz_bal_payout")
+        if _ls1:
+            payout = _ls1([konten[k] for k in _gp if k in konten], payout)
+    except Exception as e:
+        print(f"[balance-auto Gruppe] ⚠️ Payout-Ereignisse nicht lesbar ({type(e).__name__}) — ohne Payout-Abgleich", flush=True)
+        payout = None
     echo_bal, dup_bal = _ap_balance_karten()
     letzt, archiv = ap_letzt_je_konto(plaene), _ap_archiviert()
-    kand = ap_bal_auto_gruppen_kandidaten(gruppen, tag, plaene, konten, letzt, echo_bal, dup_bal, archiv)
+    kand = ap_bal_auto_gruppen_kandidaten(gruppen, tag, plaene, konten, letzt, echo_bal, dup_bal, archiv, payout=payout)
     # Funded + Funded CFD der Gruppe (Eingang 02.11.2026, Lücke aus S17): eigener try, ein Fehler lässt die Planer-Konten unberührt. Firmen wie die Funded-Planer (an), Regeln wie HT-Quelle (E).
     try:
         f_konten = ap_bal_gruppe_funded_filter(_sb_all("accounts", {"select": AP_KONTO_FELDER + ",waiting_payout_since", "user_id": in_uids, "account_type": "in.(funded,funded_cfd)"}),

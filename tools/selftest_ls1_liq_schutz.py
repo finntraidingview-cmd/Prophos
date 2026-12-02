@@ -21,6 +21,11 @@ html = open(os.path.join(W, "prophos.html"), encoding="utf-8").read()
 fehler = []
 
 
+# SL2 (02.12.2026): reine Grund-Notiz am Plan (wd_sl.nach_grund, Rückfall bleibt, kein SL) zählt hier nicht als „geschrieben“ — eigener Test selftest_sl2_*
+_sl2_nur_grund = lambda upd: (set(upd) == {'mt5_baseline'} and isinstance((upd['mt5_baseline'] or {}).get('wd_sl'), dict)
+                              and upd['mt5_baseline']['wd_sl'].get('nach_grund') and upd['mt5_baseline']['wd_sl'].get('grund') == 'Rückfall ohne Würfel')
+
+
 def check(bed, text):
     print(("✓ " if bed else "✗ ") + text)
     if not bed:
@@ -242,7 +247,7 @@ try:
         return []
     _fake.gesehen = _fake.pp = False
     A.sb_select = _fake
-    A.sb_update = lambda tab, filt, upd: (geschrieben.append((filt["id"], upd)) or [{"id": 1}])
+    A.sb_update = lambda tab, filt, upd: ((None if _sl2_nur_grund(upd) else geschrieben.append((filt["id"], upd))) or [{"id": 1}])
     A._liq_regeln_laden = lambda: LIQ
     A._wd_fruehere_trades = lambda mids, streng=False: [dict(f) for f in FRUEH]
     A._wd_sl_wuerfel_lesen = lambda: (None, "aus")
@@ -313,7 +318,7 @@ check("mit_fest=bool(sl_fest or sl_schutz)" in app, "POST: Kontext (Konten/Liq/T
 check('a["payouts_n"] = s["n"]' in app and 'a["payout_zuletzt"] = s["zuletzt"]' in app, "Konten tragen payouts_n + payout_zuletzt (transactions + pending_payouts)")
 check('"id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at"' in app and 'params = dict(params, select=params["select"] + ",echtgeld")' in app,
       "POST und SL-Kontext lesen accounts.echtgeld")
-check(app.count("_ls1(") == 2 and '_ls1 = globals().get("_wd_sl_schutz_bal_payout")' in app, "Balance-Takt: Quelle (B) und (E) heben das Payout-Ereignis für Liq-Schutz-Konten")
+check(app.count("_ls1(") == 3 and '_ls1 = globals().get("_wd_sl_schutz_bal_payout")' in app, "Balance-Takt: Quelle (B) und (E) heben das Payout-Ereignis für Liq-Schutz-Konten — seit SL2 auch im Gruppen-Takt (B)")
 check("neu.liq_schutz = altS" in html, "Frontend: Speichern des Zufalls-SL nimmt liq_schutz mit")
 check("w.regel === 'liq_schutz' && w.ohne === true && w.sperre !== true" in html, "Frontend: WD ohne SL startet bei Liq-Schutz-Firma nur mit Railway-Entscheid")
 # LS1b Frontend-Anker (kein Node auf diesem Mac — Verhalten im Browser prüfen)
