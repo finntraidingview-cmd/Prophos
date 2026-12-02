@@ -14723,6 +14723,27 @@ def wd_sl_fuer_plan(regel, plan, acc, liq_regeln, fruehere, rnd=None):
 WD_GRUND_DLL_OHNE_SL = "Tageslimit-Firma: kein WD-Plan ohne SL"   # DL2b: Übersprungen-Grund (Präfix) im POST /admin/wd-plaene
 
 
+def wd_sl_nach_dll2b(ws, usd, p, acc, liq_regeln, jetzt_iso=None):
+    """REIN RECHNEND (testbar, DL2b im Takt — Prüfer-Befund 02.12.2026 zu PA3: DL2b gab es nur im POST /admin/wd-plaene, nicht im Nachwürfel-Takt). Ein WD-Plan
+    einer Firma MIT Tageslimit (Lucid, FTMO Futures — wd_sl_dll_firma) bekommt hier nie „ohne SL“, egal ob er vom POST oder vom Tab-Rückfall (wdPlanAnlegen,
+    Rückfall-Marke) stammt: Würfel „ohne“, Puffer zu klein, Rechenfehler → wd_sl mit Sperre + verbraucht_at (der Plan startet heute nicht — die Rückfall-Marke
+    allein hält auf Lucid keinen Start auf, nur FTMO hat den DB-Riegel). Regeln unbekannt → genauso (fail-closed). Recoverer/Ausgleich (würfeln bewusst nicht)
+    und Firmen ohne Tageslimit bleiben wie heute; ein gesetzter SL (usd) bleibt."""
+    if not ws or usd or (ws.get("usd") and not ws.get("ohne")):
+        return ws
+    if wd_ist_recoverer_plan(p) or ((p or {}).get("mt5_baseline") or {}).get("wd_ausgleich") is True:
+        return ws
+    try:
+        dll = wd_sl_dll_firma(liq_regeln, acc)
+    except Exception:
+        dll = None
+    if dll is False:
+        return ws
+    g = ws.get("grund") or "kein SL"
+    return dict(ws, ohne=True, usd=None, sperre=True, sperre_art="dll2b", verbraucht_at=jetzt_iso or datetime.now(timezone.utc).isoformat(),
+                grund=f"{WD_GRUND_DLL_OHNE_SL}{'' if dll else ' (Regeln nicht lesbar)'} — {str(g)[:120]} — heute kein Trade")
+
+
 def wd_sl_dll_firma(regeln, acc):
     """REIN RECHNEND (testbar, DL2b 11.11.2026, Master/Finn: Firmen MIT Tageslimit — Lucid 2.700, FTMO Futures 1.000 — bekommen nie einen WD-Plan ohne SL; Firmen
     ohne (Tradeify: „nie ein Daily Loss Limit“, Apex mit Stufen-Regel) bleiben wie heute). → True | False | None (unbekannt: Konto oder Regeln fehlen).
@@ -15018,6 +15039,7 @@ def wd_sl_nach_tick(jetzt=None, rnd=None):
             continue
         else:
             ws, usd = wd_sl_nach_rechnen(regel, p, acc, liq, frueher, rnd=rnd, jetzt_iso=jetzt_iso)
+            ws = wd_sl_nach_dll2b(ws, usd, p, acc, liq, jetzt_iso) if (ws and "wd_sl_nach_dll2b" in globals()) else ws
         if not ws:
             continue
         bl = dict(p.get("mt5_baseline") if isinstance(p.get("mt5_baseline"), dict) else {}, wd_sl=ws)
