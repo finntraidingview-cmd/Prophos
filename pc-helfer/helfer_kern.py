@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -900,6 +900,38 @@ def os_basis(pfad):
     return re.split(r"[\\/]", str(pfad or ""))[-1].lower()
 
 
+# Prüfer-Stopp b32c0172 S1 (betrifft Zone 1): der Win11-Editor stellt zuletzt offene Tabs wieder her (z. B. ki_helfer_config.json, Bot-config.json,
+# Befehls-.bat) — die KI könnte dort tippen und über das Menü „Datei → Speichern“ (ohne Dialog) speichern und sich so selbst Zonen geben.
+# Darum: Fenster freigegebener Programme NUR bedienen, wenn der Titel eine leere/unbenannte Sitzung zeigt oder eine Datei, die der Helfer selbst
+# aus einem freigegebenen Ordner geöffnet hat (programm_starten mit datei; Name mit harmloser Endung). Alles andere → datei_geschuetzt.
+LEER_TITEL = ("unbenannt", "untitled", "ohne titel", "neues textdokument", "new text document", "")
+GESCHUETZT_TITEL = re.compile(r"ki_helfer_config|config[^\\/]*\.json|\.(bat|cmd|ps1|psm1|vbs|js|py|json|ini|reg|lnk)\b|mt5-copier|pc-helfer|"
+                              r"code_token|pc_id|befehle|autostart", re.I)
+
+
+def programm_titel_teil(titel):
+    """REIN: „*name.txt - Editor“ → „name.txt“ (Datei-Teil des Fenstertitels, ohne Änderungs-Stern)."""
+    t = str(titel or "").strip()
+    teil = t.rsplit(" - ", 1)[0] if " - " in t else ("" if t.lower() in ("editor", "notepad", "paint", "sumatrapdf") else t)
+    return teil.strip().lstrip("*").strip()
+
+
+def programm_titel_sperre(titel, prozess, geoeffnet):
+    """REIN RECHNEND (S1 zu b32c0172): Fenster eines freigegebenen Programms (Editor/Paint/SumatraPDF) → Grund oder ''. Frei nur: leere/unbenannte
+    Sitzung oder eine Datei, die der Helfer in diesem Lauf selbst geöffnet hat (geoeffnet = Dateinamen, klein). Geschützte Namen (Config, Skripte,
+    Bot-/Helfer-Ordner) nie — auch nicht, wenn gleichnamig geöffnet."""
+    if os_basis(prozess) not in PROGRAMME_FREIGEBBAR:
+        return ""
+    teil = programm_titel_teil(titel)
+    if GESCHUETZT_TITEL.search(str(titel or "")):
+        return f"Geschützte Datei im Programm-Fenster („{str(titel)[:50]}“) — nie bedienen"
+    if teil.lower() in LEER_TITEL:
+        return ""
+    if teil.lower() in {str(g).lower() for g in (geoeffnet or ())} and name_harmlos(teil):
+        return ""
+    return f"Datei „{teil[:40]}“ wurde nicht vom Helfer aus einem freigegebenen Ordner geöffnet (z. B. wiederhergestellter Tab) — nicht bedienen"
+
+
 def fenster_sperre(titel, prozess, cfg=None, art=None):
     """REIN RECHNEND (KA3e): → (code, grund) oder ('', ''). code: handelsfenster (Handel, Puls-Chrome, fremder/unklarer Browser) ·
     shell (Konsole, Ausführen-Dialog, Explorer) · system (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …)."""
@@ -915,6 +947,9 @@ def fenster_sperre(titel, prozess, cfg=None, art=None):
         return "system", f"System-Werkzeug ({p or '?'} · „{str(titel or '')[:40]}“) — dort klickt/tippt der Helfer nie"
     if dateidialog(titel):
         return "dateidialog", f"Datei-Dialog „{str(titel or '')[:40]}“ — Download/Upload entscheidet nur ein Mensch"
+    g = programm_titel_sperre(titel, prozess, (cfg or {}).get("geoeffnete_dateien"))
+    if g:
+        return "datei_geschuetzt", g
     return "", ""
 
 
@@ -1221,6 +1256,7 @@ VERWEIGERUNG = {
     "system": "System-Werkzeug (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …) vorn oder unter dem Ziel",
     "dateidialog": "Datei-Dialog (Speichern unter, Öffnen, Hochladen) vorn oder unter dem Ziel",
     "domain_nicht_erlaubt": "normales Chrome: Adresse unlesbar, nicht in erlaubte_domains oder Prophos/lokal (hart) — auch Prophos-Fenstertitel",
+    "datei_geschuetzt": "Programm-Fenster zeigt eine geschützte oder nicht vom Helfer geöffnete Datei (z. B. wiederhergestellter Editor-Tab mit der Config)",
     "passwort": "Passwort-/Code-/Kartenfeld hat den Fokus",
     "passwort_unklar": "nicht erkennbar, ob ein Passwortfeld den Fokus hat (ohne kein_passwortfeld vom Kopf)",
     "fehler": "unerwarteter Fehler beim Ausführen",

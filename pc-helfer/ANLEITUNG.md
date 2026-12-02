@@ -124,6 +124,10 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
     Immer gesperrt bleiben: das Puls-Chrome, Tabs mit TradingView, Tradovate, TopstepX und anderen Handels-Seiten, ein Tab mit unlesbarer Adresse, MT5, Konsolen und Systemfenster.
     Tippen bleibt aus, solange `erlaubte_aktionen` es nicht erlaubt. Prophos kann diese Einstellung nicht aus der Ferne ändern, nur die Datei am PC.
   - Welche Browser erlaubt sind, steht ebenfalls in der ersten Log-Zeile.
+  - **Wichtig:** `ki_helfer_config.json` (und Bot-`config*.json`, `.bat`-Dateien) **nie im Editor offen lassen**. Der Windows-11-Editor öffnet zuletzt offene
+    Dateien beim nächsten Start wieder. Am sichersten: fertige Einstellung als Datei hineinkopieren statt im Editor bearbeiten. Der Helfer bedient im Editor
+    ohnehin nur leere Fenster oder Dateien, die er selbst aus einem freigegebenen Ordner geöffnet hat (ab 0.7.3).
+    Restlücke: ohne Administratorrechte kann der Helfer die Datei nicht gegen den eigenen Benutzer schützen — darum diese Regel.
   - `zonen` (ab 0.7.0) schaltet ganze Bereiche frei, **nur hier in der Datei am PC**. Prophos kann das nicht aus der Ferne. Fehlt der Eintrag oder ist die Datei kaputt, gilt der enge Standard.
     Beispiel: `{"zonen": {"tippen": true, "programme": true, "dateien": true}, "datei_wurzeln": ["C:\\Prophos-Setup"]}`
     - `tippen`: Text und Tasten in erlaubten Fenstern (z. B. im Editor). Passwort-, Code- und Kartenfelder bleiben immer zu.

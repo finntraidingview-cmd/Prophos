@@ -449,6 +449,9 @@ class Helfer:
             except ValueError as e:
                 raise Abbruch("aktion_ungueltig", str(e))
             self._handels_pruefen()
+            if len(befehl) > 1:   # S1 zu b32c0172: nur selbst geöffnete Dateien dürfen danach im Programm-Fenster bedient werden
+                self.cfg.setdefault("geoeffnete_dateien", [])
+                self.cfg["geoeffnete_dateien"] = (list(self.cfg["geoeffnete_dateien"]) + [os.path.basename(befehl[1]).lower()])[-20:]
             self.io.programm_starten(befehl)
             self._text = f"gestartet: {aktion.get('name')}"
             return

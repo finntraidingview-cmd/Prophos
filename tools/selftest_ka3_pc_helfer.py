@@ -1236,6 +1236,66 @@ def t_kb3_aufl1():
         shutil.rmtree(draussen, ignore_errors=True)
 
 
+def t_s1_editor_tabs():
+    """Prüfer-Stopp b32c0172 S1: wiederhergestellte Editor-Tabs (Config, Skripte, fremde Dateien) nie bedienen — nur leere Sitzung oder selbst geöffnete Datei."""
+    P_ = K.programm_titel_sperre
+    for titel, geo, frei in (("Unbenannt - Editor", (), True), ("*Unbenannt - Editor", (), True), ("Untitled - Notepad", (), True), ("Unbenannt - Paint", (), True),
+                             ("ki_helfer_config.json - Editor", (), False), ("*ki_helfer_config.json - Editor", ("ki_helfer_config.json",), False),
+                             ("config.json - Editor", (), False), ("config-2.json - Editor", (), False), ("einrichten.bat - Editor", (), False),
+                             ("start.ps1 - Editor", (), False), ("notizen.txt - Editor", (), False), ("notizen.txt - Editor", ("notizen.txt",), True),
+                             ("*notizen.txt - Editor", ("notizen.txt",), True), ("bericht.pdf - SumatraPDF", ("bericht.pdf",), True)):
+        g = P_(titel, r"C:\Windows\System32\notepad.exe" if "Sumatra" not in titel else r"C:\Program Files\SumatraPDF\SumatraPDF.exe", geo)
+        check((g == "") is frei, f"S1: „{titel}“ (geöffnet {geo}) → {'frei' if frei else 'gesperrt'}")
+    check(P_("ki_helfer_config.json - Editor", "chrome.exe", ()) == "", "S1: Regel gilt nur für Fenster freigegebener Programme")
+    check(K.fenster_sperre("ki_helfer_config.json - Editor", "notepad.exe", {}, "kein_browser")[0] == "datei_geschuetzt"
+          and "datei_geschuetzt" in K.VERWEIGERUNG_KUERZEL, "S1: Kürzel datei_geschuetzt")
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="s1-"))
+    wurzel = os.path.realpath(tempfile.mkdtemp(prefix="s1w-"))
+    try:
+        with open(os.path.join(wurzel, "notizen.txt"), "w") as f:
+            f.write("x")
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"tippen": True, "programme": True}, "datei_wurzeln": [wurzel]}, f)
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "zonen", "kein_passwortfeld": True}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        io.art, io.prozess = "kein_browser", "notepad.exe"
+        io.vorn = io.ziel = "*ki_helfer_config.json - Editor"
+        h.lauf(max_takte=2)
+        check(att.meldungen[1]["code"] == "datei_geschuetzt" and not [e for e in io.ereignisse if e[0] == "zeichen"],
+              "S1 Ablauf: wiederhergestellter Config-Tab im Editor → nichts getippt (datei_geschuetzt)")
+        att.stoppen()
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "programm_starten", "name": "editor", "datei": os.path.join(wurzel, "notizen.txt")}},
+                                        {"aktion": {"typ": "tippen", "text": "hallo", "kein_passwortfeld": True}},
+                                        {"aktion": {"typ": "tippen", "text": "boese", "kein_passwortfeld": True}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        io.art, io.prozess = "kein_browser", "notepad.exe"
+        io.vorn = io.ziel = "Unbenannt - Editor"
+        orig = io.programm_starten
+
+        def start(b_):
+            orig(b_)
+            io.vorn = io.ziel = "notizen.txt - Editor"
+        io.programm_starten = start
+        orig_z = io.zeichen
+
+        def zeichen(c):
+            orig_z(c)
+            if c == "o":   # nach „hallo“ wechselt jemand auf einen wiederhergestellten Tab
+                io.vorn = io.ziel = "andere.txt - Editor"
+        io.zeichen = zeichen
+        h.lauf(max_takte=4)
+        codes = [m["code"] for m in att.meldungen]
+        z = "".join(e[1] for e in io.ereignisse if e[0] == "zeichen")
+        check(codes == ["", "", "", "datei_geschuetzt"] and z == "hallo",
+              f"S1 Ablauf: selbst geöffnete notizen.txt → getippt; danach fremder Tab → nichts mehr ({codes}, {z!r})")
+        att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+        shutil.rmtree(wurzel, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
@@ -1247,6 +1307,7 @@ if __name__ == "__main__":
     t_kb3_zone1()
     t_kb3_zone1_haerte()
     t_kb3_aufl1()
+    t_s1_editor_tabs()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

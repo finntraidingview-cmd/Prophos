@@ -136,10 +136,18 @@ def zonen_aktionen(lage):
     return {a for zone in z if isinstance(zone, str) for a in ZONE_AKTIONEN.get(zone.strip().lower(), ())}
 
 
-def programm_fenster(lage, prozess):
-    """REIN (KB3): ist dieser Prozess ein freigegebenes Programm (Zone programme offen, Prozessname in der Liste des Helfers)? Shells/System nie."""
+# Prüfer-Stopp b32c0172 S1: wiederhergestellte Editor-Tabs (Config, Skripte) nie bedienen — Kopf-Seite (zweite Linie neben dem Helfer)
+RE_GESCHUETZT_TITEL = re.compile(r"ki_helfer_config|config[^\\/]*\.json|\.(bat|cmd|ps1|psm1|vbs|js|py|json|ini|reg|lnk)\b|mt5-copier|pc-helfer|"
+                                 r"code_token|pc_id|befehle|autostart", re.I)
+
+
+def programm_fenster(lage, prozess, titel=""):
+    """REIN (KB3): ist dieser Prozess ein freigegebenes Programm (Zone programme offen, Prozessname in der Liste des Helfers)? Shells/System nie.
+    S1 zu b32c0172: Fenstertitel mit geschützter Datei (Config, Skript, Bot-/Helfer-Ordner) → nie."""
     lage = lage or {}
     if "programme" not in (lage.get("zonen") or ()):
+        return False
+    if RE_GESCHUETZT_TITEL.search(str(titel or "")):
         return False
     p_ = re.split(r"[\\/]", str(prozess or "").strip().lower())[-1]
     return bool(p_) and p_ in {str(x).lower() for x in (lage.get("programm_prozesse") or ())} and p_ not in ("explorer.exe",) \
@@ -529,7 +537,7 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     # Version 0: Eingriffe nur im eigenen KI-Chrome (vorn UND unter dem Ziel) — Desktop, Taskleiste, Startmenü, Explorer, andere Programme tabu
     if nur_ki_chrome() and typ != "url_oeffnen":
         for p_ in (prozess, prozess_ziel):
-            if p_ and not any(b_ in p_ for b_ in BROWSER_PROZESSE) and not programm_fenster(lage, p_):   # KB3: freigegebene Programme (Editor …)
+            if p_ and not any(b_ in p_ for b_ in BROWSER_PROZESSE) and not programm_fenster(lage, p_, fenster if p_ == prozess else ziel):   # KB3
                 return "braucht_finn", f"Version 0 greift nur im KI-Chrome ein — hier {p_.split(chr(92))[-1][:40]}"
     # Pflichtangaben des Helfers (fail-closed): Vordergrund-Titel und -Prozess immer, Feldart beim Tippen/Tasten
     fehlt = [n for n, v in (("fenster", fenster.strip()), ("prozess", prozess)) if not v]
@@ -622,7 +630,8 @@ HELFER_CODE = {"mensch": "wartet", "puls": "wartet", "gesperrt": "wartet", "frei
                # gesperrte Taste → nie zurück ans Modell (Master 02.12.2026)
                "shell": "braucht_finn", "system": "braucht_finn", "aktion_nicht_erlaubt": "braucht_finn", "taste_gesperrt": "braucht_finn",
                "dateidialog": "braucht_finn",
-               "domain_nicht_erlaubt": "braucht_finn"}   # 0.6.1 (Prüfer-Stopp 2fd022e2): normales Chrome — Domain nicht erlaubt / Prophos / lokal   # 0.5.1 (6947edcb): Speichern unter/Öffnen/Hochladen entscheidet nur ein Mensch
+               "domain_nicht_erlaubt": "braucht_finn",
+               "datei_geschuetzt": "braucht_finn"}   # 0.7.3 (S1 zu b32c0172): geschützte/nicht selbst geöffnete Datei im Programm-Fenster   # 0.6.1 (Prüfer-Stopp 2fd022e2): normales Chrome — Domain nicht erlaubt / Prophos / lokal   # 0.5.1 (6947edcb): Speichern unter/Öffnen/Hochladen entscheidet nur ein Mensch
 # KA2c: Handel → später (Stelle merken); unbekannt → neues Foto, dann braucht_finn. Abgleich mit helfer_kern.VERWEIGERUNG_KUERZEL im Selbsttest.
 HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "gesperrt": "Prophos sperrt den PC", "frei_alt": "Freigabe veraltet",
                     "bildschirm_gesperrt": "Bildschirm gesperrt", "pc_nicht_frei": "PC nicht frei", "sperrliste": "Fenster auf der Sperrliste des Helfers",

@@ -913,6 +913,15 @@ st = laufen(auftrag(), sp2, Modell([zug(tu("key", {"text": "Return"}), text="Ich
 check(st == "braucht_finn" and [x[1] for x in sp2.schritte][-1] == {"typ": "taste", "tasten": "alt+left"} and "nie" in sp2.status["a1"]["ergebnis"]["bericht"],
       "SOLL 2 (Probe-Fall): Enter führt auf 127.0.0.1:8770 → sofort zurück (Alt+Links) und braucht_finn")
 
+# ── Prüfer-Stopp b32c0172 S1 (Kopf): Editor-Fenster mit geschützter Datei nie ──
+for f_ in ("ki_helfer_config.json - Editor", "*config.json - Editor", "einrichten.bat - Editor", "start.ps1 - Editor"):
+    l_ = dict(NP, fenster=f_, fenster_ziel=f_)
+    check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, l_, "Klick in den Text", E)[0] == "braucht_finn"
+          and K.pruefe_aktion({"typ": "tippen", "text": "a", }, l_, "Ich tippe in den Editor", E)[0] == "braucht_finn", f"S1 Kopf: „{f_}“ → nie bedienen")
+check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(NP, fenster="Unbenannt - Editor", fenster_ziel="Unbenannt - Editor"), "Klick in den Text", E)[0] is None,
+      "S1 Kopf: leere Editor-Sitzung bleibt bedienbar")
+check(K.helfer_reaktion({"status": "fehler", "code": "datei_geschuetzt"})[0] == "braucht_finn", "S1 Kopf: Kürzel datei_geschuetzt → braucht_finn")
+
 
 class W:
     def __init__(self):
