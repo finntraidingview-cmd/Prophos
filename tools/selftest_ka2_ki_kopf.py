@@ -5,8 +5,10 @@ Speicher-Attrappe (Namen wie ki_speicher.py von Slave 1) und Modell-Attrappe (an
 Computer-Toolset). Prüft: Schleife bis fertig + Wissen · Skalierung Foto ↔ Modell · jede feste Regel einzeln · Deckel · PC mitten im Auftrag unfrei →
 wartet · API-Absturz → fehler, Takt lebt · Takt höchstens einer je PC + Gesamt-Deckel · Kosten in ergebnis · Schlüssel nie im Ergebnis.
 """
+import base64 as _b64m
 import io
 import os
+import re
 import sys
 import threading
 import time
@@ -14,7 +16,39 @@ import time
 HIER = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HIER))
 os.environ.pop("ANTHROPIC_API_KEY", None)
+# Allgemeine Fälle prüfen alle Aktions-Typen; der harte Probe-Modus (Standard ohne tippen/taste/rechtsklick) hat eigene Fälle unten
+os.environ["KI_KOPF_AKTIONEN"] = "foto,maus_bewegen,klick,doppelklick,rechtsklick,tippen,taste,scrollen,url_oeffnen,warten"
 import ki_kopf as K  # noqa: E402
+
+
+def _ref_quelle(lokal, commit, pfad):
+    """Quelltext aus der lokalen Datei (nach dem Zusammenführen) oder aus dem genannten Commit → (text, woher) | (None, None)."""
+    import subprocess
+    if os.path.exists(lokal):
+        with open(lokal, encoding="utf-8") as f:
+            return f.read(), lokal
+    try:
+        return subprocess.run(["git", "-C", os.path.dirname(HIER), "show", f"{commit}:{pfad}"], capture_output=True, text=True, check=True).stdout, f"{commit}:{pfad}"
+    except (subprocess.CalledProcessError, OSError):
+        return None, None
+
+
+def _ref_modul(name, lokal, commit, pfad):
+    """Prüfer-Stopp 72bb377d (2): Attrappe aus dem ECHTEN Code (nur reine Module ohne Windows-Aufrufe laden)."""
+    import types
+    quelle, woher = _ref_quelle(lokal, commit, pfad)
+    if quelle is None:
+        return None, None
+    m = types.ModuleType(name)
+    exec(compile(quelle, woher, "exec"), m.__dict__)
+    return m, quelle
+
+
+# Helfer 0.4.1 (Branch ka3-pc-helfer, dfe00685) und Speicher von Slave 1 (happy-kare, 5ae01259)
+HK, HK_QUELLE = _ref_modul("helfer_kern_ref", os.path.join(os.path.dirname(HIER), "pc-helfer", "helfer_kern.py"), "dfe00685", "pc-helfer/helfer_kern.py")
+KH_QUELLE = _ref_quelle(os.path.join(os.path.dirname(HIER), "pc-helfer", "ki_helfer.py"), "dfe00685", "pc-helfer/ki_helfer.py")[0]   # nur lesen (Windows-Code)
+KS, _ = _ref_modul("ki_speicher_ref", os.path.join(os.path.dirname(HIER), "ki_speicher.py"), "5ae01259", "ki_speicher.py")
+SPEICHER_ABGELEHNT = []   # Aktionen, die der echte ki_speicher.aktion_pruefen abgelehnt hätte (muss leer bleiben)
 
 FEHLER = []
 
@@ -43,12 +77,58 @@ def png(w, h):
 FOTO = png(1280, 800)
 
 
+def helfer_meldung(lage, ok=True, code="", fehler=""):
+    """Body genau wie ki_helfer._melden 0.4.1 (dfe00685): fenster/prozess/fenster_art, fenster_ziel/prozess_ziel/ziel_art, fokus,
+    agent_fenster (helfer_kern.agent_fenster_wert) und adresse (helfer_kern.adresse_bereinigen, wie Chrome sie zeigt — ohne „https://“)."""
+    art_v, art_z = lage.get("fenster_art", "ki_browser"), lage.get("ziel_art", lage.get("fenster_art", "ki_browser"))
+    if "agent_fenster" in lage:   # ältere Fälle geben agent_fenster vor → passende Browser-Art
+        art_v = art_z = "ki_browser" if lage["agent_fenster"] else "puls_chrome"
+    af = HK.agent_fenster_wert(art_v, art_z)
+    b = {"schritt_id": "s", "ok": bool(ok), "fehler": str(fehler or "")[:300], "code": code or "", "bildschirm": {"b": 1280, "h": 800},
+         "foto_typ": "png", "foto": {"b": 1280, "h": 800},
+         "fenster": lage.get("fenster", "Tradeify — Dashboard"), "prozess": lage.get("prozess", "chrome.exe"), "fenster_art": art_v,
+         "fenster_ziel": lage.get("fenster_ziel", "Tradeify — Dashboard"), "prozess_ziel": lage.get("prozess_ziel", "chrome.exe"), "ziel_art": art_z,
+         "fokus": lage.get("fokus", "edit"), "agent_fenster": af,
+         "adresse": HK.adresse_bereinigen(lage.get("adresse", "app.tradeify.co/dashboard")) if af else ""}
+    b["fenster_titel"] = b["fenster"]
+    return b
+
+
+def helfer_schritt(aktion, lage):
+    """Echter Weg: ki_speicher.aktion_pruefen → helfer_kern.aktion_pruefen → helfer_kern.passwort_entscheid (Chrome: Feld nicht erkennbar = None)
+    → Meldung → ki_speicher._antwort (Form, die der Kopf bekommt)."""
+    a_, g_ = KS.aktion_pruefen(aktion)
+    if not a_:
+        SPEICHER_ABGELEHNT.append((aktion, g_))
+        return KS._antwort("fehler", fehler=f"Aktion ungültig: {g_}")
+    code, fehler = "", ""
+    body0 = helfer_meldung(lage)
+    if aktion["typ"] != "foto":
+        ok_, g_ = HK.aktion_pruefen(a_, {"b": 1280, "h": 800})
+        if not ok_:
+            code, fehler = "aktion_ungueltig", g_
+    if not code:   # Gegenblick I: dieselbe Sperr-Entscheidung wie ki_helfer.takt (Lage wie ki_helfer.lage)
+        hl = {"frei": True, "frei_at": 100.0, "not_aus": False, "gesperrt_bildschirm": False, "mensch_bis": 0, "puls_laeuft": False,
+              "titel_vorn": body0["fenster"], "prozess_vorn": body0["prozess"], "art_vorn": body0["fenster_art"],
+              "titel_ziel": body0["fenster_ziel"], "prozess_ziel": body0["prozess_ziel"], "art_ziel": body0["ziel_art"],
+              "passwortfeld": lage.get("passwortfeld"), "fokus": lage.get("fokus", "edit")}
+        ok_, c_, g_ = HK.sperre_entscheid(hl, a_, 101.0)
+        if not ok_:
+            code, fehler = c_, g_
+    body = helfer_meldung(lage, not code, code, fehler)
+    foto = lage.get("foto", FOTO)
+    # Foto wie der echte Helfer: ok/aktion_ungueltig/fehler immer, Sperre nur bei handelsfenster/fenster_unbekannt/passwort/frei_alt
+    mit_foto = not code or code in ("aktion_ungueltig", "fehler", "handelsfenster", "fenster_unbekannt", "passwort", "frei_alt")
+    return KS._antwort("ok" if not code else "fehler", "s", 1, body, foto if mit_foto else None, "" if not code else fehler)
+
+
 class Speicher:
     def __init__(self, auftraege=None, lagen=None, unfrei_ab=None, wissen=None):
         self.auftraege = list(auftraege or [])
         self.lagen = list(lagen or [])          # je Schritt (nach dem ersten Foto) eine Lage {fenster, fokus, text, foto}
         self.unfrei_ab = unfrei_ab               # Schritt-Nr., ab der der PC nicht frei ist
         self.wissen = dict(wissen or {})
+        self.start = {}                          # Lage schon beim ersten Foto (KA2e-Fälle)
         self.schritte, self.status, self.geschrieben = [], {}, []
         self.lock = threading.Lock()
 
@@ -67,12 +147,8 @@ class Speicher:
             n = len([s for s in self.schritte if s[0] == auftrag_id])
         if self.unfrei_ab and n >= self.unfrei_ab:
             return {"status": "pc_nicht_frei"}
-        lage = self.lagen[n - 2] if n >= 2 and n - 2 < len(self.lagen) else {}
-        # Vollständige Meldung (KA3-Felder seit 102a8e63 + adresse/agent_fenster, die der Kopf im Browser verlangt)
-        return {"status": "ok", "foto": lage.get("foto", FOTO), "fenster": lage.get("fenster", "Tradeify — Dashboard"), "prozess": lage.get("prozess", "chrome.exe"),
-                "fenster_ziel": lage.get("fenster_ziel", "Tradeify — Dashboard"), "prozess_ziel": lage.get("prozess_ziel", "chrome.exe"),
-                "fokus": lage.get("fokus", "edit"), "adresse": lage.get("adresse", "https://app.tradeify.co/dashboard"),
-                "agent_fenster": lage.get("agent_fenster", True), "text": lage.get("text")}
+        lage = self.lagen[n - 2] if n >= 2 and n - 2 < len(self.lagen) else (self.start if n == 1 else {})
+        return helfer_schritt(aktion, lage)
 
     def ki_auftrag_status(self, auftrag_id, status, ergebnis=None, merkzettel=None, wartet_bis=None):
         self.status[auftrag_id] = {"status": status, "ergebnis": ergebnis, "merkzettel": merkzettel, "wartet_bis": wartet_bis}
@@ -276,9 +352,11 @@ s = sp_mit(ECHT)
 st = laufen(auftrag(), s, Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("left_click", {"coordinate": [4, 4]}), text="Klick auf Accounts")]))
 check(st == "braucht_finn" and [x[1]["typ"] for x in s.schritte] == ["foto", "foto"] and "agent_fenster" in s.status["a1"]["ergebnis"]["bericht"],
       "S1: echte Helfer-Meldung ohne agent_fenster/adresse → kein Klick, neues Foto, dann braucht_finn")
+os.environ["KI_KOPF_NUR_KI_CHROME"] = "0"   # Regel „außerhalb des Browsers“ ohne die Version-0-Sperre prüfen (die hat eigene Fälle)
 s = sp_mit(dict(ECHT, prozess="explorer.exe", prozess_ziel="explorer.exe", fenster="Downloads", fenster_ziel="Downloads"))
 laufen(auftrag(), s, Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Ordner öffnen"), zug(tu("abbrechen", {"grund": "x"}, toolset=False))]))
 check([x[1]["typ"] for x in s.schritte] == ["foto", "klick"], "S1: außerhalb des Browsers reicht die echte Meldung (Fenster+Prozess+Feldart)")
+os.environ.pop("KI_KOPF_NUR_KI_CHROME")
 lage_ohne = {k: v for k, v in VOLL.items() if k != "prozess"}
 check(P({"typ": "klick", "x": 1, "y": 1}, lage_ohne, "Klick", E) == ("unklar", "Helfer-Angabe fehlt: prozess — ohne das wird nicht geklickt/getippt"), "S1: fehlender Prozess → unklar")
 check(P({"typ": "tippen", "text": "abc"}, dict(VOLL, fokus=""), "Suchtext", E)[0] == "unklar", "S1: Feldart unbekannt beim Tippen → unklar")
@@ -318,7 +396,7 @@ check(P({"typ": "tippen", "text": "abc\n"}, VOLL, "Suchtext", E)[0] == "abgelehn
       and P({"typ": "taste", "tasten": "shift+Insert"}, VOLL, "einfügen", E)[0] == "abgelehnt", "W4: Zeilenumbruch und Einfügen abgelehnt")
 # W5: ok ohne Foto → Fehler ans Modell, nächster Eingriff erst nach screenshot
 s = Speicher()
-s.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: dict(alt(aid, ak, b), foto=None) if ak["typ"] == "klick" else alt(aid, ak, b)))(s.ki_schritt_anlegen)
+s.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: dict(alt(aid, ak, b), foto=None, foto_b64=None) if ak["typ"] == "klick" else alt(aid, ak, b)))(s.ki_schritt_anlegen)
 m = Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("left_click", {"coordinate": [4, 4]}), text="Klick auf Accounts"),
             zug(tu("screenshot", {}), text="Foto"), zug(tu("abbrechen", {"grund": "x"}, toolset=False))])
 laufen(auftrag(), s, m)
@@ -448,6 +526,208 @@ laufen(auftrag(), sp, m)
 check(sp.schritte[1][1]["text"] == "https://app.tradeify.co/accounts" and len(sp.schritte) == 2, "url_oeffnen: ohne Schema → https://, http:// abgelehnt (Helfer nimmt nur https)")
 check(K.bild_masse(png(1366, 768))[:2] == (1366, 768), "Bildmaße aus PNG ohne PIL")
 check(K.url_erlaubt("https://app.tradeify.co/x", {"tradeify.co"}) and not K.url_erlaubt("https://tradeify.co.evil.com", {"tradeify.co"}), "URL-Erlaubnis nur echte (Unter-)Domain")
+
+def regel_ab_start(lage, z, a=None, name=""):   # KA2e: Lage gilt schon ab dem ersten Foto und für jeden Schritt
+    sp = Speicher(lagen=[lage] * 10)
+    sp.start = lage
+    return laufen(a or auftrag(), sp, Modell(z)), sp
+
+
+# ── KA2e: Helfer 0.3.0 (Commit 22719a38) — kein_passwortfeld nur per Kopf-Code, tippen ≤ 60, KI-Chrome ohne Logins ──
+ECHT3 = dict(ECHT, ok=True, code="", fenster_art="ki_browser", ziel_art="ki_browser", bildschirm={"b": 1280, "h": 800})
+s = sp_mit(ECHT3)
+st = laufen(auftrag(), s, Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("left_click", {"coordinate": [4, 4]}), text="Klick auf Accounts")]))
+b_ = s.status["a1"]["ergebnis"]["bericht"]
+check(st == "braucht_finn" and [x[1]["typ"] for x in s.schritte] == ["foto", "foto"] and "adresse" in b_ and "agent_fenster" not in b_,
+      "KA2e: echte 0.3.0-Meldung — fenster_art ki_browser zählt als eigenes Fenster, nur die fehlende adresse stoppt (fail-closed)")
+check(K.agent_fenster_aus({"fenster_art": "ki_browser"}) is True and K.agent_fenster_aus({"fenster_art": "puls_chrome", "agent_fenster": True}) is False
+      and K.agent_fenster_aus({"fenster_art": "browser_fremd"}) is False and K.agent_fenster_aus({"fenster_art": "unbekannt", "agent_fenster": True}) is False
+      and K.agent_fenster_aus({"fenster_art": "ki_browser", "agent_fenster": False}) is False
+      and K.agent_fenster_aus({"agent_fenster": True}) is True and K.agent_fenster_aus({}) is None, "KA2e: fenster_art → agent_fenster (unbekannt nie True)")
+for art_ in ("puls_chrome", "browser_fremd"):
+    st, sp = regel_ab_start({"fenster_art": art_}, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")])
+    check(st == "braucht_finn" and [x[1]["typ"] for x in sp.schritte] == ["foto"], f"KA2e: Vordergrund {art_} → braucht_finn, kein Klick")
+    check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, ziel_art=art_), "Klick auf Accounts", E)[0] == "braucht_finn", f"KA2e: unter dem Ziel {art_} → braucht_finn")
+check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, ziel_art="unbekannt"), "Klick auf Accounts", E)[0] == "unklar", "KA2e: ziel_art unbekannt → unklar")
+st, sp = regel_ab_start({"fenster_art": "unbekannt"}, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick"), zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick")])
+check(st == "braucht_finn" and all(x[1]["typ"] == "foto" for x in sp.schritte), "KA2e: Browser-Art unbekannt → kein Klick, braucht_finn")
+
+# (1) kein_passwortfeld: Kopf setzt die Marke nur bei harmlosem Feld; der Helfer (Attrappe 0.3.0) tippt sonst nicht
+st, sp = regel_ab_start({}, [zug(tu("type", {"text": "8511 Mike"}), text="Ich tippe Nummer und Namen ins Suchfeld oben, um das Konto zu finden."),
+                    zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check([x[1] for x in sp.schritte if x[1]["typ"] == "tippen"] == [{"typ": "tippen", "text": "8511 Mike", "kein_passwortfeld": True}] and st == "abgebrochen",
+      "KA2e (1): Suchfeld genannt, Fokus edit, Dashboard → Kopf setzt kein_passwortfeld, Helfer tippt")
+st, sp = regel_ab_start({}, [zug(tu("type", {"text": "Mike", "kein_passwortfeld": True}), text="Ich trage den Namen ein."),
+                    zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check(not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA2e (1): Modell kann die Marke nicht selbst setzen (ohne harmloses Feld → nichts getippt)")
+check(K.werkzeug_zu_aktion("type", {"text": "a", "kein_passwortfeld": True}, 1.0)[0] == {"typ": "tippen", "text": "a"}, "KA2e (1): Modell-Eingabe trägt keine Marke in die aktion")
+st, sp = regel_ab_start({"adresse": "https://app.tradeify.co/login", "fenster": "Sign in – Tradeify"},
+               [zug(tu("type", {"text": "mike"}), text="Ich tippe den Namen ins Suchfeld.")])
+e_ = sp.status["a1"]["ergebnis"]
+check(st == "braucht_finn" and e_.get("nicht_angemeldet") is True and "nicht angemeldet → braucht_finn" in e_["bericht"] and len(sp.schritte) == 1,
+      "KA2e (1)/(3): Anmeldeseite → nicht angemeldet → braucht_finn, nichts getippt")
+st, sp = regel_ab_start({"adresse": "https://app.tradeify.co/login"}, [zug(tu("left_click", {"coordinate": [5, 5]}), text="Ich klicke auf „Continue with Google“.")])
+check(st == "braucht_finn" and sp.status["a1"]["ergebnis"].get("nicht_angemeldet") and len(sp.schritte) == 1, "KA2e (3): auch kein Klick auf der Anmeldeseite (KI meldet sich nie an)")
+F = K.passwortfeld_freigabe
+T_ = {"typ": "tippen", "text": "abc"}
+check(F(T_, VOLL, "ins Suchfeld", True) == (None, None), "KA2e (1): Freigabe bei Suchfeld + Fokus edit + Dashboard")
+check(F(T_, VOLL, "ins Suchfeld", False)[0] == "abgelehnt", "KA2e (1): ohne neues Foto keine Freigabe")
+for fk in ("password", "otp", "code", "card", "PasswordBox", ""):
+    check(F(T_, dict(VOLL, fokus=fk), "ins Suchfeld", True)[0] == "braucht_finn", f"KA2e (1): Fokus „{fk}“ → keine Freigabe")
+for adr, tit in (("https://app.tradeify.co/verify-code", "Tradeify"), ("https://app.tradeify.co/dashboard", "Zwei-Faktor-Bestätigung"),
+                 ("https://app.tradeify.co/billing/plan", "Tradeify"), ("https://app.tradeify.co/dashboard", "Checkout – Tradeify")):
+    check(F(T_, dict(VOLL, adresse=adr, fenster=tit), "ins Suchfeld", True)[0] == "braucht_finn", f"KA2e (1): {adr[-14:]} / „{tit[:20]}“ → keine Freigabe")
+check(F(T_, VOLL, "Ich tippe das Passwort ins Suchfeld", True)[0] == "braucht_finn" and F(T_, VOLL, "Ich logge mich ein (Adressfeld)", True)[0] == "braucht_finn",
+      "KA2e (1): Passwort/Login im Satz → keine Freigabe, auch mit „Feld“-Wort")
+check(F(T_, VOLL, "Ich trage den Namen ein", True)[0] == "abgelehnt", "KA2e (1): kein harmloses Feld genannt → abgelehnt (Modell soll das Feld nennen)")
+check(K.schreibt_text({"typ": "taste", "tasten": "a"}) and K.schreibt_text({"typ": "taste", "tasten": "space"}) and not K.schreibt_text({"typ": "taste", "tasten": "enter"})
+      and not K.schreibt_text({"typ": "taste", "tasten": "ctrl+a"}), "KA2e (1): Zeichen-Tasten schreiben (Marke nötig), Enter/Strg+A nicht")
+st, sp = regel_ab_start({}, [zug(tu("key", {"text": "Return"}), text="Ich bestätige die Suche mit Enter."), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check([x[1] for x in sp.schritte if x[1]["typ"] == "taste"] == [{"typ": "taste", "tasten": "Return"}], "KA2e (2): Enter als eigene Taste läuft ohne Marke")
+# Helfer meldet passwort_unklar (z. B. Marke fehlte) → nie raten
+check(K.helfer_reaktion({"status": "fehler", "code": "passwort_unklar"})[0] == "braucht_finn", "KA2e: Kürzel passwort_unklar → braucht_finn")
+
+# (2) Länge und Tab
+check(P({"typ": "tippen", "text": "x" * 61}, VOLL, "ins Suchfeld", E)[0] == "abgelehnt" and P({"typ": "tippen", "text": "Mike " * 12}, VOLL, "ins Suchfeld", E)[0] is None,
+      "KA2e (2): 61 Zeichen abgelehnt, 60 gehen")
+check(P({"typ": "tippen", "text": "a\tb"}, VOLL, "ins Suchfeld", E)[0] == "abgelehnt", "KA2e (2): Tab im Text abgelehnt")
+st, sp = regel_ab_start({}, [zug(tu("type", {"text": "y" * 70}), text="Ich tippe ins Suchfeld."), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check(not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA2e (2): langer Text erreicht den Helfer nie")
+
+# (3) ehrlich benennen: Prompt + Ergebnis
+check("KI-Chrome" in K.SYSTEM_PROMPT and "KEINER Firma angemeldet" in K.SYSTEM_PROMPT and "nicht angemeldet" in K.SYSTEM_PROMPT and "60 Zeichen" in K.SYSTEM_PROMPT,
+      "KA2e (3): System-Prompt nennt KI-Chrome ohne Logins und die 60-Zeichen-Regel")
+st, sp = regel_ab_start({}, [zug(tu("braucht_finn", {"grund": "Die Seite verlangt ein Login"}, toolset=False))])
+e_ = sp.status["a1"]["ergebnis"]
+check(st == "braucht_finn" and e_.get("nicht_angemeldet") is True and e_["bericht"].startswith("nicht angemeldet → braucht_finn"),
+      "KA2e (3): Modell meldet Login → Ergebnis „nicht angemeldet → braucht_finn“")
+check(K.pruefe_aktion({"typ": "url_oeffnen", "text": "https://app.fusionmarkets.com/x"}, VOLL, "öffnen", E | {"fusionmarkets.com"})[0] == "braucht_finn",
+      "KA2e: Handels-Domains wie im Helfer (Fusion) nie öffnen")
+
+# ── Prüfer-Stopp 72bb377d: (1) Probe-Modus + Shell/System · (2) echte Helfer-/Speicher-Felder · (3) jedes Kürzel fest ──
+check(HK is not None and KS is not None, "Referenz: helfer_kern 0.4.1 (dfe00685) und ki_speicher (5ae01259) geladen")
+check(HK.VERSION.startswith("0.4"), f"Referenz-Helfer ist 0.4.x ({HK.VERSION})")
+check(not SPEICHER_ABGELEHNT, f"Alle Aktionen des Kopfs passieren den echten ki_speicher.aktion_pruefen ({SPEICHER_ABGELEHNT[:2]})")
+check({"fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse"} <= set(KS.LAGE_FELDER),
+      "ki_speicher reicht jedes Feld durch, das der Kopf liest")
+_m = KS.aktion_pruefen({"typ": "tippen", "text": "abc", "kein_passwortfeld": True})[0]
+check(_m and _m.get("kein_passwortfeld") is True, "ki_speicher gibt die Kopf-Marke kein_passwortfeld an den Helfer weiter")
+# (3) jedes Kürzel aus dem echten Helfer-Code fest zugeordnet
+codes = set(re.findall(r'return False, "([a-z_]+)"', HK_QUELLE or "")) | set(re.findall(r'Abbruch\("([a-z_]+)"', KH_QUELLE or ""))
+codes |= set(re.findall(r'_melden_sicher\([^)]*?"([a-z_]+)", (?:True|False)\)', KH_QUELLE or ""))
+codes |= {"aktion_ungueltig", "fehler"}
+check(len(codes) >= 11, f"Helfer-Kürzel aus dem Code gelesen ({sorted(codes)})")
+for c in sorted(codes):
+    check(c in K.HELFER_CODE or c in K.HELFER_CODE_MODELL, f"Kürzel {c} hat eine feste Reaktion im Kopf")
+check(K.helfer_reaktion({"status": "fehler", "code": "irgendwas_neues"})[0] == "braucht_finn", "Unbekanntes Kürzel → braucht_finn (fail-closed)")
+check(K.helfer_reaktion({"status": "fehler", "code": "passwort_unklar"})[0] == "braucht_finn", "passwort_unklar → braucht_finn (vorher Schleife bis Deckel)")
+s = Speicher()
+s.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" else KS._antwort("fehler", "s", 2,
+                        dict(helfer_meldung({}), ok=False, code="fehler", fehler="OSError"), None, "OSError")))(s.ki_schritt_anlegen)
+m = Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")] * 6)
+st = laufen(auftrag(), s, m)
+check(st == "braucht_finn" and len(m.anfragen) == 3 and "3×" in s.status["a1"]["ergebnis"]["bericht"], "Helfer-Fehler 3× hintereinander → braucht_finn, keine Schleife bis zum Deckel")
+# Passwortfeld unklar über den ECHTEN Helfer-Weg: Kopf ohne Marke (kein harmloses Feld) → nie getippt; mit Marke → passwort_entscheid lässt durch
+st, sp = regel_ab_start({}, [zug(tu("type", {"text": "Mike"}), text="Ich tippe ins Suchfeld."), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check([x[1].get("kein_passwortfeld") for x in sp.schritte if x[1]["typ"] == "tippen"] == [True] and st == "abgebrochen", "Echter Helfer tippt mit Kopf-Marke")
+check(HK.passwort_entscheid(None, "edit", {"typ": "tippen", "text": "a"})[1] == "passwort_unklar", "Echter Helfer: ohne Marke passwort_unklar")
+# (2) echte 0.4.1-Meldung über ki_speicher._antwort
+r_ = KS._antwort("ok", "s", 1, helfer_meldung({}), FOTO)
+L_ = {k: r_.get(k) for k in ("fenster", "prozess", "fenster_art", "agent_fenster", "adresse")}
+check(L_["agent_fenster"] is True and L_["adresse"] == "app.tradeify.co/dashboard" and K.agent_fenster_aus(r_) is True,
+      f"0.4.1: KI-Chrome vorn+Ziel → agent_fenster True, adresse ohne https:// ({L_})")
+check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="app.tradeify.co/dashboard"), "Klick auf Accounts", E)[0] is None
+      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="checkout.stripe.com/pay"), "Klick auf Weiter", E)[0] == "braucht_finn"
+      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="app.tradeify.co/login"), "Klick auf Weiter", E)[0] == "braucht_finn",
+      "Adresse ohne Schema: erlaubt/Kasse/Anmeldung richtig erkannt")
+for lage_, was in (({"fenster_art": "ki_browser", "ziel_art": "puls_chrome"}, "Ziel Puls-Chrome"), ({"adresse": "javascript:alert(1)"}, "Adresse unlesbar → ''")):
+    st, sp = regel_ab_start(lage_, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")])
+    check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], f"0.4.1: {was} → kein Klick, braucht_finn")
+# (1) Probe-Modus: Standard ohne tippen/taste/rechtsklick
+_alt = os.environ.pop("KI_KOPF_AKTIONEN")
+check(K.kopf_aktionen() == set(K.KI_KOPF_AKTIONEN_STANDARD) and not {"tippen", "taste", "rechtsklick"} & K.kopf_aktionen(), "Probe: Standard ohne tippen/taste/rechtsklick")
+te_ = K.toolset_eintrag()["configs"]
+check(te_.get("type") == {"enabled": False} and te_.get("key") == {"enabled": False} and te_.get("right_click") == {"enabled": False} and "left_click" not in te_,
+      "Probe: Toolset bietet type/key/right_click gar nicht an")
+for z_, typ_ in ((zug(tu("type", {"text": "Mike"}), text="Ich tippe ins Suchfeld."), "tippen"), (zug(tu("key", {"text": "win+r"}), text="Ausführen öffnen"), "taste"),
+                 (zug(tu("right_click", {"coordinate": [3, 3]}), text="Kontextmenü"), "rechtsklick")):
+    st, sp = regel_ab_start({}, [z_, zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+    check(not [x for x in sp.schritte if x[1]["typ"] == typ_], f"Probe: {typ_} wird vor ki_schritt_anlegen abgelehnt")
+st, sp = regel_ab_start({}, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check([x[1]["typ"] for x in sp.schritte] == ["foto", "klick"], "Probe: Klick im KI-Chrome läuft")
+os.environ["KI_KOPF_AKTIONEN"] = "tippen, quatsch"
+check(K.kopf_aktionen() == {"tippen", "foto"}, "KI_KOPF_AKTIONEN: unbekannte Typen fallen weg, foto bleibt")
+os.environ["KI_KOPF_AKTIONEN"] = "quatsch"
+check(K.kopf_aktionen() == set(K.KI_KOPF_AKTIONEN_STANDARD), "KI_KOPF_AKTIONEN unlesbar → Probe-Standard")
+os.environ["KI_KOPF_AKTIONEN"] = _alt
+# (1) Shell-/System-Sperre — vorn UND unter dem Ziel, Klick genauso wie Tippen
+SYS = [("Eingabeaufforderung", "cmd.exe"), ("Administrator: Windows PowerShell", "powershell.exe"), ("Windows PowerShell", "pwsh.exe"),
+       ("Terminal", "WindowsTerminal.exe"), ("Ausführen", "explorer.exe"), ("Run", "explorer.exe"), ("Registrierungs-Editor", "regedit.exe"),
+       ("Task-Manager", "Taskmgr.exe"), ("Einstellungen", "SystemSettings.exe"), ("Systemsteuerung", "explorer.exe"), ("KI-Helfer", "python.exe"),
+       ("C:\\\\Windows\\\\py.exe", "py.exe"), ("Computerverwaltung", "mmc.exe")]
+for f_, p_ in SYS:
+    lv = {"fenster": f_, "prozess": p_, "fenster_ziel": f_, "prozess_ziel": p_, "fokus": "edit"}
+    lz = {"fenster": "Downloads", "prozess": "explorer.exe", "fenster_ziel": f_, "prozess_ziel": p_, "fokus": "edit"}
+    check(P({"typ": "klick", "x": 1, "y": 1}, lv, "Klick auf OK", E)[0] == "braucht_finn" and P({"typ": "klick", "x": 1, "y": 1}, lz, "Klick auf OK", E)[0] == "braucht_finn",
+          f"System: {p_} „{f_}“ vorn/Ziel → braucht_finn")
+for k_ in ("win+r", "Win+X", "super", "super+e", "ctrl+esc", "alt+F4", "ctrl+shift+esc", "ctrl+alt+delete"):
+    check(P({"typ": "taste", "tasten": k_}, dict(VOLL), "Taste drücken", E)[0] == "braucht_finn", f"System-Kürzel {k_} → braucht_finn")
+check(P({"typ": "taste", "tasten": "ctrl+l"}, VOLL, "Adressleiste markieren", E)[0] is None, "Strg+L im KI-Chrome bleibt erlaubt")
+LX = {"fenster": "Downloads", "prozess": "explorer.exe", "fenster_ziel": "Downloads", "prozess_ziel": "explorer.exe", "fokus": "edit"}
+check(P({"typ": "tippen", "text": "cmd"}, LX, "ins Suchfeld", E)[0] == "braucht_finn" and P({"typ": "taste", "tasten": "enter"}, LX, "bestätigen", E)[0] == "braucht_finn"
+      and P({"typ": "klick", "x": 1, "y": 1}, LX, "Ordner öffnen", E)[0] == "braucht_finn", "Explorer: Schreiben/Tasten gesperrt, Klick in Version 0 auch")
+os.environ["KI_KOPF_NUR_KI_CHROME"] = "0"
+check(P({"typ": "klick", "x": 1, "y": 1}, LX, "Ordner öffnen", E)[0] is None and P({"typ": "taste", "tasten": "enter"}, LX, "bestätigen", E)[0] == "braucht_finn",
+      "Explorer ohne Version-0-Sperre: Klick ja, Tasten (Adresszeile) weiter nein")
+os.environ.pop("KI_KOPF_NUR_KI_CHROME")
+
+# ── Gegenblick 2b08e2a2 (A–J) ──
+# C: nur im KI-Chrome — Desktop, Taskleiste, Startmenü, Suche, Explorer-Doppelklick
+for f_, p_ in (("Program Manager", "explorer.exe"), ("", "explorer.exe"), ("Start", "StartMenuExperienceHost.exe"), ("Suche", "SearchHost.exe"),
+               ("Downloads", "explorer.exe"), ("Editor", "notepad.exe")):
+    check(P({"typ": "doppelklick", "x": 1, "y": 1}, dict(VOLL, prozess_ziel=p_, fenster_ziel=f_), "Doppelklick", E)[0] == "braucht_finn"
+          and P({"typ": "klick", "x": 1, "y": 1}, {"fenster": f_ or "x", "prozess": p_, "fenster_ziel": f_, "prozess_ziel": p_, "fokus": "edit"}, "Klick", E)[0] == "braucht_finn",
+          f"C: {p_} „{f_}“ (vorn oder unter dem Ziel) → braucht_finn")
+check(P({"typ": "url_oeffnen", "text": "https://app.tradeify.co/x"}, LX, "Dashboard öffnen", E)[0] is None, "C: url_oeffnen geht auch vom Desktop (Helfer öffnet im KI-Chrome)")
+# D: weitere Shells (ohne Version-0-Sperre, damit die Liste selbst geprüft wird)
+os.environ["KI_KOPF_NUR_KI_CHROME"] = "0"
+for p_ in ("mintty.exe", "git-bash.exe", "Code.exe", "node.exe", "C:\\Program Files\\Git\\bin\\bash.exe"):
+    check(P({"typ": "klick", "x": 1, "y": 1}, {"fenster": "x", "prozess": p_.lower(), "fenster_ziel": "x", "prozess_ziel": p_.lower(), "fokus": "edit"}, "Klick", E)[0] == "braucht_finn",
+          f"D: Shell {p_} gesperrt")
+os.environ.pop("KI_KOPF_NUR_KI_CHROME")
+# F: Computer-Use-Tastennamen
+for k_ in ("Super_L", "super_r", "Meta_L", "Win_L", "Hyper_L", "super_l+r"):
+    check(P({"typ": "taste", "tasten": k_}, VOLL, "Taste", E)[0] == "braucht_finn", f"F: {k_} → braucht_finn")
+# G/H
+check(K.agent_fenster_aus({"fenster_art": "kein_browser", "agent_fenster": True}) is False, "G: kein_browser nie agent_fenster True")
+check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, ziel_art="unbekannt", prozess_ziel=""), "Klick auf Accounts", E)[0] == "unklar", "H: ziel_art unbekannt ohne Prozess → unklar")
+# E: Wallet/Mail/Profil nie freigeben
+for satz, adr in (("Ich tippe die Wallet-Adresse ins Feld", "app.tradeify.co/dashboard"), ("Ich tippe die E-Mail-Adresse ins Feld", "app.tradeify.co/dashboard"),
+                  ("Ich tippe den Namen ins Suchfeld", "app.tradeify.co/settings/profile"), ("Ich tippe ins Notizfeld der Auszahlung", "app.tradeify.co/x")):
+    check(K.passwortfeld_freigabe({"typ": "tippen", "text": "x"}, dict(VOLL, adresse=adr), satz, True)[0] == "braucht_finn", f"E: „{satz[:28]}“ {adr[-16:]} → keine Freigabe")
+check(K.passwortfeld_freigabe({"typ": "tippen", "text": "x"}, VOLL, "Ich tippe die URL in die Adressleiste", True) == (None, None), "E: Adressleiste bleibt harmlos")
+# A: Fehler im Wechsel mit Fotos → trotzdem nach höchstens 5 Fehlern braucht_finn
+s = Speicher()
+s.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" else KS._antwort("fehler", "s", 2,
+                        dict(helfer_meldung({}), ok=False, code="fehler", fehler="OSError"), FOTO, "OSError")))(s.ki_schritt_anlegen)
+m = Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("screenshot", {}), text="Foto")] * 20)
+st = laufen(auftrag(), s, m)
+check(st == "braucht_finn" and len(m.anfragen) <= 12, f"A: Fehler–Foto–Fehler … → braucht_finn nach ≤ 5 Fehlern ({len(m.anfragen)} Anfragen)")
+# B: Modell schickt im Probe-Modus immer wieder type → nach 3 Ablehnungen braucht_finn
+_alt = os.environ.pop("KI_KOPF_AKTIONEN")
+st, sp = regel_ab_start({}, [zug(tu("type", {"text": "Mike"}), text="Ich tippe ins Suchfeld.")] * 30)
+check(st == "braucht_finn" and len(sp.schritte) == 1 and "lehnt" in sp.status["a1"]["ergebnis"]["bericht"], "B: abgelehnte Aktionen 3× hintereinander → braucht_finn")
+os.environ["KI_KOPF_AKTIONEN"] = _alt
+check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, fenster="Einstellungen – Tradeify", fenster_ziel="Einstellungen – Tradeify"), "Klick auf Profil", E)[0] is None,
+      "Browser-Seite „Einstellungen – Tradeify“ ist kein System-Fenster")
+check("Eingabeaufforderung" in K.SYSTEM_PROMPT and "Windows-Taste" in K.SYSTEM_PROMPT, "Prompt nennt die System-Sperre")
+# I: Attrappe läuft über die echte Sperr-Entscheidung des Helfers
+check(helfer_schritt({"typ": "klick", "x": 3, "y": 3}, {"fenster_art": "puls_chrome"}).get("code") == "handelsfenster"
+      and helfer_schritt({"typ": "klick", "x": 3, "y": 3}, {"fenster_art": "unbekannt"}).get("code") == "handelsfenster"
+      and helfer_schritt({"typ": "tippen", "text": "a"}, {}).get("code") == "passwort_unklar"
+      and helfer_schritt({"typ": "klick", "x": 3, "y": 3}, {}).get("status") == "ok", "I: Attrappe = echte helfer_kern.sperre_entscheid (Puls-Chrome, unklar, Passwort)")
+
+
 class W:
     def __init__(self):
         self.d = {("Tradeify", "challenge_bestanden"): "steht schon"}
