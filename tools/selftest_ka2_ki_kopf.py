@@ -106,6 +106,8 @@ def helfer_meldung(lage, ok=True, code="", fehler=""):
     b["zonen"] = list(lage.get("zonen", ["browser_eigen", "tippen"]))   # Attrappe: PC mit Zone tippen (Standard-Fälle setzen zonen selbst)
     b["programme"] = list(lage.get("programme", []))
     b["programm_prozesse"] = list(lage.get("programm_prozesse", []))
+    b["befehle"] = list(lage.get("befehle", []))   # KB3 Zone 2
+    b["neustart_erlaubt"] = lage.get("neustart_erlaubt", False) is True
     return b
 
 
@@ -118,7 +120,7 @@ def helfer_schritt(aktion, lage):
         return KS._antwort("fehler", fehler=f"Aktion ungültig: {g_}")
     code, fehler = "", ""
     body0 = helfer_meldung(lage)
-    if aktion["typ"] in ("programm_starten", "datei"):   # KB3: Ausführung/Ordner-Prüfung testet selftest_ka3; hier nur die Form über den echten Speicher
+    if aktion["typ"] in ("programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren"):   # KB3: Ausführung/Ordner-Prüfung testet selftest_ka3; hier nur die Form über den echten Speicher
         return KS._antwort("ok", "s", 1, dict(body0, ergebnis_text=lage.get("ergebnis_text", "ok")), lage.get("foto", FOTO))
     if aktion["typ"] != "foto":   # Helfer 0.5.0: lokale Erlaubnisliste + Form/Tasten → Kürzel aus VERWEIGERUNG
         ok_, c_, g_ = HK.aktion_entscheid(a_, {"b": 1280, "h": 800}, HK_CFG)
@@ -812,7 +814,7 @@ check("Prophos selbst" in K.SYSTEM_PROMPT, "Prompt nennt die harte Prophos-Sperr
 
 # ── KB3 Zone 1 (Kopf): Werkzeuge nur bei offener Zone, Editor-Fenster nur mit Zone programme, Sperren gewinnen ──
 check(K.zonen_aktionen({"zonen": ["browser_eigen"]}) == set() and K.zonen_aktionen({}) == set() and K.zonen_aktionen({"zonen": "tippen"}) == set()
-      and K.zonen_aktionen({"zonen": ["tippen", "programme", "dateien", "shell"]}) == {"tippen", "taste", "programm_starten", "datei"},
+      and K.zonen_aktionen({"zonen": ["tippen", "programme", "dateien", "installer"]}) == {"tippen", "taste", "programm_starten", "datei"},
       "KB3: Zonen → Aktions-Typen (unbekannte/ungebaute fallen heraus)")
 _alt = os.environ.pop("KI_KOPF_AKTIONEN")
 m = Modell([zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
@@ -912,6 +914,44 @@ sp2 = Speicher(lagen=[{"adresse": "127.0.0.1:8770/api/beschaeftigt"}] + [{}] * 4
 st = laufen(auftrag(), sp2, Modell([zug(tu("key", {"text": "Return"}), text="Ich bestätige mit Enter."), zug(tu("abbrechen", {"grund": "x"}, toolset=False))]))
 check(st == "braucht_finn" and [x[1] for x in sp2.schritte][-1] == {"typ": "taste", "tasten": "alt+left"} and "nie" in sp2.status["a1"]["ergebnis"]["bericht"],
       "SOLL 2 (Probe-Fall): Enter führt auf 127.0.0.1:8770 → sofort zurück (Alt+Links) und braucht_finn")
+# ── KB3 Zone 2 (Kopf): benannte Befehle, Neustart nur mit gemeldeter Ruhe, freie Shell nur mit Zone + Ruhe ──
+Z2 = {"zonen": ["browser_eigen", "shell", "system"], "befehle": ["prophos_einrichten"], "neustart_erlaubt": False}
+check(K.zonen_aktionen(Z2) == {"befehl_ausfuehren", "pc_neustart", "pc_herunterfahren"}, "KB3 Zone 2: shell/system → befehl_ausfuehren, pc_neustart, pc_herunterfahren")
+check(PZ({"typ": "befehl_ausfuehren", "name": "prophos_einrichten"}, Z2, "Ich richte Prophos ein")[0] is None
+      and PZ({"typ": "befehl_ausfuehren", "name": "format"}, Z2, "Ich formatiere")[0] == "abgelehnt"
+      and PZ({"typ": "befehl_ausfuehren", "name": "prophos_einrichten"}, Z2, "")[0] == "abgelehnt", "KB3 Zone 2: Befehl nur aus der Liste, Begründung Pflicht")
+check(PZ({"typ": "pc_neustart"}, Z2, "Neustart nach der Einrichtung")[0] == "braucht_finn"
+      and PZ({"typ": "pc_neustart"}, dict(Z2, neustart_erlaubt=True), "Neustart nach der Einrichtung")[0] is None
+      and PZ({"typ": "pc_herunterfahren"}, dict(Z2, neustart_erlaubt="true"), "Herunterfahren")[0] == "braucht_finn",
+      "KB3 Zone 2: Neustart/Herunterfahren nur mit gemeldeter Ruhe (echtes true)")
+_alt = os.environ["KI_KOPF_AKTIONEN"]
+os.environ["KI_KOPF_AKTIONEN"] = _alt + ",befehl_ausfuehren,pc_neustart,pc_herunterfahren"   # Grenze des Kopfs erlaubt Zone 2 (SOLL 1)
+m = Modell([zug(tu("befehl_ausfuehren", {"name": "prophos_einrichten"}, toolset=False), text="Ich starte die Prophos-Einrichtung."),
+            zug(tu("pc_neustart", {"grund": "nach Einrichtung"}, toolset=False), text="Ich starte den PC neu, damit die Einrichtung greift."),
+            zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+sp = Speicher(lagen=[Z2] * 5)
+sp.start = Z2
+st = laufen(auftrag(), sp, m)
+namen2 = [w.get("name") for w in m.anfragen[0]["tools"]]
+check({"befehl_ausfuehren", "pc_neustart", "pc_herunterfahren"} <= set(namen2) and [x[1]["typ"] for x in sp.schritte] == ["foto", "befehl_ausfuehren"]
+      and st == "braucht_finn" and "ruhig" in sp.status["a1"]["ergebnis"]["bericht"], "KB3 Zone 2: Werkzeuge angeboten; Befehl läuft, Neustart ohne Ruhe → braucht_finn")
+m = Modell([zug(tu("befehl_ausfuehren", {"name": "prophos_einrichten"}, toolset=False), text="Ich starte die Einrichtung.")] * 4)
+sp = Speicher(lagen=[{}] * 5)
+laufen(auftrag(), sp, m)
+check(not [x for x in sp.schritte if x[1]["typ"] == "befehl_ausfuehren"] and "befehl_ausfuehren" not in [w.get("name") for w in m.anfragen[0]["tools"]],
+      "KB3 Zone 2: ohne offene Zone kein Werkzeug und nie an den Helfer")
+os.environ["KI_KOPF_AKTIONEN"] = _alt
+CMD = dict(VOLL, fenster="Eingabeaufforderung", fenster_ziel="Eingabeaufforderung", prozess="cmd.exe", prozess_ziel="cmd.exe", adresse="", agent_fenster=None)
+SF = {"zonen": ["browser_eigen", "shell_frei", "tippen"], "neustart_erlaubt": True}
+check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, CMD, "Klick in die Konsole", E)[0] == "braucht_finn"
+      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(CMD, **dict(SF, neustart_erlaubt=False)), "Klick in die Konsole", E)[0] == "braucht_finn"
+      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(CMD, **SF), "Klick in die Konsole", E)[0] == "braucht_finn",
+      "KB3 shell_frei: nicht gebaut (Vollzugriff braucht Finns Ja) — Konsole bleibt auch mit Zone + Ruhe zu")
+for f_, p_, a_ in (("Registrierungs-Editor", "regedit.exe", {"typ": "klick", "x": 1, "y": 1}), ("Ausführen", "explorer.exe", {"typ": "klick", "x": 1, "y": 1}),
+                   ("Eingabeaufforderung", "cmd.exe", {"typ": "taste", "tasten": "win+r"}), ("MetaTrader 5", "terminal64.exe", {"typ": "klick", "x": 1, "y": 1}),
+                   ("Prophos – Konsole", "cmd.exe", {"typ": "klick", "x": 1, "y": 1})):
+    check(K.pruefe_aktion(a_, dict(CMD, **SF, fenster=f_, fenster_ziel=f_, prozess=p_, prozess_ziel=p_), "Klick", E)[0] == "braucht_finn",
+          f"KB3 shell_frei: {p_} „{f_}“ {a_['typ']} bleibt gesperrt")
 
 # ── Prüfer-Stopp b32c0172 S1 (Kopf): Editor-Fenster mit geschützter Datei nie ──
 for f_ in ("ki_helfer_config.json - Editor", "*config.json - Editor", "einrichten.bat - Editor", "start.ps1 - Editor"):

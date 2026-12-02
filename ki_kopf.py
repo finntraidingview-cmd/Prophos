@@ -75,7 +75,7 @@ KI_KOPF_WARTEN_MIN = _env_int("KI_KOPF_WARTEN_MIN", 5)
 # taste und rechtsklick; alles andere lehnt der Code vor ki_schritt_anlegen ab (und das Toolset bietet es dem Modell gar nicht an).
 KI_KOPF_AKTIONEN_STANDARD = ("foto", "maus_bewegen", "klick", "doppelklick", "scrollen", "warten", "url_oeffnen")
 _AKTIONS_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
-                  "programm_starten", "datei")   # KB3: Zonen-Aktionen brauchen AUCH die Grenze des Kopfs (Prüfer-Auflage SOLL 1 zu a461e195)
+                  "programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren")   # KB3: Zonen-Aktionen brauchen AUCH die Grenze des Kopfs (Prüfer-Auflage SOLL 1 zu a461e195)
 
 
 # Prüfer-Stopp 2fd022e2 S1: Prophos selbst nie bedienen (der PC-Tab startet/schließt Orbit und hakt ab) — hart, nicht über kontext/Einstellung
@@ -106,7 +106,19 @@ def prophos_hart(adresse):
 
 # KB3 Zonen (Finn 02.12.2026 „Der AI-Agent soll alles bedienen können …“; Master: Zone für Zone, lokal am PC): der Helfer meldet seine offenen Zonen
 # in jeder Meldung; der Kopf bietet Werkzeuge NUR für offene Zonen an und lässt Eingriffe in freigegebenen Programmen (z. B. Editor) zu.
-ZONE_AKTIONEN = {"tippen": ("tippen", "taste"), "programme": ("programm_starten",), "dateien": ("datei",)}
+ZONE_AKTIONEN = {"tippen": ("tippen", "taste"), "programme": ("programm_starten",), "dateien": ("datei",), "shell": ("befehl_ausfuehren",),
+                 "system": ("pc_neustart", "pc_herunterfahren")}
+# KB3 Zone 2: freie Shell nur mit Zone shell_frei UND gemeldeter Backend-Ruhe (neustart_erlaubt) — dann gehen Konsole/PowerShell/Terminal/Explorer
+KOPF_SHELL_PROZESSE = ("cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe", "openconsole.exe", "explorer.exe")
+
+
+def shell_frei_offen(lage):
+    """REIN (KB3): shell_frei ist NICHT gebaut (Vollzugriff — nur nach Finns Entscheidung) → immer False."""
+    return False
+
+
+def _shell_prozess(p):
+    return re.split(r"[\\/]", str(p or "").strip().lower())[-1] in KOPF_SHELL_PROZESSE
 RE_SYSTEM_PFAD = re.compile(r"^[a-z]:\\(windows|program files|program files \(x86\)|programdata)(\\|$)|\\appdata(\\|$)|\\\.ssh|\\pc-helfer|"
                             r"code_token|pc_id\.json|ki_helfer_config|mt5-copier|metaquotes|\\start menu|\\startmenü|\\local settings|"
                             r"\\application data|~\d|^[a-z]:\\users\\?$|^[a-z]:\\users\\[^\\]+\\?$", re.I)
@@ -175,6 +187,12 @@ def pruefe_zonen_aktion(aktion, lage, begruendung):
             return "braucht_finn", "Nur Dateien mit harmloser Endung (txt, csv, pdf, Bilder, zip) — Programme/Skripte nie (eigene Zone installer)"
     if typ == "programm_starten" and aktion.get("datei") and RE_CODE_ENDUNG_SUCHE(aktion.get("datei")):
         return "braucht_finn", "Programm nur mit einer Datei mit harmloser Endung öffnen"
+    if typ == "befehl_ausfuehren":   # KB3 shell: nur benannte Befehle aus der Liste des PCs
+        if str(aktion.get("name") or "").strip().lower() not in {str(x).lower() for x in ((lage or {}).get("befehle") or ())}:
+            return "abgelehnt", "Befehl steht nicht in der Liste dieses PCs (" + ", ".join((lage or {}).get("befehle") or []) + ")"
+    if typ in ("pc_neustart", "pc_herunterfahren"):   # KB3 system: nur, wenn der Helfer Backend-Ruhe meldet (kein Plan/Hedge/Start im Vorlauf)
+        if (lage or {}).get("neustart_erlaubt") is not True:
+            return "braucht_finn", "PC nicht ruhig gemeldet (laufender Plan/offener Hedge/Start im Vorlauf) — kein Neustart/Herunterfahren"
     return None, None
 
 
@@ -451,6 +469,18 @@ def _domain_in(host, liste):
 def zonen_werkzeuge(aktionen, lage):
     """KB3: eigene Werkzeuge der offenen Zonen (nur wenn der Typ erlaubt ist)."""
     aus = []
+    if "befehl_ausfuehren" in aktionen:
+        namen_b = [str(x) for x in ((lage or {}).get("befehle") or [])][:20]
+        if namen_b:
+            aus.append({"name": "befehl_ausfuehren", "description": "Führt einen benannten Befehl aus der Liste dieses PCs aus (" + ", ".join(namen_b)
+                        + "). Keine eigene Befehlszeile, keine Argumente. Rückgabe und Ausgabe kommen als Ergebnis zurück.",
+                        "input_schema": {"type": "object", "properties": {"name": {"type": "string", "enum": namen_b}}, "required": ["name"],
+                                         "additionalProperties": False}})
+    for n_, w_ in (("pc_neustart", "Startet den PC neu"), ("pc_herunterfahren", "Fährt den PC herunter")):
+        if n_ in aktionen:
+            aus.append({"name": n_, "description": w_ + " (60 s Vorlauf). Nur wenn der Auftrag es verlangt und der PC als ruhig gemeldet ist. "
+                        "Sag vorher in einem Satz, warum.", "input_schema": {"type": "object", "properties": {"grund": {"type": "string"}},
+                                                                              "required": ["grund"], "additionalProperties": False}})
     if "programm_starten" in aktionen:
         namen = [str(x) for x in ((lage or {}).get("programme") or [])][:20]
         aus.append({"name": "programm_starten", "description": "Startet ein Programm aus der Liste dieses PCs (" + (", ".join(namen) or "–")
@@ -474,6 +504,10 @@ def zonen_aktion_aus(name, eingabe):
         if e.get("datei"):
             a["datei"] = str(e["datei"])[:400]
         return a, None
+    if name == "befehl_ausfuehren":
+        return {"typ": "befehl_ausfuehren", "name": str(e.get("name") or "").strip().lower()}, None
+    if name in ("pc_neustart", "pc_herunterfahren"):
+        return {"typ": name}, None
     if name == "datei":
         a = {"typ": "datei", "op": str(e.get("op") or "").strip().lower()}
         for f in ("quelle", "ziel"):
@@ -499,7 +533,7 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     beg_ohne_nein = re.sub(r"\b(kein|keine|no|not any|ohne)\s+(captcha|bot[- ]?abfrage)", "", beg, flags=re.I)
     if RE_CAPTCHA.search(sicht) or RE_CAPTCHA.search(beg_ohne_nein) or RE_CAPTCHA.search(fenster):
         return "abgebrochen", "Captcha/Bot-Abfrage erkannt — abgebrochen, bitte selbst ansehen"
-    if typ in ("programm_starten", "datei"):   # KB3 Zone 1: eigene Prüfung (kein Fenster-Eingriff)
+    if typ in ("programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren"):   # KB3: eigene Prüfung (kein Fenster-Eingriff)
         return pruefe_zonen_aktion(aktion, lage, begruendung)
     # Mausrad über einer Order-Maske ändert Lots → zählt wie Klick
     eingreifend = typ in ("klick", "doppelklick", "rechtsklick", "tippen", "taste", "url_oeffnen", "scrollen")
@@ -521,8 +555,11 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
         if g_:
             return "braucht_finn", g_
     # Prüfer-Stopp 72bb377d (1): Shell/System vorn UND unter dem Ziel, Win-/System-Kürzel, Schreiben im Explorer (Adresszeile = Befehl)
+    sf_ = shell_frei_offen(lage)   # KB3 shell_frei: Konsole/PowerShell/Terminal/Explorer nur mit Zone UND Backend-Ruhe; System-Werkzeuge nie
     for f_, p_ in ((fenster, prozess), (ziel, prozess_ziel)):
         g_ = system_fenster(f_, p_, any(b_ in p_ for b_ in BROWSER_PROZESSE))
+        if g_ and sf_ and _shell_prozess(p_) and not RE_PROPHOS_TITEL.search(f_) and not re.search(r"^\[datei-dialog\]|^(ausführen|run)$", f_, re.I):
+            g_ = ""
         if g_:
             return "braucht_finn", f"System-/Shell-Werkzeug ({g_}) — Version 0 bedient dort nichts"
     if typ in ("tippen", "taste") and any(b_ in prozess for b_ in BROWSER_PROZESSE):   # SOLL 2: Adressleiste nur über url_oeffnen
@@ -532,12 +569,12 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
             return "abgelehnt", "Kein Sprung in die Adressleiste/neuer Tab per Taste — Adressen nur mit url_oeffnen"
     if typ == "taste" and RE_SYSTEM_TASTE.search(str(aktion.get("tasten") or "")):
         return "braucht_finn", f"Tastenkürzel {str(aktion.get('tasten'))[:30]} (Win-/System-Kürzel) ist gesperrt"
-    if typ in ("tippen", "taste") and any(p_.split("\\")[-1].split("/")[-1] == "explorer.exe" for p_ in (prozess, prozess_ziel)):
+    if typ in ("tippen", "taste") and not sf_ and any(p_.split("\\")[-1].split("/")[-1] == "explorer.exe" for p_ in (prozess, prozess_ziel)):
         return "braucht_finn", "Tippen/Tasten im Explorer (Adresszeile/Ausführen = Befehlseingabe) — Version 0 nicht"
     # Version 0: Eingriffe nur im eigenen KI-Chrome (vorn UND unter dem Ziel) — Desktop, Taskleiste, Startmenü, Explorer, andere Programme tabu
     if nur_ki_chrome() and typ != "url_oeffnen":
         for p_ in (prozess, prozess_ziel):
-            if p_ and not any(b_ in p_ for b_ in BROWSER_PROZESSE) and not programm_fenster(lage, p_, fenster if p_ == prozess else ziel):   # KB3
+            if p_ and not any(b_ in p_ for b_ in BROWSER_PROZESSE) and not programm_fenster(lage, p_, fenster if p_ == prozess else ziel) and not (sf_ and _shell_prozess(p_)):   # KB3
                 return "braucht_finn", f"Version 0 greift nur im KI-Chrome ein — hier {p_.split(chr(92))[-1][:40]}"
     # Pflichtangaben des Helfers (fail-closed): Vordergrund-Titel und -Prozess immer, Feldart beim Tippen/Tasten
     fehlt = [n for n, v in (("fenster", fenster.strip()), ("prozess", prozess)) if not v]
@@ -834,6 +871,7 @@ Feste Regeln (werden zusätzlich vom Rahmenprogramm geprüft):
 8. Nie in Eingabeaufforderung, PowerShell, Windows Terminal, Python-Konsole, Ausführen-Dialog, Registry-Editor, Task-Manager, Systemsteuerung/Einstellungen; keine Windows-Taste und keine System-Kürzel. Dann braucht_finn.
 9. Es gibt nur die Werkzeuge, die dir angeboten werden (Probe: schauen, Maus, Klick, Scrollen, Warten, Adresse öffnen). Geht es ohne Tippen nicht weiter: braucht_finn.
 10. Programme starten und Datei-Aktionen gibt es nur, wenn die Werkzeuge angeboten werden (der PC hat die Zone lokal freigegeben). Nie Passwörter, nie Zahlungen, nie Handels-Programme. Sag vorher in einem Satz, was und warum.
+11. Befehle ausführen, Neustart und Herunterfahren nur mit den angebotenen Werkzeugen, nur wenn der Auftrag es verlangt, nie während ein Trade läuft — immer mit Satz, warum.
 
 Arbeitsweise: Sag vor jedem Klick, jeder Taste und jeder Eingabe in einem Satz, was du tust und warum (ohne diesen Satz wird nichts ausgeführt). Ende jeden Zug mit einer Aktion; melde fertig erst in einem eigenen Zug, nachdem du das Ergebnis auf dem neuen Foto gesehen hast. Wenn die Aufgabe erledigt und auf dem Bildschirm sichtbar belegt ist: fertig, mit Kurzbericht und dem Weg als nummerierte Schritte. Schreibe alles auf Deutsch — Finn liest das Protokoll."""
 
@@ -910,7 +948,8 @@ class _Lauf:
                      "prozess_ziel": r.get("prozess_ziel"), "fokus": r.get("fokus"), "adresse": r.get("adresse") or r.get("url"),
                      "agent_fenster": agent_fenster_aus(r), "ziel_art": r.get("ziel_art"), "text": r.get("text"),
                      "fenster_art": r.get("fenster_art"), "browser_erlaubt": r.get("browser_erlaubt"),   # KA5
-                     "zonen": r.get("zonen"), "programme": r.get("programme"), "programm_prozesse": r.get("programm_prozesse")}   # KB3
+                     "zonen": r.get("zonen"), "programme": r.get("programme"), "programm_prozesse": r.get("programm_prozesse"),   # KB3
+                     "befehle": r.get("befehle"), "neustart_erlaubt": r.get("neustart_erlaubt")}   # KB3 Zone 2
         self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": str(begruendung or "")[:300], "status": r.get("status"),
                                **({"code": r.get("code")} if r.get("code") else {})})
         f = r.get("foto")   # KA3: foto kann {b,h} (Maße) sein, die Bytes dann in foto_b64; jpg und png gehen beide (bild_masse liest beides)
@@ -1054,7 +1093,7 @@ class _Lauf:
                     abgeschlossen = (name, eingabe)
                     ergebnisse.append({**basis, "content": "OK"})
                     continue
-                if not ist_set and name in ("programm_starten", "datei"):   # KB3 Zone 1
+                if not ist_set and name in ("programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren"):   # KB3
                     aktion, fehler = zonen_aktion_aus(name, eingabe)
                 elif not ist_set and name == "url_oeffnen":   # KA3-Helfer öffnet nur https://
                     u = str(eingabe.get("url") or "").strip()

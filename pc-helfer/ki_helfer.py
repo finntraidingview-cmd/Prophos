@@ -132,10 +132,21 @@ def _cfg_roh(ordner):
 def _cfg_aus(c):
     """Werte aus der Datei (ohne KA5-Fertigbau). KB3: zonen erweitern erlaubte_aktionen/erlaubte_browser (nur lokal, kaputt = eng)."""
     zonen = K.zonen_lesen(c.get("zonen"))
+    # alte Schlüssel zählen als Zone (damit die Schnittmenge mit dem Backend auch für sie gilt): tippen über erlaubte_aktionen, normales Chrome
+    # über erlaubte_browser
+    if {"tippen", "taste"} & set(K.erlaubte_aktionen_lesen(c.get("erlaubte_aktionen"))) and "tippen" not in zonen:
+        zonen = zonen + ("tippen",)
+    if "browser_fremd" in K.erlaubte_browser_lesen(c.get("erlaubte_browser")) and "browser_normal" not in zonen:
+        zonen = zonen + ("browser_normal",)
     akt, br_roh = K.zonen_anwenden(zonen, K.erlaubte_aktionen_lesen(c.get("erlaubte_aktionen")), c.get("erlaubte_browser"))
     return {"zonen": zonen,
+            # (a): nur für lokale Proben gegen eine Attrappe (backend localhost) — sonst zählt nur die Backend-Liste
+            "probe_ohne_backend": c.get("probe_ohne_backend") is True
+            and str(c.get("backend") or "").startswith(("http://127.0.0.1", "http://localhost")),
             # KB3 programme: nur Programme aus dieser lokalen Liste (Standard: Editor); dateien: nur unter diesen Wurzel-Ordnern
             "programme": K.programme_lesen(c.get("programme")) if "programme" in zonen else {},
+            # KB3 shell: nur benannte Befehle aus dieser lokalen Liste (keine freie Befehlszeile)
+            "befehle": K.befehle_lesen(c.get("befehle"), K.datei_wurzeln_lesen(c.get("datei_wurzeln"))) if "shell" in zonen else {},
             "datei_wurzeln": K.datei_wurzeln_lesen(c.get("datei_wurzeln"), None, (c.get("mt5_ordner") or r"C:\mt5-copier",))
             if ("dateien" in zonen or "programme" in zonen) else (),
             "sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
@@ -275,7 +286,9 @@ class Helfer:
     """Eine Schleife, ein Vorgang zur Zeit. io = Windows (windows_io) oder Attrappe im Test."""
 
     def __init__(self, io, netz, pc_id, cfg, log, ordner, uhr=time.time, schlaf=time.sleep, rnd=None):
-        self.io, self.netz, self.pc_id, self.cfg, self.log, self.ordner = io, netz, pc_id, cfg, log, ordner
+        self.io, self.netz, self.pc_id, self.log, self.ordner = io, netz, pc_id, log, ordner
+        self.cfg_lokal = cfg   # (a) lokale Einstellung; wirksam ist self.cfg = Schnittmenge mit zonen_backend (bis zur ersten Antwort nur browser_eigen)
+        self.cfg = K.cfg_effektiv(cfg, None, cfg.get("probe_ohne_backend"))
         self.uhr, self.schlaf, self.rnd = uhr, schlaf, rnd or random.Random()
         self.frei, self.frei_grund, self.frei_at = False, "noch nicht gefragt", None
         self.foto = None                              # {b, h} des zuletzt gelieferten Fotos
@@ -367,11 +380,12 @@ class Helfer:
         tv, pv, av = self.io.fenster_vorn()
         if not str(tv or "").strip() and not str(pv or "").strip():
             raise Abbruch("fenster_unbekannt", "Vordergrundfenster nicht feststellbar — nichts geklickt/getippt")
-        code, g = K.fenster_sperre(tv, pv, self.cfg, av)
+        cfg_j = self._cfg_jetzt()
+        code, g = K.fenster_sperre(tv, pv, cfg_j, av)
         az = None
         if not code and px is not None:
             tz, pz, az = self.io.fenster_bei(px, py)
-            code, g = K.fenster_sperre(tz, pz, self.cfg, az)
+            code, g = K.fenster_sperre(tz, pz, cfg_j, az)
         if not code and "browser_fremd" in (av, az):                   # KA5: normales Chrome — Fenster, Profil, Adresse unmittelbar vor der Eingabe
             hv, pv_ = self._kennung_vorn()
             code, g = K.fremd_fenster_pruefen({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_, "puls_eigen": self._puls_eigen(),
@@ -455,6 +469,34 @@ class Helfer:
             self.io.programm_starten(befehl)
             self._text = f"gestartet: {aktion.get('name')}"
             return
+        if typ == "befehl_ausfuehren":   # KB3 shell: nur benannte Befehle aus der lokalen Liste, feste Argumente
+            if "shell" not in (self.cfg.get("zonen") or ()):
+                raise Abbruch("aktion_nicht_erlaubt", "Zone shell ist auf diesem PC nicht offen")
+            try:
+                argv, ordner_b, sek = K.befehl_argv(aktion.get("name"), self.cfg.get("befehle"))
+            except ValueError as e:
+                raise Abbruch("aktion_ungueltig", str(e))
+            self._rest_pruefen(sek, aktion.get("name"))
+            self._handels_pruefen()
+            self._befehl_t0 = self.io.mensch_at() or 0
+            rc, aus = self.io.befehl_ausfuehren(argv, ordner_b, sek, self._befehl_stopp)
+            self._text = f"Befehl {aktion.get('name')}: Rückgabe {rc}\n{K.ausgabe_schwaerzen(aus, 2500)}"   # W2: geschwärzt
+            if rc is None:
+                raise Abbruch("not_aus" if self.not_aus() else "fehler", f"Befehl {aktion.get('name')} abgebrochen (Not-Aus/Zeitlimit {sek} s)")
+            return
+        if typ in ("pc_neustart", "pc_herunterfahren"):   # KB3 system: nur mit lokaler Zone UND frischer Backend-Ruhe
+            if "system" not in (self.cfg.get("zonen") or ()):
+                raise Abbruch("aktion_nicht_erlaubt", "Zone system ist auf diesem PC nicht offen")
+            if not self._ruhe_frisch():
+                raise Abbruch("gesperrt", "Backend meldet keine Ruhe (neustart_erlaubt fehlt) — kein Neustart/Herunterfahren")
+            self._handels_pruefen()   # W3: Handels-Fenster/Puls/Panel unmittelbar vor dem Auslösen
+            if self._neustart_stoerung():
+                raise Abbruch("puls", "Panel/Puls arbeitet oder Mensch am PC — kein Neustart/Herunterfahren")
+            self._befehl_t0 = self.io.mensch_at() or 0
+            self.io.system_befehl(K.system_befehl(typ))
+            self._neustart_wache(typ)
+            self._text = f"{typ}: ausgelöst (Windows führt ihn nach 60 s aus)"
+            return
         if typ == "datei":   # KB3 dateien: nur unter datei_wurzeln, nie ausführbaren Code schreiben
             if "dateien" not in (self.cfg.get("zonen") or ()):
                 raise Abbruch("aktion_nicht_erlaubt", "Zone dateien ist auf diesem PC nicht offen")
@@ -522,7 +564,11 @@ class Helfer:
         body = {"schritt_id": schritt_id, "pc_id": self.pc_id, "ok": bool(ok), "fehler": str(fehler or "")[:300], "code": code or "",
                 "bildschirm": {"b": (self.bild or {}).get("b"), "h": (self.bild or {}).get("h")},
                 # KB3: offene Zonen (lokal) + Namen der Programme — der Kopf bietet neue Werkzeuge nur an, wenn die Zone hier offen ist
-                "zonen": list(self.cfg.get("zonen") or K.STANDARD_ZONEN), "programme": sorted((self.cfg.get("programme") or {}).keys()),
+                # Slave 1 (KC1): „zonen“ = LOKALE Liste (Backend speichert sie als zonen_helfer und gibt dem Kopf nur die Schnittmenge);
+                # zonen_wirksam = was der Helfer selbst gerade zulässt (lokal ∩ zonen_backend)
+                "zonen": list(self.cfg_lokal.get("zonen") or K.STANDARD_ZONEN), "zonen_wirksam": list(self.cfg.get("zonen") or K.STANDARD_ZONEN),
+                "programme": sorted((self.cfg.get("programme") or {}).keys()),
+                "befehle": sorted((self.cfg.get("befehle") or {}).keys()), "neustart_erlaubt": getattr(self, "neustart_erlaubt", False) is True,
                 "programm_prozesse": sorted({K.os_basis(p) for p in (self.cfg.get("programme") or {}).values()})}
         if ok and getattr(self, "_text", ""):
             body["ergebnis_text"] = str(self._text)[:3000]   # KB3: Ergebnis von datei auflisten/programm_starten (eigenes Feld, nicht „text“ = Bildschirm)
@@ -575,6 +621,60 @@ class Helfer:
         except Exception:
             return False
 
+    def _befehl_stopp(self):
+        """Gegenblick Wichtig 4: laufender Befehl endet bei Not-Aus, Puls/Panel-Arbeit oder Mensch am PC (alle ~0,5 s geprüft)."""
+        if self.not_aus():
+            return True
+        try:
+            if self.io.puls_laeuft()[0]:
+                return True
+        except Exception:
+            return True
+        return (self.io.mensch_at() or 0) > getattr(self, "_befehl_t0", 0)
+
+    def _zonen_setzen(self, backend_liste):
+        """(a) wirksame Einstellung neu: lokal ∩ Backend-Liste (geöffnete Dateien bleiben gemerkt)."""
+        geo = self.cfg.get("geoeffnete_dateien")
+        self.cfg = K.cfg_effektiv(self.cfg_lokal, backend_liste, self.cfg_lokal.get("probe_ohne_backend"))
+        if geo:
+            self.cfg["geoeffnete_dateien"] = geo
+
+    def _rest_pruefen(self, sekunden, name):
+        """W1: ein langer Befehl braucht genug Rest im freien Fenster (frei_bis vom Backend) — sonst nicht starten."""
+        from datetime import datetime, timezone
+        rest = K.rest_sekunden(getattr(self, "frei_bis", None), datetime.now(timezone.utc))
+        if rest is not None and rest < float(sekunden) + 30:
+            raise Abbruch("gesperrt", f"{name}: freies Fenster reicht nicht ({int(rest)} s Rest < {int(sekunden)} s Laufzeit) — später")
+
+    def _neustart_stoerung(self):
+        """W3: Not-Aus, Mensch am PC, Puls oder Panel (/api/beschaeftigt über puls_laeuft) → True. Fehler beim Prüfen = Störung."""
+        if self.not_aus():
+            return True
+        try:
+            if self.io.puls_laeuft()[0]:
+                return True
+        except Exception:
+            return True
+        return (self.io.mensch_at() or 0) > getattr(self, "_befehl_t0", 0)
+
+    def _neustart_wache(self, typ):
+        """W3: im Vorlauf jede Sekunde prüfen; bei Störung sofort shutdown /a und abbrechen. Letzte Prüfung bei 50 s."""
+        t0 = self.uhr()
+        while self.uhr() - t0 < K.NEUSTART_LETZTE_PRUEFUNG_S:
+            if self._neustart_stoerung():
+                try:
+                    self.io.system_befehl(list(K.SHUTDOWN_ABBRUCH))
+                finally:
+                    raise Abbruch("not_aus" if self.not_aus() else "puls", f"{typ} abgebrochen (shutdown /a): Mensch/Puls/Panel/Not-Aus im Vorlauf")
+            self.schlaf(1.0)
+
+    def _cfg_jetzt(self):
+        """KB3: Einstellung zum Zeitpunkt der Prüfung (shell_frei ist nicht gebaut — Vollzugriff braucht Finns Entscheidung)."""
+        return self.cfg
+
+    def _ruhe_frisch(self):
+        return getattr(self, "neustart_erlaubt", False) is True and self.frei_at is not None and 0 <= self.uhr() - float(self.frei_at) <= K.FREI_MAX_ALTER_S
+
     def _kennung_vorn(self):
         """KA5: (Fenster-Kennung, Chrome-Profil) des Vordergrundfensters; Fehler → (None, '')."""
         try:
@@ -597,6 +697,9 @@ class Helfer:
 
     def _frei_merken(self, antwort):
         self.frei = (antwort or {}).get("frei") is True
+        # KB3 Zone 2: Backend meldet ausdrücklich Ruhe (kein laufender Plan/offener Hedge/Start im Vorlauf) — nur echtes true, nur zusammen mit frei
+        self.neustart_erlaubt = self.frei and (antwort or {}).get("neustart_erlaubt") is True
+        self.frei_bis = (antwort or {}).get("frei_bis") if self.frei else None   # W1: Ende des freien Fensters (Backend)
         self.frei_grund = (antwort or {}).get("grund") or ("" if self.frei else "frei: false")
         self.frei_at = self.uhr()
         if not self.frei:
@@ -616,8 +719,10 @@ class Helfer:
             antwort = self.netz.post("/ki/helfer/abholen", {"pc_id": self.pc_id, "helfer_version": K.VERSION,
                                                            "bildschirm": {"b": self.bild["b"], "h": self.bild["h"]}})
         except Exception as e:
+            self._zonen_setzen(None)   # (a) Backend nicht erreichbar → nur browser_eigen
             self._status("fehler", grund=str(e))
             return K.gestreut(K.ABHOLEN_FEHLER_S, self.rnd)
+        self._zonen_setzen((antwort or {}).get("zonen_backend"))
         self._frei_merken(antwort)
         self._browser_loggen()
         schritt = (antwort or {}).get("schritt")
@@ -643,7 +748,7 @@ class Helfer:
             self.log(f"Schritt {sid} verweigert ({code}): {grund}")
             self._melden_sicher(sid, False, grund, code, True)
             return K.gestreut(K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
-        ok, code, grund = K.sperre_entscheid(self.lage(aktion), aktion, self.uhr(), self.cfg)
+        ok, code, grund = K.sperre_entscheid(self.lage(aktion), aktion, self.uhr(), self._cfg_jetzt())
         if not ok:
             self.log(f"Schritt {sid} gesperrt ({code}): {grund}")
             self._melden_sicher(sid, False, grund, code, code in ("handelsfenster", "shell", "system", "dateidialog", "fenster_unbekannt", "passwort", "frei_alt"))
@@ -651,7 +756,7 @@ class Helfer:
                 self._status("mensch")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
         try:
-            if aktion.get("typ") in ("foto", "warten"):
+            if aktion.get("typ") in ("foto", "warten", "befehl_ausfuehren", "datei"):   # keine Eingaben → ohne Eingabe-Sperre (Gegenblick Wichtig 4)
                 self.ausfuehren(aktion)
             else:
                 with self.io.eingabe_sperre():
@@ -676,7 +781,7 @@ class Helfer:
         try:
             self._melden(sid, ok, fehler, code, mit_foto)
         except Exception as e:
-            self.frei, self.frei_at = False, self.uhr()
+            self.frei, self.frei_at, self.neustart_erlaubt = False, self.uhr(), False   # Gegenblick Klein 9
             self._status("fehler", grund=f"Melden: {e}")
 
     def _browser_loggen(self):
@@ -745,6 +850,8 @@ class WindowsIO:
     def rad(self, m): self.W.rad(m)
     def url_oeffnen(self, u, ziel="ki_browser", profil=""): self.W.url_oeffnen(u, ziel, profil)
     def programm_starten(self, befehl): self.W.programm_starten(befehl)
+    def befehl_ausfuehren(self, argv, ordner, sekunden, stopp): return self.W.befehl_ausfuehren(argv, ordner, sekunden, stopp)
+    def system_befehl(self, argv): self.W.system_befehl(argv)
     def kennung_vorn(self): return self.W.kennung_vorn()
     def kennung_bei(self, x, y): return self.W.kennung_bei(x, y)
     def mensch_at(self): return self.wache.mensch_at

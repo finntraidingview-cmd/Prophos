@@ -10,11 +10,12 @@ steht (zweite Linie).
 """
 import math
 import random
+import os
 import re
 import struct
 import zlib
 
-VERSION = "0.7.3"
+VERSION = "0.8.1"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -33,7 +34,8 @@ WARTEN_MAX_S = 60.0                     # wie ki_speicher.KI_WARTEN_MAX_S
 SCROLL_MAX = 15
 
 AKTIONEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
-            "programm_starten", "datei")   # KB3 Zone 1: Programme aus einer lokalen Liste starten, Datei-Aktionen in freigegebenen Ordnern
+            "programm_starten", "datei",   # KB3 Zone 1: Programme aus einer lokalen Liste starten, Datei-Aktionen in freigegebenen Ordnern
+            "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren")   # KB3 Zone 2: benannte Befehle (shell), Neustart/Herunterfahren (system)
 MIT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "scrollen")
 PFLICHT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")      # scrollen ohne x/y = an der Mausposition (wie ki_speicher)
 # KA3e: LOKALE Erlaubnisliste der Aktions-Typen — Standard Version 0/Probe. Nur in ki_helfer_config.json am PC änderbar (erlaubte_aktionen),
@@ -362,6 +364,8 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
             return False, "menge keine Zahl"
         if m == 0 or abs(m) > SCROLL_MAX:
             return False, f"menge 1–{SCROLL_MAX} (negativ = nach unten)"
+    if typ == "befehl_ausfuehren" and not re.fullmatch(r"[a-z0-9_-]{1,30}", str(aktion.get("name") or "").strip().lower()):
+        return False, "befehl_ausfuehren: name (aus der lokalen Befehls-Liste)"
     if typ == "programm_starten" and not re.fullmatch(r"[a-z0-9_-]{1,30}", str(aktion.get("name") or "").strip().lower()):
         return False, "programm_starten: name (aus der lokalen Programm-Liste)"
     if typ == "datei" and str(aktion.get("op") or "").strip().lower() not in DATEI_OPS:
@@ -641,9 +645,15 @@ def url_ziel(erlaubte):
 # ── KB3 Zonen (Finn 02.12.2026: „Der AI-Agent soll alles bedienen können, soll den Editor öffnen können … alles“; Linie des Masters: Zone für Zone,
 # je Zone LOKAL am PC schaltbar, das Backend kann nichts aufweiten). Dauerhaft zu bleiben Handels-Fenster, Puls-Chrome, Prophos (hart), Geld, Passwörter.
 ZONEN = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "shell_frei", "system", "installer")
-ZONEN_GEBAUT = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien")     # die übrigen folgen je eigenem Commit (Prüfer zonenweise)
+# shell_frei bewusst NICHT gebaut (Gegenblick zu Zone 2, Stopp 2): freie Konsole = Vollzugriff (die KI könnte ki_helfer_config.json umschreiben und
+# sich Zonen selbst geben, MT5 starten/beenden, Aufgaben für später planen) — nur nach Finns ausdrücklicher Entscheidung
+ZONEN_GEBAUT = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "system")   # installer folgt (Prüfer zonenweise)
 STANDARD_ZONEN = ("browser_eigen",)
-ZONE_AKTIONEN = {"tippen": ("tippen", "taste"), "programme": ("programm_starten",), "dateien": ("datei",)}
+ZONE_AKTIONEN = {"tippen": ("tippen", "taste"), "programme": ("programm_starten",), "dateien": ("datei",), "shell": ("befehl_ausfuehren",),
+                 "system": ("pc_neustart", "pc_herunterfahren")}
+# KB3 Zone 2: Zonen, die NUR wirken, wenn das Backend den PC in der letzten Antwort ausdrücklich als ruhig meldet (neustart_erlaubt: true — kein
+# laufender Plan, kein offener Hedge, kein Start im Vorlauf). Fehlt das Feld → zu. Das Backend kann damit nur einschränken, nie eine Zone öffnen.
+ZONEN_NUR_MIT_RUHE = ("shell_frei", "system")
 
 
 def zonen_lesen(roh):
@@ -659,11 +669,40 @@ def zonen_lesen(roh):
     return tuple(dict.fromkeys(STANDARD_ZONEN + tuple(offen)))
 
 
+# Prüfer-Empfehlung (a) zu 3c5b6adb: wirksam ist nur die Schnittmenge aus lokaler Datei UND der Admin-Liste je PC im Backend (zonen_backend in der
+# abholen-Antwort). Fehlt das Feld oder ist das Backend nicht erreichbar → nur browser_eigen. Ausnahme nur für lokale Proben gegen eine Attrappe
+# (backend = localhost) mit ausdrücklichem Schalter probe_ohne_backend: dann höchstens PROBE_ZONEN (was die Probe-Anleitung vorsieht).
+PROBE_ZONEN = ("browser_eigen", "tippen")
+
+
+def zonen_effektiv(lokal, backend_liste, probe):
+    """REIN RECHNEND: lokal offene Zonen ∩ (Backend-Liste | Probe | nur browser_eigen). browser_eigen bleibt immer."""
+    if isinstance(backend_liste, (list, tuple)):
+        erlaubt = {"browser_eigen"} | {str(z).strip().lower() for z in backend_liste if isinstance(z, str)}
+    elif probe is True:
+        erlaubt = set(PROBE_ZONEN)
+    else:
+        erlaubt = {"browser_eigen"}
+    return tuple(dict.fromkeys(("browser_eigen",) + tuple(z for z in (lokal or ()) if z in erlaubt)))
+
+
+def cfg_effektiv(cfg_lokal, backend_liste, probe):
+    """REIN RECHNEND: Einstellung des PCs → wirksame Einstellung: zonen geschnitten, Zonen-Aktionen und normales Chrome nur bei wirksamer Zone."""
+    c = dict(cfg_lokal or {})
+    eff = zonen_effektiv(c.get("zonen") or STANDARD_ZONEN, backend_liste, probe)
+    weg = {a for z, akts in ZONE_AKTIONEN.items() if z not in eff for a in akts}
+    c["zonen"] = eff
+    c["erlaubte_aktionen"] = tuple(a for a in (c.get("erlaubte_aktionen") or STANDARD_ERLAUBT) if a not in weg)
+    if "browser_normal" not in eff:
+        c["erlaubte_browser"] = tuple(b for b in (c.get("erlaubte_browser") or STANDARD_BROWSER) if b != "browser_fremd")
+    return c
+
+
 def zonen_anwenden(zonen, erlaubte_aktionen, erlaubte_browser_roh):
     """REIN RECHNEND (KB3): offene Zonen → (erlaubte_aktionen, erlaubte_browser_roh). Zonen erweitern nur; was die alten Schlüssel
     (erlaubte_aktionen/erlaubte_browser) schon erlauben, bleibt. programm_starten/datei gibt es NUR über ihre Zone (nicht über erlaubte_aktionen).
     browser_normal braucht weiter chrome_profil + erlaubte_domains (KA5)."""
-    nur_zone = {a: z for z, akts in ZONE_AKTIONEN.items() for a in akts if z in ("programme", "dateien")}
+    nur_zone = {a: z for z, akts in ZONE_AKTIONEN.items() for a in akts if z in ("programme", "dateien", "shell", "system")}
     akt = [a for a in (erlaubte_aktionen or STANDARD_ERLAUBT) if a not in nur_zone]
     for z in zonen or ():
         akt += [a for a in ZONE_AKTIONEN.get(z, ()) if a not in akt]
@@ -676,7 +715,8 @@ def zonen_anwenden(zonen, erlaubte_aktionen, erlaubte_browser_roh):
 # Zone programme: nur Programme aus einer LOKALEN Liste {name: absoluter Pfad zur .exe} (keine freie Befehlszeile). Standard: der Editor.
 # KB3-Gegenblick 6: ERLAUBNISLISTE der Programme im Code (geprüft, ohne eigenen „Ausführen“-/Makro-/Dateimanager-Weg); die lokale Liste wählt daraus.
 PROGRAMME_STANDARD = {"editor": r"C:\Windows\System32\notepad.exe"}
-PROGRAMME_FREIGEBBAR = ("notepad.exe", "mspaint.exe", "sumatrapdf.exe")
+# Prüfer-Empfehlung (b) zu 3c5b6adb: SumatraPDF vorerst nicht (ein Link in einer PDF öffnet den Standard-Browser an url_oeffnen vorbei)
+PROGRAMME_FREIGEBBAR = ("notepad.exe", "mspaint.exe")
 
 
 def programme_lesen(roh):
@@ -838,6 +878,147 @@ def zip_mitglieder_ok(namen, ziel, wurzeln, pm=None, extra_nie=()):
         if not ok:
             return False, f"Zip-Eintrag {s[:60]!r}: {g}"
     return True, ""
+
+
+# Zone shell: KEINE freie Befehlszeile — nur benannte Befehle aus der LOKALEN Liste befehle {name: {"programm": absoluter Pfad (.exe/.bat/.cmd/.ps1),
+# "argumente": [feste Texte], "ordner": absoluter Arbeitsordner, "sekunden": Zeitlimit}}. Beispiel „prophos_einrichten“ = das vorhandene Setup-Skript.
+BEFEHL_ENDUNGEN = ("exe", "bat", "cmd", "ps1")
+BEFEHL_SEKUNDEN_MAX = 900
+BEFEHL_NIE = ("format.com", "format.exe", "diskpart.exe", "bcdedit.exe", "cipher.exe", "vssadmin.exe", "wbadmin.exe", "reg.exe", "regedit.exe",
+              "takeown.exe", "icacls.exe", "net.exe", "net1.exe", "netsh.exe", "sc.exe", "schtasks.exe", "shutdown.exe", "taskkill.exe",
+              "terminal64.exe", "metaeditor64.exe", "certutil.exe", "bitsadmin.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "wmic.exe",
+              # Prüfer-Stopp b32c0172: Download-/Installations-Werkzeuge nie als benannter Befehl
+              "msiexec.exe", "curl.exe", "wget.exe", "winget.exe", "choco.exe", "scoop.exe", "ftp.exe", "tftp.exe", "hh.exe", "installutil.exe",
+              "msbuild.exe", "forfiles.exe", "pcalua.exe", "cmstp.exe", "odbcconf.exe", "regasm.exe", "regsvcs.exe")
+# Argumente, die Downloads/kodierte Befehle auslösen — nie (auch wenn das Programm erlaubt ist)
+RE_BEFEHL_ARG_NIE = re.compile(r"https?:|ftp:|\\\\|^//|urlcache|-enc|-encodedcommand|invoke-webrequest|\biwr\b|downloadstring|downloadfile|start-bitstransfer|"
+                               r"/transfer|-command|frombase64", re.I)
+
+
+def befehle_lesen(roh, wurzeln=()):
+    """REIN RECHNEND (KB3 shell): lokale Liste → {name: {"programm", "argumente", "ordner", "sekunden"}}. Nur absolute Pfade (kein UNC/~1),
+    Endung exe/bat/cmd/ps1, nie System-/Lösch-/Rechte-/Dienst-/Handels-Werkzeuge (BEFEHL_NIE); Argumente feste Texte ohne Steuer-/Umleitungs-
+    zeichen; Namen a–z0–9_- (1–30). Kaputt → leer (= Zone tut nichts)."""
+    import ntpath
+    aus = {}
+    if not isinstance(roh, dict):
+        return aus
+    for n, b in roh.items():
+        n_ = str(n or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9_-]{1,30}", n_) or not isinstance(b, dict):
+            continue
+        prog = str(b.get("programm") or "").strip()
+        if not ntpath.isabs(prog) or prog.startswith(("\\", "//")) or re.search(r"~\d", prog) or not re.fullmatch(r"[A-Za-z]:[A-Za-z0-9 _.\-\\]+", prog):
+            continue   # Gegenblick Klein 7: nur Buchstaben/Ziffern/Leerzeichen/_ . - \ im Pfad (kein & ( ) ^ % für cmd /c)
+        if _unter_wurzel(prog, wurzeln):
+            continue   # Gegenblick Klein 8: Skript nie in einem Ordner, den die KI über die Zone dateien beschreiben kann
+        m = re.search(r"\.([a-z0-9]+)$", prog, re.I)
+        if not m or m.group(1).lower() not in BEFEHL_ENDUNGEN or os_basis(prog) in BEFEHL_NIE or os_basis(prog) in PROGRAMM_NIE_BEFEHL:
+            continue
+        args = b.get("argumente") or []
+        if not isinstance(args, list) or len(args) > 10 or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.:=/\-]{1,200}", x)
+                                                                     and not RE_BEFEHL_ARG_NIE.search(x) for x in args):
+            continue
+        ordner = str(b.get("ordner") or "").strip()
+        if ordner and (not ntpath.isabs(ordner) or ordner.startswith(("\\", "//")) or _unter_wurzel(ordner, wurzeln)):
+            continue
+        try:
+            sek = int(b.get("sekunden") or 300)
+        except (TypeError, ValueError):
+            continue
+        aus[n_] = {"programm": prog, "argumente": list(args), "ordner": ordner, "sekunden": max(5, min(BEFEHL_SEKUNDEN_MAX, sek))}
+    return aus
+
+
+def _unter_wurzel(pfad, wurzeln):
+    import ntpath
+    n = ntpath.normcase(ntpath.normpath(str(pfad)))
+    return any(n == w or n.startswith(w.rstrip("\\") + "\\") or w.startswith(n.rstrip("\\") + "\\") for w in (wurzeln or ()))
+
+
+# Programme, die als „Befehl“ eine freie Shell wären — als benannter Befehl nur über ein eigenes Skript (.bat/.ps1), nicht direkt
+PROGRAMM_NIE_BEFEHL = ("cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe", "wt.exe", "bash.exe", "wsl.exe", "python.exe", "pythonw.exe",
+                       "py.exe", "wscript.exe", "cscript.exe", "explorer.exe")
+
+
+SYSTEM32 = (os.environ.get("SystemRoot") or r"C:\Windows").rstrip("\\") + r"\System32"   # Gegenblick Klein 6: immer voller Pfad
+CMD_EXE = SYSTEM32 + r"\cmd.exe"
+POWERSHELL_EXE = SYSTEM32 + r"\WindowsPowerShell\v1.0\powershell.exe"
+SHUTDOWN_EXE = SYSTEM32 + r"\shutdown.exe"
+
+
+def befehl_argv(name, befehle):
+    """REIN RECHNEND (KB3 shell): benannter Befehl → (argv, ordner, sekunden). .bat/.cmd über cmd.exe /d /c (feste Pfade, keine Benutzer-Argumente),
+    .ps1 über powershell -NoProfile -ExecutionPolicy Bypass -File. Unbekannt → ValueError."""
+    b = (befehle or {}).get(str(name or "").strip().lower())
+    if not b:
+        raise ValueError(f"Befehl {str(name)[:30]!r} steht nicht in der lokalen Befehls-Liste")
+    prog, args = b["programm"], list(b["argumente"])
+    endung = prog.rsplit(".", 1)[-1].lower()
+    if endung in ("bat", "cmd"):
+        argv = [CMD_EXE, "/d", "/c", prog] + args
+    elif endung == "ps1":
+        argv = [POWERSHELL_EXE, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", prog] + args
+    else:
+        argv = [prog] + args
+    return argv, b.get("ordner") or "", int(b.get("sekunden") or 300)
+
+
+def system_befehl(typ):
+    """REIN RECHNEND (KB3 system): pc_neustart/pc_herunterfahren → shutdown-Befehl mit 60 s Vorlauf (abbrechbar mit shutdown /a)."""
+    if typ == "pc_neustart":
+        return [SHUTDOWN_EXE, "/r", "/t", "60", "/c", "Prophos KI: Neustart in 60 s (abbrechen: shutdown /a)"]
+    if typ == "pc_herunterfahren":
+        return [SHUTDOWN_EXE, "/s", "/t", "60", "/c", "Prophos KI: Herunterfahren in 60 s (abbrechen: shutdown /a)"]
+    raise ValueError("system: nur pc_neustart oder pc_herunterfahren")
+
+
+def rest_sekunden(frei_bis, jetzt_utc):
+    """REIN RECHNEND (Prüfer-Stopp b32c0172 W1): Restzeit des freien Fensters in s aus frei_bis (ISO-Zeit vom Backend) — None, wenn kein Ende gemeldet."""
+    from datetime import datetime, timezone
+    if not frei_bis:
+        return None
+    try:
+        b = datetime.fromisoformat(str(frei_bis).replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    if b.tzinfo is None:
+        b = b.replace(tzinfo=timezone.utc)
+    return (b - jetzt_utc).total_seconds()
+
+
+# Prüfer-Stopp b32c0172 W2: Ausgaben von Befehlen/Setups vor dem Melden schwärzen (gehen an Backend, DB und Modell)
+RE_GEHEIM_ZEILE = re.compile(r"(passwort|password|kennwort|token|secret|geheim|api[_-]?key|schl[uü]ssel|key\s*[=:]|pin\s*[=:]|otp|code\s*[=:])", re.I)
+RE_LANG_GEHEIM = re.compile(r"[A-Za-z0-9+/_\-]{24,}={0,2}")
+RE_ZAHL_LANG = re.compile(r"\b\d{5,}\b")
+RE_IBAN_H = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}\s?[A-Z0-9]{1,4}\b")
+
+
+def ausgabe_schwaerzen(text, max_zeichen=2000):
+    """REIN RECHNEND (W2): Zeilen mit Geheimnis-Wörtern → nur der Teil vor dem Wert; lange Schlüssel/Token → [geschwärzt]; IBAN → [IBAN];
+    Zahlen ≥ 5 Stellen → …letzte 4. Dann auf die LETZTEN max_zeichen gekürzt."""
+    aus = []
+    for z in str(text or "").splitlines():
+        m = RE_GEHEIM_ZEILE.search(z)
+        if m:
+            z = z[:m.end()] + " [geschwärzt]"
+        z = RE_IBAN_H.sub("[IBAN]", z)
+        z = RE_LANG_GEHEIM.sub("[geschwärzt]", z)
+        z = RE_ZAHL_LANG.sub(lambda x: "…" + x.group(0)[-4:], z)
+        aus.append(z)
+    return "\n".join(aus)[-max_zeichen:]
+
+
+# Prüfer-Stopp b32c0172 W3 / Master (1): Neustart-Wache — nach dem shutdown-Befehl 60 s lang prüfen, bei Mensch/Puls/Panel/Not-Aus/frei=false
+# sofort „shutdown /a“; das Panel (/api/beschaeftigt, über puls_laeuft) muss unmittelbar vorher UND am Ende des Vorlaufs frei melden.
+SHUTDOWN_ABBRUCH = [SHUTDOWN_EXE, "/a"]
+NEUSTART_VORLAUF_S = 60
+NEUSTART_LETZTE_PRUEFUNG_S = 50   # spätestens hier die letzte Prüfung (Windows löst bei 60 s aus)
+
+
+def ruhe_zone_offen(zone, zonen, neustart_erlaubt):
+    """REIN RECHNEND (KB3 Zone 2): shell_frei/system wirken nur mit lokal offener Zone UND Backend-Ruhe (neustart_erlaubt is True)."""
+    return zone in (zonen or ()) and (zone not in ZONEN_NUR_MIT_RUHE or neustart_erlaubt is True)
 
 
 def erlaubte_aktionen_lesen(roh):

@@ -124,6 +124,13 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
     Immer gesperrt bleiben: das Puls-Chrome, Tabs mit TradingView, Tradovate, TopstepX und anderen Handels-Seiten, ein Tab mit unlesbarer Adresse, MT5, Konsolen und Systemfenster.
     Tippen bleibt aus, solange `erlaubte_aktionen` es nicht erlaubt. Prophos kann diese Einstellung nicht aus der Ferne ändern, nur die Datei am PC.
   - Welche Browser erlaubt sind, steht ebenfalls in der ersten Log-Zeile.
+  - **Zwei Schlüssel:** Eine Zone wirkt nur, wenn sie **hier in der Datei** offen ist **und** Prophos (Admin-Einstellung je PC) sie für diesen PC freigibt.
+    Meldet Prophos nichts oder ist es nicht erreichbar, gilt nur das Schauen im KI-Chrome. Für eine Probe mit der lokalen Attrappe (ohne Prophos) gibt es den
+    Schalter `"probe_ohne_backend": true` — er wirkt nur zusammen mit `"backend": "http://127.0.0.1:…"` und öffnet höchstens das Tippen (wie in Abschnitt 2c).
+  - **Vor dem Öffnen der Zone `programme`:** im Editor alle Tabs schließen und unter Einstellungen „Sitzung wiederherstellen“ / „Beim Start: neues Fenster“
+    einstellen, damit keine alten Dateien wieder aufgehen.
+  - **Option (nicht gebaut, braucht einmal Admin):** die Einstellung nach `C:\ProgramData\Prophos\ki` legen und dort für den Benutzer nur Lesen erlauben —
+    dann kann auch ein Programm unter dem Benutzer sie nicht mehr ändern.
   - **Wichtig:** `ki_helfer_config.json` (und Bot-`config*.json`, `.bat`-Dateien) **nie im Editor offen lassen**. Der Windows-11-Editor öffnet zuletzt offene
     Dateien beim nächsten Start wieder. Am sichersten: fertige Einstellung als Datei hineinkopieren statt im Editor bearbeiten. Der Helfer bedient im Editor
     ohnehin nur leere Fenster oder Dateien, die er selbst aus einem freigegebenen Ordner geöffnet hat (ab 0.7.3).
@@ -143,7 +150,16 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
       Vorhandene Dateien werden nie überschrieben.
     - `browser_normal`: wie `erlaubte_browser: ["browser_fremd"]` (siehe oben, mit `chrome_profil` und `erlaubte_domains`).
     - Immer gesperrt, egal welche Zone: Handels-Fenster (Puls-Chrome, TradingView, Tradovate, TopstepX, MT5), Prophos selbst, Zahlungen, Passwörter.
-    - Die Zonen `shell`, `system` und `installer` kommen mit späteren Versionen.
+    - `shell`: nur **benannte Befehle** aus einer festen Liste, keine eigene Befehlszeile. Beispiel:
+      `"befehle": {"prophos_einrichten": {"programm": "C:\\Prophos-Setup\\einrichten.bat", "sekunden": 600}}`.
+      Nur `.exe`, `.bat`, `.cmd`, `.ps1` mit vollem Pfad; feste Argumente ohne Sonderzeichen. Nie Konsole/PowerShell direkt, nie Format/Registry/Dienste/Rechte.
+      Nie Download-Werkzeuge (msiexec, curl, wget, winget …) und keine Adressen oder kodierten Befehle in den Argumenten. Ein Befehl startet nur, wenn das freie
+      Fenster von Prophos noch lang genug ist; beim Abbruch endet auch alles, was das Skript gestartet hat. Die Ausgabe wird vor dem Melden geschwärzt.
+    - `shell_frei` (freie Konsole) gibt es **noch nicht**: das wäre Vollzugriff (die KI könnte z. B. diese Datei umschreiben). Kommt nur nach Finns Entscheidung.
+    - Benannte Befehle brechen ab bei Not-Aus, wenn Puls/Panel zu arbeiten beginnt oder ein Mensch an Maus/Tastatur geht. Skript und Arbeitsordner dürfen
+      nicht in einem Ordner aus `datei_wurzeln` liegen (dort kann die KI Dateien ablegen).
+    - `system`: Neustart und Herunterfahren (mit 60 Sekunden Vorlauf, am PC abbrechbar mit `shutdown /a`). Der Helfer bricht selbst ab (`shutdown /a`), sobald im Vorlauf jemand an Maus/Tastatur geht, Puls/Panel arbeitet oder Not-Aus kommt. Ebenfalls **nur**, wenn Prophos den PC als ruhig meldet (Prophos meldet das noch nicht — bis dahin bleibt es zu).
+    - Die Zone `installer` kommt mit einer späteren Version.
 - Jede Verweigerung meldet ein Kürzel (z. B. `shell`, `system`, `taste_gesperrt`, `aktion_nicht_erlaubt`, `handelsfenster`, `puls`, `mensch`). Die vollständige Liste steht in `helfer_kern.py` unter `VERWEIGERUNG`.
 
 ## 6. Bekannte Lücken (Stand 0.4.1)

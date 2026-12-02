@@ -342,7 +342,8 @@ for wert, soll in ((True, True), ("true", False), (None, False)):
                                             "fenster": "Tradeify — Chrome", "prozess": "chrome.exe", "fenster_ziel": "Tradeify — Chrome", "prozess_ziel": "chrome.exe",
                                             "fenster_art": "browser_fremd", "ziel_art": "browser_fremd", "agent_fenster": False, "browser_erlaubt": wert,
                                             "adresse": "app.tradeify.co/dashboard", "fokus": "", "foto": {"b": 1280, "h": 720},
-                                            "zonen": ["browser_eigen", "programme"], "programme": ["editor"], "programm_prozesse": ["notepad.exe"]}, headers=H)
+                                            "zonen": ["browser_eigen", "programme"], "programme": ["editor"], "programm_prozesse": ["notepad.exe"],
+                                            "befehle": ["prophos_einrichten"], "neustart_erlaubt": wert, "ergebnis_text": "Rückgabe 0"}, headers=H)
     t10.join(5)
     check(r10.status_code == 200 and erg10.get("browser_erlaubt") is soll and erg10.get("fenster_art") == "browser_fremd" and erg10.get("agent_fenster") is False
           and erg10.get("adresse") == "app.tradeify.co/dashboard", f"KA5: browser_erlaubt {wert!r} → beim Kopf {soll} (Route + ki_speicher)")
@@ -350,11 +351,16 @@ for wert, soll in ((True, True), ("true", False), (None, False)):
     check(erg10.get("zonen") == ["browser_eigen"] and erg10.get("programme") == ["editor"] and erg10.get("programm_prozesse") == ["notepad.exe"]
           and d10.get("zonen_backend") == ["browser_eigen"],
           f"KB3 + Zonen je PC: Helfer meldet browser_eigen+programme, Backend leer → Kopf sieht nur browser_eigen ({erg10.get('zonen')})")
+    check(erg10.get("befehle") == ["prophos_einrichten"] and erg10.get("neustart_erlaubt") is soll and erg10.get("ergebnis_text") == "Rückgabe 0",
+          f"KB3 Zone 2: befehle, neustart_erlaubt ({wert!r} → {soll}), ergebnis_text kommen beim Kopf an")
 # KB3: neue Aktionen programm_starten/datei — Form im Speicher
 check(K.aktion_pruefen({"typ": "programm_starten", "name": "Editor", "datei": "C:\\x\\a.txt"})[0] == {"typ": "programm_starten", "name": "editor", "datei": "C:\\x\\a.txt"}
       and K.aktion_pruefen({"typ": "datei", "op": "kopieren", "quelle": "a", "ziel": "b"})[0] == {"typ": "datei", "op": "kopieren", "quelle": "a", "ziel": "b"}
       and K.aktion_pruefen({"typ": "datei", "op": "loeschen"})[0] is None and K.aktion_pruefen({"typ": "programm_starten", "name": ""})[0] is None,
       "KB3: ki_speicher.aktion_pruefen kennt programm_starten/datei (op-Liste, Längen)")
+check(K.aktion_pruefen({"typ": "befehl_ausfuehren", "name": "Prophos_Einrichten", "extra": "x"})[0] == {"typ": "befehl_ausfuehren", "name": "prophos_einrichten"}
+      and K.aktion_pruefen({"typ": "pc_neustart", "befehl": "format c:"})[0] == {"typ": "pc_neustart"} and K.aktion_pruefen({"typ": "befehl_ausfuehren"})[0] is None,
+      "KB3 Zone 2: ki_speicher kennt befehl_ausfuehren/pc_neustart, nur Name, keine freien Felder")
 # Ungültige Aktion legt keinen Schritt an
 n0 = len(DB["ki_schritte"])
 check(K.ki_schritt_anlegen(au["id"], {"typ": "format c:"})["ok"] is False and len(DB["ki_schritte"]) == n0, "ungültige Aktion → kein Schritt")

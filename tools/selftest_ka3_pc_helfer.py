@@ -308,7 +308,7 @@ class FakeIO:
     def __init__(self, uhr):
         self.uhr = uhr
         self.pos = (100, 100)
-        self.ereignisse, self.url_ziele, self.url_profile, self.programme = [], [], [], []
+        self.ereignisse, self.url_ziele, self.url_profile, self.programme, self.befehle, self.system = [], [], [], [], [], []
         self.vorn = "Google Chrome"
         self.ziel = "Google Chrome"
         self.prozess = "chrome.exe"
@@ -374,6 +374,14 @@ class FakeIO:
         self.url_ziele.append(ziel)
         self.url_profile.append(profil)
     def programm_starten(self, befehl): self.programme.append(list(befehl))
+    def befehl_ausfuehren(self, argv, ordner, sekunden, stopp):
+        self.befehle.append(list(argv))
+        if getattr(self, "puls_waehrend_befehl", False):   # Puls startet, während der Befehl läuft
+            self.puls = True
+        if stopp():
+            return (None, "abgebrochen")
+        return (getattr(self, "befehl_rc", 0), getattr(self, "befehl_aus", "fertig"))
+    def system_befehl(self, argv): self.system.append(list(argv))
     def kennung_vorn(self): return 1, ""
     def kennung_bei(self, x, y): return 1, ""
     def mensch_at(self): return self._mensch_at
@@ -381,7 +389,12 @@ class FakeIO:
     def konsolen_titel(self, t): pass
 
 
-def helfer_bauen(att, port, ordner, io=None, alle_erlaubt=True):
+def helfer_bauen(att, port, ordner, io=None, alle_erlaubt=True, zonen_backend=tuple(K.ZONEN)):
+    """zonen_backend: was das Backend für diesen PC freigibt (Prüfer-Empfehlung a) — Standard in den Ablauf-Tests: alle; None = Feld fehlt."""
+    if zonen_backend is not None:
+        alt_a = att._antwort
+        att._antwort = lambda pfad, body: (dict({"zonen_backend": list(zonen_backend)}, **(alt_a(pfad, body) or {}))
+                                           if pfad == "/ki/helfer/abholen" else alt_a(pfad, body))
     uhr = Uhr()
     io = io or FakeIO(uhr)
     io.uhr = uhr
@@ -390,6 +403,7 @@ def helfer_bauen(att, port, ordner, io=None, alle_erlaubt=True):
     cfg = KH.cfg_lesen(ordner)
     if alle_erlaubt:                       # die Ablauf-Tests prüfen alle Typen; der Standard (Version 0) hat eigene Tests
         cfg["erlaubte_aktionen"] = K.AKTIONEN
+        cfg["zonen"] = tuple(dict.fromkeys(tuple(cfg.get("zonen") or ()) + ("browser_eigen", "tippen")))
     h = KH.Helfer(io, netz, "pc-test01", cfg, log_zeilen.append, ordner, uhr=uhr, schlaf=uhr.schlaf)
     return h, io, log_zeilen
 
@@ -1000,7 +1014,7 @@ def t_kb3_zone1():
     check(K.zonen_lesen(None) == K.STANDARD_ZONEN and K.zonen_lesen("alles") == K.STANDARD_ZONEN and K.zonen_lesen([]) == K.STANDARD_ZONEN,
           "KB3: zonen fehlt/kaputt → Standard eng (nur browser_eigen)")
     check(K.zonen_lesen({"tippen": True, "programme": "ja", "dateien": 1, "shell": True, "system": True, "installer": True, "quatsch": True})
-          == ("browser_eigen", "tippen"), "KB3: nur echtes true zählt; shell/system/installer (noch nicht gebaut) und Unsinn fallen heraus")
+          == ("browser_eigen", "tippen", "shell", "system"), "KB3: nur echtes true zählt; installer (noch nicht gebaut) und Unsinn fallen heraus")
     check(K.zonen_lesen(["programme", "dateien", "tippen"]) == ("browser_eigen", "programme", "dateien", "tippen"), "KB3: zonen als Liste")
     akt, br = K.zonen_anwenden(("browser_eigen",), ("foto", "klick", "programm_starten", "datei"), None)
     check("programm_starten" not in akt and "datei" not in akt and br is None, "KB3: programm_starten/datei gibt es nur über ihre Zone, nicht über erlaubte_aktionen")
@@ -1013,7 +1027,7 @@ def t_kb3_zone1():
     check(pr == {"editor": K.PROGRAMME_STANDARD["editor"]}, f"KB3 programme: nur Programme aus der Code-Erlaubnisliste — Notepad++/Shell/System/… nie ({sorted(pr)})")
     pr2 = K.programme_lesen({"pdf": r"C:\Program Files\SumatraPDF\SumatraPDF.exe", "rel": "notepad.exe", "malen": r"C:\Windows\System32\mspaint.exe",
                              "kurz": r"C:\PROGRA~1\x\notepad.exe", "unc": r"\\srv\x\notepad.exe"})
-    check(pr2 == {"editor": K.PROGRAMME_STANDARD["editor"], "pdf": r"C:\Program Files\SumatraPDF\SumatraPDF.exe", "malen": r"C:\Windows\System32\mspaint.exe"},
+    check(pr2 == {"editor": K.PROGRAMME_STANDARD["editor"], "malen": r"C:\Windows\System32\mspaint.exe"},   # Sumatra seit (b) nicht mehr
           f"KB3-Gegenblick 6: nur absolute Pfade, keine Kurznamen/UNC, Programme aus PROGRAMME_FREIGEBBAR ({sorted(pr2)})")
     W_ = K.datei_wurzeln_lesen([r"C:\Prophos-Setup", r"C:\Windows\Temp", "C:\\", r"C:\Users\fp\AppData\Local\x", r"C:\Program Files\x", r"C:\mt5-copier\pc-helfer",
                                 r"C:\Users\fp\.ssh", "relativ\\x", r"\\server\share", r"C:\ProgramData\y", r"D:\Downloads"], ntpath)
@@ -1204,8 +1218,8 @@ def t_kb3_aufl1():
     check(not ok_ and code == "domain_nicht_erlaubt", "SOLL 2: Fokus in der Adressleiste → Tippen verweigert (domain_nicht_erlaubt)")
     for k_ in ("ctrl+l", "alt+d", "ctrl+k", "ctrl+e", "ctrl+t", "ctrl+n", "f6"):
         check(bool(K.taste_sperrgrund(k_, K.GESPERRTE_TASTEN_FEST)), f"SOLL 2 / Bing: {k_} gesperrt")
-    pr = K.programme_lesen({"np": r"D:\Tools\notepad.exe", "np2": r"C:\Users\fp\notepad.exe", "sum": r"C:\Program Files\SumatraPDF\SumatraPDF.exe",
-                            "sum86": r"C:\Program Files (x86)\SumatraPDF\SumatraPDF.exe"})
+    pr = K.programme_lesen({"np": r"D:\Tools\notepad.exe", "np2": r"C:\Users\fp\notepad.exe", "sum": r"C:\Program Files\Paint\mspaint.exe",
+                            "sum86": r"C:\Program Files (x86)\Paint\mspaint.exe", "pdf": r"C:\Program Files\SumatraPDF\SumatraPDF.exe"})
     check(sorted(pr) == ["editor", "sum", "sum86"], f"KANN: Programme nur aus Windows-/Programme-Ordner, umbenannte .exe anderswo nie ({sorted(pr)})")
     ordner = tempfile.mkdtemp(prefix="kb3a-")
     try:
@@ -1234,6 +1248,146 @@ def t_kb3_aufl1():
     finally:
         shutil.rmtree(w, ignore_errors=True)
         shutil.rmtree(draussen, ignore_errors=True)
+def t_kb3_zone2():
+    """KB3 Zone 2 (shell = benannte Befehle, shell_frei, system): Standard zu · offen nur per lokaler Datei · shell_frei/system nur mit Backend-Ruhe."""
+    B = K.befehle_lesen({"prophos_einrichten": {"programm": r"C:\Prophos-Setup\einrichten.bat", "argumente": ["--still"], "sekunden": 600},
+                         "ps": {"programm": r"C:\Prophos-Setup\pruefen.ps1"}, "exe": {"programm": r"C:\Tools\tool.exe", "sekunden": 99999},
+                         "cmd": {"programm": r"C:\Windows\System32\cmd.exe"}, "pwsh": {"programm": r"C:\Program Files\PowerShell\7\pwsh.exe"},
+                         "fmt": {"programm": r"C:\Windows\System32\format.com"}, "regist": {"programm": r"C:\Windows\reg.exe"},
+                         "rel": {"programm": "einrichten.bat"}, "unc": {"programm": r"\\srv\x\a.bat"}, "kurz": {"programm": r"C:\PROGRA~1\a.bat"},
+                         "vbs": {"programm": r"C:\x\a.vbs"}, "arg1": {"programm": r"C:\x\a.bat", "argumente": ["a & calc"]},
+                         "arg2": {"programm": r"C:\x\a.bat", "argumente": ["%PATH%"]}, "arg3": {"programm": r"C:\x\a.bat", "argumente": ["a\nb"]},
+                         "Böse": {"programm": r"C:\x\a.bat"}, "kaputt": "C:\\x\\a.bat"})
+    check(sorted(B) == ["exe", "prophos_einrichten", "ps"] and B["exe"]["sekunden"] == K.BEFEHL_SEKUNDEN_MAX,
+          f"KB3 shell: Befehls-Liste nur absolute .exe/.bat/.cmd/.ps1, keine Shell/System/Lösch-Werkzeuge, keine Sonderzeichen in Argumenten ({sorted(B)})")
+    check(K.befehle_lesen(None) == {} and K.befehle_lesen("x") == {}, "KB3 shell: kaputte Liste → leer")
+    a1, o1, s1 = K.befehl_argv("prophos_einrichten", B)
+    a2, _, _ = K.befehl_argv("ps", B)
+    check(a1 == [K.CMD_EXE, "/d", "/c", r"C:\Prophos-Setup\einrichten.bat", "--still"] and s1 == 600 and K.CMD_EXE.lower().endswith(r"\system32\cmd.exe")
+          and a2[:6] == [K.POWERSHELL_EXE, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"] and a2[6] == r"C:\Prophos-Setup\pruefen.ps1",
+          "KB3 shell: feste Befehlszeile je Name (cmd /d /c für .bat, PowerShell -File für .ps1)")
+    try:
+        K.befehl_argv("dir", B)
+        ok_ = False
+    except ValueError:
+        ok_ = True
+    check(ok_, "KB3 shell: unbekannter Name → verweigert")
+    check(K.system_befehl("pc_neustart")[:4] == [K.SHUTDOWN_EXE, "/r", "/t", "60"] and K.system_befehl("pc_herunterfahren")[:4] == [K.SHUTDOWN_EXE, "/s", "/t", "60"],
+          "KB3 system: shutdown mit 60 s Vorlauf")
+    check(K.ruhe_zone_offen("system", ("system",), True) and not K.ruhe_zone_offen("system", ("system",), None) and not K.ruhe_zone_offen("system", ("system",), "true")
+          and not K.ruhe_zone_offen("system", (), True) and K.ruhe_zone_offen("shell", ("shell",), None), "KB3: system/shell_frei nur mit Zone UND echtem neustart_erlaubt")
+    akt, _ = K.zonen_anwenden(("browser_eigen",), K.AKTIONEN, None)
+    check(not {"befehl_ausfuehren", "pc_neustart", "pc_herunterfahren"} & set(akt), "KB3: befehl_ausfuehren/pc_neustart nur über ihre Zone, nicht über erlaubte_aktionen")
+    # Ablauf am echten Helfer
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="kb3z2-"))
+    try:
+        schritte = [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "befehl_ausfuehren", "name": "prophos_einrichten"}},
+                    {"aktion": {"typ": "befehl_ausfuehren", "name": "dir"}}, {"aktion": {"typ": "pc_neustart"}}]
+        # (a) Standard: nichts davon; Backend kann nicht aufweiten (auch nicht mit neustart_erlaubt)
+        att = Attrappe("geheim-test", [dict(s) for s in schritte])
+        alt_antwort = att._antwort
+        att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, neustart_erlaubt=True, zonen=["shell", "system"],
+                                               befehle={"x": {"programm": r"C:\x.bat"}})
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        h.lauf(max_takte=4)
+        codes = [m["code"] for m in att.meldungen]
+        check(codes == ["", "aktion_nicht_erlaubt", "aktion_nicht_erlaubt", "aktion_nicht_erlaubt"] and io.befehle == [] and io.system == [] and h.cfg["befehle"] == {},
+              f"KB3 Zone 2: Standard — Befehle/Neustart verweigert, Backend kann nicht aufweiten ({codes})")
+        att.stoppen()
+        # (b) Zonen shell + system lokal offen, Backend meldet KEINE Ruhe → Befehl ja, Neustart nein
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"shell": True, "system": True}, "befehle": {"prophos_einrichten": {"programm": r"C:\Prophos-Setup\einrichten.bat"}}}, f)
+        att = Attrappe("geheim-test", [dict(s) for s in schritte])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        h.lauf(max_takte=4)
+        codes = [m["code"] for m in att.meldungen]
+        check(codes == ["", "", "aktion_ungueltig", "gesperrt"] and io.befehle == [[K.CMD_EXE, "/d", "/c", r"C:\Prophos-Setup\einrichten.bat"]] and io.system == []
+              and "Rückgabe 0" in (att.meldungen[1].get("ergebnis_text") or "") and att.meldungen[0].get("befehle") == ["prophos_einrichten"]
+              and att.meldungen[0].get("neustart_erlaubt") is False,
+              f"KB3 Zone 2: benannter Befehl läuft (Ausgabe als ergebnis_text), unbekannter nicht, Neustart ohne Backend-Ruhe gesperrt ({codes})")
+        att.stoppen()
+        # (c) Backend meldet Ruhe → Neustart geht (shutdown /r /t 60)
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "pc_neustart"}}])
+        alt_antwort = att._antwort
+        att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, neustart_erlaubt=True)
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        h.lauf(max_takte=2)
+        check([m["code"] for m in att.meldungen] == ["", ""] and len(io.system) == 1 and io.system[0][:2] == [K.SHUTDOWN_EXE, "/r"]
+              and att.meldungen[0].get("neustart_erlaubt") is True, "KB3 Zone 2: mit Zone system + Backend-Ruhe → Neustart in 60 s")
+        att.stoppen()
+        # (d) Befehl bricht bei Not-Aus ab
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "befehl_ausfuehren", "name": "prophos_einrichten"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        io.befehl_rc = None
+        h.lauf(max_takte=2)
+        check(att.meldungen[1]["code"] in ("fehler", "not_aus"), "KB3 Zone 2: abgebrochener Befehl wird als Fehler gemeldet")
+        att.stoppen()
+        # (e) shell_frei: Konsole nur mit Zone UND Backend-Ruhe; System-Werkzeuge und Win-Tasten bleiben zu
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"shell_frei": True, "tippen": True}}, f)
+        for ruhe, vorn, prozess, aktion, soll in ((False, "Eingabeaufforderung", "cmd.exe", {"typ": "tippen", "text": "dir", "kein_passwortfeld": True}, "shell"),
+                                                  (True, "Eingabeaufforderung", "cmd.exe", {"typ": "tippen", "text": "dir", "kein_passwortfeld": True}, "shell"),
+                                                  (True, "Registrierungs-Editor", "regedit.exe", {"typ": "klick", "x": 300, "y": 300}, "system"),
+                                                  (True, "TopstepX", "chrome.exe", {"typ": "klick", "x": 300, "y": 300}, "handelsfenster"),
+                                                  (True, "Eingabeaufforderung", "cmd.exe", {"typ": "taste", "tasten": "super+r"}, "taste_gesperrt")):
+            att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": aktion}])
+            alt_antwort = att._antwort
+            att._antwort = (lambda alt, r_: (lambda pfad, body: dict(alt(pfad, body) or {}, neustart_erlaubt=r_)))(alt_antwort, ruhe)
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner)
+            io.art, io.vorn, io.ziel, io.prozess = "kein_browser" if prozess != "chrome.exe" else "ki_browser", vorn, vorn, prozess
+            h.lauf(max_takte=2)
+            check(att.meldungen[1]["code"] == soll, f"KB3 shell_frei: {prozess} „{vorn}“ {aktion['typ']} mit Ruhe={ruhe} → {soll or 'erlaubt'} ({att.meldungen[1]['code']})")
+            att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
+def t_kb3_zone2_haerte():
+    """Gegenblick zu Zone 2: shell_frei nicht gebaut, Pfad-/Argument-Zeichen, Befehle nicht aus KI-beschreibbaren Ordnern, Abbruch bei Puls,
+    Ruhe nur mit frischem Feld."""
+    import ntpath
+    check("shell_frei" not in K.ZONEN_GEBAUT and K.zonen_lesen({"shell_frei": True}) == K.STANDARD_ZONEN, "Stopp 2: shell_frei nicht gebaut (fällt heraus)")
+    check(K.fenster_sperre("Eingabeaufforderung", "cmd.exe", {"shell_offen": True}, "kein_browser")[0] == "shell", "Stopp 3: Shell bleibt gesperrt, egal was in der cfg steht")
+    W_ = (ntpath.normcase(r"D:\Setup"),)
+    B = K.befehle_lesen({"ok": {"programm": r"C:\Prophos\einrichten.bat", "argumente": ["--still", "a=b"]}, "amp": {"programm": r"C:\A&B\x.bat"},
+                         "klammer": {"programm": r"C:\A(1)\x.bat"}, "proz": {"programm": r"C:\A%P%\x.bat"},
+                         "leer_arg": {"programm": r"C:\Prophos\a.bat", "argumente": ["a b"]}, "in_wurzel": {"programm": r"D:\Setup\a.bat"},
+                         "ordner_wurzel": {"programm": r"C:\Prophos\a.bat", "ordner": r"D:\Setup\x"}, "wurzel_drin": {"programm": r"C:\Prophos\b.bat", "ordner": "D:\\"}}, W_)
+    check(sorted(B) == ["ok"], f"Klein 7/8: keine & ( ) % im Pfad, keine Leerzeichen in Argumenten, Skript/Ordner nie im KI-beschreibbaren Ordner ({sorted(B)})")
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="kb3z2h-"))
+    try:
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"shell": True, "system": True}, "befehle": {"einrichten": {"programm": r"C:\Prophos\einrichten.bat"}}}, f)
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "befehl_ausfuehren", "name": "einrichten"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        io.puls_waehrend_befehl = True
+        h.lauf(max_takte=2)
+        check(len(io.befehle) == 1 and True not in io.sperre_gehalten, "Wichtig 4: Befehl läuft ohne Eingabe-Sperre (keine Eingaben)")
+        check(att.meldungen[1]["code"] == "fehler", f"Wichtig 4: Abbruch gemeldet ({att.meldungen[1]['code']})")
+        att.stoppen()
+        # Ruhe nur mit frischem Feld: erst neustart_erlaubt, dann eine Antwort OHNE Feld → Neustart gesperrt
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "pc_neustart"}}])
+        alt_antwort = att._antwort
+        zaehler = {"n": 0}
+
+        def antwort(pfad, body):
+            r_ = alt_antwort(pfad, body) or {}
+            zaehler["n"] += 1
+            return dict(r_, neustart_erlaubt=True) if zaehler["n"] == 1 else r_
+        att._antwort = antwort
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        h.lauf(max_takte=2)
+        check(att.meldungen[1]["code"] == "gesperrt" and io.system == [], "Klein 10: erst Ruhe, dann Antwort ohne Feld → Neustart gesperrt")
+        att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
 
 
 def t_s1_editor_tabs():
@@ -1296,6 +1450,105 @@ def t_s1_editor_tabs():
         shutil.rmtree(wurzel, ignore_errors=True)
 
 
+def t_z2_pruefer():
+    """Prüfer-Stopp b32c0172 (Zone 2): BEFEHL_NIE/Argumente · S2 Prozessbaum · W1 Restzeit · W2 Schwärzen · W3 Neustart-Wache mit Panel/shutdown /a."""
+    from datetime import datetime, timedelta, timezone
+    B = K.befehle_lesen({"ok": {"programm": r"C:\Prophos\einrichten.bat"}, "msi": {"programm": r"C:\Windows\System32\msiexec.exe"},
+                         "curl": {"programm": r"C:\Windows\System32\curl.exe"}, "url": {"programm": r"C:\Prophos\a.bat", "argumente": ["https://x.y/a.msi"]},
+                         "enc": {"programm": r"C:\Prophos\a.ps1", "argumente": ["-enc", "SQBFAFgA"]}, "unc": {"programm": r"C:\Prophos\a.bat", "argumente": ["//srv/x"]},
+                         "cache": {"programm": r"C:\Prophos\a.bat", "argumente": ["-urlcache"]}})
+    check(sorted(B) == ["ok"], f"BEFEHL_NIE: msiexec/curl nie, keine URL/-enc/-urlcache in Argumenten ({sorted(B)})")
+    jetzt = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+    check(K.rest_sekunden(None, jetzt) is None and K.rest_sekunden("2026-12-02T12:05:00+00:00", jetzt) == 300
+          and K.rest_sekunden("2026-12-02T12:05:00Z", jetzt) == 300 and K.rest_sekunden("kaputt", jetzt) == 0.0, "W1: Restzeit aus frei_bis")
+    s = K.ausgabe_schwaerzen("ok\nPassword: Geheim123\ntoken=abcdefghijklmnopqrstuvwxyz0123\nKonto 12345678 IBAN DE89370400440532013000\napi_key: x")
+    check("Geheim123" not in s and "abcdefghijklmnopqrstuvwxyz0123" not in s and "12345678" not in s and "…5678" in s and "DE8937" not in s and s.startswith("ok"),
+          f"W2: Ausgabe geschwärzt ({s!r})")
+    check(len(K.ausgabe_schwaerzen("ab cd " * 2000, 2000)) == 2000, "W2: Ausgabe gekürzt (letzte 2000 Zeichen)")
+    wsrc = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+    check("0x2000" in wsrc and "AssignProcessToJobObject" in wsrc and "taskkill.exe" in wsrc and "/T" in wsrc, "S2: Prozessbaum über Job-Objekt (KILL_ON_JOB_CLOSE) bzw. taskkill /T")
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="z2p-"))
+    try:
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"shell": True, "system": True}, "befehle": {"einrichten": {"programm": r"C:\Prophos\einrichten.bat", "sekunden": 600}}}, f)
+
+        def lauf(schritte, extra, vorbereiten=None):
+            att = Attrappe("geheim-test", schritte)
+            alt_antwort = att._antwort
+            att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, **extra)
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+            if vorbereiten:
+                vorbereiten(io)
+            h.lauf(max_takte=len(schritte))
+            att.stoppen()
+            return [m["code"] for m in att.meldungen], io, att
+        bald = (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat()
+        spaet = (datetime.now(timezone.utc) + timedelta(seconds=3600)).isoformat()
+        b_ = [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "befehl_ausfuehren", "name": "einrichten"}}]
+        codes, io, att = lauf(b_, {"frei_bis": bald})
+        check(codes[1] == "gesperrt" and io.befehle == [], f"W1: Befehl (600 s) bei 120 s Rest im Fenster → nicht gestartet ({codes})")
+        codes, io, att = lauf(b_, {"frei_bis": spaet}, lambda io: setattr(io, "befehl_aus", "Password: X1\nfertig"))
+        check(codes[1] == "" and len(io.befehle) == 1, f"W1: genug Rest → Befehl läuft ({codes})")
+        n_ = [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "pc_neustart"}}]
+        codes, io, att = lauf(n_, {"neustart_erlaubt": True})
+        check(codes[1] == "" and len(io.system) == 1 and io.system[0][1] == "/r", f"W3: ruhig → Neustart ausgelöst, Wache ohne Abbruch ({codes})")
+        codes, io, att = lauf(n_, {"neustart_erlaubt": True}, lambda io: setattr(io, "puls", True))
+        check(codes[1] == "puls" and io.system == [], f"W3: Panel/Puls arbeitet unmittelbar vorher → kein Neustart ({codes})")
+
+        def mensch_im_vorlauf(io):
+            orig = io.system_befehl
+
+            def sb(argv):
+                orig(argv)
+                if argv[1] in ("/r", "/s"):
+                    io._mensch_at = io.uhr() + 5   # jemand greift während der 60 s zur Maus
+            io.system_befehl = sb
+        codes, io, att = lauf(n_, {"neustart_erlaubt": True}, mensch_im_vorlauf)
+        check(codes[1] in ("puls", "not_aus") and [a[1] for a in io.system] == ["/r", "/a"], f"W3: Mensch im Vorlauf → shutdown /a ({codes}, {io.system})")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
+def t_zonen_backend():
+    """Prüfer-Empfehlung (a) zu 3c5b6adb: wirksam = lokale Datei ∩ zonen_backend; Feld fehlt/Backend weg → nur browser_eigen; Probe nur gegen Attrappe."""
+    Z = ("browser_eigen", "tippen", "programme", "dateien", "shell")
+    check(K.zonen_effektiv(Z, ["programme", "system"], False) == ("browser_eigen", "programme"), "(a) Schnittmenge lokal ∩ Backend")
+    check(K.zonen_effektiv(Z, None, False) == ("browser_eigen",) and K.zonen_effektiv(Z, "alles", False) == ("browser_eigen",),
+          "(a) Feld fehlt/kaputt → nur browser_eigen")
+    check(K.zonen_effektiv(Z, None, True) == ("browser_eigen", "tippen") and K.zonen_effektiv(Z, [], True) == ("browser_eigen",),
+          "(a) Probe ohne Backend → höchstens browser_eigen + tippen; eine Backend-Liste (auch leer) gewinnt")
+    c_ = K.cfg_effektiv({"zonen": Z + ("browser_normal",), "erlaubte_aktionen": K.AKTIONEN, "erlaubte_browser": ("ki_browser", "browser_fremd")}, ["tippen"], False)
+    check("programm_starten" not in c_["erlaubte_aktionen"] and "datei" not in c_["erlaubte_aktionen"] and "tippen" in c_["erlaubte_aktionen"]
+          and c_["erlaubte_browser"] == ("ki_browser",), "(a) Aktionen/normales Chrome nur bei wirksamer Zone")
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="zb-"))
+    try:
+        def lauf(cfg_datei, zb):
+            with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+                json.dump(cfg_datei, f)
+            att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "programm_starten", "name": "editor"}},
+                                            {"aktion": {"typ": "tippen", "text": "a", "kein_passwortfeld": True}}])
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False, zonen_backend=zb)
+            io.art, io.prozess, io.vorn, io.ziel = "kein_browser", "notepad.exe", "Unbenannt - Editor", "Unbenannt - Editor"
+            h.lauf(max_takte=3)
+            att.stoppen()
+            return [m["code"] for m in att.meldungen], att.meldungen[0].get("zonen_wirksam")   # „zonen“ = lokale Liste (KC1)
+        lok = {"zonen": {"programme": True, "tippen": True}}
+        codes, z = lauf(lok, ("programme", "tippen"))
+        check(codes == ["", "", ""] and z == ["browser_eigen", "programme", "tippen"], f"(a) Backend erlaubt beide → beides geht ({codes}, {z})")
+        codes, z = lauf(lok, ("tippen",))
+        check(codes == ["", "aktion_nicht_erlaubt", ""] and z == ["browser_eigen", "tippen"], f"(a) Backend ohne programme → programm_starten verweigert ({codes})")
+        codes, z = lauf(lok, None)
+        check(codes == ["", "aktion_nicht_erlaubt", "aktion_nicht_erlaubt"] and z == ["browser_eigen"], f"(a) Feld fehlt → nur browser_eigen ({codes})")
+        codes, z = lauf(dict(lok, probe_ohne_backend=True, backend="http://127.0.0.1:8799"), None)
+        check(codes == ["", "aktion_nicht_erlaubt", ""] and z == ["browser_eigen", "tippen"], f"(a) Probe gegen Attrappe → nur tippen dazu ({codes})")
+        codes, z = lauf(dict(lok, probe_ohne_backend=True), None)
+        check(codes == ["", "aktion_nicht_erlaubt", "aktion_nicht_erlaubt"], f"(a) Probe-Schalter ohne lokales Backend → wirkungslos ({codes})")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
@@ -1308,6 +1561,10 @@ if __name__ == "__main__":
     t_kb3_zone1_haerte()
     t_kb3_aufl1()
     t_s1_editor_tabs()
+    t_kb3_zone2()
+    t_kb3_zone2_haerte()
+    t_z2_pruefer()
+    t_zonen_backend()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

@@ -602,6 +602,94 @@ def programm_starten(befehl):
     subprocess.Popen([str(x) for x in befehl], close_fds=True, shell=False)
 
 
+def _job_fuer(p):
+    """S2: Prozess in ein Job-Objekt mit JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE — Schließen des Jobs beendet den ganzen Baum. Fehler → None (taskkill /T)."""
+    try:
+        k32_ = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class _BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", wt.DWORD),
+                        ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wt.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wt.DWORD), ("SchedulingClass", wt.DWORD)]
+
+        class _IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("a", "b", "c", "d", "e", "f")]
+
+        class _EXT(ctypes.Structure):
+            _fields_ = [("Basic", _BASIC), ("Io", _IO), ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+        job = k32_.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _EXT()
+        info.Basic.LimitFlags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32_.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):   # JobObjectExtendedLimitInformation
+            k32_.CloseHandle(job)
+            return None
+        h = k32_.OpenProcess(0x0101, False, p.pid)   # PROCESS_TERMINATE | PROCESS_SET_QUOTA
+        ok = h and k32_.AssignProcessToJobObject(job, h)
+        if h:
+            k32_.CloseHandle(h)
+        if not ok:
+            k32_.CloseHandle(job)
+            return None
+        return job
+    except Exception:
+        return None
+
+
+def _job_zu(job):
+    if job:
+        try:
+            ctypes.WinDLL("kernel32").CloseHandle(job)   # beendet noch laufende Kinder (KILL_ON_JOB_CLOSE)
+        except Exception:
+            pass
+
+
+def _baum_beenden(p, job):
+    """S2: ganzen Prozessbaum beenden — Job schließen; zusätzlich taskkill /T /F (voller Pfad), falls kein Job da war."""
+    import subprocess
+    _job_zu(job)
+    try:
+        subprocess.run([K.SYSTEM32 + r"\taskkill.exe", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=20, creationflags=0x08000000)
+    except Exception:
+        pass
+    try:
+        p.kill()
+        p.wait(5)
+    except Exception:
+        pass
+
+
+def befehl_ausfuehren(argv, ordner, sekunden, stopp):
+    """KB3 Zone shell: benannten Befehl ausführen (argv aus helfer_kern.befehl_argv, shell=False, ohne Fenster), Ausgabe einsammeln, bei Not-Aus
+    oder Zeitlimit beenden. → (Rückgabecode | None bei Abbruch, Ausgabe)."""
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryFile() as aus:
+        p = subprocess.Popen([str(x) for x in argv], cwd=ordner or None, stdout=aus, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             shell=False, creationflags=0x08000000)   # CREATE_NO_WINDOW
+        job = _job_fuer(p)   # Prüfer-Stopp b32c0172 S2: Kindprozesse mitbeenden (Job-Objekt KILL_ON_JOB_CLOSE, sonst taskkill /T)
+        ende = time.time() + float(sekunden)
+        while p.poll() is None:
+            if stopp() or time.time() > ende:
+                _baum_beenden(p, job)
+                aus.seek(0)
+                return None, aus.read()[-4000:].decode("utf-8", "replace")
+            time.sleep(0.5)
+        _job_zu(job)
+        aus.seek(0)
+        return p.returncode, aus.read()[-4000:].decode("utf-8", "replace")
+
+
+def system_befehl(argv):
+    """KB3 Zone system: shutdown mit 60 s Vorlauf (helfer_kern.system_befehl)."""
+    import subprocess
+    if not argv or str(argv[0]).lower() != K.SHUTDOWN_EXE.lower() or (len(argv) > 1 and argv[1] not in ("/r", "/s", "/a")):
+        raise RuntimeError("system: nur %SystemRoot%\\System32\\shutdown.exe")
+    subprocess.Popen([str(x) for x in argv], shell=False, creationflags=0x08000000)
+
+
 def url_oeffnen(url, ziel="ki_browser", profil=""):
     """S3: NIE os.startfile (könnte im Puls-Chrome landen). Standard: eigenes Chrome-Profil %LOCALAPPDATA%\\Prophos\\ki-chrome, neues Fenster,
     ohne Debug-Port. KA5: ziel browser_fremd (nur per lokaler Einstellung) = normales Chrome-Profil des Benutzers, neuer Tab — Befehl aus

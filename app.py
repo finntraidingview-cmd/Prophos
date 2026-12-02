@@ -24294,6 +24294,9 @@ def ki_helfer_melden():
            "programm_prozesse": [str(z)[:60] for z in b.get("programm_prozesse") or [] if isinstance(z, str)][:30] if isinstance(b.get("programm_prozesse"), list) else None,
            # KB3: Ergebnis einer Datei-Aktion/eines Programmstarts (eigenes Feld — „text“ ist der sichtbare Bildschirmtext für die Captcha-Prüfung)
            "ergebnis_text": _t("ergebnis_text", 3000),
+           # KB3 Zone 2 (Helfer 0.8.0): Namen der lokal hinterlegten Befehle + ob der Helfer zuletzt Backend-Ruhe (neustart_erlaubt) gesehen hat
+           "befehle": [str(z)[:30] for z in b.get("befehle") or [] if isinstance(z, str)][:30] if isinstance(b.get("befehle"), list) else None,
+           "neustart_erlaubt": b.get("neustart_erlaubt") is True,
            "bildschirm": _zahlen(b.get("bildschirm")),
            # KA3: Grund-Kürzel bei Abbruch/Verweigerung des Helfers (Mensch am PC, Sperrliste, Not-Aus …) und Maße des gelieferten Fotos (für den Kopf)
            "code": (str(b.get("code"))[:40] if b.get("code") else None), "foto": _zahlen(b.get("foto")), "foto_typ": str(b.get("foto_typ") or "jpg")[:3] if pfad else None}
