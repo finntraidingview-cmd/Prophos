@@ -126,14 +126,16 @@ class Umgebung:
         self.h = hordner
         self.laeuft = False
         self.status = None
-        self.starts, self.tab_rufe, self.sha_rufe, self.holen_rufe = [], [], [], []
+        self.starts, self.tab_rufe, self.sha_rufe, self.holen_rufe, self.win = [], [], [], [], []
         self.backend, self.kb2, self.sitzung = backend, kb2, sitzung
         self.alt = {}
 
     def __enter__(self):
         u = self
-        neu = {"KI_HELFER_ORDNER": self.h, "_ki_helfer_laeuft": lambda: u.laeuft, "_ki_helfer_sitzung_ok": lambda: u.sitzung,
-               "ki_helfer_kb2_ok": lambda bot_pfad=None: u.kb2, "ki_helfer_status_lesen": lambda jetzt=None, ordner=None, max_alter_s=None: u.status,
+        neu = {"KI_HELFER_ORDNER": self.h, "_ki_helfer_laeuft": lambda: (u.win.append("OpenMutexW"), u.laeuft)[1],
+               "_ki_helfer_sitzung_ok": lambda: (u.win.append("ProcessIdToSessionId"), u.sitzung)[1],
+               "ki_helfer_kb2_ok": lambda bot_pfad=None: (u.win.append("kb2"), u.kb2)[1],
+               "ki_helfer_status_lesen": lambda jetzt=None, ordner=None, max_alter_s=None: u.status,
                "pc_id_lesen": lambda pfad=None: "pc-test01", "repo_sha": lambda timeout=8: (u.sha_rufe.append(1), "a" * 40)[1],
                "_tab_stand_holen": lambda pc, spur: (u.tab_rufe.append(pc), {"ki_helfer_pc": u.backend} if u.backend is not None else {})[1],
                "repo_datei": lambda pfad, sha=None, timeout=15: (u.holen_rufe.append(pfad), satz_echt()[pfad.split("/")[-1]])[1],
@@ -162,8 +164,16 @@ def t_bitgleich():
                 a, g = P.ki_helfer_takt(jetzt=10_000.0 + 60 * i)
             check(a == "nichts" and not u.starts and not u.tab_rufe and not u.sha_rufe and not u.holen_rufe,
                   "ohne Schalter: kein Start, keine Tab-Stand-Abfrage, kein Download")
+            check(u.win == [], f"ohne Schalter: 0 Windows-Aufrufe (kein OpenMutexW/ctypes, keine Sitzungs-/KB2-Prüfung) in 5 Takten ({u.win})")
             check(sorted(os.listdir(h)) == [], "ohne Schalter: keine Datei im Helfer-Ordner angelegt")
             check(P.ki_helfer_herz() is None, "ohne Schalter: kein ki_helfer-Feld am Tab-Stand")
+            u.status = dict(EIGEN)                          # Status sagt: ein vom Panel gestarteter Helfer (autostart weggenommen)
+            P.ki_helfer_takt(jetzt=11_000.0)
+            P.ki_helfer_takt(jetzt=11_060.0)
+            check(open(os.path.join(h, P.KI_HELFER_ENDE)).read().strip() == "stopp" and u.win == [] and not u.starts,
+                  "autostart weggenommen, eigener Helfer im Status → nur „stopp“-Datei, weiter 0 Windows-Aufrufe")
+            os.remove(os.path.join(h, P.KI_HELFER_ENDE))
+            u.status = None
         with open(os.path.join(h, "ki_helfer_config.json"), "w") as f:
             json.dump({"autostart": "ja"}, f)               # kein echtes true
         with Umgebung(h) as u, contextlib.redirect_stdout(io.StringIO()):
@@ -194,9 +204,34 @@ def t_takt():
         with Umgebung(h) as u, contextlib.redirect_stdout(io.StringIO()):
             a, g = P.ki_helfer_takt(jetzt=10_000.0)
             check(a == "starten" and len(u.starts) == 1, f"lokal + Backend + KB2: Dateien geholt und gestartet ({a}: {g})")
-            check(sorted(os.listdir(h)) == sorted(list(P.KI_HELFER_DATEIEN) + ["ki_helfer_config.json"]), "nur die vier Code-Dateien geschrieben")
+            check(sorted(os.listdir(h)) == sorted(list(P.KI_HELFER_DATEIEN) + ["ki_helfer_config.json", P.KI_HELFER_MARKER]),
+                  "nur die vier Code-Dateien + Marker geschrieben (Bereitstellung _neu danach weg)")
             cfg = json.load(open(os.path.join(h, "ki_helfer_config.json")))
             check(cfg.get("befehle") and cfg.get("autostart") is True, "ki_helfer_config.json (mit Befehlsliste) unangetastet")
+            # W2: von Hand gestarteter Helfer läuft, neuer Stand kommt → nur bereitgestellt, nichts unter ihm getauscht
+            alt_satz = {f: open(os.path.join(h, f), "rb").read() for f in P.KI_HELFER_DATEIEN}
+            neu_kern = satz_echt()["helfer_kern.py"].replace(('VERSION = "' + K.VERSION + '"').encode(), b'VERSION = "9.9.9"')
+            alt_rd = P.repo_datei
+            P.repo_datei = lambda pfad, sha=None, timeout=15: neu_kern if pfad.endswith("helfer_kern.py") else satz_echt()[pfad.split("/")[-1]]
+            P.repo_sha = lambda timeout=8: "d" * 40
+            u.laeuft, u.status = True, dict(HAND)
+            P.KI_HELFER["backend_at"] = 0.0
+            a, _ = P.ki_helfer_takt(jetzt=10_030.0)
+            check(a == "nichts" and all(open(os.path.join(h, f), "rb").read() == alt_satz[f] for f in P.KI_HELFER_DATEIEN)
+                  and P.ki_helfer_satz_lesen(os.path.join(h, P.KI_HELFER_NEU))[0] == "9.9.9" and P.ki_helfer_platte_version(h) == K.VERSION,
+                  "Hand-Helfer läuft: neue Version nur in _neu bereitgestellt, nichts unter ihm getauscht, kein Neustart-Wunsch")
+            u.laeuft, u.status = False, None
+            P.ki_helfer_takt(jetzt=10_045.0)
+            check(P.ki_helfer_platte_version(h) == "9.9.9" and not os.path.exists(os.path.join(h, P.KI_HELFER_NEU)) and len(u.starts) == 2,
+                  "kein Helfer mehr → eingespielt (Marker passt) und gestartet")
+            P.repo_datei = alt_rd
+            P.repo_sha = lambda timeout=8: (u.sha_rufe.append(1), "a" * 40)[1]
+            P.KI_HELFER["sync_sha"] = None
+            P.KI_HELFER["proc"] = None
+            u.starts.pop()
+            P.ki_helfer_einspielen(h)
+            _sz = satz_echt()
+            P._ki_helfer_satz_schreiben(h, _sz, "a" * 40)               # zurück auf den echten Satz für die folgenden Fälle
             # ein Helfer läuft jetzt (Mutex) → kein zweiter Start
             u.laeuft, u.status = True, dict(EIGEN)
             for i in range(5):
@@ -267,12 +302,33 @@ def t_sync():
         rufe = []
         with Umgebung(h), contextlib.redirect_stdout(io.StringIO()):
             v = P.ki_helfer_sync("b" * 40, holen=lambda p, s=None: (rufe.append(p), kaputt[p.split("/")[-1]])[1], ordner=h)
-            check(v is None and not any(f in os.listdir(h) for f in P.KI_HELFER_DATEIEN), "kaputter Satz: nichts geschrieben (ganz oder gar nicht)")
+            check(v is None and not any(f in os.listdir(h) for f in P.KI_HELFER_DATEIEN) and not os.path.exists(os.path.join(h, P.KI_HELFER_NEU)),
+                  "kaputter Satz: nichts geschrieben (ganz oder gar nicht)")
             n = len(rufe)
             P.ki_helfer_sync("b" * 40, holen=lambda p, s=None: (rufe.append(p), kaputt[p.split("/")[-1]])[1], ordner=h)
             check(len(rufe) == n, "kaputter Stand wird nicht erneut geladen")
             v = P.ki_helfer_sync("c" * 40, holen=lambda p, s=None: (rufe.append((p, s)), satz[p.split("/")[-1]])[1], ordner=h)
-            check(v == K.VERSION and all(open(os.path.join(h, f), "rb").read() == satz[f] for f in P.KI_HELFER_DATEIEN), "guter Satz geschrieben")
+            nd = os.path.join(h, P.KI_HELFER_NEU)
+            check(v == K.VERSION and all(open(os.path.join(nd, f), "rb").read() == satz[f] for f in P.KI_HELFER_DATEIEN)
+                  and not any(f in os.listdir(h) for f in P.KI_HELFER_DATEIEN), "guter Satz nur bereitgestellt (_neu), nicht eingespielt")
+            check(P.ki_helfer_einspielen(h) == K.VERSION and all(open(os.path.join(h, f), "rb").read() == satz[f] for f in P.KI_HELFER_DATEIEN)
+                  and not os.path.exists(nd), "eingespielt (nur ohne laufenden Helfer aufgerufen), Bereitstellung weg")
+            P.KI_HELFER["sync_sha"] = None
+            check(P.ki_helfer_sync("c" * 40, holen=lambda p, s=None: satz[p.split("/")[-1]], ordner=h) is None and not os.path.exists(nd),
+                  "gleicher Satz wie eingespielt → nichts bereitgestellt")
+            # W1: halb getauschter Satz (Marker fehlt oder passt nicht) startet nie
+            m = json.load(open(os.path.join(h, P.KI_HELFER_MARKER)))
+            check(m.get("sha") == "c" * 40 and set(m["hash"]) == set(P.KI_HELFER_DATEIEN), "Marker: sha + Hash je Datei")
+            open(os.path.join(h, "windows_io.py"), "ab").write(b"\n# halb\n")
+            check(P.ki_helfer_platte_version(h) is None, "W1: Datei passt nicht zum Marker → Satz gilt als fehlend (kein Start)")
+            P._ki_helfer_satz_schreiben(h, satz, "c" * 40)
+            os.remove(os.path.join(h, P.KI_HELFER_MARKER))
+            check(P.ki_helfer_platte_version(h) is None, "W1: ohne Marker (Tausch abgebrochen) kein Start")
+            P._ki_helfer_satz_schreiben(h, satz, "c" * 40)
+            src = open(os.path.join(WURZEL, "mt5-copier", "panel.py"), encoding="utf-8").read()
+            q = src[src.index("def _ki_helfer_satz_schreiben("):src.index("def _ki_helfer_satz_gleich(")]
+            check(q.index("os.remove(os.path.join(ordner, KI_HELFER_MARKER))") < q.index("for f in KI_HELFER_DATEIEN:") < q.index("ziel = os.path.join(ordner, KI_HELFER_MARKER)"),
+                  "Reihenfolge: Marker weg → Dateien → Marker zuletzt")
             check(all(s == "c" * 40 for p, s in rufe[-4:]) and [p for p, s in rufe[-4:]] == ["pc-helfer/" + f for f in P.KI_HELFER_DATEIEN],
                   "Dateien aus genau dem Stand sha geholt")
             check(open(os.path.join(h, "ki_helfer.log")).read() == "bleibt" and json.load(open(os.path.join(h, "ki_helfer_config.json"))).get("befehle"),
@@ -280,6 +336,41 @@ def t_sync():
             check(P.ki_helfer_platte_version(h) == K.VERSION, "Version auf der Platte lesbar")
     finally:
         shutil.rmtree(o, ignore_errors=True)
+
+
+def satz_hash():
+    import hashlib
+    h = hashlib.sha256()
+    for f in P.KI_HELFER_DATEIEN:
+        b = open(os.path.join(WURZEL, "pc-helfer", f), "rb").read().replace(b"\r\n", b"\n")
+        h.update(f.encode() + b"\0" + hashlib.sha256(b).hexdigest().encode() + b"\n")
+    return h.hexdigest()
+
+
+def t_version_pflicht():
+    """Auflage W2 (Prüfer KE1): jede Änderung an pc-helfer erhöht VERSION — sonst erkennt das Panel den neuen Code nicht als neue Version."""
+    pf = os.path.join(HIER, "pc_helfer_satz.json")
+    d = json.load(open(pf, encoding="utf-8"))
+    h = satz_hash()
+    if h == d.get("hash"):
+        check(d.get("version") == K.VERSION, f"Prüf-Datei: Hash passt und VERSION {K.VERSION} = {d.get('version')}")
+    elif K.VERSION == d.get("version"):
+        check(False, f"pc-helfer-Code geändert, VERSION ({K.VERSION}) aber nicht erhöht — VERSION in helfer_kern.py erhöhen, dann --satz-nachziehen")
+    else:
+        check(False, f"VERSION erhöht ({d.get('version')} → {K.VERSION}) — Prüf-Datei nachziehen: python3 tools/selftest_ke1_helfer_autostart.py --satz-nachziehen")
+    check(list(d.get("dateien") or []) == list(P.KI_HELFER_DATEIEN), "Prüf-Datei deckt genau die verteilten Dateien ab")
+
+
+def satz_nachziehen():
+    pf = os.path.join(HIER, "pc_helfer_satz.json")
+    d = json.load(open(pf, encoding="utf-8"))
+    if satz_hash() != d.get("hash") and K.VERSION == d.get("version"):
+        print(f"Abgelehnt: Code geändert, VERSION {K.VERSION} nicht erhöht.")
+        return 1
+    d.update(version=K.VERSION, hash=satz_hash(), dateien=list(P.KI_HELFER_DATEIEN))
+    json.dump(d, open(pf, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(f"pc_helfer_satz.json: {K.VERSION} {d['hash'][:12]}")
+    return 0
 
 
 def t_kb2():
@@ -393,14 +484,32 @@ def t_backend():
     def kaputt():
         raise RuntimeError("db")
     check(A.ki_helfer_pc_feld("pc-aaa111", laden=kaputt, jetzt=3.0) is None, "ki_helfer_pc: nicht lesbar → None (Panel ändert nichts)")
+    rufe = []
+
+    def zaehlt():
+        rufe.append(1)
+        raise RuntimeError("db")
+    A._ki_pcs_cache.update(pcs=None, bis=0.0)
+    for s in range(0, 30):
+        A.ki_helfer_pc_feld("pc-aaa111", laden=zaehlt, jetzt=100.0 + s)
+    n30 = len(rufe)
+    A.ki_helfer_pc_feld("pc-aaa111", laden=zaehlt, jetzt=161.0)
+    check(n30 == 1 and len(rufe) == 2, f"H1: Fehlschlag 30–60 s gemerkt (30 Abrufe in 30 s → {n30} DB-Frage, nach 61 s wieder)")
     A._ki_pcs_cache.update(pcs=None, bis=0.0)
     h = A.ki_helfer_herz_lesen("0.9.2|wartet|läuft", jetzt=5.0)
     check(h == {"version": "0.9.2", "zustand": "wartet", "grund": "läuft", "at": 5.0} and A.ki_helfer_herz_lesen("") is None, "Herzschlag gelesen")
     src = open(os.path.join(WURZEL, "app.py"), encoding="utf-8").read()
+    ps = open(os.path.join(WURZEL, "mt5-copier", "panel.py"), encoding="utf-8").read()
+    tk = ps[ps.index("def ki_helfer_takt("):ps.index("def _ki_helfer_waechter(")]
+    check('_tab_stand_holen(pc, TAB_NL.get("grund") or "")' in tk and '_tab_stand_holen(pc, "")' not in tk,
+          "H2: Zusatzabruf schickt die Spur des Neulade-Wächters (löscht den Neulade-Grund nicht)")
     check('"ki_helfer_pc": ki_helfer_pc_feld(pc)' in src and '"helfer_panel": _ki_helfer_panel.get(pc)' in src, "Feld am Tab-Stand + Anzeige in /admin/ki/status")
 
 
 if __name__ == "__main__":
+    if "--satz-nachziehen" in sys.argv:
+        sys.exit(satz_nachziehen())
+    t_version_pflicht()
     t_schalter()
     t_abstand()
     t_bitgleich()

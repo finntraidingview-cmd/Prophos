@@ -124,7 +124,9 @@ Standard ist **aus**. Ohne die Schritte unten verhält sich der PC genau wie vor
   - Alternativ `"autostart": true` aus der Datei nehmen.
 - **Prophos:** PC aus `pcs` nehmen. Der Helfer endet nach wenigen Minuten (meist 1–3, höchstens etwa 7).
 
-**Von Hand gestartete Helfer** (z. B. Proben mit `start-ki-helfer.bat`) fasst das Panel nie an.
+**Von Hand gestartete Helfer** (z. B. Proben mit `start-ki-helfer.bat`) fasst das Panel nie an. Neue Dateien legt das Panel nur in `pc-helfer\_neu` bereit. Eingespielt werden sie erst, wenn gerade kein Helfer läuft. Gestartet wird nur ein Satz, zu dem die Marker-Datei `ki_helfer_satz.json` passt.
+
+**Für Entwickler:** Jede Änderung an `helfer_kern.py`, `windows_io.py`, `schnappschuss.py` oder `ki_helfer.py` braucht eine **neue VERSION** in `helfer_kern.py`. Sonst merkt das Panel den neuen Code nicht als neue Version. Der Selbsttest `tools/selftest_ke1_helfer_autostart.py` schlägt fehl, solange `tools/pc_helfer_satz.json` nicht zum Code passt (nachziehen mit `--satz-nachziehen`).
 
 ## 4. Sofort stoppen (Not-Aus)
 

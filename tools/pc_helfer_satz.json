@@ -1,0 +1,11 @@
+{
+ "version": "0.9.2",
+ "hash": "f322178a03cdf27064c7c54b78117d8c78c1004215d70c456319ee212cfbf854",
+ "dateien": [
+  "helfer_kern.py",
+  "windows_io.py",
+  "schnappschuss.py",
+  "ki_helfer.py"
+ ],
+ "hinweis": "Jede Änderung an einer dieser Dateien braucht eine neue VERSION in helfer_kern.py; danach: python3 tools/selftest_ke1_helfer_autostart.py --satz-nachziehen"
+}

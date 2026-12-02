@@ -5203,6 +5203,8 @@ KI_HELFER_CONFIG = "ki_helfer_config.json"
 KI_HELFER_STOP = "KI-HELFER-STOP.txt"        # wie pc-helfer/ki_helfer.STOP_DATEI
 KI_HELFER_ENDE = "ki_helfer_ende.txt"        # Panel → Helfer: „stopp“ | „neustart“ (wie pc-helfer/ki_helfer.ENDE_DATEI)
 KI_HELFER_STATUS = "ki_helfer_status.json"   # Helfer → Panel: {version, pid, zustand, at, leer, autostart}
+KI_HELFER_MARKER = "ki_helfer_satz.json"    # W1: zuletzt geschrieben, {sha, version, hash je Datei} — nur ein Satz mit passendem Marker startet
+KI_HELFER_NEU = "_neu"                       # W2: Bereitstellungs-Ordner; eingespielt wird nur, wenn kein Helfer läuft
 KI_HELFER_MUTEX = "Local\\ProphosKiHelfer"   # Einzel-Instanz des Helfers (pc-helfer/ki_helfer.einzeln_sicher)
 KI_HELFER_TAKT_S = (45.0, 90.0)
 KI_HELFER_ABSTAND_S = (60.0, 150.0)
@@ -5359,55 +5361,102 @@ def ki_helfer_status_lesen(jetzt=None, ordner=None, max_alter_s=KI_HELFER_STATUS
     return None
 
 
+def _ki_helfer_hash(daten):
+    import hashlib
+    return hashlib.sha256(daten).hexdigest()
+
+
+def ki_helfer_satz_lesen(ordner):
+    """Satz in ordner → (version, marker) nur, wenn die Marker-Datei (zuletzt geschrieben) zu ALLEN Dateien passt und der Satz brauchbar ist,
+    sonst (None, None). W1 (Prüfer KE1): ein halb ersetzter Satz (Panel mitten im Tausch beendet) hat keinen passenden Marker → wird nie gestartet."""
+    m = _ki_helfer_json(os.path.join(ordner, KI_HELFER_MARKER))
+    if not m or not isinstance(m.get("hash"), dict):
+        return None, None
+    satz = {}
+    try:
+        for f in KI_HELFER_DATEIEN:
+            with open(os.path.join(ordner, f), "rb") as fh:
+                satz[f] = fh.read()
+    except OSError:
+        return None, None
+    if any(m["hash"].get(f) != _ki_helfer_hash(satz[f]) for f in KI_HELFER_DATEIEN) or ki_helfer_satz_pruefen(satz):
+        return None, None
+    return ki_helfer_version_aus(satz["helfer_kern.py"]), m
+
+
+def _ki_helfer_satz_schreiben(ordner, satz, sha):
+    """Marker zuerst weg, dann Datei für Datei (tmp + os.replace), Marker {sha, version, hash je Datei} ZULETZT."""
+    os.makedirs(ordner, exist_ok=True)
+    try:
+        os.remove(os.path.join(ordner, KI_HELFER_MARKER))
+    except OSError:
+        pass
+    for f in KI_HELFER_DATEIEN:
+        ziel = os.path.join(ordner, f)
+        with open(ziel + ".tmp", "wb") as fh:
+            fh.write(satz[f])
+        os.replace(ziel + ".tmp", ziel)
+    m = {"sha": sha, "version": ki_helfer_version_aus(satz["helfer_kern.py"]), "hash": {f: _ki_helfer_hash(satz[f]) for f in KI_HELFER_DATEIEN}}
+    ziel = os.path.join(ordner, KI_HELFER_MARKER)
+    with open(ziel + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(m, fh)
+    os.replace(ziel + ".tmp", ziel)
+
+
+def _ki_helfer_satz_gleich(m, satz):
+    return bool(m) and all(m["hash"].get(f) == _ki_helfer_hash(satz[f]) for f in KI_HELFER_DATEIEN)
+
+
 def ki_helfer_sync(sha=None, holen=None, ordner=None):
     """(1) Helfer-Dateien aus genau dem Stand sha holen — wie ensure_bot_source: ganzer Satz oder nichts, kaputter Stand wird nicht wiederholt.
-    Schreibt NUR KI_HELFER_DATEIEN (tmp + os.replace, nur bei anderem Inhalt). → Version der Dateien auf der Platte (str) oder None."""
+    W2 (Prüfer KE1): geschrieben wird NUR in den Bereitstellungs-Ordner pc-helfer\\_neu (nie unter einem laufenden Helfer); eingespielt wird erst mit
+    ki_helfer_einspielen, wenn kein Helfer läuft. Gleicher Inhalt wie eingespielt → nichts bereitgestellt. → bereitgestellte Version oder None."""
     ordner = ordner or KI_HELFER_ORDNER
     holen = holen or repo_datei
-    if sha and sha in (KI_HELFER.get("sync_sha"), KI_HELFER.get("kaputt_sha")):
-        return KI_HELFER.get("datei_version") if sha == KI_HELFER.get("sync_sha") else ki_helfer_platte_version(ordner)
+    neu = os.path.join(ordner, KI_HELFER_NEU)
+    if sha and sha in (KI_HELFER.get("kaputt_sha"), KI_HELFER.get("sync_sha")):
+        return ki_helfer_satz_lesen(neu)[0]
     try:
         satz = {f: holen(f"pc-helfer/{f}", sha) for f in KI_HELFER_DATEIEN}
     except Exception as e:
         print(f"[ki-helfer] Download fehlgeschlagen ({type(e).__name__}) — Dateien bleiben", flush=True)
-        return ki_helfer_platte_version(ordner)
+        return ki_helfer_satz_lesen(neu)[0]
     grund = ki_helfer_satz_pruefen(satz)
     if grund:
         if sha and KI_HELFER.get("kaputt_sha") != sha:
             print(f"[ki-helfer] Stand {str(sha)[:7]} unbrauchbar ({grund}) — alte Dateien bleiben", flush=True)
         KI_HELFER["kaputt_sha"] = sha
-        return ki_helfer_platte_version(ordner)
-    neu = []
+        return ki_helfer_satz_lesen(neu)[0]
+    KI_HELFER["sync_sha"] = sha
+    if _ki_helfer_satz_gleich(ki_helfer_satz_lesen(ordner)[1], satz):
+        __import__("shutil").rmtree(neu, ignore_errors=True)            # eingespielter Satz ist schon dieser
+        return None
+    if not _ki_helfer_satz_gleich(ki_helfer_satz_lesen(neu)[1], satz):
+        _ki_helfer_satz_schreiben(neu, satz, sha)
+        print(f"[ki-helfer] Helfer {ki_helfer_version_aus(satz['helfer_kern.py'])} bereitgestellt (Stand {str(sha or 'main')[:7]})", flush=True)
+    return ki_helfer_satz_lesen(neu)[0]
+
+
+def ki_helfer_einspielen(ordner=None):
+    """Bereitgestellten Satz (_neu, Marker passt) einspielen — NUR aufrufen, wenn kein Helfer läuft. → eingespielte Version oder None."""
+    ordner = ordner or KI_HELFER_ORDNER
+    neu = os.path.join(ordner, KI_HELFER_NEU)
+    ver, m = ki_helfer_satz_lesen(neu)
+    if not ver:
+        return None
+    satz = {}
     for f in KI_HELFER_DATEIEN:
-        ziel = os.path.join(ordner, f)
-        try:
-            with open(ziel, "rb") as fh:
-                if fh.read() == satz[f]:
-                    continue
-        except OSError:
-            pass
-        with open(ziel + ".tmp", "wb") as fh:
-            fh.write(satz[f])
-        os.replace(ziel + ".tmp", ziel)
-        neu.append(f)
-    ver = ki_helfer_version_aus(satz["helfer_kern.py"])
-    KI_HELFER.update(sync_sha=sha, datei_version=ver)
-    if neu:
-        print(f"[ki-helfer] Dateien aktualisiert ({', '.join(neu)}; Helfer {ver}, Stand {str(sha or 'main')[:7]})", flush=True)
+        with open(os.path.join(neu, f), "rb") as fh:
+            satz[f] = fh.read()
+    _ki_helfer_satz_schreiben(ordner, satz, m.get("sha"))
+    __import__("shutil").rmtree(neu, ignore_errors=True)
+    print(f"[ki-helfer] Helfer {ver} eingespielt", flush=True)
     return ver
 
 
 def ki_helfer_platte_version(ordner=None):
-    """Version der Helfer-Dateien auf der Platte — nur wenn alle KI_HELFER_DATEIEN da sind und ki_helfer.py --autostart kennt."""
-    ordner = ordner or KI_HELFER_ORDNER
-    try:
-        satz = {}
-        for f in KI_HELFER_DATEIEN:
-            with open(os.path.join(ordner, f), "rb") as fh:
-                satz[f] = fh.read()
-    except OSError:
-        return None
-    return None if ki_helfer_satz_pruefen(satz) else ki_helfer_version_aus(satz["helfer_kern.py"])
+    """Version des eingespielten Satzes — nur mit passendem Marker (W1)."""
+    return ki_helfer_satz_lesen(ordner or KI_HELFER_ORDNER)[0]
 
 
 def _ki_helfer_ende_schreiben(was, ordner=None):
@@ -5448,10 +5497,20 @@ def ki_helfer_backend_merken(stand, jetzt=None):
 
 
 def ki_helfer_takt(jetzt=None):
-    """Ein Durchgang des Wächters (auf Windows alle 45–90 s). Ohne lokalen Schalter: eine Datei lesen, sonst nichts."""
+    """Ein Durchgang des Wächters (auf Windows alle 45–90 s).
+    OHNE lokalen Schalter (Master-Verschärfung zu KE1): nur Datei-Versuche (config, Status) — kein OpenMutexW/ctypes, kein Prozess-/Sitzungs-Aufruf,
+    kein Netz. Steht im Status noch ein vom Panel gestarteter Helfer, nur „stopp“ in die Ende-Datei (eine Datei, kein Systemaufruf)."""
     jetzt = jetzt or time.time()
     lokal = ki_helfer_lokal_an(_ki_helfer_json(os.path.join(KI_HELFER_ORDNER, KI_HELFER_CONFIG)))
     KI_HELFER["lokal_an"] = lokal
+    if not lokal:
+        status = ki_helfer_status_lesen(jetzt, max_alter_s=None)
+        if (status or {}).get("autostart") is True and KI_HELFER.get("ende") != "stopp" \
+                and not os.path.exists(os.path.join(KI_HELFER_ORDNER, KI_HELFER_ENDE)):
+            _ki_helfer_ende_schreiben("stopp")
+            print("[ki-helfer] lokal aus — vom Panel gestarteter Helfer bekommt „stopp“", flush=True)
+        KI_HELFER.update(zustand="aus", grund="lokal aus", proc=None)
+        return "nichts", "lokal aus"
     status = ki_helfer_status_lesen(jetzt, max_alter_s=None)           # nur zusammen mit dem Mutex (läuft) ausgewertet
     laeuft = _ki_helfer_laeuft()
     p = KI_HELFER.get("proc")
@@ -5462,22 +5521,21 @@ def ki_helfer_takt(jetzt=None):
         KI_HELFER["naechster"] = jetzt if KI_HELFER.get("ende") == "neustart" else jetzt + ki_helfer_abstand(KI_HELFER["fehl_n"])
         print(f"[ki-helfer] Helfer beendet (Code {p.returncode}, {'geplant' if geplant else 'unerwartet, Fehlschlag ' + str(KI_HELFER['fehl_n'])})", flush=True)
         KI_HELFER.update(proc=None, ende="")
-    if not lokal and not (laeuft and (status or {}).get("autostart") is True):
-        KI_HELFER.update(zustand="aus", grund="lokal aus")
-        return "nichts", "lokal aus"
-    if lokal and jetzt - float(KI_HELFER.get("backend_at") or 0) > KI_HELFER_BACKEND_ALT_S / 2:
+    if jetzt - float(KI_HELFER.get("backend_at") or 0) > KI_HELFER_BACKEND_ALT_S / 2:
         pc = pc_id_lesen()
-        if pc:
-            ki_helfer_backend_merken(_tab_stand_holen(pc, ""), jetzt)
-    ver = KI_HELFER.get("datei_version")
-    if lokal and KI_HELFER.get("backend") is True:
-        ver = ki_helfer_sync(repo_sha())
-    elif lokal:
-        ver = ki_helfer_platte_version()
-    KI_HELFER["datei_version"] = ver
+        if pc:   # H2 (Prüfer KE1): dieselbe Spur wie der Neulade-Wächter — eine leere Spur löschte sonst den Neulade-Grund in /admin/pc-stand
+            ki_helfer_backend_merken(_tab_stand_holen(pc, TAB_NL.get("grund") or ""), jetzt)
+    bereit = ki_helfer_sync(repo_sha()) if KI_HELFER.get("backend") is True else None
+    if bereit and not laeuft:
+        ki_helfer_einspielen()                                       # W2: nie unter einem laufenden Helfer tauschen
+        bereit = None
+    ver = ki_helfer_platte_version()
+    KI_HELFER["datei_version"] = bereit or ver                         # Entscheidung: bereitgestellte neue Version zählt (→ „neustart“ im Leerlauf)
     alter = jetzt - KI_HELFER["backend_at"] if KI_HELFER.get("backend_at") else None
     aktion, grund = ki_helfer_entscheiden(lokal, KI_HELFER.get("backend"), alter, ki_helfer_kb2_ok(), _ki_helfer_sitzung_ok(), ki_helfer_stopp_da(),
-                                          laeuft, status, ver, jetzt, KI_HELFER.get("naechster", 0.0), KI_HELFER.get("starts"))
+                                          laeuft, status, bereit or ver, jetzt, KI_HELFER.get("naechster", 0.0), KI_HELFER.get("starts"))
+    if aktion == "starten" and not ver:
+        aktion, grund = "nichts", "eingespielter Satz fehlt/Marker passt nicht"
     if grund != KI_HELFER.get("grund"):
         print(f"[ki-helfer] {aktion}: {grund or 'Start'}", flush=True)
     KI_HELFER.update(grund=grund, zustand=(status or {}).get("zustand") or ("läuft" if laeuft else "aus"))

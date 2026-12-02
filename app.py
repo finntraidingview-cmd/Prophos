@@ -23813,22 +23813,23 @@ _ki_helfer = {}                     # pc_id → {version, bildschirm, at, uid} �
 _ki_helfer_panel = {}               # KE1: pc_id → {version, zustand, grund, at} — Herzschlag des Panel-Autostarts (/code/tab-stand ?ki_helfer=), nur Anzeige
 _ki_pcs_cache = {"bis": 0.0, "pcs": None}
 KI_PCS_CACHE_S = 60.0
+KI_PCS_FEHLER_S = (30.0, 60.0)
 
 
 def ki_helfer_pc_feld(pc, laden=None, jetzt=None):
     """KE1 (Feld ki_helfer_pc am Tab-Stand): steht der PC in ki_einstellung.pcs? → True/False; nicht lesbar → None (das Panel ändert dann nichts).
     60 s Zwischenspeicher (das Panel fragt je Minute)."""
     jetzt = jetzt or time.time()
-    if _ki_pcs_cache["pcs"] is None or jetzt >= _ki_pcs_cache["bis"]:
+    if jetzt >= _ki_pcs_cache["bis"]:
         try:
             if ki_speicher is None:
                 raise RuntimeError("ki_speicher fehlt")
             pcs = ki_speicher.einstellung_norm((laden or _ki_einstellung_roh)())["pcs"]
             _ki_pcs_cache.update(pcs=list(pcs), bis=jetzt + KI_PCS_CACHE_S)
         except Exception:
-            _ki_pcs_cache.update(pcs=None, bis=0.0)
-            return None
-    return pc in _ki_pcs_cache["pcs"]
+            # H1 (Prüfer KE1): Fehlschlag 30–60 s merken — sonst fragte bei einem Supabase-Ausfall jeder Tab-Stand-Abruf (22 PCs je Minute) erneut
+            _ki_pcs_cache.update(pcs=None, bis=jetzt + random.uniform(*KI_PCS_FEHLER_S))
+    return None if _ki_pcs_cache["pcs"] is None else pc in _ki_pcs_cache["pcs"]
 
 
 def ki_helfer_herz_lesen(roh, jetzt=None):
