@@ -1688,9 +1688,9 @@ def _terminal_kill_riegel(fname, install_dir):
     # Merker VOR dem acquire setzen und NACH dem release entfernen (Prüfer PL1 SOLLTE, wie EA_FROST_HAELT): eine Order, deren acquire genau dazwischen
     # scheitert, sähe sonst keinen Merker und bekäme „läuft schon eine Order“ (retry_ok False) statt terminal_zu
     with MASTER_ORDER_GUARD:
-        lock = MASTER_ORDER_LOCKS.setdefault(fname, threading.Lock())
+        lock = MASTER_ORDER_LOCKS.setdefault(fname, KiVorrangLock())
         TERMINAL_ZU_HAELT.add(fname)
-        if not lock.acquire(blocking=False):
+        if not lock.acquire(blocking=False, vorrang=False):   # KB2 W1: Prozess-Ende, keine Eingabe — kein KI-Vorrang (im Guard!)
             TERMINAL_ZU_HAELT.discard(fname)
             return False, 0, "MASTER_ORDER_LOCK der Instanz gerade belegt"
     try:
@@ -2921,11 +2921,167 @@ def mt5_order_belegt(locks=None, lesen=None):
     lesen = (DEALS_LESEN | VORFLUG_LESEN) if lesen is None else lesen
     return any(l.locked() and f not in lesen for f, l in list(locks.items()))
 
+# ══ KB2 KI-VORRANG (02.12.2026, Master/Finn nach der Vorführung am PC „Finn+Pascal“: „1 Minute davor, 1 Minute danach … nicht 20 oder 30 Minuten“ —
+# dafür müssen sich Puls/Echo und der KI-Helfer (pc-helfer/) am PC gegenseitig kennen; die ms-Lücke zwischen der Panel-Prüfung des Helfers und seiner
+# Eingabe muss zu sein). VORRANG HAT IMMER PULS/ECHO:
+#   · Der Helfer hält den Mutex Local\ProphosKiEingabe nur während einer Aktion (Mausbahn, Klick, Taste, Zeichen — ms bis wenige s) und prüft vor JEDEM
+#     einzelnen Eingabe-Ereignis das Ereignis Local\ProphosPulsKommt.
+#   · Jeder Lauf, der echte Eingaben macht (TV_ORDER_LOCK: alle TradingView-/TopstepX-Läufe, Lesungen, Neuladen, K3; MASTER_ORDER_LOCKS: MT5-Orders;
+#     Polar-Start; order_bot: Echo-Tipp-Sperre) setzt VOR Beginn „ich komme“ (SetEvent), wartet höchstens KI_VORRANG_WARTE_MS, bis der Helfer den Mutex
+#     losgelassen hat, gibt ihn sofort wieder frei und läuft dann IN JEDEM FALL los (Zeitlimit, verwaister Mutex eines abgestürzten Helfers =
+#     WAIT_ABANDONED, Fehler → trotzdem los). Ein Trade wird durch den Helfer höchstens KI_VORRANG_WARTE_MS verzögert, nie verhindert.
+#   · Ohne installierten Helfer gibt es den Mutex nicht: OpenMutexW scheitert → sofort zurück, kein Ereignis, kein Warten (bitgleich zu vorher,
+#     ein Systemaufruf). Nicht-Windows → nichts. Schalter KI_VORRANG_AN.
+#   · Das Ereignis bleibt gesetzt, solange ein Lauf dieses Prozesses läuft (Zähler); der Helfer hält danach lokal einen Nachlauf ein und fragt zusätzlich
+#     /api/beschaeftigt. Stirbt das Panel, verschwindet das Ereignis mit seinem letzten Handle (der Helfer öffnet es nur kurz je Prüfung).
+# Dieselbe Logik steht in order_bot.py (eigener Prozess, kein gemeinsames Modul: neue Dateien kämen über den Code-Sync nicht sicher auf die PCs) —
+# tools/selftest_kb2_ki_vorrang.py prüft, dass beide Kopien gleich sind.
+KI_VORRANG_AN = True
+KI_EINGABE_MUTEX = "Local\\ProphosKiEingabe"
+# Prüfer KB2 W2: je Prozess ein EIGENES Ereignis (eigener Zähler) — das Panel kann so das „ich komme“ des Bots nicht löschen und umgekehrt.
+# Name aus dem Dateinamen: Local\ProphosPulsKommt-panel.py bzw. -order_bot.py (der Helfer prüft beide, pc-helfer/windows_io.KI_PULS_KOMMT).
+KI_PULS_KOMMT = "Local\\ProphosPulsKommt-" + os.path.basename(__file__)
+KI_VORRANG_WARTE_MS = 1500
+_KI_VORRANG = {"n": 0, "ev": None, "lock": __import__("threading").Lock(), "letzt": "", "schalter": False}
+# KB2d (Master 02.12.2026, vor der Auslieferung auf alle PCs): ohne AUSDRÜCKLICHE lokale Freischaltung ist der Kern VOLLSTÄNDIG stumm — kein ctypes, kein
+# OpenMutexW, kein Ereignis; KiVorrangLock ist dann exakt threading.Lock. An nur mit C:\mt5-copier\ki_vorrang.json {"vorrang": true} (dieselbe Datei trägt
+# puls_fenster_nur_puls_chrome). Gelesen beim Laden und danach alle KI_VORRANG_PRUEF_S in einem eigenen Faden — nie im Lock-Pfad; fehlt/kaputt/Lesefehler = aus.
+KI_VORRANG_DATEI = "ki_vorrang.json"
+KI_VORRANG_PRUEF_S = 60.0
+
+
+def ki_vorrang_schalter(roh):
+    """REIN (testbar): nur ein echtes true unter „vorrang“ schaltet den Kern ein."""
+    return isinstance(roh, dict) and roh.get("vorrang") is True
+
+
+def ki_vorrang_lesen(pfad=None):
+    """Schalter-Datei lesen → bool. Fehlt/kaputt/Lesefehler = aus. Wirft nie. Läuft NUR beim Laden und im eigenen Takt, nie im Lock-Pfad (Prüfer KB2d)."""
+    try:
+        with open(pfad or os.path.join(os.path.dirname(os.path.abspath(__file__)), KI_VORRANG_DATEI), "r", encoding="utf-8") as f:
+            return ki_vorrang_schalter(__import__("json").load(f))
+    except Exception:
+        return False
+
+
+def ki_vorrang_aktiv():
+    """Kern freigeschaltet? Nur der gemerkte Wert — keine Platte, kein Systemaufruf."""
+    return _KI_VORRANG["schalter"] is True
+
+
+def _ki_vorrang_takt():
+    while True:
+        __import__("time").sleep(KI_VORRANG_PRUEF_S)
+        _KI_VORRANG["schalter"] = ki_vorrang_lesen()
+
+
+_KI_VORRANG["schalter"] = ki_vorrang_lesen()                              # einmal beim Laden des Moduls
+if sys.platform == "win32":                                              # danach je KI_VORRANG_PRUEF_S im eigenen Faden (nur Windows; sonst ist der Kern ohnehin aus)
+    __import__("threading").Thread(target=_ki_vorrang_takt, name="ki-vorrang", daemon=True).start()
+
+
+def ki_vorrang_urteil(rc):
+    """REIN RECHNEND (testbar): Rückgabe von WaitForSingleObject auf den Helfer-Mutex → 'frei' (0 = bekommen, 0x80 = Vorbesitzer tot) |
+    'zeitlimit' (0x102: Helfer hat nicht losgelassen — trotzdem los) | 'unbekannt'."""
+    return "frei" if rc in (0, 0x80) else "zeitlimit" if rc == 0x102 else "unbekannt"
+
+
+def _ki_k32():
+    if not KI_VORRANG_AN or sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes as wt
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    for f, a, r in ((k.OpenMutexW, [wt.DWORD, wt.BOOL, wt.LPCWSTR], wt.HANDLE), (k.CreateEventW, [ctypes.c_void_p, wt.BOOL, wt.BOOL, wt.LPCWSTR], wt.HANDLE),
+                    (k.SetEvent, [wt.HANDLE], wt.BOOL), (k.ResetEvent, [wt.HANDLE], wt.BOOL), (k.WaitForSingleObject, [wt.HANDLE, wt.DWORD], wt.DWORD),
+                    (k.ReleaseMutex, [wt.HANDLE], wt.BOOL), (k.CloseHandle, [wt.HANDLE], wt.BOOL)):
+        f.argtypes, f.restype = a, r
+    return k
+
+
+def ki_vorrang_beginnen(k32=None):
+    """Vor einem Lauf mit echten Eingaben. → True, wenn „ich komme“ gesetzt wurde (dann ki_vorrang_ende(True) im finally), sonst False.
+    Wirft nie; wartet höchstens KI_VORRANG_WARTE_MS."""
+    try:
+        if not ki_vorrang_aktiv():                                         # KB2d: ohne ki_vorrang.json {"vorrang": true} kein einziger Systemaufruf
+            return False
+        k = k32 or _ki_k32()
+        if not k:
+            return False
+        hm = k.OpenMutexW(0x00100000, False, KI_EINGABE_MUTEX)          # SYNCHRONIZE — gibt es nur, wenn ein Helfer läuft
+        if not hm:
+            return False
+        try:
+            with _KI_VORRANG["lock"]:
+                if not _KI_VORRANG["ev"]:
+                    _KI_VORRANG["ev"] = k.CreateEventW(None, True, False, KI_PULS_KOMMT)   # manuell zurücksetzen, Handle bleibt im Prozess
+                if not _KI_VORRANG["ev"]:
+                    return False
+                k.SetEvent(_KI_VORRANG["ev"])
+                _KI_VORRANG["n"] += 1                                    # erst nach gesetztem Ereignis zählen (sonst bliebe der Zähler stehen)
+            u = ki_vorrang_urteil(k.WaitForSingleObject(hm, KI_VORRANG_WARTE_MS))
+            if u == "frei":
+                k.ReleaseMutex(hm)                                       # sofort zurück — der Helfer prüft ja das Ereignis
+            _KI_VORRANG["letzt"] = u
+            return True
+        finally:
+            k.CloseHandle(hm)
+    except Exception:
+        return False
+
+
+def ki_vorrang_ende(gesetzt, k32=None):
+    """Nach dem Lauf: Zähler runter, beim letzten Lauf „ich komme“ zurücknehmen. Wirft nie."""
+    if not gesetzt:
+        return
+    try:
+        k = k32 or _ki_k32()
+        with _KI_VORRANG["lock"]:
+            _KI_VORRANG["n"] = max(0, _KI_VORRANG["n"] - 1)
+            if _KI_VORRANG["n"] == 0 and _KI_VORRANG["ev"] and k:
+                k.ResetEvent(_KI_VORRANG["ev"])
+    except Exception:
+        pass
+
+
+class KiVorrangLock:
+    """Wie threading.Lock (acquire/release/locked/with), dazu bei jedem erfolgreichen acquire der KI-Vorrang (s. Block oben). Ohne Helfer bitgleich."""
+
+    def __init__(self):
+        self._l = threading.Lock()
+        self._ki = False
+
+    def acquire(self, blocking=True, timeout=-1, vorrang=True):
+        """vorrang=False (Prüfer KB2 W1): Läufe OHNE echte Eingabe (MT5-API-Lesungen Deals/Vorflug, Terminal-Kill) — kein „ich komme“, kein Warten
+        (sonst warteten sie bis 1,5 s im MASTER_ORDER_GUARD und schickten den Helfer bei jeder Lesung in den Nachlauf)."""
+        ok = self._l.acquire(blocking, timeout)
+        if ok:
+            self._ki = ki_vorrang_beginnen() if vorrang else False
+        return ok
+
+    def release(self):
+        g, self._ki = self._ki, False
+        try:
+            ki_vorrang_ende(g)
+        finally:
+            self._l.release()
+
+    def locked(self):
+        return self._l.locked()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *a):
+        self.release()
+
+
 # Orbit-Puls (30.08.2026): EIN Lock fuer den ganzen TradingView-Weg, nicht pro
 # Instanz. Der MT5-Bot bedient je ein eigenes Terminal, der TV-Bot bedient
 # Browser und Maus — davon gibt es genau eines. Zwei parallele Laeufe wuerden
 # sich die Klicks gegenseitig wegziehen, mitten im Order-Ticket.
-TV_ORDER_LOCK = threading.Lock()
+TV_ORDER_LOCK = KiVorrangLock()   # KB2 (02.12.2026): mit KI-Vorrang — ohne Helfer wie threading.Lock()
 def hedge_solo_zeiten(erg, proxy_ms, t_ein, t_aus):
     """REIN RECHNEND (HEDGE-ZU-7S, 02.11.2026, Plan e67ec7b9: Close hing 7,17 s zwischen Tab und Panel): erg mit Stempeln in zeiten_ms —
     proxy_ein (Eingang app.py /copier), panel_ein (Eingang do_POST), panel_aus (Quittung geht raus), alle in ms. Nur Messung: Fehlt ein Wert
@@ -5803,7 +5959,7 @@ def _ea_frost_waechter():
                     pc = pc_id_lesen()
                     if pc:
                         _tab_stand_holen(pc, g)
-                lock = MASTER_ORDER_LOCKS.setdefault(fname, threading.Lock())
+                lock = MASTER_ORDER_LOCKS.setdefault(fname, KiVorrangLock())
                 path = str(cfg.get("master_terminal_path") or "").strip()
                 gebraucht = ea_gebraucht(st, login, echo_logins, st_alter)
                 # offene Hedges laut frischem Copier-Stand (auch wenn „gebraucht" schon aus den Master-Positionen kommt)
@@ -7833,8 +7989,8 @@ class Handler(BaseHTTPRequestHandler):
             if not _pfad or not provision.terminal_pids(os.path.dirname(os.path.abspath(_pfad))):
                 return self._send(200, json.dumps({"ok": False, "lesbar": False, "grund": "Master-Terminal läuft nicht — nicht gelesen (wird nicht gestartet)"}, ensure_ascii=False))
             with MASTER_ORDER_GUARD:
-                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], threading.Lock())
-            if not lock.acquire(blocking=False):
+                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], KiVorrangLock())
+            if not lock.acquire(blocking=False, vorrang=False):   # KB2 W1: Deal-Lesung über die MT5-API, keine Eingabe — kein KI-Vorrang
                 return self._send(409, json.dumps({"ok": False, "lesbar": False, "grund": "auf dieser Instanz läuft gerade eine Order"}, ensure_ascii=False))
             DEALS_LESEN.add(inst["config_file"])
             try:
@@ -7873,8 +8029,8 @@ class Handler(BaseHTTPRequestHandler):
             # Hinweis S1: Lock nehmen und als Lesung markieren in EINEM Schritt unter MASTER_ORDER_GUARD (kein Fenster „Lock gehalten, nicht markiert“);
             # eine angemeldete Order/ein Close (ORDER_ANGEMELDET) hat Vorrang
             with MASTER_ORDER_GUARD:
-                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], threading.Lock())
-                frei = vorflug_darf(inst["config_file"], ORDER_ANGEMELDET, time.time()) and lock.acquire(blocking=False)
+                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], KiVorrangLock())
+                frei = vorflug_darf(inst["config_file"], ORDER_ANGEMELDET, time.time()) and lock.acquire(blocking=False, vorrang=False)   # KB2 W1: Lesung
                 if frei:
                     VORFLUG_LESEN.add(inst["config_file"])
             if not frei:
@@ -8031,7 +8187,11 @@ class Handler(BaseHTTPRequestHandler):
                     print(f"[panel] polar-start master RIEGEL {_code} {_ri}: {_msg[:160]}", flush=True)
                     return self._send(200, json.dumps({"ok": False, "code": _code, "retry_ok": True, "gesendet": False, "msg": _msg},
                                                       ensure_ascii=False))
-            code, antwort = polar_panel.behandle_post(u.path, body, beschaeftigt=_bot_lauf_aktiv())
+            _kiv = ki_vorrang_beginnen() if u.path in ("/api/polar-start", "/api/polar-test-x") else False   # KB2: Polar startet → Helfer lässt los
+            try:
+                code, antwort = polar_panel.behandle_post(u.path, body, beschaeftigt=_bot_lauf_aktiv())
+            finally:
+                ki_vorrang_ende(_kiv)
             return self._send(code, json.dumps(antwort, ensure_ascii=False, default=str))
         if u.path == "/api/provision":
             try:
@@ -9407,7 +9567,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, json.dumps({"ok": False, "retry_ok": True, "grund": "terminal_heilt", "msg":
                     "Terminal wird gerade geheilt (EA-Selbstheilung, nichts gesendet) — gleich erneut."}, ensure_ascii=False))
             with MASTER_ORDER_GUARD:
-                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], threading.Lock())
+                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], KiVorrangLock())
             if not lock.acquire(blocking=False):
                 # N2 (04.11.2026): nur eine Deal-Lesung hält den Lock — beweisbar nichts gesendet; F-A (Prüfer S2, 11.11.2026): ebenso ein Konto-Vorflug
                 if inst["config_file"] in (DEALS_LESEN | VORFLUG_LESEN):
@@ -9549,7 +9709,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, json.dumps({"ok": False, "retry_ok": True, "grund": "terminal_heilt", "msg":
                     "Terminal wird gerade geheilt (EA-Selbstheilung, nichts gesendet) — gleich erneut."}, ensure_ascii=False))
             with MASTER_ORDER_GUARD:
-                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], threading.Lock())
+                lock = MASTER_ORDER_LOCKS.setdefault(inst["config_file"], KiVorrangLock())
             if not lock.acquire(blocking=False):
                 # N2 (Prüfer 04.11.2026): nur eine Deal-Lesung — nichts geklickt, gleich erneut; F-A (Prüfer S2, 11.11.2026): ebenso ein Konto-Vorflug
                 if inst["config_file"] in (DEALS_LESEN | VORFLUG_LESEN):

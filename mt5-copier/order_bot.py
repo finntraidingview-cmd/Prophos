@@ -1089,6 +1089,90 @@ def puls_fenster_wahl(kandidaten, vorn=None):
     return None, "unklar", f"{len(rest)} Chrome-Fenster ohne TradingView"
 
 
+# ── KB2b PULS-FENSTER NUR IM PULS-CHROME (02.12.2026, Prüfer KA5c 5abf30fd am PC „Finn+Pascal“: ohne tv_chrome_profil suchte _puls_fenster per UIA in
+# ALLEN Chrome-Fenstern — fehlte das gemerkte Fenster, nahm puls_fenster_wahl das VORDERE, also z. B. ein Tradeify-Fenster des KI-Helfers in Finns
+# normalem Chrome, merkte es sich und öffnete dort TradingView). Läuft das eigene Puls-Chrome (Profilordner …\Prophos\puls-chrome bzw. Debug-Port
+# 9333), sind NUR seine Fenster Kandidaten, und ein gemerktes Fenster außerhalb gilt als ungültig. Erkennbar ist das Puls-Chrome am Port (antwortet) oder
+# an der Befehlszeile des Fenster-Prozesses. Ohne eigenes Puls-Chrome (Port zu, kein Fenster mit dem Ordner) bitgleich wie bisher.
+def puls_chrome_befehlszeile(befehl):
+    """REIN RECHNEND (testbar): gehört diese Befehlszeile zum Puls-Chrome? (eigener Profilordner oder Debug-Port 9333)"""
+    b = str(befehl or "").replace("\\", "/").lower()
+    return f"/prophos/{PULS_CHROME_ORDNER}" in b or re.search(rf"--remote-debugging-port={PULS_CDP_PORT}(?!\d)", b) is not None
+
+
+def puls_chrome_fenster_filter(fenster, port_offen=False):
+    """REIN RECHNEND (testbar): fenster = [(handle, befehlszeile | None)], None = Befehlszeile NICHT LESBAR (Windows-Rechte o. Ä.) — das ist etwas
+    anderes als „gelesen, nicht Puls“ (Prüfer KB2 S1). → None (altes Verhalten: alle Fenster wie bisher) | set(handles des Puls-Chrome).
+      · Puls-Chrome-Fenster gelesen → genau diese.
+      · Port offen, ALLE Befehlszeilen gelesen, keine ist Puls → leere Menge (Puls-Chrome ohne sichtbares Fenster: nie ein fremdes Chrome nehmen).
+      · sonst (kein Port, oder irgendetwas nicht lesbar) → None = wie vor KB2b (kein Fehlstart durch einen Lesefehler)."""
+    gelesen = [(h, b) for h, b in fenster if b is not None]
+    puls = {h for h, b in gelesen if puls_chrome_befehlszeile(b)}
+    if puls:
+        return puls
+    if port_offen and fenster and len(gelesen) == len(fenster):
+        return set()
+    return None
+
+
+# KI_VORRANG_DATEI (ki_vorrang.json, steht im KB2-Kern weiter unten): lokaler Schalter neben dem Bot (nicht config.json: fehlt sie, gilt config.vorlage.json —
+# eine neue config.json ersetzte die ganze Vorlage); {"puls_fenster_nur_puls_chrome": true} schaltet KB2b ein, {"vorrang": true} den Kern (KB2d)
+
+
+def puls_fenster_nur_puls_chrome(roh=None):
+    """KB2b-Schalter (Prüfer S1 b): nur mit ki_vorrang.json {"puls_fenster_nur_puls_chrome": true} neben dem Bot an — Standard AUS (bitgleich)."""
+    if roh is None:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), KI_VORRANG_DATEI), "r", encoding="utf-8") as f:
+                roh = json.load(f)
+        except Exception:
+            return False
+    return isinstance(roh, dict) and roh.get("puls_fenster_nur_puls_chrome") is True
+
+
+def _puls_cdp_port_offen(timeout=0.3):
+    """Antwortet das Puls-Chrome auf 127.0.0.1:9333? (nur Verbindungsaufbau, kein Befehl) → bool"""
+    import socket
+    try:
+        with socket.create_connection((PULS_CDP_HOST, PULS_CDP_PORT), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _prozess_befehlszeile(pid):
+    """Befehlszeile eines Prozesses (NtQueryInformationProcess 60, wie pc-helfer/windows_io) → str | None. Wirft nie."""
+    try:
+        import ctypes
+        from ctypes import wintypes as wt
+        k = ctypes.WinDLL("kernel32")
+        nt = ctypes.WinDLL("ntdll")
+        k.OpenProcess.argtypes, k.OpenProcess.restype = [wt.DWORD, wt.BOOL, wt.DWORD], wt.HANDLE
+        k.CloseHandle.argtypes = [wt.HANDLE]
+        nt.NtQueryInformationProcess.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.ULONG, ctypes.POINTER(wt.ULONG)]
+        nt.NtQueryInformationProcess.restype = ctypes.c_long
+        h = k.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return None
+        try:
+            n = wt.ULONG(0)
+            nt.NtQueryInformationProcess(h, 60, None, 0, ctypes.byref(n))
+            if not 0 < n.value < 1 << 20:
+                return None
+            puf = ctypes.create_string_buffer(n.value)
+            if nt.NtQueryInformationProcess(h, 60, puf, n.value, ctypes.byref(n)) != 0:
+                return None
+
+            class _US(ctypes.Structure):
+                _fields_ = [("Length", wt.USHORT), ("MaximumLength", wt.USHORT), ("Buffer", ctypes.c_void_p)]
+            us = _US.from_buffer(puf)
+            return ctypes.wstring_at(us.Buffer, us.Length // 2) if us.Buffer and us.Length else ""
+        finally:
+            k.CloseHandle(h)
+    except Exception:
+        return None
+
+
 def puls_fenster_gueltig(merk, info):
     """REIN RECHNEND (testbar): passt das gemerkte Fenster noch? info = {da, klasse, pid, exe, profil}."""
     if not isinstance(merk, dict) or not isinstance(info, dict) or not info.get("da"):
@@ -2065,6 +2149,15 @@ def _puls_fenster(trail):
     merk = _puls_merk_lesen()
     if merk:
         info = _fenster_info(merk.get("hwnd"))
+        # KB2b (Schalter ki_vorrang.json, Standard aus): läuft das Puls-Chrome, zählt ein gemerktes Fenster nur, wenn seine Befehlszeile GELESEN
+        # wurde und zum Puls-Chrome gehört — nicht lesbar (None) → altes Verhalten (Prüfer S1 a)
+        if puls_fenster_gueltig(merk, info) and puls_fenster_nur_puls_chrome():
+            _bz = _prozess_befehlszeile(info.get("pid"))
+            if _bz is None:
+                trail.append("KB2b: Befehlszeile des gemerkten Puls-Fensters nicht lesbar — altes Verhalten")
+            elif not puls_chrome_befehlszeile(_bz) and _puls_cdp_port_offen():
+                trail.append("gemerktes Puls-Fenster gehört nicht zum Puls-Chrome (normales Chrome?) — suche neu, nur im Puls-Chrome")
+                info = {"da": False}
         if puls_fenster_gueltig(merk, info):
             try:
                 w = Desktop(backend="uia").window(handle=int(merk["hwnd"])).wrapper_object()
@@ -2089,6 +2182,13 @@ def _puls_fenster(trail):
         except Exception:
             continue
         alle.append((w, info))
+    # KB2b (Schalter ki_vorrang.json, Standard aus): Puls-Chrome da → nur seine Fenster; Befehlszeile nicht lesbar → altes Verhalten + Spur
+    nur_puls = None
+    if puls_fenster_nur_puls_chrome():
+        _bzs = [(int(w.handle), _prozess_befehlszeile(i_.get("pid"))) for w, i_ in alle]
+        nur_puls = puls_chrome_fenster_filter(_bzs, _puls_cdp_port_offen())
+        if nur_puls is None and any(b_ is None for _, b_ in _bzs):
+            trail.append(f"KB2b: {sum(1 for _, b_ in _bzs if b_ is None)} Befehlszeile(n) nicht lesbar — altes Verhalten")
     regel = puls_profil_regel_holen()
     lage_raus = lage_ausschluss([{"profil": i_.get("profil") or "",
                                   "lage": any(reader_geo_passt(i_.get("rect") or (0, 0, 0, 0), g) for g in geos)} for _, i_ in alle],
@@ -2112,6 +2212,8 @@ def _puls_fenster(trail):
             aus = "Reader-/Fremdprofil " + _fenster_gesperrt(w.handle)
         elif idx in lage_raus:
             aus = "Lage = Feed-Tab des Readers"
+        elif nur_puls is not None and int(w.handle) not in nur_puls:
+            aus = "nicht das Puls-Chrome (normales Chrome des Benutzers)"
         tv = False
         if not aus:
             tv = ist_tradingview_fenster(titel, w.element_info.class_name) or tv_tab_rang(titel, "", "") > 0
@@ -14401,6 +14503,117 @@ ECHO_TIPP_WARTE_MAX_S = 150.0
 _ECHO_TIPP = {"h": None, "gehalten": False}
 
 
+# ══ KB2 KI-VORRANG (02.12.2026) — Kopie aus panel.py (Block „KB2 KI-VORRANG“, dort die Begründung). Hier für die Echo-Läufe: nach dem Holen der
+# PC-Tipp-Sperre „ich komme“ an den KI-Helfer (≤ KI_VORRANG_WARTE_MS, dann in jedem Fall los), zurückgenommen mit der Freigabe der Tipp-Sperre.
+# Ohne Helfer bitgleich (ein OpenMutexW). tools/selftest_kb2_ki_vorrang.py prüft, dass diese Kopie der in panel.py gleicht.
+KI_VORRANG_AN = True
+KI_EINGABE_MUTEX = "Local\\ProphosKiEingabe"
+# Prüfer KB2 W2: je Prozess ein EIGENES Ereignis (eigener Zähler) — das Panel kann so das „ich komme“ des Bots nicht löschen und umgekehrt.
+# Name aus dem Dateinamen: Local\ProphosPulsKommt-panel.py bzw. -order_bot.py (der Helfer prüft beide, pc-helfer/windows_io.KI_PULS_KOMMT).
+KI_PULS_KOMMT = "Local\\ProphosPulsKommt-" + os.path.basename(__file__)
+KI_VORRANG_WARTE_MS = 1500
+_KI_VORRANG = {"n": 0, "ev": None, "lock": __import__("threading").Lock(), "letzt": "", "schalter": False}
+# KB2d (Master 02.12.2026, vor der Auslieferung auf alle PCs): ohne AUSDRÜCKLICHE lokale Freischaltung ist der Kern VOLLSTÄNDIG stumm — kein ctypes, kein
+# OpenMutexW, kein Ereignis; KiVorrangLock ist dann exakt threading.Lock. An nur mit C:\mt5-copier\ki_vorrang.json {"vorrang": true} (dieselbe Datei trägt
+# puls_fenster_nur_puls_chrome). Gelesen beim Laden und danach alle KI_VORRANG_PRUEF_S in einem eigenen Faden — nie im Lock-Pfad; fehlt/kaputt/Lesefehler = aus.
+KI_VORRANG_DATEI = "ki_vorrang.json"
+KI_VORRANG_PRUEF_S = 60.0
+
+
+def ki_vorrang_schalter(roh):
+    """REIN (testbar): nur ein echtes true unter „vorrang“ schaltet den Kern ein."""
+    return isinstance(roh, dict) and roh.get("vorrang") is True
+
+
+def ki_vorrang_lesen(pfad=None):
+    """Schalter-Datei lesen → bool. Fehlt/kaputt/Lesefehler = aus. Wirft nie. Läuft NUR beim Laden und im eigenen Takt, nie im Lock-Pfad (Prüfer KB2d)."""
+    try:
+        with open(pfad or os.path.join(os.path.dirname(os.path.abspath(__file__)), KI_VORRANG_DATEI), "r", encoding="utf-8") as f:
+            return ki_vorrang_schalter(__import__("json").load(f))
+    except Exception:
+        return False
+
+
+def ki_vorrang_aktiv():
+    """Kern freigeschaltet? Nur der gemerkte Wert — keine Platte, kein Systemaufruf."""
+    return _KI_VORRANG["schalter"] is True
+
+
+def _ki_vorrang_takt():
+    while True:
+        __import__("time").sleep(KI_VORRANG_PRUEF_S)
+        _KI_VORRANG["schalter"] = ki_vorrang_lesen()
+
+
+_KI_VORRANG["schalter"] = ki_vorrang_lesen()                              # einmal beim Laden des Moduls
+if sys.platform == "win32":                                              # danach je KI_VORRANG_PRUEF_S im eigenen Faden (nur Windows; sonst ist der Kern ohnehin aus)
+    __import__("threading").Thread(target=_ki_vorrang_takt, name="ki-vorrang", daemon=True).start()
+
+
+def ki_vorrang_urteil(rc):
+    """REIN RECHNEND (testbar): Rückgabe von WaitForSingleObject auf den Helfer-Mutex → 'frei' (0 = bekommen, 0x80 = Vorbesitzer tot) |
+    'zeitlimit' (0x102: Helfer hat nicht losgelassen — trotzdem los) | 'unbekannt'."""
+    return "frei" if rc in (0, 0x80) else "zeitlimit" if rc == 0x102 else "unbekannt"
+
+
+def _ki_k32():
+    if not KI_VORRANG_AN or sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes as wt
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    for f, a, r in ((k.OpenMutexW, [wt.DWORD, wt.BOOL, wt.LPCWSTR], wt.HANDLE), (k.CreateEventW, [ctypes.c_void_p, wt.BOOL, wt.BOOL, wt.LPCWSTR], wt.HANDLE),
+                    (k.SetEvent, [wt.HANDLE], wt.BOOL), (k.ResetEvent, [wt.HANDLE], wt.BOOL), (k.WaitForSingleObject, [wt.HANDLE, wt.DWORD], wt.DWORD),
+                    (k.ReleaseMutex, [wt.HANDLE], wt.BOOL), (k.CloseHandle, [wt.HANDLE], wt.BOOL)):
+        f.argtypes, f.restype = a, r
+    return k
+
+
+def ki_vorrang_beginnen(k32=None):
+    """Vor einem Lauf mit echten Eingaben. → True, wenn „ich komme“ gesetzt wurde (dann ki_vorrang_ende(True) im finally), sonst False.
+    Wirft nie; wartet höchstens KI_VORRANG_WARTE_MS."""
+    try:
+        if not ki_vorrang_aktiv():                                         # KB2d: ohne ki_vorrang.json {"vorrang": true} kein einziger Systemaufruf
+            return False
+        k = k32 or _ki_k32()
+        if not k:
+            return False
+        hm = k.OpenMutexW(0x00100000, False, KI_EINGABE_MUTEX)          # SYNCHRONIZE — gibt es nur, wenn ein Helfer läuft
+        if not hm:
+            return False
+        try:
+            with _KI_VORRANG["lock"]:
+                if not _KI_VORRANG["ev"]:
+                    _KI_VORRANG["ev"] = k.CreateEventW(None, True, False, KI_PULS_KOMMT)   # manuell zurücksetzen, Handle bleibt im Prozess
+                if not _KI_VORRANG["ev"]:
+                    return False
+                k.SetEvent(_KI_VORRANG["ev"])
+                _KI_VORRANG["n"] += 1                                    # erst nach gesetztem Ereignis zählen (sonst bliebe der Zähler stehen)
+            u = ki_vorrang_urteil(k.WaitForSingleObject(hm, KI_VORRANG_WARTE_MS))
+            if u == "frei":
+                k.ReleaseMutex(hm)                                       # sofort zurück — der Helfer prüft ja das Ereignis
+            _KI_VORRANG["letzt"] = u
+            return True
+        finally:
+            k.CloseHandle(hm)
+    except Exception:
+        return False
+
+
+def ki_vorrang_ende(gesetzt, k32=None):
+    """Nach dem Lauf: Zähler runter, beim letzten Lauf „ich komme“ zurücknehmen. Wirft nie."""
+    if not gesetzt:
+        return
+    try:
+        k = k32 or _ki_k32()
+        with _KI_VORRANG["lock"]:
+            _KI_VORRANG["n"] = max(0, _KI_VORRANG["n"] - 1)
+            if _KI_VORRANG["n"] == 0 and _KI_VORRANG["ev"] and k:
+                k.ResetEvent(_KI_VORRANG["ev"])
+    except Exception:
+        pass
+
+
 def echo_tipp_sperre_urteil(rc, gewartet_s, max_s=ECHO_TIPP_WARTE_MAX_S):
     """REIN RECHNEND (testbar): rc = Rückgabe von WaitForSingleObject (0 = WAIT_OBJECT_0, 0x80 = WAIT_ABANDONED = Vorbesitzer tot,
     0x102 = WAIT_TIMEOUT = belegt; None/anderes = kein Windows oder Fehler) → 'frei' (Sperre gehört uns), 'warten' (belegt, noch Zeit),
@@ -14442,6 +14655,9 @@ def _echo_tipp_sperre_holen(trail=None):
                 _ECHO_TIPP["gehalten"] = True
                 if gemeldet and trail is not None:
                     trail.append(f"PC-Tipp-Sperre frei nach {time.time() - t0:.0f} s")
+                _ECHO_TIPP["ki"] = ki_vorrang_beginnen()   # KB2: KI-Helfer lässt los (≤ 1,5 s), Echo läuft in jedem Fall
+                if _ECHO_TIPP["ki"] and trail is not None and _KI_VORRANG.get("letzt") == "zeitlimit":
+                    trail.append("KI-Helfer hat die Eingabe nicht in 1,5 s losgelassen — Echo läuft trotzdem")
             return u
     except Exception:
         return "unbekannt"
@@ -14449,6 +14665,7 @@ def _echo_tipp_sperre_holen(trail=None):
 
 def _echo_tipp_sperre_frei():
     """Sperre nach dem Heimweg freigeben (main, jeder Ausgang). Wirft nie; ohne Sperre nichts zu tun."""
+    ki_vorrang_ende(_ECHO_TIPP.pop("ki", False))   # KB2: „ich komme“ zurücknehmen (Zähler)
     h = _ECHO_TIPP.pop("h", None)
     gehalten = _ECHO_TIPP.pop("gehalten", False)
     _ECHO_TIPP.update(h=None, gehalten=False)

@@ -91,10 +91,10 @@ with open(os.path.join(WURZEL, "mt5-copier", "panel.py"), encoding="utf-8") as f
     p = f.read()
 i = p.find('if path == "/api/vorflug":')
 blk = p[i:p.find('if path == "/api/haupt-tab":', i)]
-check(i > 0 and "provision.terminal_pids(" in blk and "lock.acquire(blocking=False)" in blk and "409" in blk and "VORFLUG_LESEN.add(" in blk
+check(i > 0 and "provision.terminal_pids(" in blk and "lock.acquire(blocking=False" in blk and "409" in blk and "VORFLUG_LESEN.add(" in blk
       and "VORFLUG_LESEN.discard(" in blk and "lock.release()" in blk and '"vorflug"' in blk, "d1 /api/vorflug wie /api/deals (laufendes Terminal, Lock, 409, aufräumen)")
 g1 = blk[blk.find("with MASTER_ORDER_GUARD:"):blk.find("if not frei:")]
-check("lock.acquire(blocking=False)" in g1 and "VORFLUG_LESEN.add(" in g1 and "vorflug_darf(" in g1,
+check("lock.acquire(blocking=False" in g1 and "VORFLUG_LESEN.add(" in g1 and "vorflug_darf(" in g1,
       "d1b Hinweis S1: Lock + Markierung in EINEM Schritt unter MASTER_ORDER_GUARD, angemeldete Order hat Vorrang")
 g2 = blk[blk.rfind("finally:"):]
 check(g2.find("with MASTER_ORDER_GUARD:") < g2.find("lock.release()") < g2.find("VORFLUG_LESEN.discard("), "d1c erst Lock frei, dann Markierung weg (unter dem Guard)")

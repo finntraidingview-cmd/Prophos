@@ -29,7 +29,9 @@ class Prov:
         self.kills.append(pid)
 
 
-ns = {"threading": threading, "time": time}
+ns = {"threading": threading, "time": time, "sys": sys, "os": os, "__file__": "C:/mt5-copier/panel.py"}   # KB2 W2: Ereignis-Name aus dem Dateinamen
+# KB2 (02.12.2026): MASTER_ORDER_LOCKS legt KiVorrangLock an (KI-Vorrang, ohne Helfer wie threading.Lock) — Block mit laden
+exec(SRC[SRC.index("KI_VORRANG_AN = True"):SRC.index("# Orbit-Puls (30.08.2026)")], ns)
 exec(SRC[SRC.index("TERMINAL_ZU_HAELT = set()"):SRC.index("def loesch_terminal_dir(")], ns)
 R, K = ns["terminal_zu_order_riegel"], ns["_terminal_kill_riegel"]
 
@@ -70,7 +72,7 @@ ok, n, g = K(F, "C:/t")
 check(not ok and p.kills == [] and "MASTER_ORDER_LOCK" in g and time.time() - t0 < 0.5, "Lock gehalten → kein Kill, kein Warten")
 check(F not in ns["TERMINAL_ZU_HAELT"], "Prüfer SOLLTE: acquire gescheitert → Merker sofort wieder weg")
 ex = SRC[SRC.index("def _terminal_kill_riegel("):SRC.index("def loesch_terminal_dir(")]
-check(ex.index("TERMINAL_ZU_HAELT.add(fname)") < ex.index("lock.acquire(blocking=False)")
+check(ex.index("TERMINAL_ZU_HAELT.add(fname)") < ex.index("lock.acquire(blocking=False")
       and ex.rindex("lock.release()") < ex.rindex("TERMINAL_ZU_HAELT.discard(fname)"),
       "Prüfer SOLLTE: Merker vor dem acquire gesetzt, nach dem release entfernt (keine Lücke für „läuft schon eine Order“)")
 lk.release()
@@ -142,7 +144,7 @@ check("_terminal_kill_riegel(kf, kdir)" in kn and "provision._taskkill" not in k
       "Knopf: Entscheidung meldet Bot-Lauf als übersprungen, Killer schließt nur über den Riegel")
 check(SRC.count('if inst["config_file"] in TERMINAL_ZU_HAELT:') == 2 and SRC.count('"grund": "terminal_zu"') == 2,
       "master-order + master-close: Lock vom Terminal-Zu → 409 retry_ok terminal_zu (nichts gesendet)")
-m = SRC[SRC.index("def mt5_order_belegt("):SRC.index("TV_ORDER_LOCK = threading.Lock()")]
+m = SRC[SRC.index("def mt5_order_belegt("):SRC.index("TV_ORDER_LOCK = KiVorrangLock()")]   # KB2: TV_ORDER_LOCK mit KI-Vorrang
 check("TERMINAL_ZU_HAELT" not in m, "mt5_order_belegt unverändert (Terminal-Zu zählt PC-weit als belegt, wie eine Order)")
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' ROT'}")

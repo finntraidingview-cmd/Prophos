@@ -9636,11 +9636,29 @@ def test_tsx_k3a():
         zs.update(proben=0, passt=[True, False], warte=[])
         chk(s_.klick([1582, 92, 376, 28], "Contract-Feld", pruef=pr) is False and len(zs["klicks"]) == 1
             and "nach der Hover-Pause" in s_.trail[-1], "Ziel nach der Hover-Pause weg → KEIN Druck")
-        zs.update(proben=0, passt=[True, True], warte=[])
         s_.hover_pause = None                                         # Orbit-Sitzung (augen.js): seit 28.10.2026 kurzes Zögern + Neu-Beweis
-        chk(s_.klick([1582, 92, 376, 28], "Knopf", pruef=pr) is True and ob.TSX_HOVER_PAUSE not in zs["warte"] and zs["proben"] == 2
-            and any(a_ < 0.3 and b_ <= 0.41 for a_, b_ in zs["warte"][-1:]),
-            "Orbit-Sitzung ohne hover_pause: Zögern der Hand (keine TopstepX-Pause), Ziel danach neu bewiesen")
+        # 02.12.2026 deterministisch (TSX-K3a war ~5 % rot): feste Hand + feste Seeds 0–199, Zustand danach zurück. Grenze = dokumentierter
+        # Bereich von klick_zoegern INKLUSIVE des langen Zögerns (~8 %, +0,2–0,5 s): Minimum ≤ 0,04 × Tempo + 0,5, Streuung ≤ 0,3 × Tempo.
+        _rz = __import__("random")
+        _rz_alt, _hand_alt = _rz.getstate(), ob._MAUS_HAND
+        _k3a = {"falsch": [], "lang": 0}
+        try:
+            ob._MAUS_HAND = ob.maus_hand(_rz.Random(20261202))
+            _tp = ob._MAUS_HAND["tempo"]
+            for _sd in range(200):
+                _rz.seed(_sd)
+                zs.update(proben=0, passt=[True, True], warte=[])
+                ok_ = s_.klick([1582, 92, 376, 28], "Knopf", pruef=pr) is True and ob.TSX_HOVER_PAUSE not in zs["warte"] and zs["proben"] == 2
+                a_, b_ = zs["warte"][-1] if zs["warte"] else (9.0, 9.0)
+                _k3a["lang"] += a_ > 0.04 * _tp + 1e-9
+                if not (ok_ and 0.04 * _tp - 1e-9 <= a_ <= 0.04 * _tp + 0.5 + 1e-9 and 0.1 * _tp - 1e-9 <= b_ <= 0.3 * _tp + 1e-9):
+                    _k3a["falsch"].append(_sd)
+        finally:
+            _rz.setstate(_rz_alt)
+            ob._MAUS_HAND = _hand_alt
+        chk(not _k3a["falsch"] and 0 < _k3a["lang"] < 40,
+            f"Orbit-Sitzung ohne hover_pause: Zögern der Hand (keine TopstepX-Pause), Ziel danach neu bewiesen — 200 feste Seeds, "
+            f"davon {_k3a['lang']} mit langem Zögern (falsch: {_k3a['falsch'][:5]})")
     finally:
         for n_, v_ in alt.items():
             setattr(ob, n_, v_)

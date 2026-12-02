@@ -72,10 +72,13 @@ class K32:
 fake_ctypes = types.SimpleNamespace(windll=types.SimpleNamespace(kernel32=K32()))
 stderr = io.StringIO()
 ns = {"time": types.SimpleNamespace(time=lambda: uhr[0]), "sys": types.SimpleNamespace(stderr=stderr), "json": json, "random": random,
+      "os": os, "__file__": os.path.join(W, "mt5-copier", "order_bot.py"),   # KB2 W2: Ereignis-Name aus dem Dateinamen
       "_warte": lambda a, b: uhr.__setitem__(0, uhr[0] + a + b / 2)}
-NAMEN_A = ("ECHO_TIPP_MUTEX", "ECHO_TIPP_WARTE_MAX_S", "_ECHO_TIPP", "FEHLERFOTO_CODES_OHNE")
+# KB2 (02.12.2026): die Echo-Tipp-Sperre ruft den KI-Vorrang (ohne Helfer/ohne Windows: nichts) — mit laden
+NAMEN_A = ("ECHO_TIPP_MUTEX", "ECHO_TIPP_WARTE_MAX_S", "_ECHO_TIPP", "FEHLERFOTO_CODES_OHNE",
+           "KI_VORRANG_AN", "KI_EINGABE_MUTEX", "KI_PULS_KOMMT", "KI_VORRANG_WARTE_MS", "_KI_VORRANG")
 NAMEN_F = ("echo_tipp_sperre_urteil", "_echo_tipp_sperre_holen", "_echo_tipp_sperre_frei", "_lese_tipp_sperre_versuch", "lese_tipp_sperre_antwort",
-           "_lese_lauf_mit_tipp_sperre")
+           "_lese_lauf_mit_tipp_sperre", "ki_vorrang_urteil", "_ki_k32", "ki_vorrang_beginnen", "ki_vorrang_ende")
 for n in ast.parse(SRC).body:
     if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in NAMEN_A for t in n.targets):
         exec(ast.get_source_segment(SRC, n), ns)
