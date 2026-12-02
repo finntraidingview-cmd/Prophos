@@ -23816,10 +23816,14 @@ def _ki_einstellung_roh():
     return rows[0].get("wert") if rows else {}
 
 
-def _ki_ids_des_pcs(pc_id, uid):
+def _ki_ids_des_pcs(pc_id, uid, seit_h=None):
     """IDs, deren Tabs auf diesem PC laufen: jüngste 20 mt5_live-Zeilen des PCs (wie Tab-Stand/DR1) + die ID des Helfer-Schlüssels (Prüfer KA1: ein PC kann mehrere
-    IDs tragen — jede zählt für die Sperre)."""
-    rows = sb_select("mt5_live", {"select": "user_id:status->>user_id", "pc_name": f"eq.{pc_id}", "order": "updated_at.desc", "limit": "20"}) or []
+    IDs tragen — jede zählt für die Sperre). seit_h (Prüfer KB1, Lese-Werkzeuge): nur Zeilen der letzten seit_h Stunden — eine ID, die einmal kurz auf dem PC
+    lief (Fernhilfe), gehört nicht dauerhaft zum Lese-Bereich. Die Sperre nimmt alle (im Zweifel mehr sperren)."""
+    q = {"select": "user_id:status->>user_id", "pc_name": f"eq.{pc_id}", "order": "updated_at.desc", "limit": "20"}
+    if seit_h:
+        q["updated_at"] = "gte." + (datetime.now(timezone.utc) - timedelta(hours=float(seit_h))).isoformat()
+    rows = sb_select("mt5_live", q) or []
     ids = {str(r.get("user_id")) for r in rows if r.get("user_id")}
     if uid:
         ids.add(str(uid))
@@ -23829,32 +23833,128 @@ def _ki_ids_des_pcs(pc_id, uid):
 KI_HERZ_MAX_S = 180   # Prüfer KA1 W3: jüngste mt5_live-Zeile des PCs höchstens so alt, sonst ist das Backend blind
 
 
-def ki_start_im_vorlauf(plaene, jetzt, vorlauf_min):
-    """REIN RECHNEND (Prüfer KA1 W1, 02.12.2026): EIGENE Startprüfung für die KI — jeder geplante, noch nicht geclaimte Plan mit start_um von 60 min
-    überfällig bis vorlauf_min voraus zählt, egal ob bestätigt, unbestätigter Auto-Plan oder Vorschlag (ein Plan kann kurz vor dem Start bestätigt werden).
-    Die Neustart-Regel pc_neustart_unruhe nimmt unbestätigte Auto-Pläne bewusst aus — die bleibt unangetastet. → Grund | ''."""
-    for p in plaene or ():
-        if str(p.get("status") or "") != "planned" or p.get("start_um_gestartet_at"):
-            continue
-        su = _ap_ts(p.get("start_um"))
-        if su is not None and -3600 <= (su - jetzt).total_seconds() <= vorlauf_min * 60:
-            art = " (unbestätigter Auto-Plan)" if p.get("auto_plan") and not p.get("auto_bestaetigt_at") else ""
-            return f"Start in {max(0, int((su - jetzt).total_seconds() // 60))} min{art}"
-    return ""
+# KB1 KURZE FENSTER (02.12.2026, Finn nach der ersten Vorführung: „Wenn gerade ein Puls-Trade kommt in der nächsten 1 Minute, da wird einfach nichts gemacht …
+# Aber keine 20 oder 30 Minuten Puffer … sobald der Trade fertig ist, kann 10, 30 Sekunden oder 1 Minute später direkt wieder die KI was machen … Bei einer
+# Lesung auch pausiert, 1 Minute davor, 1 Minute danach … Der [laufende Trade] kann ja auch nicht mehr laufen, da wird ja nichts dran geändert.“)
+# Gesperrt wird nur noch um jeden echten Puls-/Echo-VORGANG herum, nicht während der ganzen Laufzeit eines Trades:
+#   (a) geplanter Start: ab vorlauf_sek vor dem ERSTEN automatischen Handgriff des Plans — Route mt5 (Echo mit Hedge): der PC-Tab wärmt das Master-Terminal
+#       echo_vorwaermen_s (+ bis 10 s Streuung) vor der Startzeit vor (prophos.html echoVorwaermenTick, start-terminal holt das Fenster nach vorn); alle
+#       anderen Wege (mt5v2, tvv2, tsv2, Orbit V3/WD mit Fusion-Hedge) greifen erst zur Startzeit zu (der Fusion-Hedge öffnet im Start-Lauf; eh_tick/
+#       tfh_tick/ah_tick „vorlauf_min 20“ stellen nur die DB-Zeile um, kein Handgriff am PC). Der Konto-Vorflug T−15/T−5 liest nur die MetaTrader5-API
+#       eines schon laufenden Terminals (kein Fenster, kein Klick) und sperrt darum nicht. Bis zum Abschluss des Start-Vorgangs (started_at) gesperrt,
+#       danach nachlauf_sek; überfällig und ungeclaimt: der Tab kann bis 60 min später noch starten (Nachholen) → so lange gesperrt.
+#   (b) jeder offene/geclaimte Puls-Auftrag (order_signale laeuft/wartet) + nachlauf_sek nach fertig/fehler; End-Lesung nach Trade-Ende nach_ende_sek.
+#   (c) Vorgänge mit bekannter Uhrzeit: Auto-Close vor Market Close (auto_close_regeln, Standard Echo 23:30–23:50 Dubai — nur wenn ein passender Trade offen
+#       ist), Tages-Neustart des PCs (puls_heim_regel.pc_neustart, ganzes Fenster: der Zeitpunkt darin ist offen), je mit vorlauf_sek/nachlauf_sek.
+#   (d) ein nur LAUFENDER Trade, auch mit offenem Hedge, sperrt NICHT. Ein Hedge-VORGANG (öffnet/schließt/unklar) sperrt.
+# GRENZE: Unvorhersehbares (TP/SL trifft → End-Lesung, Echo schließt den Fusion-Hedge; Selbstheiler, Tab-Neuladen, TV-Konten lesen) sieht das Backend erst
+# spät oder gar nicht — dafür sorgt der gegenseitige Ausschluss am PC (Panel /api/beschaeftigt vor jeder Eingabe, Mutex Local\ProphosKiEingabe, KA3/Slave 3).
+KI_CLAIM_MAX_S = 900                 # geclaimt ohne started_at: so lange gilt der Start als laufend (wie DR1)
+KI_UEBERFAELLIG_S = 3600             # ungeclaimt überfällig: so lange kann der Tab noch nachholen (wie DR1)
+KI_FENSTER_HORIZONT_S = 6 * 3600     # so weit voraus wird für frei_bis gelesen
+KI_VORWAERM_STREU_S = 10             # echoVorwaermenTick streut 0–10 s früher
+KI_HEDGE_VORGANG = ("oeffnet", "schliesst", "unklar")
+KI_ABHOL_REST_S = 15                 # abholen: bei weniger Restzeit im freien Fenster wird kein Schritt mehr ausgeliefert
+KI_HEDGE_WARTET_S = 120             # Hedge „wartet“ (Wiederholung des Öffnens) so lange als laufend — wie der PC-Tab
+KI_AC_STANDARD = {"aktiv": True, "start_hhmm": "23:30", "ende_hhmm": "23:50", "tz": "Asia/Dubai", "routen": ["mt5"]}   # wie acLaden ohne Zeile
 
 
-def ki_pc_unruhe(pc_id, uid, vorlauf_min, jetzt):
-    """Warum der PC gerade nicht angefasst werden darf ('' = ruhig). DIESELBE Ruhe-Regel wie der tägliche PC-Neustart (DR1: _pc_neustart_laden +
-    pc_neustart_unruhe — alle IDs des PCs, Trade open, Überprüfen-Plan mit Hedge offen/öffnet/schließt/unklar, Claim < 15 min, Start bis vorlauf_min voraus
-    bzw. bis 60 min überfällig, Polar-Lauf, laufendes Signal des PCs) und dazu: wartende/laufende order_signale der IDs (Balance-/Lese-/Puls-Aufträge,
-    jünger als KI_SIGNAL_FRISCH_MIN) und offene Fehlstart-Doktor-Aufträge des PCs. Keine ID bekannt → Fehler (der Aufrufer sperrt).
+def ki_vorwaerm_s(route, vorwaerm_s):
+    """REIN: Sekunden, die der erste automatische Handgriff VOR der Startzeit liegt (nur Echo mit Hedge = Route mt5 wird vorgewärmt)."""
+    try:
+        v = max(0.0, min(300.0, float(vorwaerm_s or 0)))
+    except (TypeError, ValueError):
+        v = 0.0
+    return v + KI_VORWAERM_STREU_S if str(route or "") == "mt5" and v > 0 else 0.0
+
+
+def ki_tageszeit_fenster(jetzt, tz, von_hhmm, bis_hhmm):
+    """REIN: tägliches Fenster von–bis (Ortszeit tz, auch über Mitternacht) → [(a, b) UTC] für gestern, heute, morgen."""
+    z = _ap_tz(tz or "Asia/Dubai")
+    von, bis = _ap_hhmm(von_hhmm), _ap_hhmm(bis_hhmm)
+    lok = jetzt.astimezone(z)
+    out = []
+    for d in (-1, 0, 1):
+        t = (lok + timedelta(days=d)).date()
+        a = datetime(t.year, t.month, t.day, tzinfo=z) + timedelta(minutes=von)
+        b = datetime(t.year, t.month, t.day, tzinfo=z) + timedelta(minutes=bis, days=0 if bis > von else 1)
+        out.append((a.astimezone(timezone.utc), b.astimezone(timezone.utc)))
+    return out
+
+
+def ki_ac_route_passt(route, routen):
+    """REIN: Auto-Close-Regel greift für diese Route? (wie acTick: „mt5“ fängt mt5 + mt5v2; „tvplus“/„tvv2“ die TradingView-Wege)."""
+    r = str(route or "")
+    for x in routen or ():
+        x = str(x or "")
+        if x and (r == x or r.startswith(x) or (x in ("tvplus", "tvv2") and r in ("tvplus", "tvv2", "tsv2"))):
+            return True
+    return False
+
+
+def ki_sperre_rechnen(z, jetzt, e, pc=""):
+    """REIN RECHNEND (KB1, testbar): (grund, frei_bis). grund '' = frei; frei_bis = Beginn des nächsten bekannten Sperr-Fensters (höchstens
+    KI_FENSTER_HORIZONT_S voraus) als datetime, None wenn gesperrt. z = {plaene, signale_offen, signale_ende, polar, doktor, vorwaerm_s, zeitfenster [(a, b,
+    grund)]}; e = einstellung_norm (vorlauf_sek, nachlauf_sek, nach_ende_sek)."""
+    vor, nach, ende_s = (timedelta(seconds=float(e[k])) for k in ("vorlauf_sek", "nachlauf_sek", "nach_ende_sek"))
+    if z.get("signale_offen"):
+        return f"Puls-/Lese-Auftrag offen ({len(z['signale_offen'])})", None
+    if z.get("polar"):
+        return "Polar-Lauf der IDs dieses PCs", None
+    if z.get("doktor"):
+        return "Fehlstart-Doktor arbeitet an diesem PC", None
+    fenster = []
+    for p in z.get("plaene") or ():
+        st, hp = str(p.get("status") or ""), p.get("hedge_pc")
+        hs = p.get("hedge_status")
+        if st in ("open", "review") and (not hp or hp == pc):
+            if hs in KI_HEDGE_VORGANG:
+                return f"Hedge-Vorgang läuft ({hs})", None
+            # Prüfer KB1: „wartet“ steht mitten in der Wiederholungsschleife des Hedge-Öffnens (Copier startet neu, nächster Versuch in 10–15 s) — wie der
+            # Tab selbst zählt „wartet“ unter KI_HEDGE_WARTET_S als laufend; ohne Zeitstempel im Zweifel auch
+            ha = _ap_ts(p.get("hedge_at"))
+            if hs == "wartet" and (ha is None or (jetzt - ha).total_seconds() < KI_HEDGE_WARTET_S):
+                return "Hedge-Vorgang läuft (wartet auf neuen Versuch)", None
+        gest, su, sa, en = (_ap_ts(p.get(k)) for k in ("start_um_gestartet_at", "start_um", "started_at", "ended_at"))
+        if st == "planned" and sa is None:
+            if gest is not None and (jetzt - gest).total_seconds() < KI_CLAIM_MAX_S:
+                return "Start läuft (geclaimt, noch nicht gestartet)", None
+            # alter Claim: der Tab claimt nicht neu (Guard start_um_gestartet_at is null) — nur wenn die Startzeit NACH dem Claim verlegt wurde (Prüfer KB1:
+            # nachgeplant ohne Claim-Rücksetzung), zählt sie im Zweifel trotzdem
+            if su is not None and (gest is None or su > gest):
+                vorschlag = bool(p.get("auto_plan")) and not p.get("auto_bestaetigt_at")   # unbestätigt: startet nie verspätet von selbst
+                ab = su - timedelta(seconds=ki_vorwaerm_s(p.get("route"), z.get("vorwaerm_s"))) - vor
+                bis = su + (nach if vorschlag else timedelta(seconds=KI_UEBERFAELLIG_S))
+                fenster.append((ab, bis, "Start überfällig — der Tab kann jeden Moment nachholen" if su <= jetzt else
+                                f"Start in {int((su - jetzt).total_seconds())} s ({p.get('route') or '?'})"))
+        if sa is not None:
+            fenster.append((sa - vor, sa + nach, f"Start eben fertig (Nachlauf {int(nach.total_seconds())} s)"))
+        if en is not None:
+            fenster.append((en, en + ende_s, f"Trade eben beendet — End-Lesung ({int(ende_s.total_seconds())} s)"))
+    for s in z.get("signale_ende") or ():
+        u = _ap_ts(s.get("updated_at"))
+        if u is not None:
+            fenster.append((u, u + nach, f"Puls-Auftrag eben beendet (Nachlauf {int(nach.total_seconds())} s)"))
+    for a, b, g in z.get("zeitfenster") or ():
+        fenster.append((a - vor, b + nach, g))
+    aktiv = sorted((f for f in fenster if f[0] <= jetzt < f[1]), key=lambda f: f[1], reverse=True)
+    if aktiv:
+        return aktiv[0][2], None
+    kuenftig = [f[0] for f in fenster if f[0] > jetzt]
+    return "", min(kuenftig + [jetzt + timedelta(seconds=KI_FENSTER_HORIZONT_S)])
+
+
+def ki_pc_unruhe(pc_id, uid, e, jetzt):
+    """→ (grund, frei_bis): warum der PC gerade nicht angefasst werden darf ('' = frei) und bis wann das Fenster voraussichtlich offen ist (KB1: kurze
+    Fenster um jeden echten Vorgang, Rechnung ki_sperre_rechnen). Liest alle IDs des PCs (mt5_live + Schlüssel), den Herzschlag, order_signale, Pläne,
+    Polar, Fehlstart-Doktor, Vorwärm-Zeit, Auto-Close-Regeln und Tages-Neustart. Keine ID bekannt / Lesefehler → Ausnahme (der Aufrufer sperrt).
 
     GRENZE (Prüfer KA1 W4, 02.12.2026) — diese Sperre ist NICHT lückenlos: Läufe, die der PC-Tab selbst anstößt (Orbit-Start, Balance-/End-Lesung,
     TV-Konten lesen, Tab neu laden, Selbstheiler, Rundgang, Heimweg …), stehen meist erst NACH ihrem Ende in order_signale (in 2 Tagen kein einziges
-    „laeuft“) — das Backend sieht sie also während des Laufs nicht, erst der Nachlauf (KI_SIGNAL_NACHLAUF_S) greift. Abgedeckt sind hier Starts, Trades,
-    Hedges, Polar, Fehlstart-Doktor und eben Beendetes. Während eines Tab-Laufs schützt NUR der Helfer lokal (Panel-Tür /api/beschaeftigt vor jeder
-    Eingabe, fremde Eingabe → Abbruch) — diese Linie ist Pflicht, nie abschalten. Auch zwischen „frei“ (Cache KI_FREI_CACHE_S) und der Auslieferung kann
-    ein Lauf beginnen; das fängt ebenfalls nur der Helfer."""
+    „laeuft“) — das Backend sieht sie also während des Laufs nicht, erst der Nachlauf greift. Abgedeckt sind hier Starts, Hedge-Vorgänge, Polar,
+    Fehlstart-Doktor, Auto-Close, Tages-Neustart und eben Beendetes. Während eines Tab-Laufs schützt NUR der Helfer lokal (Panel-Tür /api/beschaeftigt vor
+    jeder Eingabe, fremde Eingabe → Abbruch; Mutex am PC von Slave 3) — diese Linie ist Pflicht, nie abschalten. Auch zwischen „frei“ (Cache
+    KI_FREI_CACHE_S) und der Auslieferung kann ein Lauf beginnen; das fängt ebenfalls nur der Helfer."""
     ids = _ki_ids_des_pcs(pc_id, uid)
     if not ids:
         raise ValueError("keine ID an diesem PC bekannt")
@@ -23862,29 +23962,54 @@ def ki_pc_unruhe(pc_id, uid, vorlauf_min, jetzt):
     herz = (sb_select("mt5_live", {"select": "updated_at", "pc_name": f"eq.{pc_id}", "order": "updated_at.desc", "limit": "1"}) or [{}])[0].get("updated_at")
     herz_t = _ap_ts(herz)
     if herz_t is None or (jetzt - herz_t).total_seconds() > KI_HERZ_MAX_S:
-        return f"PC-Stand zu alt (letzter Stand {int((jetzt - herz_t).total_seconds() // 60)} min) — Backend blind" if herz_t else "PC-Stand zu alt (kein Stand)"
+        return (f"PC-Stand zu alt (letzter Stand {int((jetzt - herz_t).total_seconds() // 60)} min) — Backend blind" if herz_t else "PC-Stand zu alt (kein Stand)"), None
     u = "in.(" + ",".join(ids) + ")"
-    # Puls-Aufträge (order_signale — Start, Close, Auto-Close, Justage, Balance-/End-Lesung, Rundgang, Neuladen/Selbstheiler, Konto-weg-Prüfung …): jeder
-    # LAUFENDE des PCs oder seiner IDs zählt immer (im Zweifel nicht frei), jeder WARTENDE der IDs, solange er jünger als KI_SIGNAL_FRISCH_MIN ist.
+    nach_s, ende_s = float(e["nachlauf_sek"]), float(e["nach_ende_sek"])
+    iso = lambda s: (jetzt + timedelta(seconds=s)).isoformat()   # noqa: E731
+    # (b) Puls-Aufträge (order_signale — Start, Close, Auto-Close, Justage, Balance-/End-Lesung, Rundgang, Neuladen/Selbstheiler, Konto-weg-Prüfung …): jeder
+    # LAUFENDE des PCs oder seiner IDs zählt immer (im Zweifel nicht frei), jeder WARTENDE der IDs, solange er jünger als KI_SIGNAL_FRISCH_MIN ist
     sig = list(sb_select("order_signale", {"select": "id", "status": "eq.laeuft", "pc": f"eq.{pc_id}", "limit": "5"}) or [])
     sig += sb_select("order_signale", {"select": "id", "status": "eq.laeuft", "user_id": u, "limit": "5"}) or []
-    seit = (jetzt - timedelta(minutes=ki_speicher.KI_SIGNAL_FRISCH_MIN)).isoformat()
-    sig += sb_select("order_signale", {"select": "id", "status": "eq.wartet", "user_id": u, "created_at": f"gte.{seit}", "limit": "5"}) or []
-    plaene, polar, sig = _pc_neustart_laden(ids, sig, jetzt, pc_id)(vorlauf_min)
-    grund = pc_neustart_unruhe(plaene, sig, polar, jetzt, vorlauf_min, pc_id) or ki_start_im_vorlauf(plaene, jetzt, vorlauf_min)
-    if grund:
-        return grund
-    # Nachlauf (Master KA1): ein eben beendeter Puls-Auftrag — Puls räumt danach noch auf (Fenster, Heimweg ins Big-Trade-Konto)
-    nach = (jetzt - timedelta(seconds=KI_SIGNAL_NACHLAUF_S)).isoformat()
-    if sb_select("order_signale", {"select": "id", "status": "in.(fertig,fehler)", "pc": f"eq.{pc_id}", "updated_at": f"gte.{nach}", "limit": "1"}) \
-            or sb_select("order_signale", {"select": "id", "status": "in.(fertig,fehler)", "user_id": u, "updated_at": f"gte.{nach}", "limit": "1"}):
-        return f"Puls-Auftrag eben beendet (Nachlauf {KI_SIGNAL_NACHLAUF_S} s)"
-    # Trade eben beendet: die End-/Balance-Lesung startet der PC-Tab danach SELBST (ohne order_signale) — so lange nicht frei
-    if sb_select("trade_plans", {"select": "id", "user_id": u, "ended_at": f"gte.{(jetzt - timedelta(seconds=KI_NACH_ENDE_S)).isoformat()}", "limit": "1"}):
-        return f"Trade eben beendet — End-Lesung kann laufen ({KI_NACH_ENDE_S // 60} min)"
-    if sb_select("fehlstart_doktor", {"select": "id", "pc": f"eq.{pc_id}", "status": "in.(wartet_mac,laeuft)", "limit": "1"}):
-        return "Fehlstart-Doktor arbeitet an diesem PC"
-    return ""
+    sig += sb_select("order_signale", {"select": "id", "status": "eq.wartet", "user_id": u, "created_at": f"gte.{iso(-60 * ki_speicher.KI_SIGNAL_FRISCH_MIN)}",
+                                       "limit": "5"}) or []
+    # Prüfer KB1: wartende Aufträge, die an DIESEN PC adressiert sind (Fusion-Hedge, Polar-Slave einer fremden ID) — nicht erst ab dem Claim
+    sig += sb_select("order_signale", {"select": "id", "status": "eq.wartet", "pc": f"eq.{pc_id}", "created_at": f"gte.{iso(-60 * ki_speicher.KI_SIGNAL_FRISCH_MIN)}",
+                                       "limit": "5"}) or []
+    ende = list(sb_select("order_signale", {"select": "updated_at", "status": "in.(fertig,fehler)", "pc": f"eq.{pc_id}", "updated_at": f"gte.{iso(-nach_s)}",
+                                            "limit": "5"}) or [])
+    ende += sb_select("order_signale", {"select": "updated_at", "status": "in.(fertig,fehler)", "user_id": u, "updated_at": f"gte.{iso(-nach_s)}", "limit": "5"}) or []
+    # (a)/(d) Pläne: geplante Starts im Horizont (auch überfällige bis 90 min), laufende/geprüfte (nur ihr Hedge-VORGANG sperrt), eben gestartete/beendete
+    sel = ("user_id,status,route,start_um,start_um_gestartet_at,started_at,ended_at,auto_plan,auto_bestaetigt_at,"
+           "hedge_status:mt5_baseline->hedge->>status,hedge_pc:mt5_baseline->hedge->>pc,hedge_at:mt5_baseline->hedge->>at")
+    hv = "in.(" + ",".join(KI_HEDGE_VORGANG + ("wartet",)) + ")"
+    # Prüfer KB1: getrennte Abfragen — viele Überprüfen-Pläne dürfen die anstehenden Starts nicht abschneiden (limit)
+    plaene = list(sb_select("trade_plans", {"select": sel, "user_id": u, "status": "eq.planned", "start_um": f"gte.{iso(-5400)}", "order": "start_um.asc",
+                                            "limit": "300", "and": f"(start_um.lte.{iso(KI_FENSTER_HORIZONT_S)})"}) or [])
+    plaene += sb_select("trade_plans", {"select": sel, "user_id": u, "limit": "200", "or": f"(started_at.gte.{iso(-nach_s)},ended_at.gte.{iso(-ende_s)})"}) or []
+    plaene += sb_select("trade_plans", {"select": sel, "user_id": u, "status": "in.(open,review)", "mt5_baseline->hedge->>status": hv, "limit": "100"}) or []
+    plaene += sb_select("trade_plans", {"select": sel, "status": "in.(open,review)", "mt5_baseline->hedge->>pc": f"eq.{pc_id}",
+                                        "mt5_baseline->hedge->>status": hv, "limit": "50"}) or []
+    offen = sb_select("trade_plans", {"select": "user_id,route,status", "user_id": u, "status": "eq.open", "limit": "200"}) or []   # (c) Auto-Close
+    polar = sb_select("polar_lauf", {"select": "id", "status": "not.in.(fertig,abbruch)", "or": f"(master_user_id.{u},slave_user_id.{u})",
+                                     "updated_at": f"gte.{iso(-1800)}", "limit": "3"}) or []
+    doktor = sb_select("fehlstart_doktor", {"select": "id", "pc": f"eq.{pc_id}", "status": "in.(wartet_mac,laeuft)", "limit": "1"}) or []
+    # (a) Vorwärm-Zeit der Echo-Starts und (c) Tages-Neustart stehen in puls_heim_regel (id 1) — nicht lesbar → Ausnahme (fail-closed)
+    phr = (sb_select("puls_heim_regel", {"select": "echo_vorwaermen_s,pc_neustart", "id": "eq.1"}) or [{}])[0]
+    zf = []
+    ns = pc_neustart_regel(phr.get("pc_neustart"))
+    if ns["an"] and (not ns["nur_pcs"] or str(pc_id).lower() in ns["nur_pcs"]):
+        zf += [(a, b, "Tages-Neustart des PCs (Fenster)") for a, b in ki_tageszeit_fenster(jetzt, ns["tz"], ns["von"], ns["bis"])]
+    # (c) Auto-Close vor Market Close — je ID ihre Regel (ohne Zeile der Standard wie acLaden), nur wenn ein passender Trade offen ist
+    if offen:
+        acr = {str(r.get("user_id")): r for r in (sb_select("auto_close_regeln", {"select": "user_id,aktiv,start_hhmm,ende_hhmm,tz,routen", "user_id": u}) or [])}
+        for i in ids:
+            r = acr.get(i) or KI_AC_STANDARD
+            if r.get("aktiv") and r.get("start_hhmm") and r.get("ende_hhmm") \
+                    and any(ki_ac_route_passt(p.get("route"), r.get("routen")) for p in offen if str(p.get("user_id")) == i):
+                zf += [(a, b, "Auto-Close vor Market Close") for a, b in ki_tageszeit_fenster(jetzt, r.get("tz") or "Asia/Dubai", r["start_hhmm"], r["ende_hhmm"])]
+    z = {"plaene": plaene, "signale_offen": sig, "signale_ende": ende, "polar": polar, "doktor": doktor, "vorwaerm_s": phr.get("echo_vorwaermen_s"),
+         "zeitfenster": zf}
+    return ki_sperre_rechnen(z, jetzt, e, pc_id)
 
 
 def ki_pc_frei(pc_id, uid=None):
@@ -23903,14 +24028,14 @@ def ki_pc_frei(pc_id, uid=None):
         einst = ki_speicher.einstellung_norm(_ki_einstellung_roh())
     except Exception as e:
         return False, f"Schalter nicht lesbar ({type(e).__name__}) — kein Schritt", None
-    unruhe = ""
+    unruhe, frei_bis = "", None
     if einst["an"] and pc in einst["pcs"]:
         try:
-            unruhe = ki_pc_unruhe(pc, uid, int(einst["start_vorlauf_min"]), jetzt)
+            unruhe, frei_bis = ki_pc_unruhe(pc, uid, einst, jetzt)
         except Exception as e:
             print(f"[ki] {pc}: Ruhe nicht prüfbar ({type(e).__name__}: {str(e)[:80]}) — gesperrt", flush=True)
             unruhe = None
-    erg = ki_speicher.pc_frei_rechnen(einst, pc, unruhe)
+    erg = ki_speicher.pc_frei_rechnen(einst, pc, unruhe, frei_bis.isoformat() if isinstance(frei_bis, datetime) else frei_bis)
     _ki_frei_cache[schl] = (jetzt_s + KI_FREI_CACHE_S, erg)
     return erg
 
@@ -23985,6 +24110,9 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
     if not frei:
         _ki_verwerfen(pc, grund)
         return jsonify({"frei": False, "grund": grund, "frei_bis": bis, "schritt": None})
+    rest = ki_speicher.fenster_rest_s(bis)
+    if rest is not None and rest < KI_ABHOL_REST_S:   # Prüfer KB1: kurz vor dem nächsten Vorgang keinen Schritt mehr ausliefern (er bleibt liegen)
+        return jsonify({"frei": True, "grund": f"Fenster schließt in {int(rest)} s — kein neuer Schritt", "frei_bis": bis, "schritt": None})
     try:
         laufend = sb_select("ki_auftraege", {"select": "id", "pc_id": f"eq.{pc}", "status": "eq.laeuft", "order": "erstellt_at.asc", "limit": "5"}) or []
         jetzt = datetime.now(timezone.utc)
@@ -60819,7 +60947,10 @@ def _ki_registrieren():
     if ki_speicher is not None:
         ki_speicher.einrichten(select=lambda t, p: sb_select(t, p), insert=lambda t, b: sb_insert(t, b), update=lambda t, p, b: sb_update(t, p, b),
                                storage_hochladen=lambda pfad, roh, mime="image/jpeg": _ki_foto_hochladen(pfad, roh, mime),
-                               storage_holen=lambda pfad: _ki_foto_holen(pfad), rpc=_ki_rpc, pc_frei=lambda pc: ki_pc_frei(pc), einstellung=lambda: _ki_einstellung_roh())
+                               storage_holen=lambda pfad: _ki_foto_holen(pfad), rpc=_ki_rpc,
+                               ids_des_pcs=lambda pc: _ki_ids_des_pcs(pc, None, seit_h=24),   # KB1: Lese-Werkzeuge sehen nur die IDs des Auftrags-PCs (24 h)
+                               pc_frei=lambda pc, uid=None: ki_pc_frei(pc, uid),   # Prüfer KB1: mit der ID des Auftrags (deren Pläne zählen mit)
+                               einstellung=lambda: _ki_einstellung_roh())
 
 
 _ki_registrieren()

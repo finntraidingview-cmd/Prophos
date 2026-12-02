@@ -11,6 +11,7 @@ Datenbank-Funktionen (sb_select/insert/update, Storage) und die Sperre (ki_pc_fr
 Version 0: nur Test-Aufträge von Hand (Admin-Tür), keine Geld-Freigabe, keine Passwörter, keine automatischen Aufträge.
 """
 import base64
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -19,9 +20,11 @@ KI_STATUS_ENDE = ("fertig", "fehler", "abgebrochen")
 KI_SCHRITT_STATUS = ("wartet_helfer", "beim_helfer", "erledigt", "verworfen")
 AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten")
 AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
-KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "start_vorlauf_min": 45, "tagesdeckel_usd": 10.0}   # Tagesdeckel: Prüfung Kopf KA2 (Standard 10 $)
-# Prüfer KA1 W2 (02.12.2026): Start-Vorlauf 45 min (Zielbild KI2-C; Fusion-Hedge öffnet 20 min vor dem Start) — kleiner wird auf 45 angehoben
-KI_VORLAUF_MIN_MIN = 45
+# KB1 (02.12.2026, Finn: „keine 20 oder 30 Minuten Puffer … 1 Minute davor, 1 Minute danach“): kurze Fenster um jeden Vorgang statt 45 min Vorlauf.
+# vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 30 s, Obergrenze 1 h.
+KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_sek": 60, "nach_ende_sek": 120, "tagesdeckel_usd": 10.0}
+KI_SEK_GRENZEN = (30, 3600)
+KI_SCHRITT_FENSTER_S = 20       # KB1: ein Schritt beginnt nur, wenn das freie Fenster noch mindestens so lange offen ist (warten: + sekunden)
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
 KI_TIPPEN_MAX = 2000
 KI_TIPPEN_SCHRITT_MAX = 60   # KA3-Helfer helfer_kern.TEXT_MAX            # Zeichen je tippen-Schritt
@@ -68,21 +71,23 @@ def _ts(x):
 # ── REIN RECHNEND (testbar) ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def einstellung_norm(roh):
-    """ki_einstellung.wert → {an, pcs, start_vorlauf_min, tagesdeckel_usd}. Nur an = echtes true schaltet ein; pcs nur Texte; Vorlauf 45–240 min (kleiner → 45),
-    Tagesdeckel 0–1000 $ — sonst Standard."""
+    """ki_einstellung.wert → {an, pcs, vorlauf_sek, nachlauf_sek, nach_ende_sek, tagesdeckel_usd}. Nur an = echtes true schaltet ein; pcs nur Texte;
+    Sekunden-Werte 30–3600 (kleiner → 30, Unsinn → Standard; das alte start_vorlauf_min zählt nicht mehr), Tagesdeckel 0–1000 $ — sonst Standard."""
     r = roh if isinstance(roh, dict) else {}
     pcs = [str(p).strip() for p in (r.get("pcs") if isinstance(r.get("pcs"), list) else []) if str(p).strip()]
-    try:
-        v = float(r.get("start_vorlauf_min"))
-        v = max(KI_VORLAUF_MIN_MIN, v) if 0 <= v <= 240 else KI_EINSTELLUNG_STANDARD["start_vorlauf_min"]
-    except (TypeError, ValueError):
-        v = KI_EINSTELLUNG_STANDARD["start_vorlauf_min"]
+    sek = {}
+    for k in ("vorlauf_sek", "nachlauf_sek", "nach_ende_sek"):
+        try:
+            v = float(r.get(k))
+            sek[k] = min(KI_SEK_GRENZEN[1], max(KI_SEK_GRENZEN[0], v)) if v == v and 0 <= v < float("inf") else KI_EINSTELLUNG_STANDARD[k]
+        except (TypeError, ValueError):
+            sek[k] = KI_EINSTELLUNG_STANDARD[k]
     try:
         d = float(r.get("tagesdeckel_usd"))
         d = d if 0 <= d <= 1000 else KI_EINSTELLUNG_STANDARD["tagesdeckel_usd"]
     except (TypeError, ValueError):
         d = KI_EINSTELLUNG_STANDARD["tagesdeckel_usd"]
-    return {"an": r.get("an") is True, "pcs": pcs, "start_vorlauf_min": v, "tagesdeckel_usd": d}
+    return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d}, **sek)
 
 
 def aktion_pruefen(a):
@@ -149,11 +154,11 @@ def aktion_pruefen(a):
     return out, ""
 
 
-def pc_frei_rechnen(einst, pc_id, unruhe):
+def pc_frei_rechnen(einst, pc_id, unruhe, frei_bis=None):
     """REIN RECHNEND (testbar) — die SPERRE, letzter Schritt. → (frei, grund, frei_bis | None).
     einst = einstellung_norm(...). unruhe = Grund, warum der PC gerade nicht angefasst werden darf ('' = ruhig, None = nicht prüfbar) — gerechnet in app.py
     mit derselben Ruhe-Regel wie der tägliche PC-Neustart (pc_neustart_unruhe: alle IDs dieses PCs, Trade open, Überprüfen-Plan mit Hedge offen/öffnet/schließt/
-    unklar, Claim < 15 min, Start bis start_vorlauf_min voraus bzw. bis 60 min überfällig, Polar-Lauf, laufendes Signal) plus Puls-/Lese-Aufträge der IDs und
+    unklar, Claim < 15 min, Start ab vorlauf_sek vor dem ersten Handgriff bzw. bis 60 min überfällig, Polar-Lauf, laufendes Signal — KB1: kurze Fenster) plus Puls-/Lese-Aufträge der IDs und
     Fehlstart-Doktor-Aufträge. Schalter aus / PC nicht in der Liste / unruhe None → nie frei (fail-closed)."""
     e = einst if isinstance(einst, dict) else KI_EINSTELLUNG_STANDARD
     if not e.get("an"):
@@ -164,7 +169,7 @@ def pc_frei_rechnen(einst, pc_id, unruhe):
         return False, "Zustand des PCs nicht lesbar — kein Schritt", None
     if unruhe:
         return False, str(unruhe), None
-    return True, "", None
+    return True, "", frei_bis   # KB1: bis wann das freie Fenster voraussichtlich offen ist (ISO), None = unbekannt
 
 
 def foto_pfad(pc_id, auftrag_id, nr, jetzt, endung="jpg"):
@@ -258,6 +263,26 @@ def _antwort(status, sid=None, nr=None, erg=None, foto=None, fehler=""):
     return out
 
 
+def fenster_rest_s(frei_bis):
+    """KB1: Sekunden bis frei_bis (ISO/datetime) — None = unbekannt."""
+    if not frei_bis:
+        return None
+    try:
+        t = frei_bis if isinstance(frei_bis, datetime) else datetime.fromisoformat(str(frei_bis).replace("Z", "+00:00"))
+        return (t - _jetzt()).total_seconds()
+    except (TypeError, ValueError):
+        return None
+
+
+def ki_pc_fenster(pc_id, uid=None):
+    """Kopf (KB1): → {frei, grund, frei_bis, rest_s} — damit der Kopf keinen Schritt beginnt, der nicht mehr ins freie Fenster passt."""
+    try:
+        frei, grund, frei_bis = _f("pc_frei")(pc_id, uid)
+    except Exception as ex:
+        frei, grund, frei_bis = False, f"Sperre nicht prüfbar ({type(ex).__name__})", None
+    return {"frei": bool(frei), "grund": grund, "frei_bis": frei_bis, "rest_s": fenster_rest_s(frei_bis) if frei else 0}
+
+
 def ki_schritt_anlegen(auftrag_id, aktion, begruendung="", zeitlimit_s=KI_SCHRITT_ZEITLIMIT_S, takt_s=1.0):
     """Schritt anlegen und warten, bis der Helfer ihn meldet (oder er verworfen wird / das Zeitlimit abläuft). → _antwort(...):
     status ok (Helfer meldet ok) · pc_nicht_frei (verworfen, weil der PC unfrei wurde, oder Auftrag steht auf wartet) · zeitlimit (Helfer meldete nicht →
@@ -266,10 +291,23 @@ def ki_schritt_anlegen(auftrag_id, aktion, begruendung="", zeitlimit_s=KI_SCHRIT
     a, grund = aktion_pruefen(aktion)
     if not a:
         return _antwort("fehler", fehler=f"Aktion ungültig: {grund}")
-    au = (_f("select")("ki_auftraege", {"select": "id,status,pc_id", "id": f"eq.{auftrag_id}"}) or [None])[0]
+    au = (_f("select")("ki_auftraege", {"select": "id,status,pc_id,user_id", "id": f"eq.{auftrag_id}"}) or [None])[0]
     if not au or au.get("status") != "laeuft":
         st = (au or {}).get("status")
         return _antwort("pc_nicht_frei" if st == "wartet" else "fehler", fehler=f"Auftrag nicht im Status laeuft ({st})")
+    # KB1: nur beginnen, wenn das freie Fenster des PCs noch lange genug offen ist (frei_bis aus der Sperre) — sonst gar nicht erst anlegen
+    try:
+        frei, fgrund, frei_bis = _f("pc_frei")(au.get("pc_id"), au.get("user_id"))
+    except Exception as ex:
+        frei, fgrund, frei_bis = False, f"Sperre nicht prüfbar ({type(ex).__name__})", None
+    if not frei:
+        return _antwort("pc_nicht_frei", fehler=f"PC nicht frei: {fgrund}")
+    rest = fenster_rest_s(frei_bis)
+    noetig = KI_SCHRITT_FENSTER_S + (float(a.get("sekunden") or 0) if a["typ"] == "warten" else 0)
+    if rest is not None and rest < noetig:
+        out = _antwort("pc_nicht_frei", fehler=f"PC nicht frei: Fenster schließt in {int(rest)} s — Schritt passt nicht mehr hinein")
+        out["frei_bis"] = frei_bis
+        return out
     letzte = _f("select")("ki_schritte", {"select": "nr", "auftrag_id": f"eq.{auftrag_id}", "order": "nr.desc", "limit": "1"}) or []
     nr = int(letzte[0]["nr"]) + 1 if letzte else 1
     s = _f("insert")("ki_schritte", {"auftrag_id": str(auftrag_id), "nr": nr, "status": "wartet_helfer", "aktion": a, "begruendung": str(begruendung or "")[:2000]})
@@ -408,3 +446,153 @@ def ki_tagesdeckel():
         return {"usd": round(summe, 4), "deckel_usd": e["tagesdeckel_usd"], "erreicht": summe >= e["tagesdeckel_usd"]}
     except Exception:
         return {"usd": None, "deckel_usd": e["tagesdeckel_usd"], "erreicht": True}
+
+
+# ══ KB1 Teil 2 (02.12.2026): LESE-WERKZEUGE FÜR DEN KOPF — nur LESEN, Schreiben kommt später als eigene, einzeln freigegebene Türen ══
+# Jede Funktion nimmt die auftrag_id und sieht NUR die IDs dieses Auftrags: die ID des Auftrags + die IDs, deren Tabs auf seinem PC laufen (app.py reicht
+# ids_des_pcs herein). Eine fremde user_id/account_id → PermissionError. Kontonummern nur als „…1234“ (Konto-Namensregel), nie Zugangsdaten (cred_*, Tokens),
+# aus Mails nur Betreff (Zugangsdaten/Codes geschwärzt), Datum, Absender-Domain und die erkannte Kontonummer — nie Text, HTML, Snippet oder Anhänge.
+KI_LESE_MAX = 200
+# Prüfer KB1: Nummern auch klein geschrieben (ftmo1234567); Geheimnis-Stichwort + Füllwörter („is“, „lautet“, „:“, „-“) + Wert → Wert geschwärzt;
+# reine 4–8-stellige Zahlen (Einmal-Codes, PINs) in Texten ganz geschwärzt
+_RE_NUMMER = re.compile(r"(?i)\b(?=[A-Z0-9]*\d)[A-Z]*[0-9][A-Z0-9]{4,}\b")
+_RE_GEHEIM = re.compile(r"(?i)\b((?:passw\w*|kennw\w*|pass|pw|pwd|code|otp|pin|tan|token|zugangsdaten|credentials|login details)\b"
+                        r"(?:\s*(?:is|ist|lautet|are|sind|:|=|#|-|–))*\s*)(\S+)")
+_RE_KURZZAHL = re.compile(r"(?<![\d.,…])\d{4,8}(?![\d.,])")
+_RE_KONTO_IN_MAIL = re.compile(r"(?i)(?:account|konto|login|acc\.?)\s*(?:no\.?|nr\.?|number|id|#)?\s*[:#]?\s*([A-Z]{0,6}\d{5,14})\b")
+
+
+def nummer_kurz(x):
+    """„…1234“ aus einer Konto-/Login-Nummer (letzte 4 Zeichen) — None bei leer."""
+    s = str(x or "").strip()
+    return ("…" + s[-4:]) if s else None
+
+
+def text_maskieren(t):
+    """Zugangsdaten/Codes nach ihrem Stichwort → [geschwärzt]; lange Nummern (External IDs, Logins) → „…1234“."""
+    s = _RE_GEHEIM.sub(lambda m: m.group(1) + "[geschwärzt]", str(t or ""))
+    s = _RE_NUMMER.sub(lambda m: nummer_kurz(m.group(0)) if len(m.group(0)) > 8 or not m.group(0).isdigit() else m.group(0), s)
+    return _RE_KURZZAHL.sub("[Zahl]", s)
+
+
+def _ki_scope(auftrag_id):
+    """→ (auftrag, erlaubte user_ids): die ID des Auftrags + die IDs seines PCs. Auftrag fehlt / keine ID → PermissionError."""
+    au = (_f("select")("ki_auftraege", {"select": "id,pc_id,user_id,status", "id": f"eq.{auftrag_id}"}) or [None])[0]
+    if not au:
+        raise PermissionError("Auftrag unbekannt")
+    ids = set()
+    if callable(_db.get("ids_des_pcs")):
+        ids |= {str(i) for i in (_db["ids_des_pcs"](au.get("pc_id")) or [])}
+    if au.get("user_id"):
+        ids.add(str(au["user_id"]))
+    if not ids:
+        raise PermissionError("keine ID für diesen Auftrag")
+    return au, sorted(ids)
+
+
+def _in(ids):
+    return "in.(" + ",".join(ids) + ")"
+
+
+def _konto_status(k):
+    if k.get("deaktiviert_at"):
+        return "deaktiviert"
+    if k.get("waiting_payout_since"):
+        return "wartet auf Payout"
+    if k.get("ziel_erreicht_at"):
+        return "Ziel erreicht"
+    return "aktiv"
+
+
+def prophos_konten(auftrag_id, user_id=None):
+    """Konten der IDs des Auftrags (oder einer davon): {id, user_id, firma, groesse, konto (…4), name, typ, status, balance, balance_at, ziel_erreicht_at,
+    review_notiz, auto_planer}. Ohne Zugangsdaten."""
+    _au, ids = _ki_scope(auftrag_id)
+    if user_id is not None:
+        if str(user_id) not in ids:
+            raise PermissionError("user_id gehört nicht zu diesem Auftrag/PC")
+        ids = [str(user_id)]
+    rows = _f("select")("accounts", {"select": "id,user_id,name,firm,account_type,account_size,external_id,balance,tv_balance,tv_balance_at,ziel_erreicht_at,"
+                                               "waiting_payout_since,deaktiviert_at,review_notiz,auto_planer",
+                                     "user_id": _in(ids), "order": "firm.asc,name.asc", "limit": str(KI_LESE_MAX)}) or []
+    out = []
+    for k in rows:
+        bal = k.get("tv_balance") if k.get("tv_balance") is not None else k.get("balance")
+        out.append({"id": k.get("id"), "user_id": k.get("user_id"), "firma": k.get("firm"), "groesse": k.get("account_size"),
+                    "konto": nummer_kurz(k.get("external_id")), "name": text_maskieren(k.get("name")), "typ": k.get("account_type"),
+                    "status": _konto_status(k), "balance": bal, "balance_at": k.get("tv_balance_at"), "ziel_erreicht_at": k.get("ziel_erreicht_at"),
+                    "review_notiz": text_maskieren(k.get("review_notiz"))[:500] or None, "auto_planer": k.get("auto_planer")})
+    return out
+
+
+_PLAN_SEL = "id,user_id,status,route,richtung,master_name,master_firm,start_um,started_at,ended_at,master_pl,planned_for,winning_day,konto_typ"
+
+
+def _plan_kurz(p):
+    return {"id": p.get("id"), "user_id": p.get("user_id"), "status": p.get("status"), "weg": p.get("route"), "richtung": p.get("richtung"),
+            "konto": text_maskieren(p.get("master_name")), "firma": p.get("master_firm"), "start_um": p.get("start_um"), "started_at": p.get("started_at"),
+            "ended_at": p.get("ended_at"), "ergebnis_usd": p.get("master_pl"), "winning_day": p.get("winning_day"), "konto_typ": p.get("konto_typ")}
+
+
+def prophos_review_liste(auftrag_id):
+    """Pläne im Status „Überprüfen“ (review) der IDs des Auftrags — was noch abgehakt werden muss."""
+    _au, ids = _ki_scope(auftrag_id)
+    rows = _f("select")("trade_plans", {"select": _PLAN_SEL, "user_id": _in(ids), "status": "eq.review", "order": "ended_at.desc.nullslast",
+                                        "limit": str(KI_LESE_MAX)}) or []
+    return [_plan_kurz(p) for p in rows]
+
+
+def prophos_plaene_heute(auftrag_id):
+    """Heutige Pläne (Dubai-Tag) der IDs des Auftrags-PCs: geplant, laufend, geprüft, fertig — mit Startzeit, Weg, Ergebnis."""
+    _au, ids = _ki_scope(auftrag_id)
+    dubai = _jetzt().astimezone(timezone.utc) + timedelta(hours=4)
+    tag0 = dubai.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=4)
+    rows = _f("select")("trade_plans", {"select": _PLAN_SEL, "user_id": _in(ids), "or": f"(planned_for.eq.{dubai.date().isoformat()},"
+                                        f"and(start_um.gte.{_iso(tag0)},start_um.lt.{_iso(tag0 + timedelta(days=1))}))",
+                                        "order": "start_um.asc.nullslast", "limit": str(KI_LESE_MAX)}) or []
+    return [_plan_kurz(p) for p in rows]
+
+
+def _von_domain(von):
+    s = str(von or "")
+    teil = s.rsplit("\x40", 1)[1] if "\x40" in s else ""
+    return re.sub(r"[^A-Za-z0-9.-].*$", "", teil) or None
+
+
+def prophos_mails(auftrag_id, account_id=None, firma=None, seit=None):
+    """Firmen-Mails, die Prophos schon gelesen hat (Tabelle mails der IDs des Auftrags): {datum, von_domain, betreff (geschwärzt/maskiert), konto_erkannt
+    (…4)} — gefiltert nach Konto (Firma + Nummer) oder Firma, seit (ISO, Standard 14 Tage). NIE Text/HTML/Snippet/Anhänge."""
+    _au, ids = _ki_scope(auftrag_id)
+    nummer = None
+    if account_id:
+        k = (_f("select")("accounts", {"select": "id,user_id,firm,external_id", "id": f"eq.{account_id}"}) or [None])[0]
+        if not k or str(k.get("user_id")) not in ids:
+            raise PermissionError("Konto gehört nicht zu diesem Auftrag/PC")
+        firma, nummer = firma or k.get("firm"), str(k.get("external_id") or "") or None
+    ab = seit or _iso(_jetzt() - timedelta(days=14))
+    rows = _f("select")("mails", {"select": "user_id,von,betreff,datum,snippet", "user_id": _in(ids), "datum": f"gte.{ab}", "order": "datum.desc",
+                                  "limit": "500"}) or []
+    f_l = [w for w in re.split(r"[^a-z0-9]+", str(firma or "").lower()) if len(w) >= 3 and w not in ("trading", "capital", "funded", "futures", "trader")]
+    out = []
+    for m in rows:
+        roh = f"{m.get('betreff') or ''} {m.get('snippet') or ''}"
+        if f_l and not any(w in (str(m.get("von") or "") + " " + str(m.get("betreff") or "")).lower() for w in f_l):
+            continue
+        treffer = _RE_KONTO_IN_MAIL.findall(roh)
+        if nummer and nummer not in roh and not any(nummer.endswith(t[-6:]) for t in treffer):
+            continue
+        out.append({"datum": m.get("datum"), "von_domain": _von_domain(m.get("von")), "betreff": text_maskieren(m.get("betreff"))[:300],
+                    "konto_erkannt": nummer_kurz(treffer[0]) if treffer else None})
+        if len(out) >= KI_LESE_MAX:
+            break
+    return out
+
+
+def prophos_fehlstarts(auftrag_id, seit=None):
+    """Fehlstarts (puls_fehlstarts) der IDs des Auftrags seit (Standard 24 h): {at, firma, konto (…4), weg, schritt, msg (maskiert), pc}."""
+    _au, ids = _ki_scope(auftrag_id)
+    ab = seit or _iso(_jetzt() - timedelta(hours=24))
+    rows = _f("select")("puls_fehlstarts", {"select": "at,user_id,route,firma,konto,pc,schritt,msg", "user_id": _in(ids), "at": f"gte.{ab}",
+                                            "order": "at.desc", "limit": str(KI_LESE_MAX)}) or []
+    return [{"at": r.get("at"), "firma": r.get("firma"), "konto": text_maskieren(r.get("konto")), "weg": r.get("route"), "schritt": r.get("schritt"),
+             "msg": text_maskieren(r.get("msg"))[:400], "pc": r.get("pc")} for r in rows]

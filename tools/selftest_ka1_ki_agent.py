@@ -34,7 +34,7 @@ def check(ok, name):
 
 # ══ 1) Sperre: Schalter (ki_speicher.pc_frei_rechnen) + Ruhe-Regel DR1 (app.pc_neustart_unruhe, dieselbe wie der tägliche PC-Neustart) ══
 J = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
-AN = K.einstellung_norm({"an": True, "pcs": ["pc-finn01"], "start_vorlauf_min": 10})
+AN = K.einstellung_norm({"an": True, "pcs": ["pc-finn01"], "vorlauf_sek": 60})
 R = K.pc_frei_rechnen
 check(R(K.einstellung_norm({}), "pc-finn01", "")[0] is False and "aus" in R(K.einstellung_norm({}), "pc-finn01", "")[1], "Schalter fehlt/aus → nie frei")
 check(R(K.einstellung_norm({"an": "true", "pcs": ["pc-finn01"]}), "pc-finn01", "")[0] is False, "an nur bei echtem true")
@@ -54,18 +54,56 @@ check(U([{"status": "planned", "start_um": iso(-50)}]) != "" and U([{"status": "
       "überfällig bis 60 min (Nachholen/Farmer-Fenster) → unruhig, danach nicht")
 check(U([{"status": "planned", "start_um": iso(5), "auto_plan": True}]) == "", "unbestätigter Auto-Vorschlag startet nie → zählt nicht (wie DR1)")
 check(U(signale=[{"id": 1}]) != "" and U(polar=[{"id": 1}]) != "", "laufendes Signal / Polar-Lauf → unruhig")
-check(K.einstellung_norm({"an": True, "pcs": ["x"], "start_vorlauf_min": 999})["start_vorlauf_min"] == 45, "Vorlauf außerhalb 0–240 → Standard 45")
-# Prüfer KA1 W2: Standard 45 min, kleiner wird angehoben (Fusion-Hedge öffnet 20 min vorher)
-check(K.einstellung_norm({})["start_vorlauf_min"] == 45 and K.einstellung_norm({"start_vorlauf_min": 10})["start_vorlauf_min"] == 45
-      and K.einstellung_norm({"start_vorlauf_min": 90})["start_vorlauf_min"] == 90, "W2: Vorlauf Standard 45, 10 → 45, 90 bleibt")
-# Prüfer KA1 W1: eigene KI-Startprüfung — auch unbestätigte Auto-Pläne/Vorschläge zählen; die Neustart-Regel bleibt wie sie ist
-S = lambda plaene: app.ki_start_im_vorlauf(list(plaene), J, 45)   # noqa: E731
-check(S([{"status": "planned", "start_um": iso(30), "auto_plan": True}]) != "" and U([{"status": "planned", "start_um": iso(5), "auto_plan": True}]) == "",
-      "W1: unbestätigter Auto-Plan in 30 min → KI unfrei; Neustart-Regel unverändert (zählt ihn nicht)")
-check(S([{"status": "planned", "start_um": iso(40)}]) != "" and S([{"status": "planned", "start_um": iso(50)}]) == ""
-      and S([{"status": "planned", "start_um": iso(-50)}]) != "" and S([{"status": "planned", "start_um": iso(-70)}]) == ""
-      and S([{"status": "planned", "start_um": iso(5), "start_um_gestartet_at": iso(-1)}]) == "" and S([{"status": "completed", "start_um": iso(5)}]) == "",
-      "W1: Fenster −60 … +45 min, geclaimte (die zählt DR1) und andere Status außen vor")
+# ══ KB1 (02.12.2026, Finn: „1 Minute davor, 1 Minute danach … keine 20 oder 30 Minuten Puffer“): kurze Fenster um jeden Vorgang (app.ki_sperre_rechnen) ══
+E = K.einstellung_norm({})
+check((E["vorlauf_sek"], E["nachlauf_sek"], E["nach_ende_sek"]) == (60, 60, 120) and "start_vorlauf_min" not in E, "KB1: Standard 60 s davor / 60 s danach / 120 s nach Trade-Ende")
+check(K.einstellung_norm({"vorlauf_sek": 10})["vorlauf_sek"] == 30 and K.einstellung_norm({"nachlauf_sek": 99999})["nachlauf_sek"] == 3600
+      and K.einstellung_norm({"vorlauf_sek": "x"})["vorlauf_sek"] == 60 and K.einstellung_norm({"start_vorlauf_min": 45})["vorlauf_sek"] == 60,
+      "KB1: Untergrenze 30 s, Obergrenze 1 h, Unsinn → Standard; die alte 45-min-Untergrenze zählt nicht mehr")
+ts = lambda sek: (J + timedelta(seconds=sek)).isoformat()   # noqa: E731
+Z = lambda **kw: app.ki_sperre_rechnen(kw, J, E, "pc-finn01")   # noqa: E731
+check(Z() == ("", J + timedelta(hours=6)), "nichts los → frei, frei_bis = Horizont 6 h")
+g, fb = Z(plaene=[{"status": "planned", "route": "tvv2", "start_um": ts(90)}])
+check(g == "" and fb == J + timedelta(seconds=30), f"Orbit-Start in 90 s → noch frei, frei_bis = 60 s vor dem Start ({fb})")
+check("Start in 50 s" in Z(plaene=[{"status": "planned", "route": "tvv2", "start_um": ts(50)}])[0], "Orbit-Start in 50 s → gesperrt")
+check(Z(plaene=[{"status": "planned", "route": "mt5", "start_um": ts(120)}], vorwaerm_s=75)[0] != "",
+      "Hedge-Vorlauf-Weg: Echo mit Hedge (mt5) in 120 s, Vorwärmen 75 s (+10 Streuung) → erster Handgriff in 35 s → gesperrt")
+g, fb = Z(plaene=[{"status": "planned", "route": "mt5", "start_um": ts(200)}], vorwaerm_s=75)
+check(g == "" and fb == J + timedelta(seconds=55), f"Echo mit Hedge in 200 s → frei bis 60 s vor dem Vorwärmen ({fb})")
+check(Z(plaene=[{"status": "planned", "route": "mt5v2", "start_um": ts(120)}], vorwaerm_s=75)[0] == "", "Echo V2 (ohne Vorwärmen) in 120 s → frei")
+check(Z(plaene=[{"status": "open", "route": "tvv2", "started_at": ts(-600), "hedge_status": "offen"}])[0] == "",
+      "laufender Trade mit offenem Hedge sperrt NICHT (Finn: „da wird ja nichts dran geändert“)")
+check(all("Hedge-Vorgang" in Z(plaene=[{"status": st, "hedge_status": h}])[0] for h in ("oeffnet", "schliesst", "unklar") for st in ("open", "review"))
+      and Z(plaene=[{"status": "open", "hedge_status": "schliesst", "hedge_pc": "pc-anderer"}])[0] == "",
+      "Hedge-VORGANG (öffnet/schließt/unklar) sperrt; auf einem anderen PC nicht")
+check("Start läuft" in Z(plaene=[{"status": "planned", "start_um": ts(-30), "start_um_gestartet_at": ts(-30)}])[0]
+      and Z(plaene=[{"status": "planned", "start_um": ts(-1500), "start_um_gestartet_at": ts(-1200)}])[0] == "",
+      "geclaimt, Start läuft → gesperrt; Claim 20 min alt (hängt) → frei")
+check("Nachlauf" in Z(plaene=[{"status": "open", "started_at": ts(-30)}])[0] and Z(plaene=[{"status": "open", "started_at": ts(-90)}])[0] == "",
+      "Nachlauf: Start vor 30 s fertig → gesperrt, vor 90 s → frei")
+check("überfällig" in Z(plaene=[{"status": "planned", "start_um": ts(-600)}])[0] and Z(plaene=[{"status": "planned", "start_um": ts(-4200)}])[0] == ""
+      and Z(plaene=[{"status": "planned", "start_um": ts(-120), "auto_plan": True}])[0] == "",
+      "überfällig ungeclaimt (Tab kann nachholen) → gesperrt bis 60 min; unbestätigter Vorschlag nur bis zum Nachlauf")
+check("End-Lesung" in Z(plaene=[{"status": "review", "ended_at": ts(-60)}])[0] and Z(plaene=[{"status": "review", "ended_at": ts(-150)}])[0] == "",
+      "Lesung nach Trade-Ende: 60 s danach gesperrt, 150 s danach frei")
+check("eben beendet" in Z(signale_ende=[{"updated_at": ts(-30)}])[0] and Z(signale_ende=[{"updated_at": ts(-90)}])[0] == "",
+      "Puls-Auftrag eben beendet: Nachlauf 60 s")
+check(Z(signale_offen=[{"id": 1}])[0] != "" and Z(polar=[{"id": 1}])[0] != "" and Z(doktor=[{"id": 1}])[0] != "", "offener Puls-Auftrag / Polar / Fehlstart-Doktor → gesperrt")
+check("Auto-Close" in Z(zeitfenster=[(J + timedelta(seconds=30), J + timedelta(minutes=20), "Auto-Close vor Market Close")])[0], "Auto-Close in 30 s → gesperrt (Vorlauf)")
+g, fb = Z(zeitfenster=[(J + timedelta(minutes=5), J + timedelta(minutes=20), "Auto-Close vor Market Close")])
+check(g == "" and fb == J + timedelta(minutes=4), "Auto-Close in 5 min → frei, frei_bis 1 min davor")
+fw = app.ki_tageszeit_fenster(datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc), "Asia/Dubai", "02:30", "05:00")
+check(any(a_ == datetime(2026, 12, 2, 22, 30, tzinfo=timezone.utc) and b_ == datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc) for a_, b_ in fw), "Tageszeit-Fenster in Dubai → UTC")
+fw = app.ki_tageszeit_fenster(J, "Asia/Dubai", "23:30", "00:10")
+check(any((b_ - a_) == timedelta(minutes=40) for a_, b_ in fw), "Fenster über Mitternacht")
+check(app.ki_ac_route_passt("mt5v2", ["mt5"]) and not app.ki_ac_route_passt("tvv2", ["mt5"]) and app.ki_ac_route_passt("tsv2", ["tvplus"]), "Auto-Close-Route wie acTick")
+# Prüfer KB1
+check("wartet" in Z(plaene=[{"status": "open", "hedge_status": "wartet", "hedge_at": ts(-20)}])[0] and Z(plaene=[{"status": "open", "hedge_status": "wartet"}])[0] != ""
+      and Z(plaene=[{"status": "open", "hedge_status": "wartet", "hedge_at": ts(-600)}])[0] == "",
+      "Hedge „wartet“ (Wiederholung des Öffnens) < 120 s oder ohne Zeit → gesperrt; 10 min alt → frei")
+check(Z(plaene=[{"status": "planned", "start_um": ts(30), "start_um_gestartet_at": ts(-3600)}])[0] != ""
+      and Z(plaene=[{"status": "planned", "start_um": ts(-1500), "start_um_gestartet_at": ts(-1200)}])[0] == "",
+      "alter Claim: Startzeit danach verlegt → zählt; Startzeit vor dem Claim → frei")
 
 # ══ 2) Aktionen ══
 A = K.aktion_pruefen
@@ -159,7 +197,9 @@ def upd(t, params, body):
 
 
 PLAENE, SIGNALE, MT5LIVE, POLAR, DOKTOR, ABFRAGEN = [], [], [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001"}], [], [], []
-ZUSTAND = {"trade_plans": PLAENE, "order_signale": SIGNALE, "mt5_live": MT5LIVE, "polar_lauf": POLAR, "fehlstart_doktor": DOKTOR}
+PHR, AC = [], []
+ZUSTAND = {"trade_plans": PLAENE, "order_signale": SIGNALE, "mt5_live": MT5LIVE, "polar_lauf": POLAR, "fehlstart_doktor": DOKTOR, "puls_heim_regel": PHR,
+           "auto_close_regeln": AC}
 
 
 def sel_alles(t, params):
@@ -202,7 +242,7 @@ def rpc(name, body):
 
 
 K.einrichten(rpc=rpc, select=sel_alles, insert=ins, update=upd, storage_hochladen=app._ki_foto_hochladen, storage_holen=app._ki_foto_holen,
-             pc_frei=lambda pc: app.ki_pc_frei(pc), einstellung=lambda: DB["ki_einstellung"][0]["wert"])
+             pc_frei=lambda pc, uid=None: app.ki_pc_frei(pc, uid), einstellung=lambda: DB["ki_einstellung"][0]["wert"])
 SCHLUESSEL = {"tok-finn": ("aaaaaaaa-0000-4000-8000-000000000001", "pc-finn01"), "tok-mike": ("bbbbbbbb-0000-4000-8000-000000000002", "pc-mike02")}
 app._code_zugang = lambda: SCHLUESSEL.get(app.request.headers.get("X-Code-Token") or "")
 ADMIN = {"ja": True}
@@ -238,7 +278,7 @@ st, d = abholen()
 check(st == 200 and d["frei"] is False and "aus" in d["grund"] and d["schritt"] is None, f"Schalter aus → Helfer bekommt frei:false → {d}")
 check(K.ki_auftrag_naechster() is None, "Schalter aus → Kopf bekommt keinen Auftrag")
 # Einschalten (nur dieser PC)
-DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "start_vorlauf_min": 10}
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "vorlauf_sek": 60}
 lauf = K.ki_auftrag_naechster()
 check(lauf and lauf["id"] == au["id"] and lauf["status"] == "laeuft", "Kopf holt den Auftrag (PC frei), Status laeuft")
 check(K.ki_auftrag_naechster() is None, "derselbe PC bekommt keinen zweiten Auftrag")
@@ -336,10 +376,10 @@ for _ in range(100):
     if d4.get("schritt"):
         break
     time.sleep(0.05)
-PLAENE.append({"status": "open"})
+PLAENE.append({"status": "planned", "route": "tvv2", "start_um": (datetime.now(timezone.utc) + timedelta(seconds=20)).isoformat()})
 st, m4 = melden(d4["schritt"]["id"])
 t3.join(5)
-check(m4["frei"] is False and "Trade" in m4["grund"] and erg3.get("status") == "ok", "Trade beginnt während des Schritts: Ergebnis gespeichert, Helfer frei:false")
+check(m4["frei"] is False and "Start" in m4["grund"] and erg3.get("status") == "ok", "Trade beginnt während des Schritts: Ergebnis gespeichert, Helfer frei:false")
 PLAENE.clear()
 # Admin-Türen: Liste, Einzelansicht mit befristeten Links, Abbrechen
 ls = C.get("/admin/ki/auftraege").get_json()
@@ -410,7 +450,7 @@ check(K.einstellung_norm({"tagesdeckel_usd": 3})["tagesdeckel_usd"] == 3.0 and K
       "tagesdeckel_usd: Wert übernommen, Unsinn → Standard 10")
 check(app.ki_pc_frei("pc-unbekannt")[0] is False, "PC nicht in der Liste → unfrei")
 # Prüfer KA1: mehrere IDs am PC — die Pläne ALLER IDs aus mt5_live zählen
-DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "start_vorlauf_min": 10}
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "vorlauf_sek": 60}
 MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001"}, {"user_id": "cccccccc-0000-4000-8000-000000000003"}]
 ABFRAGEN.clear()
 app.ki_pc_frei("pc-finn01", "aaaaaaaa-0000-4000-8000-000000000001")
@@ -448,7 +488,7 @@ except ValueError:
 check(zu_lang, "Wissen: zu lange firma/aufgabe → Fehler statt still gekürzt")
 check(C.post("/ki/helfer/abholen", data="x" * 5000, headers=dict(H, **{"Content-Type": "application/json"})).status_code == 413, "Abholen: Körper > 4 KB → 413")
 # Master KA1: je Puls-Auftragsart ein Fall — Backend-Zustand ist die Hauptlinie (der Helfer sieht TradingView-Läufe unter TV_ORDER_LOCK nicht)
-DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "start_vorlauf_min": 10}
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "vorlauf_sek": 60}
 MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001"}]
 J0 = datetime.now(timezone.utc)
 vor = lambda s_: (J0 - timedelta(seconds=s_)).isoformat()   # noqa: E731
@@ -463,8 +503,8 @@ FAELLE = [("Start (orbit/tv-konto), PC hat ihn geclaimt", {"status": "laeuft", "
           ("Konto-weg-Prüfung (mt5_balance)", {"status": "wartet", "params": {"aktion": "mt5_balance"}}, False),
           ("laufender Auftrag, 3 h alt (hängt?) — im Zweifel nicht frei", {"status": "laeuft", "created_at": vor(3 * 3600)}, False),
           ("wartender Auftrag, 40 min alt — verfallen", {"status": "wartet", "created_at": vor(40 * 60)}, True),
-          ("eben fertig (60 s) — Nachlauf", {"status": "fertig", "updated_at": vor(60)}, False),
-          ("eben mit Fehler beendet (60 s) — Nachlauf", {"status": "fehler", "pc": "pc-finn01", "updated_at": vor(60)}, False),
+          ("eben fertig (40 s) — Nachlauf", {"status": "fertig", "updated_at": vor(40)}, False),
+          ("eben mit Fehler beendet (40 s) — Nachlauf", {"status": "fehler", "pc": "pc-finn01", "updated_at": vor(40)}, False),
           ("fertig vor 100 s — Nachlauf vorbei", {"status": "fertig", "updated_at": vor(100)}, True),
           ("Auftrag einer ANDEREN ID, die nicht an diesem PC ist", {"status": "laeuft", "user_id": "dddddddd-0000-4000-8000-000000000004"}, True)]
 for name, sig_, frei_soll in FAELLE:
@@ -472,10 +512,26 @@ for name, sig_, frei_soll in FAELLE:
     f_ = app.ki_pc_frei("pc-finn01")
     check(f_[0] is frei_soll, f"Puls-Auftrag: {name} → {'frei' if frei_soll else 'unfrei'} ({f_[1] or 'frei'})")
 SIGNALE.clear()
-PLAENE[:] = [{"status": "review", "ended_at": vor(120)}]
-check("End-Lesung" in app.ki_pc_frei("pc-finn01")[1], "Trade vor 2 min beendet (End-Lesung startet der Tab selbst) → unfrei")
-PLAENE[:] = [{"status": "completed", "ended_at": vor(400)}]
-check(app.ki_pc_frei("pc-finn01")[0] is True, "Trade vor 6,5 min beendet → frei")
+PLAENE[:] = [{"status": "review", "ended_at": vor(60)}]
+check("End-Lesung" in app.ki_pc_frei("pc-finn01")[1], "Kette: Trade vor 1 min beendet (End-Lesung startet der Tab selbst) → unfrei")
+PLAENE[:] = [{"status": "completed", "ended_at": vor(200)}]
+check(app.ki_pc_frei("pc-finn01")[0] is True, "Kette: Trade vor 200 s beendet → frei")
+PLAENE[:] = [{"status": "open", "route": "mt5", "started_at": vor(1800), "hedge_status": "offen"}]
+f_ = app.ki_pc_frei("pc-finn01")
+check(f_[0] is True and f_[2], f"Kette: laufender Echo-Trade mit offenem Hedge sperrt nicht, frei_bis geliefert ({f_[2]})")
+PHR[:] = [{"echo_vorwaermen_s": 75, "pc_neustart": None}]
+PLAENE[:] = [{"status": "planned", "route": "mt5", "start_um": (J0 + timedelta(seconds=130)).isoformat()}]
+check("Start in" in app.ki_pc_frei("pc-finn01")[1], "Kette: Echo mit Hedge in 130 s, Vorwärmen 75 s aus puls_heim_regel → gesperrt")
+PHR[:] = [{"echo_vorwaermen_s": 75, "pc_neustart": {"an": True, "von": "00:00", "bis": "23:59", "nur_pcs": ["pc-finn01"]}}]
+PLAENE.clear()
+check("Tages-Neustart" in app.ki_pc_frei("pc-finn01")[1], "Kette: Tages-Neustart-Fenster des PCs → gesperrt")
+PHR[:] = []
+AC[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001", "aktiv": True, "start_hhmm": "00:00", "ende_hhmm": "23:59", "tz": "Asia/Dubai", "routen": ["mt5"]}]
+PLAENE[:] = [{"status": "open", "route": "tvv2", "started_at": vor(1800), "user_id": "aaaaaaaa-0000-4000-8000-000000000001"}]
+check(app.ki_pc_frei("pc-finn01")[0] is True, "Kette: Auto-Close-Fenster, aber nur ein Orbit-Trade offen (Regel nur mt5) → frei")
+PLAENE[:] = [{"status": "open", "route": "mt5v2", "started_at": vor(1800), "user_id": "aaaaaaaa-0000-4000-8000-000000000001"}]
+check("Auto-Close" in app.ki_pc_frei("pc-finn01")[1], "Kette: Auto-Close-Fenster mit offenem Echo-Trade → gesperrt")
+AC[:] = []
 PLAENE.clear()
 # Prüfer KA1 W3: Herzschlag — alte mt5_live-Zeile → Backend blind → unfrei
 MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001", "updated_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()}]
@@ -484,11 +540,30 @@ check(f_[0] is False and "PC-Stand zu alt" in f_[1], f"W3: letzter PC-Stand vor 
 MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001", "updated_at": (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()}]
 check(app.ki_pc_frei("pc-finn01")[0] is True, "W3: Stand vor 60 s → frei")
 MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001"}]
-# Prüfer KA1 W1 in der echten Kette: unbestätigter Auto-Plan in 30 min (Standard-Vorlauf 45) sperrt
-PLAENE[:] = [{"status": "planned", "start_um": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(), "auto_plan": True}]
+# Prüfer KB1: Auto-Close nur für die ID, deren Trade offen ist — eine andere ID ohne Regel (Standard) zieht nicht mit
+AC[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001", "aktiv": False, "start_hhmm": "00:00", "ende_hhmm": "23:59", "tz": "Asia/Dubai", "routen": ["mt5"]}]
+MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001"}, {"user_id": "cccccccc-0000-4000-8000-000000000003"}]
+PLAENE[:] = [{"status": "open", "route": "mt5", "started_at": vor(1800), "user_id": "aaaaaaaa-0000-4000-8000-000000000001"}]
+_ac_std = dict(app.KI_AC_STANDARD)
+app.KI_AC_STANDARD.update(start_hhmm="00:00", ende_hhmm="23:59")
+check(app.ki_pc_frei("pc-finn01")[0] is True, "Auto-Close: Regel der ID aus (aktiv false), die andere ID hat keinen offenen Trade → frei")
+app.KI_AC_STANDARD.clear(); app.KI_AC_STANDARD.update(_ac_std)
+AC[:] = []
+PLAENE.clear()
+MT5LIVE[:] = [{"user_id": "aaaaaaaa-0000-4000-8000-000000000001"}]
+# Prüfer KB1: kurz vor dem nächsten Vorgang liefert abholen keinen Schritt mehr aus
+_kf = app.ki_pc_frei
+app.ki_pc_frei = lambda pc, uid=None: (True, "", (datetime.now(timezone.utc) + timedelta(seconds=8)).isoformat())
+st_, d_ = abholen()
+check(d_["schritt"] is None and "Fenster schließt" in d_["grund"] and d_["frei_bis"], f"abholen 8 s vor dem nächsten Vorgang → kein Schritt ({d_['grund']})")
+app.ki_pc_frei = _kf
+# Prüfer KA1 W1 (bleibt mit KB1): unbestätigter Auto-Plan zählt wie jeder Start — in 40 s → unfrei, in 30 min → frei
+PLAENE[:] = [{"status": "planned", "start_um": (datetime.now(timezone.utc) + timedelta(seconds=40)).isoformat(), "auto_plan": True}]
 DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
 f_ = app.ki_pc_frei("pc-finn01")
-check(f_[0] is False and "unbestätigter Auto-Plan" in f_[1], f"W1: Kette — Auto-Vorschlag in 30 min, Standard-Vorlauf 45 → unfrei ({f_[1]})")
+check(f_[0] is False and "Start in" in f_[1], f"W1/KB1: Kette — Auto-Vorschlag in 40 s → unfrei ({f_[1]})")
+PLAENE[:] = [{"status": "planned", "start_um": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(), "auto_plan": True}]
+check(app.ki_pc_frei("pc-finn01")[0] is True, "KB1: Start in 30 min → frei (kein 45-min-Puffer mehr)")
 PLAENE.clear()
 # Prüfer KA1 W4: Grenze der Sperre im Kopf der Funktion dokumentiert
 import inspect as _insp
@@ -506,6 +581,82 @@ check(all(f"alter table public.{t} enable row level security" in sql for t in ("
       and "where status = 'freigegeben'" in sql and "function public.ki_wissen_freigeben" in sql
       and "ki_wissen_freigeben(uuid, text) from public, anon, authenticated" in sql and '"tagesdeckel_usd": 10' in sql,
       "SQL: RLS ohne Policies (nur Service-Key), privater Bucket, Schalter Standard aus, idempotent")
+
+# ══ KB1 Teil 2: Lese-Werkzeuge für den Kopf — nur die IDs des Auftrags-PCs, keine Zugangsdaten, Nummern nur …4 ══
+import json as _json
+UA, UB = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002"
+K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []))
+DB["accounts"] = [{"id": "acc-a", "user_id": UA, "name": "150k LFE15084019460007 → Challenge", "firm": "Lucid Trading", "account_type": "challenge",
+                   "account_size": 150000, "external_id": "LFE15084019460007", "balance": 150000, "tv_balance": 151234.5, "cred_password": "GEHEIM-pw-1",
+                   "cred_login": "LFE15084019460007", "meta_api_token": "tok-geheim"},
+                  {"id": "acc-b", "user_id": UB, "name": "100k 265489 → Phase 1", "firm": "Audacity Capital", "external_id": "265489", "cred_password": "GEHEIM-pw-2"}]
+DB["mails"] = [{"user_id": UA, "von": "Lucid <support@lucidtrading.com>", "betreff": "Your new account LFE15084019460007 is ready",
+                "snippet": "Login: LFE15084019460007 Password: Xy9-GEHEIM", "datum": datetime.now(timezone.utc).isoformat(), "text": "Password: Xy9-GEHEIM"},
+               {"user_id": UA, "von": "Lucid <no-reply@lucidtrading.com>", "betreff": "Lucid verification code: 482913", "snippet": "code 482913",
+                "datum": datetime.now(timezone.utc).isoformat()},
+               {"user_id": UB, "von": "Audacity <x@audacitycapital.co.uk>", "betreff": "Account 265489 passed", "snippet": "",
+                "datum": datetime.now(timezone.utc).isoformat()}]
+DB["puls_fehlstarts"] = [{"at": datetime.now(timezone.utc).isoformat(), "user_id": UA, "route": "tvv2", "firma": "Lucid Trading", "konto": "LFE15084019460007",
+                          "pc": "pc-finn01", "schritt": "konto", "msg": "Konto LFE15084019460007 nicht gefunden"},
+                         {"at": datetime.now(timezone.utc).isoformat(), "user_id": UB, "route": "mt5", "firma": "Audacity", "konto": "265489", "pc": "pc-mike02",
+                          "schritt": "x", "msg": "y"}]
+AF = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UA, "status": "laeuft", "art": "test", "auftrag": "x"}
+AM = {"id": str(uuid.uuid4()), "pc_id": "pc-mike02", "user_id": UB, "status": "fertig", "art": "test", "auftrag": "y"}
+DB["ki_auftraege"] += [AF, AM]
+ko = K.prophos_konten(AF["id"])
+js = _json.dumps(ko, ensure_ascii=False)
+check([k["id"] for k in ko] == ["acc-a"] and ko[0]["konto"] == "…0007" and "LFE15084019460007" not in js and "GEHEIM" not in js and "tok-geheim" not in js
+      and ko[0]["balance"] == 151234.5 and ko[0]["status"] == "aktiv", f"prophos_konten: nur Konten des PCs, Nummer …4, keine Zugangsdaten ({js[:120]})")
+try:
+    K.prophos_konten(AF["id"], user_id=UB)
+    r_ = False
+except PermissionError:
+    r_ = True
+check(r_ and [k["id"] for k in K.prophos_konten(AM["id"])] == ["acc-b"], "Rechte: fremde user_id → PermissionError; Auftrag des anderen PCs sieht nur dessen Konten")
+try:
+    K.prophos_konten(str(uuid.uuid4()))
+    r_ = False
+except PermissionError:
+    r_ = True
+check(r_, "unbekannter Auftrag → PermissionError")
+ma = K.prophos_mails(AF["id"], firma="Lucid Trading")
+jm = _json.dumps(ma, ensure_ascii=False)
+check(len(ma) == 2 and "Xy9" not in jm and "482913" not in jm and "GEHEIM" not in jm and "LFE15084019460007" not in jm and "[geschwärzt]" in jm
+      and any(m["konto_erkannt"] == "…0007" for m in ma) and all(m["von_domain"] == "lucidtrading.com" for m in ma) and "snippet" not in jm and "text" not in ma[0],
+      f"prophos_mails: Betreff geschwärzt/maskiert, Kontonummer …4, nie Text/Snippet ({jm[:160]})")
+check(len(K.prophos_mails(AF["id"], account_id="acc-a")) == 1, "prophos_mails nach Konto (Firma + Nummer)")
+try:
+    K.prophos_mails(AF["id"], account_id="acc-b")
+    r_ = False
+except PermissionError:
+    r_ = True
+check(r_ and all(m["von_domain"] != "audacitycapital.co.uk" for m in K.prophos_mails(AF["id"])), "Rechte: fremdes Konto/fremde Mails → nicht sichtbar")
+fs = K.prophos_fehlstarts(AF["id"])
+check(len(fs) == 1 and fs[0]["konto"] == "…0007" and "LFE15084019460007" not in fs[0]["msg"], "prophos_fehlstarts: nur IDs des PCs, Nummern maskiert")
+ABFRAGEN.clear()
+K.prophos_plaene_heute(AF["id"]), K.prophos_review_liste(AF["id"])
+tq = [q for t_, q in ABFRAGEN if t_ == "trade_plans"]
+check(len(tq) == 2 and all(q["user_id"] == f"in.({UA})" for q in tq) and tq[1]["status"] == "eq.review" and "planned_for.eq." in tq[0]["or"],
+      "prophos_plaene_heute / prophos_review_liste fragen nur die IDs des PCs ab")
+T_ = K.text_maskieren
+check(T_("Passwort: abc123 Login 98765432109") == "Passwort: [geschwärzt] Login …2109", f"text_maskieren ({T_('Passwort: abc123 Login 98765432109')})")
+for roh_, geheim_ in (("Your password is Xy9abQ", "Xy9abQ"), ("Passwort lautet: Geheim1", "Geheim1"), ("Kennwort - Ab12cd", "Ab12cd"), ("Pass: Hk29abc", "Hk29abc"),
+                      ("PW: hunter2x", "hunter2x"), ("verification code is 4829", "4829"), ("Ihr Code 482913", "2913"), ("Konto ftmo1234567", "ftmo1234567")):
+    check(geheim_ not in T_(roh_), f"Prüfer KB1 Schwärzung: „{roh_}“ → „{T_(roh_)}“")
+check(T_("150k Challenge, Balance 153.475,02 am 02.12.2026") == "150k Challenge, Balance 153.475,02 am 02.12.2026", "Beträge/Daten bleiben lesbar")
+# KB1: ein Schritt beginnt nur, wenn er noch ins freie Fenster passt
+_pf = K._db["pc_frei"]
+K.einrichten(pc_frei=lambda pc, uid=None: (True, "", (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat()))
+n0 = len(DB["ki_schritte"])
+r1 = K.ki_schritt_anlegen(AF["id"], {"typ": "klick", "x": 1, "y": 1})
+check(r1["status"] == "pc_nicht_frei" and "passt nicht" in r1["fehler"] and len(DB["ki_schritte"]) == n0, "Fenster schließt in 10 s → kein Schritt angelegt, pc_nicht_frei")
+K.einrichten(pc_frei=lambda pc, uid=None: (True, "", (datetime.now(timezone.utc) + timedelta(seconds=40)).isoformat()))
+r2 = K.ki_schritt_anlegen(AF["id"], {"typ": "warten", "sekunden": 30})
+fen = K.ki_pc_fenster("pc-finn01")
+check(r2["status"] == "pc_nicht_frei" and len(DB["ki_schritte"]) == n0 and fen["frei"] and 30 < fen["rest_s"] <= 40, "warten 30 s bei 40 s Fenster → passt nicht; ki_pc_fenster liefert rest_s")
+K.einrichten(pc_frei=lambda pc, uid=None: (False, "Start in 20 s (tvv2)", None))
+check(K.ki_schritt_anlegen(AF["id"], {"typ": "foto"})["status"] == "pc_nicht_frei" and len(DB["ki_schritte"]) == n0, "PC unfrei → Schritt gar nicht erst angelegt")
+K.einrichten(pc_frei=_pf)
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)
