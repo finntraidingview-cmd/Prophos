@@ -27,7 +27,7 @@ FEHLER = []
 
 
 def check(ok, name):
-    print(("✓ " if ok else "✗ ") + name)
+    print(("✓ " if ok else "✗ ") + name, file=sys.__stdout__, flush=True)   # auch innerhalb von redirect_stdout sichtbar
     if not ok:
         FEHLER.append(name)
 
@@ -240,14 +240,19 @@ def t_takt():
             # Neustart-Sturm: Prozess stirbt sofort nach jedem Start
             u.laeuft, u.status = False, None
             t = 10_400.0
+            zeiten, n0 = [], len(u.starts)
             for _ in range(300):                             # 300 Takte à 60 s = 5 h
                 p = P.KI_HELFER.get("proc")
                 if p is not None:
                     p.returncode = 1
+                vor = len(u.starts)
                 P.ki_helfer_takt(jetzt=t)
+                zeiten += [t] * (len(u.starts) - vor)
                 t += 60
-            check(len(u.starts) <= 1 + 5 * P.KI_HELFER_STARTS_JE_H and len(u.starts) <= 12,
-                  f"kein Neustart-Sturm: {len(u.starts)} Starts in 5 h bei sofortigem Absturz")
+            fenster_max = max((sum(1 for y in zeiten if x <= y < x + 3600) for x in zeiten), default=0)
+            # Prüfer KE1b: die Bremse ist zufällig gestreut — Grenze = Deckel je Stunde (nicht eine feste Zahl unter ihm)
+            check(len(zeiten) <= 1 + 5 * P.KI_HELFER_STARTS_JE_H and fenster_max <= P.KI_HELFER_STARTS_JE_H and len(u.starts) - n0 == len(zeiten),
+                  f"kein Neustart-Sturm: {len(zeiten)} Starts in 5 h bei sofortigem Absturz, höchstens {fenster_max} in einem 60-min-Fenster")
             check(P.KI_HELFER["fehl_n"] >= 5, "Fehlschläge gezählt (Abstand wächst)")
             # Backend nimmt PC raus → stopp-Datei, eigener Helfer
             u.laeuft, u.status, u.backend = True, dict(EIGEN), False
