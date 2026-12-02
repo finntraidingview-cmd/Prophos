@@ -1010,8 +1010,11 @@ def t_kb3_zone1():
     pr = K.programme_lesen({"Notizen": r"C:\Tools\np++.exe", "shell": r"C:\Windows\System32\cmd.exe", "ps": r"C:\x\pwsh.exe", "bat": r"C:\x\a.bat",
                             "lnk": r"C:\x\a.lnk", "mt5": r"C:\MT5\terminal64.exe", "explorer": r"C:\Windows\explorer.exe", "chrome": r"C:\c\chrome.exe",
                             "msi": r"C:\Windows\System32\msiexec.exe", "Böse Name": r"C:\x\a.exe", "inj": 'C:\\x\\a.exe" /c calc'})
-    check(pr == {"editor": K.PROGRAMME_STANDARD["editor"], "notizen": r"C:\Tools\np++.exe"},
-          f"KB3 programme: nur .exe ohne Shell/System/Browser/Handel/Explorer/Installer; Standard Editor ({sorted(pr)})")
+    check(pr == {"editor": K.PROGRAMME_STANDARD["editor"]}, f"KB3 programme: nur Programme aus der Code-Erlaubnisliste — Notepad++/Shell/System/… nie ({sorted(pr)})")
+    pr2 = K.programme_lesen({"pdf": r"C:\Program Files\SumatraPDF\SumatraPDF.exe", "rel": "notepad.exe", "malen": r"C:\Windows\System32\mspaint.exe",
+                             "kurz": r"C:\PROGRA~1\x\notepad.exe", "unc": r"\\srv\x\notepad.exe"})
+    check(pr2 == {"editor": K.PROGRAMME_STANDARD["editor"], "pdf": r"C:\Program Files\SumatraPDF\SumatraPDF.exe", "malen": r"C:\Windows\System32\mspaint.exe"},
+          f"KB3-Gegenblick 6: nur absolute Pfade, keine Kurznamen/UNC, Programme aus PROGRAMME_FREIGEBBAR ({sorted(pr2)})")
     W_ = K.datei_wurzeln_lesen([r"C:\Prophos-Setup", r"C:\Windows\Temp", "C:\\", r"C:\Users\fp\AppData\Local\x", r"C:\Program Files\x", r"C:\mt5-copier\pc-helfer",
                                 r"C:\Users\fp\.ssh", "relativ\\x", r"\\server\share", r"C:\ProgramData\y", r"D:\Downloads"], ntpath)
     check(W_ == (r"c:\prophos-setup", r"d:\downloads"), f"KB3 dateien: Wurzeln ohne Laufwerk/Windows/Programme/AppData/.ssh/Helfer/UNC/relativ ({W_})")
@@ -1038,8 +1041,8 @@ def t_kb3_zone1():
     check(ok_ and K.programm_befehl("editor", r"C:\Prophos-Setup\a.txt", pr, W_, ntpath) == [pr["editor"], r"C:\Prophos-Setup\a.txt"]
           and K.programm_befehl("editor", None, pr, W_, ntpath) == [pr["editor"]], "KB3 programme: Datei-Argument nur aus freigegebenem Ordner")
     # Ablauf mit echtem Helfer (lokale Datei), Dateien in echten Temp-Ordnern
-    ordner = tempfile.mkdtemp(prefix="kb3-")
-    wurzel = tempfile.mkdtemp(prefix="kb3w-")
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="kb3-"))
+    wurzel = os.path.realpath(tempfile.mkdtemp(prefix="kb3w-"))
     try:
         with open(os.path.join(wurzel, "a.txt"), "w") as f:
             f.write("x")
@@ -1090,7 +1093,7 @@ def t_kb3_zone1():
               and os.path.isfile(os.path.join(wurzel, "gut", "ordner", "info.txt")) and not os.path.exists(os.path.join(os.path.dirname(wurzel), "raus.txt"))
               and not os.path.exists(os.path.join(wurzel, "p", "setup.exe")),
               "KB3: kopiert/entpackt nur Erlaubtes — nie überschreiben, kein .bat, kein Zip-Slip, kein .exe aus dem Zip")
-        check(att.meldungen[9].get("text") == "a.txt" and att.meldungen[0].get("zonen") == ["browser_eigen", "programme", "dateien"]
+        check(att.meldungen[9].get("ergebnis_text") == "a.txt" and not att.meldungen[9].get("text") and att.meldungen[0].get("zonen") == ["browser_eigen", "programme", "dateien"]
               and att.meldungen[0].get("programme") == ["editor"] and att.meldungen[0].get("programm_prozesse") == ["notepad.exe"],
               "KB3: Meldung trägt offene Zonen, Programm-Namen, Ergebnis von auflisten")
         att.stoppen()
@@ -1115,6 +1118,85 @@ def t_kb3_zone1():
         shutil.rmtree(wurzel, ignore_errors=True)
 
 
+def t_kb3_zone1_haerte():
+    """KB3-Gegenblick zu 612df9aa: Punkt/Leerzeichen am Ende, Endungs-Erlaubnisliste, Kurznamen/Benutzerprofil/mt5-copier, echte Pfade (Links),
+    exklusives Schreiben, Zip-Links, Druck-/Datei-Dialoge, Drucken/Öffnen per Taste."""
+    import ntpath
+    import zipfile
+    W_ = K.datei_wurzeln_lesen([r"D:\Setup", r"C:\Users", r"C:\Users\fp", r"C:\Users\fp\Desktop\Arbeit", r"C:\mt5-copier\downloads", r"C:\PROGRA~1\x",
+                                r"D:\Bot"], ntpath, (r"D:\Bot",))
+    check(W_ == (r"d:\setup", r"c:\users\fp\desktop\arbeit"), f"Härte 2/5: C:\\Users, Benutzerprofil, mt5-copier, mt5_ordner, Kurzname nie als Wurzel ({W_})")
+    for a_, was in (({"op": "kopieren", "quelle": r"D:\Setup\a.txt", "ziel": r"D:\Setup\run.bat."}, "Ziel run.bat."),
+                    ({"op": "kopieren", "quelle": r"D:\Setup\a.txt", "ziel": r"D:\Setup\run.bat "}, "Ziel mit Leerzeichen am Ende"),
+                    ({"op": "kopieren", "quelle": r"D:\Setup\a.txt", "ziel": r"D:\Setup\x.ex5"}, "Ziel .ex5 (MT5)"),
+                    ({"op": "kopieren", "quelle": r"D:\Setup\x.pth", "ziel": r"D:\Setup\neu"}, "Quelle .pth"),
+                    ({"op": "kopieren", "quelle": r"D:\Setup\a.chm", "ziel": r"D:\Setup\neu"}, "Quelle .chm"),
+                    ({"op": "kopieren", "quelle": r"D:\Setup\a.txt", "ziel": r"D:\Setup\x.settingcontent-ms"}, "Ziel .settingcontent-ms"),
+                    ({"op": "kopieren", "quelle": r"D:\Setup\a.txt", "ziel": r"C:\Users\fp\Desktop\Arbeit\..\..\Start Menu\Programs\Startup\a.txt"}, "Autostart über .."),
+                    ({"op": "kopieren", "quelle": r"D:\Setup\PULS-C~1\Default\Cookies", "ziel": r"D:\Setup\neu"}, "Kurzname PULS-C~1"),
+                    ({"op": "kopieren", "quelle": r"C:\Users\fp\Desktop\Arbeit\..\..\Local Settings\a.txt", "ziel": r"D:\Setup\neu"}, "Local Settings"),
+                    ({"op": "entpacken", "quelle": r"D:\Setup\a.zip.", "ziel": r"D:\Setup\neu"}, "Zip mit Punkt am Ende"),
+                    ({"op": "ordner_anlegen", "ziel": r"D:\Setup\x.bat"}, "Ordner mit Punkt im Namen"),
+                    ({"op": "kopieren", "quelle": "D:a.txt", "ziel": r"D:\Setup\neu"}, "Laufwerk ohne Backslash")):
+        check(K.datei_pruefen(a_, W_, ntpath)[0] is False, f"Härte 1/2/4: {was} → gesperrt")
+    check(K.datei_pruefen({"op": "kopieren", "quelle": r"D:\Setup\a.txt", "ziel": r"D:\Setup\neu"}, W_, ntpath)[0] is True
+          and K.datei_pruefen({"op": "kopieren", "quelle": r"D:\Setup\b.pdf", "ziel": r"D:\Setup\neu\b.pdf"}, W_, ntpath)[0] is True,
+          "Härte: harmlose Dateien in Ordner bzw. gleichnamige harmlose Datei bleiben möglich")
+    for namen, was in ((["run.bat."], "Punkt am Ende"), (["a.bat "], "Leerzeichen am Ende"), (["x.pth"], ".pth"), (["a.txt:ads"], "Datenstrom")):
+        check(K.zip_mitglieder_ok(namen, r"D:\Setup\z", W_, ntpath)[0] is False, f"Härte 1: Zip-Eintrag {was} → gesperrt")
+    try:
+        K.programm_befehl("editor", r"D:\Setup\x.bat", K.programme_lesen(None), W_, ntpath)
+        ok_ = False
+    except ValueError:
+        ok_ = True
+    check(ok_, "Härte 9: Datei-Argument nur mit harmloser Endung")
+    check(K.dateidialog("Druckausgabe speichern unter") and K.dateidialog("Save Print Output As") and K.dateidialog("Drucken") and K.dateidialog("Exportieren")
+          and K.dateidialog("[Datei-Dialog] irgendwas") and not K.dateidialog("a.txt - Editor"), "Härte 3: Druck-/Export-/Datei-Dialoge erkannt (Titel und Klassen-Kennung)")
+    for k_ in ("ctrl+p", "ctrl+o", "ctrl+shift+s", "Strg+P"):
+        check(bool(K.taste_sperrgrund(k_, K.GESPERRTE_TASTEN_FEST)), f"Härte 3: {k_} gesperrt (öffnet Datei-/Druck-Dialog)")
+    check(K.fenster_sperre("[Datei-Dialog] Drucken", "notepad.exe", {}, "kein_browser")[0] == "dateidialog", "Härte 3: Dialog im Editor-Prozess → dateidialog")
+    wsrc = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+    check("#32770" in wsrc and "SHELLDLL_DefView" in wsrc and "[Datei-Dialog] " in wsrc, "Härte 3: windows_io erkennt Shell-Dialoge an der Fensterklasse")
+    # Echte Pfade und exklusives Schreiben (auf dem Mac: Symlink statt Junction)
+    w = os.path.realpath(tempfile.mkdtemp(prefix="kb3h-"))
+    draussen = os.path.realpath(tempfile.mkdtemp(prefix="kb3d-"))
+    wurzeln = (w,)
+    try:
+        with open(os.path.join(w, "a.txt"), "w") as f:
+            f.write("x")
+        with open(os.path.join(draussen, "geheim.txt"), "w") as f:
+            f.write("token")
+        os.symlink(draussen, os.path.join(w, "link"))
+        os.symlink(os.path.join(draussen, "neu.txt"), os.path.join(w, "tot.txt"))
+        os.makedirs(os.path.join(w, "ziel"))
+        for a_, was in (({"op": "auflisten", "quelle": os.path.join(w, "link")}, "auflisten über Link"),
+                        ({"op": "kopieren", "quelle": os.path.join(w, "link", "geheim.txt"), "ziel": os.path.join(w, "ziel")}, "kopieren aus Link"),
+                        ({"op": "kopieren", "quelle": os.path.join(w, "a.txt"), "ziel": os.path.join(w, "link")}, "kopieren in Link"),
+                        ({"op": "kopieren", "quelle": os.path.join(w, "a.txt"), "ziel": os.path.join(w, "tot.txt")}, "toter Link am Ziel")):
+            try:
+                KH.datei_ausfuehren(a_, wurzeln)
+                ok_ = False
+            except KH.Abbruch as e:
+                ok_ = e.code == "aktion_ungueltig"
+            check(ok_ and not os.path.exists(os.path.join(draussen, "neu.txt")) and not os.path.exists(os.path.join(draussen, "a.txt")),
+                  f"Härte 2/8: {was} → verweigert (echter Pfad/Link geprüft)")
+        with zipfile.ZipFile(os.path.join(w, "links.zip"), "w") as zf:
+            zi = zipfile.ZipInfo("lnk.txt")
+            zi.external_attr = (0o120777 << 16)
+            zf.writestr(zi, draussen)
+        try:
+            KH.datei_ausfuehren({"op": "entpacken", "quelle": os.path.join(w, "links.zip"), "ziel": os.path.join(w, "z")}, wurzeln)
+            ok_ = False
+        except KH.Abbruch:
+            ok_ = True
+        check(ok_, "Härte 8: Zip mit Link-Eintrag → verweigert")
+        check(KH.datei_ausfuehren({"op": "kopieren", "quelle": os.path.join(w, "a.txt"), "ziel": os.path.join(w, "ziel")}, wurzeln) == "kopiert: a.txt"
+              and open(os.path.join(w, "ziel", "a.txt")).read() == "x", "Härte: normales Kopieren geht weiter")
+    finally:
+        shutil.rmtree(w, ignore_errors=True)
+        shutil.rmtree(draussen, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
@@ -1124,6 +1206,7 @@ if __name__ == "__main__":
     t_pruefer_ka5()
     t_ka5c_default()
     t_kb3_zone1()
+    t_kb3_zone1_haerte()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

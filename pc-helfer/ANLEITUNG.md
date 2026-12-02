@@ -127,10 +127,13 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
   - `zonen` (ab 0.7.0) schaltet ganze Bereiche frei, **nur hier in der Datei am PC**. Prophos kann das nicht aus der Ferne. Fehlt der Eintrag oder ist die Datei kaputt, gilt der enge Standard.
     Beispiel: `{"zonen": {"tippen": true, "programme": true, "dateien": true}, "datei_wurzeln": ["C:\\Prophos-Setup"]}`
     - `tippen`: Text und Tasten in erlaubten Fenstern (z. B. im Editor). Passwort-, Code- und Kartenfelder bleiben immer zu.
-    - `programme`: Programme aus einer festen Liste starten. Ohne eigene Liste nur der Editor. Eigene Liste: `"programme": {"name": "C:\\Pfad\\programm.exe"}`.
-      Nie möglich: Konsolen, PowerShell, Explorer, Browser, MT5, Installer, Systemwerkzeuge.
+    - `programme`: Programme starten. Ohne eigene Liste nur der Editor. Zusätzlich möglich sind nur Paint und SumatraPDF, mit vollem Pfad:
+      `"programme": {"pdf": "C:\\Program Files\\SumatraPDF\\SumatraPDF.exe"}`. Alles andere (Konsolen, Explorer, Office, Notepad++, Browser, MT5, Installer) nie.
+      Drucken, Öffnen und „Speichern unter“ sind gesperrt (Tasten und Dialoge), weil diese Dialoge Befehle ausführen können.
     - `dateien`: Dateien kopieren, `.zip` entpacken, Ordner anlegen, Ordner auflisten — nur in den Ordnern aus `datei_wurzeln`.
-      Nie: Windows-, Programm- und System-Ordner, AppData, Chrome-Profile, der Helfer-Ordner und Schlüssel-Dateien. Programme und Skripte werden nie kopiert oder entpackt.
+      Nie: Laufwerk, `C:\\Users` und das Benutzerprofil selbst (nur Unterordner wie `...\\Desktop\\Arbeit`), Windows-, Programm- und System-Ordner, AppData, Autostart,
+      Chrome-Profile, `C:\\mt5-copier`, der Helfer-Ordner und Schlüssel-Dateien. Verknüpfungen/Junctions werden nicht verfolgt.
+      Nur harmlose Dateien (txt, csv, log, md, pdf, Bilder, zip); Programme und Skripte werden nie kopiert oder entpackt.
       Vorhandene Dateien werden nie überschrieben.
     - `browser_normal`: wie `erlaubte_browser: ["browser_fremd"]` (siehe oben, mit `chrome_profil` und `erlaubte_domains`).
     - Immer gesperrt, egal welche Zone: Handels-Fenster (Puls-Chrome, TradingView, Tradovate, TopstepX, MT5), Prophos selbst, Zahlungen, Passwörter.

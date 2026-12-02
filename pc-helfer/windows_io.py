@@ -177,9 +177,41 @@ def _befehlszeile(pid):
     return wert
 
 
+def _klasse(hwnd):
+    puf = ctypes.create_unicode_buffer(128)
+    try:
+        u32.GetClassNameW(hwnd, puf, 128)
+    except Exception:
+        return ""
+    return puf.value or ""
+
+
+def _shell_dialog(hwnd):
+    """KB3-Gegenblick 3: Datei-/Druck-/Ordner-Dialog unabhängig vom Titel — Dialog-Klasse #32770 mit einer Shell-Ansicht (SHELLDLL_DefView,
+    DirectUIHWND) oder Adresszeile (Breadcrumb Parent) darin. Fehler → True (im Zweifel gesperrt) bei #32770."""
+    if not hwnd or _klasse(hwnd) != "#32770":
+        return False
+    gefunden = [False]
+    WNDENUM = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    def je(h, _):
+        if _klasse(h) in ("SHELLDLL_DefView", "DirectUIHWND", "Breadcrumb Parent", "ReBarWindow32"):
+            gefunden[0] = True
+            return False
+        return True
+    try:
+        u32.EnumChildWindows(hwnd, WNDENUM(je), 0)
+    except Exception:
+        return True
+    return gefunden[0]
+
+
 def _fenster_info(hwnd):
-    """(Titel, Prozess, Art) — Art = helfer_kern.browser_art (Puls-Chrome / KI-Browser / fremder Browser / kein Browser)."""
+    """(Titel, Prozess, Art) — Art = helfer_kern.browser_art (Puls-Chrome / KI-Browser / fremder Browser / kein Browser). KB3: Shell-Datei-Dialoge
+    bekommen „[Datei-Dialog] “ vor den Titel (helfer_kern.dateidialog sperrt sie dann, gleich welcher Titel/Prozess)."""
     titel, prozess = _titel(hwnd), _prozess(hwnd)
+    if _shell_dialog(hwnd):
+        titel = "[Datei-Dialog] " + str(titel or "")
     if not prozess:
         return titel, prozess, "unbekannt" if hwnd else ""
     if K.os_basis(prozess) not in K.BROWSER_PROZESSE:

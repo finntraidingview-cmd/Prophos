@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -94,7 +94,9 @@ GEHEIM_FOKUS = ("password", "passwort", "kennwort", "kreditkarte", "card", "cc",
 GESPERRTE_TASTEN_FEST = ("f9", "shift+b", "shift+s", "alt+b", "alt+s", "ctrl+b", "ctrl+s", "ctrl+v", "shift+insert", "ctrl+shift+v",
                          # KA3e: Fenster schließen/wechseln, Task-Manager, Startmenü, Fenstermenü, „als Admin starten“
                          "alt+f4", "ctrl+f4", "alt+tab", "alt+shift+tab", "ctrl+alt+tab", "alt+esc", "ctrl+esc", "ctrl+shift+esc", "alt+space",
-                         "ctrl+shift+enter")
+                         "ctrl+shift+enter",
+                         # KB3-Gegenblick 3: Drucken/Öffnen/Speichern unter öffnen Shell-Datei-Dialoge (Adresszeile = Befehl) — nie per Taste
+                         "ctrl+p", "ctrl+o", "ctrl+shift+s", "ctrl+shift+p")
 ERLAUBTE_F_TASTEN = ("f5",)            # KA3e: Funktionstasten starten Programme/Hilfe/Entwicklerwerkzeuge — nur Neu laden bleibt
 
 VK = {
@@ -668,35 +670,47 @@ def zonen_anwenden(zonen, erlaubte_aktionen, erlaubte_browser_roh):
     return tuple(akt), (br or None)
 
 
-# Zone programme: nur Programme aus einer LOKALEN Liste {name: Pfad zur .exe} (keine freie Befehlszeile). Standard: der Editor.
+# Zone programme: nur Programme aus einer LOKALEN Liste {name: absoluter Pfad zur .exe} (keine freie Befehlszeile). Standard: der Editor.
+# KB3-Gegenblick 6: ERLAUBNISLISTE der Programme im Code (geprüft, ohne eigenen „Ausführen“-/Makro-/Dateimanager-Weg); die lokale Liste wählt daraus.
 PROGRAMME_STANDARD = {"editor": r"C:\Windows\System32\notepad.exe"}
-PROGRAMM_NIE = ("explorer.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe", "wt.exe", "windowsterminal.exe", "conhost.exe",
-                "python.exe", "pythonw.exe", "py.exe", "pyw.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "bash.exe",
-                "wsl.exe", "mintty.exe", "git-bash.exe", "regedit.exe", "taskmgr.exe", "mmc.exe", "control.exe", "msiexec.exe", "schtasks.exe",
-                "reg.exe", "sc.exe", "net.exe", "netsh.exe", "shutdown.exe", "chrome.exe", "msedge.exe", "firefox.exe", "terminal64.exe",
-                "metaeditor64.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "winget.exe", "node.exe", "code.exe")
+PROGRAMME_FREIGEBBAR = ("notepad.exe", "mspaint.exe", "sumatrapdf.exe")
 
 
 def programme_lesen(roh):
-    """REIN RECHNEND (KB3 programme): lokale Liste → {name: exe}. Nur .exe (keine .bat/.cmd/.ps1/.vbs/.lnk), nie Shells/System/Browser/Handel
-    (PROGRAMM_NIE, SHELL_/SYSTEM_PROZESSE, Sperr-Prozesse); Namen 1–30 Zeichen a–z0–9_-. Kaputt → nur der Standard."""
+    """REIN RECHNEND (KB3 programme): lokale Liste → {name: exe}. Nur absolute Pfade auf eine .exe aus PROGRAMME_FREIGEBBAR (keine Shell, kein
+    Dateimanager, keine Makros); Namen 1–30 Zeichen a–z0–9_-. Kaputt → nur der Standard (Editor)."""
+    import ntpath
     aus = dict(PROGRAMME_STANDARD)
     if not isinstance(roh, dict):
         return aus
     for n, pfad in roh.items():
         n_ = str(n or "").strip().lower()
-        p_ = str(pfad or "").strip().strip('"')
-        b_ = os_basis(p_)
-        if not re.fullmatch(r"[a-z0-9_-]{1,30}", n_) or not b_.endswith(".exe") or any(c in p_ for c in '"<>|*?\n\r'):
+        p_ = str(pfad or "").strip()
+        if not re.fullmatch(r"[a-z0-9_-]{1,30}", n_) or any(c in p_ for c in '"<>|*?~\n\r') or not ntpath.isabs(p_) or p_.startswith(("\\\\", "//")):
             continue
-        if b_ in PROGRAMM_NIE or b_ in SHELL_PROZESSE or b_ in SYSTEM_PROZESSE or prozess_gesperrt(p_, ()):
+        if os_basis(p_) not in PROGRAMME_FREIGEBBAR:
             continue
         aus[n_] = p_
     return aus
 
 
+# KB3-Gegenblick 1/4/9: ERLAUBNISLISTE harmloser Endungen statt Sperrliste (Windows schneidet Punkt/Leerzeichen am Ende ab → solche Namen gar nicht)
+DATEI_ENDUNGEN_FREI = ("txt", "csv", "log", "md", "pdf", "png", "jpg", "jpeg", "gif", "bmp", "webp")
+DATEI_ENDUNGEN_ZIP = ("zip",)
+
+
+def name_harmlos(pfad, extra=()):
+    """REIN RECHNEND: ist der Dateiname harmlos? Kein Punkt/Leerzeichen am Ende, kein „:“ (Datenstrom), Endung aus DATEI_ENDUNGEN_FREI (+ extra)."""
+    s = str(pfad or "")
+    name = re.split(r"[\\/]", s)[-1]
+    if not name or name != name.rstrip(" .") or ":" in name or re.search(r"~\d", name):
+        return False
+    m = re.search(r"\.([a-z0-9]{1,6})$", name, re.I)
+    return bool(m) and m.group(1).lower() in tuple(DATEI_ENDUNGEN_FREI) + tuple(extra)
+
+
 def programm_befehl(name, datei, programme, wurzeln, pm=None):
-    """REIN RECHNEND (KB3): programm_starten → argv. name muss in der lokalen Liste stehen; optional EINE Datei als Argument, nur aus einem
+    """REIN RECHNEND (KB3): programm_starten → argv. name muss in der lokalen Liste stehen; optional EINE Datei mit harmloser Endung aus einem
     freigegebenen Ordner (pfad_erlaubt) — sonst ValueError. Keine weiteren Argumente (keine freie Befehlszeile)."""
     n_ = str(name or "").strip().lower()
     exe = (programme or {}).get(n_)
@@ -707,20 +721,18 @@ def programm_befehl(name, datei, programme, wurzeln, pm=None):
     ok, g = pfad_erlaubt(datei, wurzeln, pm)
     if not ok:
         raise ValueError(g)
+    if not name_harmlos(datei):
+        raise ValueError("Datei-Argument nur mit harmloser Endung (" + ", ".join(DATEI_ENDUNGEN_FREI) + ")")
     return [exe, str(datei)]
 
 
 # Zone dateien: Datei-Aktionen NUR in lokal freigegebenen Wurzel-Ordnern (datei_wurzeln), nie Windows-/System-/Profil-Geheimnisordner
 DATEI_NIE = (r"c:\windows", r"c:\program files", r"c:\program files (x86)", r"c:\programdata", r"c:\$recycle.bin", r"c:\system volume information",
-             r"c:\recovery", r"c:\boot")
-DATEI_NIE_TEILE = (r"\appdata", r"\.ssh", r"\.aws", r"\.git", r"\ntuser", r"\microsoft\credentials", r"\microsoft\protect",
-                   r"\google\chrome\user data", r"\prophos\puls-chrome", r"\prophos\ki-chrome", r"\code_token", r"\pc_id.json",
-                   r"\ki_helfer_config.json", r"\pc-helfer")
+             r"c:\recovery", r"c:\boot", r"c:\mt5-copier")
+DATEI_NIE_TEILE = (r"\appdata", r"\application data", r"\local settings", r"\start menu", r"\startmenü", r"\.ssh", r"\.aws", r"\.git", r"\ntuser",
+                   r"\microsoft\credentials", r"\microsoft\protect", r"\google\chrome\user data", r"\prophos\puls-chrome", r"\prophos\ki-chrome",
+                   r"\code_token", r"\pc_id.json", r"\ki_helfer_config.json", r"\pc-helfer", r"\mt5-copier", r"\metaquotes")
 DATEI_OPS = ("kopieren", "entpacken", "ordner_anlegen", "auflisten")
-# Zone dateien schreibt nie ausführbaren Code (sonst Umweg um programme/shell/installer: Bot-Skripte überschreiben, Autostart, DLL) — kopieren/entpacken
-# solcher Dateien kommt erst mit der Zone installer (eigene Prüfung)
-DATEI_CODE_ENDUNG = re.compile(r"\.(exe|dll|sys|com|scr|msi|msp|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|hta|py|pyw|pyc|lnk|url|reg|jar|"
-                               r"cpl|inf|ocx|appx|msix|appref-ms)$", re.I)
 
 
 def _pm(pm):
@@ -729,83 +741,94 @@ def _pm(pm):
 
 
 def pfad_norm(pfad, pm=None):
-    """REIN: Pfad → normalisiert, Kleinschreibung (Windows), absolut; '' wenn unbrauchbar (leer, UNC, Datenstrom „:“, Steuerzeichen)."""
+    """REIN: Pfad → normalisiert, Kleinschreibung (Windows), absolut; '' wenn unbrauchbar (leer, UNC, Datenstrom „:“, Steuerzeichen, 8.3-Kurzname
+    „~1“, Punkt/Leerzeichen am Ende eines Teils, Laufwerk ohne Backslash „C:foo“)."""
     p = str(pfad or "").strip().strip('"')
     pm = _pm(pm)
-    if not p or any(ord(c) < 32 for c in p) or p.startswith(("\\", "//")):
+    if not p or any(ord(c) < 32 for c in p) or p.startswith(("\\\\", "//")) or re.search(r"~\d", p):
         return ""
-    if pm.__name__.startswith("nt") and ":" in p[2:]:
+    if pm.__name__.startswith("nt") and (":" in p[2:] or re.match(r"^[a-zA-Z]:(?![\\/])", p)):
+        return ""
+    if any(t != t.rstrip(" .") for t in re.split(r"[\\/]", p) if t not in ("", ".", "..")):
         return ""
     if not pm.isabs(p):
         return ""
     return pm.normcase(pm.normpath(p))
 
 
-def datei_wurzeln_lesen(roh, pm=None):
-    """REIN RECHNEND (KB3 dateien): lokale Liste erlaubter Wurzel-Ordner → Tupel normalisierter Pfade. Laufwerks-Wurzel, Windows-/Programm-/
-    System-Ordner, AppData, Chrome-Profile, Helfer-/Bot-Schlüssel fallen still heraus. Kaputt/fehlt → leer (= Zone ohne Ordner tut nichts)."""
+def datei_wurzeln_lesen(roh, pm=None, extra_nie=()):
+    """REIN RECHNEND (KB3 dateien): lokale Liste erlaubter Wurzel-Ordner → Tupel normalisierter Pfade. Laufwerks-Wurzel, C:\\Users und ein
+    Benutzerprofil selbst, Windows-/Programm-/System-Ordner, AppData, Autostart, Chrome-Profile, Bot-/Helfer-Ordner (+ extra_nie, z. B. mt5_ordner)
+    fallen still heraus. Kaputt/fehlt → leer (= Zone ohne Ordner tut nichts)."""
     if not isinstance(roh, (list, tuple)):
         return ()
+    nie = tuple(n for n in (pfad_norm(x, pm) for x in extra_nie or ()) if n)
     aus = []
     for r in roh:
         n = pfad_norm(r, pm)
-        if not n or re.fullmatch(r"[a-z]:\\?|/", n) or _pfad_verboten(n):
+        if not n or re.fullmatch(r"[a-z]:\\?|/", n) or _pfad_verboten(n, nie) or re.fullmatch(r"([a-z]:)?[\\/]users([\\/][^\\/]+)?[\\/]?", n):
             continue
         aus.append(n)
     return tuple(dict.fromkeys(aus))
 
 
-def _pfad_verboten(n):
+def _pfad_verboten(n, extra_nie=()):
     n2 = n.replace("/", "\\")
-    return any(n2 == v or n2.startswith(v + "\\") for v in DATEI_NIE) or any(t in n2 + "\\" or n2.endswith(t) for t in DATEI_NIE_TEILE)
+    nie = tuple(DATEI_NIE) + tuple(x.replace("/", "\\") for x in extra_nie)
+    return any(n2 == v or n2.startswith(v + "\\") for v in nie) or any(t in n2 + "\\" for t in DATEI_NIE_TEILE)
 
 
-def pfad_erlaubt(pfad, wurzeln, pm=None):
+def pfad_erlaubt(pfad, wurzeln, pm=None, extra_nie=()):
     """REIN RECHNEND (KB3 dateien): liegt der Pfad (nach Normalisierung, „..“ aufgelöst) unter einer freigegebenen Wurzel und nicht in einem
-    gesperrten Ordner? → (ok, grund)."""
+    gesperrten Ordner? → (ok, grund). Die Ausführung prüft zusätzlich den ECHTEN Pfad (realpath, Junctions/Links) — datei_ausfuehren."""
     pm = _pm(pm)
     n = pfad_norm(pfad, pm)
     if not n:
-        return False, "Pfad unbrauchbar (leer, relativ, Netzwerk, Datenstrom)"
-    if _pfad_verboten(n):
-        return False, "Pfad in einem gesperrten Ordner (Windows/Programme/System/Profil-Geheimnisse/Helfer)"
+        return False, "Pfad unbrauchbar (leer, relativ, Netzwerk, Datenstrom, Kurzname ~1, Punkt/Leerzeichen am Ende)"
+    if _pfad_verboten(n, extra_nie):
+        return False, "Pfad in einem gesperrten Ordner (Windows/Programme/System/Profil/Autostart/Bot/Helfer)"
     for w in wurzeln or ():
         if n == w or n.startswith(w.rstrip("\\/") + pm.sep):
             return True, ""
     return False, "Pfad liegt in keinem freigegebenen Ordner (datei_wurzeln)"
 
 
-def datei_pruefen(aktion, wurzeln, pm=None):
-    """REIN RECHNEND (KB3 dateien): Datei-Aktion {op, quelle, ziel} → (ok, grund). kopieren: quelle+ziel; entpacken: quelle .zip + ziel-Ordner;
-    ordner_anlegen: ziel; auflisten: quelle (Ordner). Alles nur unter datei_wurzeln."""
+def datei_pruefen(aktion, wurzeln, pm=None, extra_nie=()):
+    """REIN RECHNEND (KB3 dateien): Datei-Aktion {op, quelle, ziel} → (ok, grund). kopieren: Datei mit harmloser Endung → Ordner oder gleichnamige
+    harmlose Datei; entpacken: .zip → Ordner; ordner_anlegen: ziel; auflisten: quelle (Ordner). Alles nur unter datei_wurzeln."""
     a = aktion or {}
     op = str(a.get("op") or "").strip().lower()
     if op not in DATEI_OPS:
         return False, "datei: op ∈ " + "|".join(DATEI_OPS)
     pfade = {"kopieren": ("quelle", "ziel"), "entpacken": ("quelle", "ziel"), "ordner_anlegen": ("ziel",), "auflisten": ("quelle",)}[op]
     for f in pfade:
-        ok, g = pfad_erlaubt(a.get(f), wurzeln, pm)
+        ok, g = pfad_erlaubt(a.get(f), wurzeln, pm, extra_nie)
         if not ok:
             return False, f"datei {op}: {f} — {g}"
-    if op == "entpacken" and not str(a.get("quelle") or "").lower().endswith(".zip"):
+    if op == "entpacken" and not name_harmlos(a.get("quelle"), DATEI_ENDUNGEN_ZIP):
         return False, "datei entpacken: nur .zip"
-    if op == "kopieren" and (DATEI_CODE_ENDUNG.search(str(a.get("ziel") or "")) or DATEI_CODE_ENDUNG.search(str(a.get("quelle") or ""))):
-        return False, "datei kopieren: ausführbare Dateien/Skripte nie (Zone installer)"
+    if op == "kopieren" and not name_harmlos(a.get("quelle"), DATEI_ENDUNGEN_ZIP):
+        return False, "datei kopieren: nur Dateien mit harmloser Endung (" + ", ".join(DATEI_ENDUNGEN_FREI + DATEI_ENDUNGEN_ZIP) + ")"
+    ziel_name = re.split(r"[\\/]", str(a.get("ziel") or "").rstrip("\\/"))[-1]
+    if op in ("kopieren", "entpacken", "ordner_anlegen") and ("." in ziel_name or ziel_name != ziel_name.rstrip(" ")) \
+            and not (op == "kopieren" and name_harmlos(ziel_name, DATEI_ENDUNGEN_ZIP)):
+        return False, f"datei {op}: Ziel-Name {ziel_name[:40]!r} — nur Ordner ohne Punkt bzw. Datei mit harmloser Endung"
     return True, ""
 
 
-def zip_mitglieder_ok(namen, ziel, wurzeln, pm=None):
-    """REIN RECHNEND (KB3): Zip-Slip-Schutz — jeder Eintrag landet unter ziel und in einem freigegebenen Ordner; keine absoluten Pfade/„..“-Ausbrüche.
-    → (ok, grund)."""
+def zip_mitglieder_ok(namen, ziel, wurzeln, pm=None, extra_nie=()):
+    """REIN RECHNEND (KB3): Zip-Slip-Schutz — jeder Eintrag landet unter ziel und in einem freigegebenen Ordner; keine absoluten Pfade/„..“, keine
+    Punkte/Leerzeichen am Namensende, nur harmlose Endungen (Ordner-Einträge enden auf /). → (ok, grund)."""
     pm = _pm(pm)
     for n in namen or ():
         s = str(n).replace("\\", "/")
-        if s.startswith("/") or re.match(r"^[a-zA-Z]:", s) or ".." in s.split("/"):
-            return False, f"Zip-Eintrag {s[:60]!r} zeigt aus dem Ziel heraus"
-        if DATEI_CODE_ENDUNG.search(s):
-            return False, f"Zip-Eintrag {s[:60]!r} ist ausführbar/ein Skript — entpacken erst mit der Zone installer"
-        voll = pm.join(str(ziel), *[t for t in s.split("/") if t])
-        ok, g = pfad_erlaubt(voll, wurzeln, pm)
+        teile = [t for t in s.split("/") if t]
+        if s.startswith("/") or re.match(r"^[a-zA-Z]:", s) or ".." in s.split("/") or any(t != t.rstrip(" .") or ":" in t for t in teile):
+            return False, f"Zip-Eintrag {s[:60]!r} zeigt aus dem Ziel heraus bzw. hat einen unsicheren Namen"
+        if not s.endswith("/") and not name_harmlos(s):
+            return False, f"Zip-Eintrag {s[:60]!r} hat keine harmlose Endung — entpacken erst mit der Zone installer"
+        voll = pm.join(str(ziel), *teile)
+        ok, g = pfad_erlaubt(voll, wurzeln, pm, extra_nie)
         if not ok:
             return False, f"Zip-Eintrag {s[:60]!r}: {g}"
     return True, ""
@@ -892,7 +915,12 @@ def fenster_sperre(titel, prozess, cfg=None, art=None):
 # Prüfer-Auflage zu 4b0bd247 (Vorbereitung Stufe 2): Datei-Dialoge (Speichern/Öffnen/Hochladen) sind gesperrt — dort könnte ein Download landen
 # oder eine Datei hochgeladen werden. Kürzel dateidialog.
 DATEIDIALOG_TITEL = (r"^(speichern unter|save as|speichern|save|öffnen|open|datei öffnen|open file|datei hochladen|file upload|"
-                     r"datei zum hochladen auswählen|choose file to upload|durchsuchen|browse|ordner auswählen|select folder)$",)
+                     r"datei zum hochladen auswählen|choose file to upload|durchsuchen|browse|ordner auswählen|select folder)$",
+                     # KB3-Gegenblick 3: Druck-/Export-/Ordner-Dialoge (Microsoft Print to PDF u. a.) — dieselbe Shell-Ansicht mit Adresszeile
+                     r"^(druckausgabe speichern unter|save print output as|datei speichern|exportieren|export|ordner suchen|browse for folder|"
+                     r"drucken|print|seite einrichten|page setup|datei auswählen|choose file|ordner öffnen|open folder)$",
+                     # Kennung aus windows_io: Dialog-Klasse #32770 mit Shell-Ansicht (SHELLDLL_DefView/DirectUIHWND) — unabhängig vom Titel
+                     r"^\[datei-dialog\]")
 
 
 def dateidialog(titel):

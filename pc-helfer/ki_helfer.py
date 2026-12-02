@@ -136,7 +136,8 @@ def _cfg_aus(c):
     return {"zonen": zonen,
             # KB3 programme: nur Programme aus dieser lokalen Liste (Standard: Editor); dateien: nur unter diesen Wurzel-Ordnern
             "programme": K.programme_lesen(c.get("programme")) if "programme" in zonen else {},
-            "datei_wurzeln": K.datei_wurzeln_lesen(c.get("datei_wurzeln")) if ("dateien" in zonen or "programme" in zonen) else (),
+            "datei_wurzeln": K.datei_wurzeln_lesen(c.get("datei_wurzeln"), None, (c.get("mt5_ordner") or r"C:\mt5-copier",))
+            if ("dateien" in zonen or "programme" in zonen) else (),
             "sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
             "sperr_muster": [str(x) for x in c.get("sperr_muster") or [] if str(x).strip()],
             "sperr_prozesse": [str(x) for x in c.get("sperr_prozesse") or [] if str(x).strip()],
@@ -154,48 +155,99 @@ def _cfg_aus(c):
             "backend": c.get("backend") if str(c.get("backend") or "").startswith(("http://127.0.0.1", "http://localhost")) else BACKEND}
 
 
-def datei_ausfuehren(aktion, wurzeln):
-    """KB3 Zone dateien: Datei-Aktion ausführen (nach helfer_kern.datei_pruefen; Zip-Slip und Code-Endungen geprüft) → kurzer Ergebnistext.
-    kopieren nur einzelne Dateien (keine Ordner, nie überschreiben), entpacken nur .zip ohne ausführbare Einträge, ordner_anlegen, auflisten."""
+def _echt_pruefen(pfad, wurzeln, nie, muss_da_sein=False):
+    """KB3-Gegenblick 2: den ECHTEN Pfad prüfen — realpath (löst Junctions/Symlinks und auf Windows 8.3-Kurznamen auf) noch einmal gegen die Regeln,
+    und kein Teil des Weges darf selbst ein Link/Reparse-Punkt sein."""
+    echt = os.path.realpath(pfad)
+    ok, g = K.pfad_erlaubt(echt, wurzeln, None, nie)
+    if not ok:
+        raise Abbruch("aktion_ungueltig", "echter Pfad: " + g)
+    teil = os.path.abspath(pfad)
+    while True:
+        if os.path.lexists(teil):
+            try:
+                st = os.lstat(teil)
+            except OSError:
+                raise Abbruch("aktion_ungueltig", "Pfad nicht lesbar")
+            if os.path.islink(teil) or (getattr(st, "st_file_attributes", 0) & 0x400):   # FILE_ATTRIBUTE_REPARSE_POINT (Junction)
+                raise Abbruch("aktion_ungueltig", "Pfad enthält einen Link/eine Junction — nie")
+        obere = os.path.dirname(teil)
+        if obere == teil:
+            break
+        teil = obere
+    if muss_da_sein and not os.path.exists(echt):
+        raise Abbruch("aktion_ungueltig", "Pfad gibt es nicht")
+    return echt
+
+
+def datei_ausfuehren(aktion, wurzeln, nie=()):
+    """KB3 Zone dateien (nach helfer_kern.datei_pruefen): Datei-Aktion ausführen → kurzer Ergebnistext. Jeder Pfad zusätzlich über den echten Pfad
+    geprüft (_echt_pruefen). kopieren nur einzelne Dateien mit harmloser Endung, exklusiv angelegt (nie überschreiben, kein Rennen); entpacken je
+    Eintrag selbst (geprüfter Name = geschriebener Name, exklusiv, ≤ 2000 Einträge/500 MB); ordner_anlegen; auflisten (≤ 200 Namen)."""
     import shutil
     import zipfile
-    ok, g = K.datei_pruefen(aktion, wurzeln)
+    ok, g = K.datei_pruefen(aktion, wurzeln, None, nie)
     if not ok:
         raise Abbruch("aktion_ungueltig", g)
     op, q, z = str(aktion.get("op")).strip().lower(), str(aktion.get("quelle") or "").strip().strip('"'), str(aktion.get("ziel") or "").strip().strip('"')
     if op == "auflisten":
+        q = _echt_pruefen(q, wurzeln, nie, True)
         if not os.path.isdir(q):
             raise Abbruch("aktion_ungueltig", "datei auflisten: kein Ordner")
         namen = sorted(os.listdir(q))[:200]
         return "\n".join(n + ("/" if os.path.isdir(os.path.join(q, n)) else "") for n in namen) or "(leer)"
     if op == "ordner_anlegen":
+        obere = os.path.dirname(os.path.abspath(z))
+        if os.path.exists(obere):
+            _echt_pruefen(obere, wurzeln, nie, True)
         os.makedirs(z, exist_ok=True)
+        _echt_pruefen(z, wurzeln, nie, True)
         return f"Ordner da: {os.path.basename(z)}"
     if op == "kopieren":
+        q = _echt_pruefen(q, wurzeln, nie, True)
         if not os.path.isfile(q):
             raise Abbruch("aktion_ungueltig", "datei kopieren: Quelle ist keine Datei (Ordner werden nicht kopiert)")
         ziel = os.path.join(z, os.path.basename(q)) if os.path.isdir(z) else z
-        ok, g = K.pfad_erlaubt(ziel, wurzeln)
-        if not ok or K.DATEI_CODE_ENDUNG.search(ziel):
-            raise Abbruch("aktion_ungueltig", "datei kopieren: Ziel " + (g or "ausführbar"))
-        if os.path.exists(ziel):
+        ok, g = K.pfad_erlaubt(ziel, wurzeln, None, nie)
+        if not ok or not K.name_harmlos(ziel, K.DATEI_ENDUNGEN_ZIP):
+            raise Abbruch("aktion_ungueltig", "datei kopieren: Ziel " + (g or "ohne harmlose Endung"))
+        _echt_pruefen(os.path.dirname(os.path.abspath(ziel)), wurzeln, nie, True)
+        try:
+            with open(q, "rb") as fq, open(ziel, "xb") as fz:   # exklusiv: nie überschreiben, auch keinen toten Link am Ziel beschreiben
+                shutil.copyfileobj(fq, fz)
+        except FileExistsError:
             raise Abbruch("aktion_ungueltig", "datei kopieren: Ziel gibt es schon (nie überschreiben)")
-        shutil.copyfile(q, ziel)
         return f"kopiert: {os.path.basename(q)}"
     if op == "entpacken":
+        q = _echt_pruefen(q, wurzeln, nie, True)
         with zipfile.ZipFile(q) as zf:
-            namen = zf.namelist()
-            ok, g = K.zip_mitglieder_ok(namen, z, wurzeln)
+            infos = zf.infolist()
+            ok, g = K.zip_mitglieder_ok([i.filename for i in infos], z, wurzeln, None, nie)
             if not ok:
                 raise Abbruch("aktion_ungueltig", "datei entpacken: " + g)
-            if len(namen) > 2000 or sum(i.file_size for i in zf.infolist()) > 500 * 1024 * 1024:
+            if len(infos) > 2000 or sum(i.file_size for i in infos) > 500 * 1024 * 1024:
                 raise Abbruch("aktion_ungueltig", "datei entpacken: zu groß (> 2000 Einträge / 500 MB)")
+            if any((i.external_attr >> 16) & 0o170000 == 0o120000 for i in infos):
+                raise Abbruch("aktion_ungueltig", "datei entpacken: Zip enthält Links — nie")
             os.makedirs(z, exist_ok=True)
-            for n in namen:
-                if os.path.exists(os.path.join(z, *[t for t in n.replace("\\", "/").split("/") if t])) and not n.endswith("/"):
-                    raise Abbruch("aktion_ungueltig", f"datei entpacken: {n[:60]} gibt es schon (nie überschreiben)")
-            zf.extractall(z)
-        return f"entpackt: {len(namen)} Einträge"
+            _echt_pruefen(z, wurzeln, nie, True)
+            n_ = 0
+            for i in infos:
+                teile = [t_ for t_ in i.filename.replace("\\", "/").split("/") if t_]
+                ziel = os.path.join(z, *teile)
+                if i.filename.endswith("/"):
+                    os.makedirs(ziel, exist_ok=True)
+                    _echt_pruefen(ziel, wurzeln, nie, True)
+                    continue
+                os.makedirs(os.path.dirname(ziel), exist_ok=True)
+                _echt_pruefen(os.path.dirname(ziel), wurzeln, nie, True)
+                try:
+                    with zf.open(i) as fq, open(ziel, "xb") as fz:
+                        shutil.copyfileobj(fq, fz)
+                except FileExistsError:
+                    raise Abbruch("aktion_ungueltig", f"datei entpacken: {i.filename[:60]} gibt es schon (nie überschreiben)")
+                n_ += 1
+        return f"entpackt: {n_} Dateien"
     raise Abbruch("aktion_ungueltig", "datei: unbekannte op")
 
 
@@ -379,6 +431,8 @@ class Helfer:
                 raise Abbruch("aktion_nicht_erlaubt", "Zone programme ist auf diesem PC nicht offen")
             try:
                 befehl = K.programm_befehl(aktion.get("name"), aktion.get("datei"), self.cfg.get("programme"), self.cfg.get("datei_wurzeln"))
+                if len(befehl) > 1:   # Datei-Argument: echten Pfad prüfen (Junction/Kurzname)
+                    befehl[1] = _echt_pruefen(befehl[1], self.cfg.get("datei_wurzeln"), (self.cfg.get("mt5_ordner") or r"C:\mt5-copier",), True)
             except ValueError as e:
                 raise Abbruch("aktion_ungueltig", str(e))
             self._handels_pruefen()
@@ -388,7 +442,7 @@ class Helfer:
         if typ == "datei":   # KB3 dateien: nur unter datei_wurzeln, nie ausführbaren Code schreiben
             if "dateien" not in (self.cfg.get("zonen") or ()):
                 raise Abbruch("aktion_nicht_erlaubt", "Zone dateien ist auf diesem PC nicht offen")
-            self._text = datei_ausfuehren(aktion, self.cfg.get("datei_wurzeln"))
+            self._text = datei_ausfuehren(aktion, self.cfg.get("datei_wurzeln"), (self.cfg.get("mt5_ordner") or r"C:\mt5-copier",))
             return
         if typ == "tippen":
             for i, c in enumerate(aktion["text"]):
@@ -455,7 +509,7 @@ class Helfer:
                 "zonen": list(self.cfg.get("zonen") or K.STANDARD_ZONEN), "programme": sorted((self.cfg.get("programme") or {}).keys()),
                 "programm_prozesse": sorted({K.os_basis(p) for p in (self.cfg.get("programme") or {}).values()})}
         if ok and getattr(self, "_text", ""):
-            body["text"] = str(self._text)[:3000]   # KB3: Ergebnis von datei auflisten/programm_starten
+            body["ergebnis_text"] = str(self._text)[:3000]   # KB3: Ergebnis von datei auflisten/programm_starten (eigenes Feld, nicht „text“ = Bildschirm)
         if mit_foto:
             try:
                 self.schlaf(K.gestreut(K.NACH_AKTION_S, self.rnd))
