@@ -816,6 +816,106 @@ def payout_treffer(a, anwenden=False):
         return None
 
 
+# ── FI7 Stufe 4 (02.12.2026): Liste „Payout fehlt“ ───────────────────────────────────────────────────────────────────────────────
+# Payouts der Bank-Firmen (payout_wege 'bank'), angefragt vor ≥ N Tagen, ohne Bank-Eingang. Rot („fehlt“) NUR, wenn gelesene Auszüge der
+# Konto-Zahlungsmittel der ID den Zeitraum Anfrage … +N Tage lückenlos abdecken und kein Kandidat gefunden wurde — sonst nie falscher Alarm:
+# Kandidat da → „vorschlag“, Zeitraum nicht abgedeckt → „auszug_fehlt“ (grau), kein Konto-Zahlungsmittel → „kein_konto“.
+PAYOUT_FEHLT_TAGE = 10
+
+
+def _abgedeckt(spannen, von, bis):
+    """spannen = [(von, bis)] als JJJJ-MM-TT; True, wenn [von, bis] lückenlos drin liegt (aneinanderstoßende Auszüge zählen zusammen)."""
+    v, b = _tag(von), _tag(bis)
+    for s_von, s_bis in sorted((_tag(x), _tag(y)) for x, y in spannen if x and y):
+        if s_von > v:
+            return False
+        if s_bis >= v:
+            v = s_bis + timedelta(days=1)
+        if v > b:
+            return True
+    return v > b
+
+
+def payout_fehlt_liste(payouts, wege, spannen_je_uid, kandidaten_je_pid, konto_uids, heute, tage=PAYOUT_FEHLT_TAGE):
+    """REIN RECHNEND (Selbsttest), FI7 Stufe 4. payouts = pending_payouts (user_id, account_firm, amount, currency, status, requested_at,
+    received_at, bank_angekommen_at), spannen_je_uid = {uid: [(von, bis)]} gelesener Auszüge, kandidaten_je_pid = {pid: [treffer]} aus
+    payout_suche, konto_uids = IDs mit Konto-Zahlungsmittel. → [{id, user_id, firma, konto, betrag, waehrung, status, angefragt_am,
+    erhalten_am, tage, ampel: fehlt|vorschlag|auszug_fehlt|kein_konto, aktuell_bis, vorschlaege}] — rot zuerst, dann älteste."""
+    h = _tag(str(heute)[:10])
+    rang = {"fehlt": 0, "vorschlag": 1, "auszug_fehlt": 2, "kein_konto": 3}
+    out = []
+    for p in payouts or []:
+        if (wege or {}).get(str(p.get("account_firm") or "").strip()) != "bank" or p.get("status") not in PAYOUT_SUCH_STATUS \
+                or p.get("bank_angekommen_at"):
+            continue
+        an = _anfrage_tag(p)
+        if not an:
+            continue
+        alt = (h - _tag(an)).days
+        if alt < tage:
+            continue
+        uid = str(p.get("user_id") or "")
+        sp = (spannen_je_uid or {}).get(uid) or []
+        kand = (kandidaten_je_pid or {}).get(str(p["id"])) or []
+        if uid not in (konto_uids or set()):
+            ampel = "kein_konto"
+        elif kand:
+            ampel = "vorschlag"
+        elif _abgedeckt(sp, an, (_tag(an) + timedelta(days=tage)).isoformat()):
+            ampel = "fehlt"
+        else:
+            ampel = "auszug_fehlt"
+        out.append({"id": str(p["id"]), "user_id": uid, "firma": p.get("account_firm") or "", "konto": p.get("account_name") or "",
+                    "betrag": abs(float(K._num(p.get("amount")))), "waehrung": str(p.get("currency") or "EUR").upper(),
+                    "status": p.get("status"), "angefragt_am": an, "erhalten_am": str(p.get("received_at") or "")[:10] or None,
+                    "tage": alt, "ampel": ampel, "aktuell_bis": max((str(y)[:10] for _, y in sp if y), default=None), "vorschlaege": kand})
+    out.sort(key=lambda x: (rang[x["ampel"]], x["angefragt_am"], x["id"]))
+    return out
+
+
+def payout_fehlt_lesen(uids, heute=None, tage=PAYOUT_FEHLT_TAGE):
+    """IO zu payout_fehlt_liste für eine Menge IDs. → (liste, eingang {uid: [{zahlungsmittel_id, name}]})."""
+    heute = heute or datetime.now(timezone.utc).date().isoformat()
+    uids = sorted({str(u) for u in uids or []})
+    if not uids:
+        return [], {}
+    wege = _payout_wege_lesen()
+    bank_firmen = [f for f, w in wege.items() if w == "bank"]
+    if not bank_firmen:
+        return [], {}
+    payouts = A["_sb_all"]("pending_payouts", {"select": "id,user_id,account_firm,account_name,amount,currency,status,requested_at,created_at,"
+                                                         "received_at,bank_angekommen_at,bank_zahlungsmittel_id",
+                                               "user_id": K._in(uids), "status": "in.(" + ",".join(PAYOUT_SUCH_STATUS) + ")",
+                                               "bank_angekommen_at": "is.null",
+                                               "account_firm": "in.(" + ",".join('"' + f.replace('"', '') + '"' for f in bank_firmen) + ")",
+                                               "order": "id.asc"}) or []
+    zms = A["_sb_all"]("zahlungsmittel", {"select": "id,user_id,name,bank_konto_id,aktiv", "user_id": K._in(uids),
+                                          "bank_konto_id": "not.is.null", "order": "id.asc"}) or []
+    zms = [z for z in zms if z.get("aktiv") is not False]
+    eingang = {}
+    for z in zms:
+        eingang.setdefault(str(z["user_id"]), []).append({"zahlungsmittel_id": str(z["id"]), "name": z.get("name") or ""})
+    konto_uid = {str(z["bank_konto_id"]): str(z["user_id"]) for z in zms}
+    spannen, kand = {}, {}
+    offen = [p for p in payouts if _anfrage_tag(p)]
+    if konto_uid and offen:
+        ab = min(_anfrage_tag(p) for p in offen)
+        auszuege = A["_sb_all"]("bank_auszuege", {"select": "id,konto_id,status,von,bis,waehrung,zeilen,teile",
+                                                  "konto_id": K._in(list(konto_uid)), "status": "eq.gelesen", "order": "id.asc"}) or []
+        for a in auszuege:
+            uid = konto_uid.get(str(a.get("konto_id")))
+            if not uid:
+                continue
+            for t in auszug_teile_je_waehrung(a, None):
+                spannen.setdefault(uid, []).append((t.get("von") or a.get("von"), t.get("bis") or a.get("bis")))
+            if str(a.get("bis") or "")[:10] < ab:
+                continue                         # endet vor der ältesten offenen Anfrage → kann keinen Eingang enthalten
+            erg = payout_treffer(a) or {}
+            for t in (erg.get("auto") or []) + (erg.get("vorschlaege") or []):
+                kand.setdefault(t["pending_id"], []).append(t)
+    return payout_fehlt_liste(payouts, wege, spannen, kand, set(eingang), heute, tage), eingang
+
+
 def faellig(letzter, heute=None):
     """Tage seit dem letzten Auszug (Ende des Zeitraums, sonst Upload-Tag); fällig ab FAELLIG_TAGE. Kein Auszug → None (keine Erinnerung)."""
     if not letzter:
@@ -1287,3 +1387,38 @@ def registrieren(app, ns, bank_app):
             return jsonify({"ok": True, "anzahl": len(neue), "payout_tag": len(payout_tag)})
         except Exception as e:
             return _fehler("uebernehmen", e)
+
+    @app.route("/admin/zahlungsmittel/payout-fehlt", methods=["GET", "OPTIONS"])
+    def admin_zahlungsmittel_payout_fehlt():
+        """FI7 Stufe 4: ?gruppe=<id>|user_id=<id>[&tage=10] → {ok, gruppe, tage, stand, payouts:[…payout_fehlt_liste…], eingang:{uid:[…]},
+        namen:{uid: name}, anzahl:{fehlt, vorschlag, auszug_fehlt, kein_konto}}. Gate wie /admin/zahlungsmittel (Gruppe des Besitzers)."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        try:
+            try:
+                tage = max(1, min(90, int(request.args.get("tage") or PAYOUT_FEHLT_TAGE)))
+            except ValueError:
+                tage = PAYOUT_FEHLT_TAGE
+            uid_f = K._uuid(request.args.get("user_id"))
+            if uid_f:
+                gid = B._uid_gruppe(uid_f)
+                if not gid or not K._darf(erlaubt, gid):
+                    return jsonify({"ok": False, "error": "ID nicht freigegeben"}), 403
+                uids = {uid_f}
+            else:
+                gid = B._gruppe_waehlen(B._gruppen(erlaubt), K._uuid(request.args.get("gruppe")))
+                if not gid:
+                    return jsonify({"ok": False, "error": "Keine Gruppe freigegeben"}), 403
+                uids = B._mitglieder(gid)
+            liste, eingang = payout_fehlt_lesen(uids, tage=tage)
+            namen = K._id_namen({p["user_id"] for p in liste}) if liste else {}
+            for p in liste:
+                p["person"] = namen.get(p["user_id"]) or p["user_id"][:8]
+            anzahl = {k: sum(1 for p in liste if p["ampel"] == k) for k in ("fehlt", "vorschlag", "auszug_fehlt", "kein_konto")}
+            return jsonify({"ok": True, "gruppe": gid, "tage": tage, "stand": datetime.now(timezone.utc).date().isoformat(),
+                            "payouts": liste, "eingang": eingang, "namen": namen, "anzahl": anzahl})
+        except Exception as e:
+            return _fehler("payout-fehlt", e)
