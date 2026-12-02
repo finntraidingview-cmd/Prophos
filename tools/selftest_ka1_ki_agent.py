@@ -288,6 +288,23 @@ check(r9.status_code == 200 and erg9["agent_fenster"] is True and erg9["fenster_
       "Helfer meldet ohne pc_id (PC aus dem Schlüssel); fenster_art ki_browser → agent_fenster True; foto_b64 für den Kopf")
 check(erg9["status"] == "fehler" and erg9["code"] == "mensch_am_pc" and erg9["foto_mass"] == {"b": 1280, "h": 720} and erg9["foto"] == PNG and erg9["foto_typ"] == "png",
       "code (Abbruch-Grund), Foto-Maße und -Typ kommen beim Kopf an, status fehler")
+# KA5 (Gegenblick: Feld ging in der Route verloren): browser_erlaubt des Helfers kommt beim Kopf an — nur echtes True zählt
+for wert, soll in ((True, True), ("true", False), (None, False)):
+    erg10 = {}
+    t10 = threading.Thread(target=lambda: erg10.update(K.ki_schritt_anlegen(au["id"], {"typ": "foto"}, "ka5", zeitlimit_s=10, takt_s=0.05)))
+    t10.start()
+    for _ in range(100):
+        st, d10 = abholen()
+        if d10.get("schritt"):
+            break
+        time.sleep(0.05)
+    r10 = C.post("/ki/helfer/melden", json={"schritt_id": d10["schritt"]["id"], "ok": True, "foto_b64": base64.b64encode(PNG).decode(), "foto_typ": "png",
+                                            "fenster": "Tradeify — Chrome", "prozess": "chrome.exe", "fenster_ziel": "Tradeify — Chrome", "prozess_ziel": "chrome.exe",
+                                            "fenster_art": "browser_fremd", "ziel_art": "browser_fremd", "agent_fenster": False, "browser_erlaubt": wert,
+                                            "adresse": "app.tradeify.co/dashboard", "fokus": "", "foto": {"b": 1280, "h": 720}}, headers=H)
+    t10.join(5)
+    check(r10.status_code == 200 and erg10.get("browser_erlaubt") is soll and erg10.get("fenster_art") == "browser_fremd" and erg10.get("agent_fenster") is False
+          and erg10.get("adresse") == "app.tradeify.co/dashboard", f"KA5: browser_erlaubt {wert!r} → beim Kopf {soll} (Route + ki_speicher)")
 # Ungültige Aktion legt keinen Schritt an
 n0 = len(DB["ki_schritte"])
 check(K.ki_schritt_anlegen(au["id"], {"typ": "format c:"})["ok"] is False and len(DB["ki_schritte"]) == n0, "ungültige Aktion → kein Schritt")

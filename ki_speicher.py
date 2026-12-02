@@ -242,7 +242,8 @@ def ki_auftrag_status(auftrag_id, status, ergebnis=None, merkzettel=None, wartet
     return z[0] if z else None
 
 
-LAGE_FELDER = ("fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "text", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse")   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
+LAGE_FELDER = ("fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "text", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse",
+               "browser_erlaubt")   # KA5 (Helfer 0.6.0): normales Chrome lokal freigegeben — der Kopf greift dort nur damit ein   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
 
 
 def _antwort(status, sid=None, nr=None, erg=None, foto=None, fehler=""):

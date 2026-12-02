@@ -210,6 +210,31 @@ def browser_fenster():
     return out
 
 
+def _fenster_profil(hwnd):
+    """KA5: Chrome-Profil-Verzeichnis eines Fensters aus PKEY_AppUserModel_RelaunchCommand (wie order_bot._fenster_profil, pywin32). '' = nicht lesbar."""
+    try:
+        import pywintypes
+        from win32com.propsys import propsys
+        fmt = pywintypes.IID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
+        store = propsys.SHGetPropertyStoreForWindow(int(hwnd), propsys.IID_IPropertyStore)
+        return K.chrome_profil_aus_befehl(str(store.GetValue((fmt, 2)).GetValue() or ""))
+    except Exception:
+        return ""
+
+
+def kennung_vorn():
+    """KA5: (Fenster-Kennung, Chrome-Profil) des Vordergrundfensters."""
+    h = u32.GetForegroundWindow()
+    return (int(h) if h else None), (_fenster_profil(h) if h else "")
+
+
+def kennung_bei(px, py):
+    """KA5: (Fenster-Kennung des Wurzelfensters unter dem Punkt, Chrome-Profil)."""
+    h = u32.WindowFromPoint(wt.POINT(int(px), int(py)))
+    r = u32.GetAncestor(h, 2) if h else None
+    return (int(r) if r else None), (_fenster_profil(r) if r else "")
+
+
 def titel_vorn():
     return _titel(u32.GetForegroundWindow())
 
@@ -368,13 +393,14 @@ def fokus_art():
 _ADRESSLEISTE = re.compile(r"adress|address|suchleiste|search bar|omnibox", re.I)
 
 
-def adresse_ki_chrome():
-    """KA3d: Adresse des aktiven Tabs — NUR wenn das Vordergrundfenster das eigene KI-Chrome ist. Über UI Automation (Bedienhilfen-
+def adresse_browser(arten=("ki_browser",)):
+    """KA3d/KA5: Adresse des aktiven Tabs — NUR wenn das Vordergrundfenster eine der Browser-Arten ist (Standard das eigene KI-Chrome; KA5 auch
+    das lokal freigegebene normale Chrome, nie Puls-Chrome). Über UI Automation (Bedienhilfen-
     Schnittstelle) das Eingabefeld der Adressleiste des Fensters (Name „Adress- und Suchleiste“ / „Address and search bar“) und dessen
     Wert. Kein Debug-Port, keine Erweiterung. Nicht erkennbar → '' (der Kopf geht dann auf braucht_finn)."""
     try:
         hwnd = u32.GetForegroundWindow()
-        if _fenster_info(hwnd)[2] != "ki_browser":
+        if _fenster_info(hwnd)[2] not in tuple(a for a in arten if a in ("ki_browser", "browser_fremd")):
             return ""
         if _UIA["obj"] is None:
             passwortfeld_im_fokus()                                    # legt das UIA-Objekt an, falls comtypes da ist
@@ -533,9 +559,10 @@ def ki_chrome_einstellungen_setzen():
     os.replace(pfad + ".neu", pfad)
 
 
-def url_oeffnen(url):
-    """S3: NIE os.startfile (könnte im Puls-Chrome landen). Eigenes Chrome-Profil %LOCALAPPDATA%\\Prophos\\ki-chrome, neues Fenster,
-    ohne Debug-Port. Adresse vorher von helfer_kern.url_erlaubt geprüft."""
+def url_oeffnen(url, ziel="ki_browser", profil=""):
+    """S3: NIE os.startfile (könnte im Puls-Chrome landen). Standard: eigenes Chrome-Profil %LOCALAPPDATA%\\Prophos\\ki-chrome, neues Fenster,
+    ohne Debug-Port. KA5: ziel browser_fremd (nur per lokaler Einstellung) = normales Chrome-Profil des Benutzers, neuer Tab — Befehl aus
+    helfer_kern.url_befehl (nie Puls-Profil, nie Debug-Port). Adresse vorher von helfer_kern.url_erlaubt geprüft."""
     import subprocess
     ok, grund = K.url_erlaubt(url)
     if not ok:
@@ -543,9 +570,11 @@ def url_oeffnen(url):
     exe = chrome_pfad()
     if not exe:
         raise RuntimeError("Google Chrome nicht gefunden — url_oeffnen geht nur im eigenen KI-Chrome")
-    os.makedirs(KI_CHROME_PROFIL, exist_ok=True)
-    ki_chrome_einstellungen_setzen()
-    subprocess.Popen([exe, "--user-data-dir=" + KI_CHROME_PROFIL, "--no-first-run", "--new-window", url], close_fds=True)
+    befehl = K.url_befehl(exe, url, ziel, KI_CHROME_PROFIL, profil)
+    if ziel == "ki_browser":
+        os.makedirs(KI_CHROME_PROFIL, exist_ok=True)
+        ki_chrome_einstellungen_setzen()
+    subprocess.Popen(befehl, close_fds=True)
 
 
 def konsolen_titel(text):

@@ -92,18 +92,50 @@ def zugang_lesen(mt5_ordner):
     return pc, tok
 
 
-def cfg_lesen(ordner):
-    """ki_helfer_config.json (optional): Sperrliste und gesperrte Tasten nur ERWEITERN; mt5_ordner/backend."""
+def _json_datei(pfad):
     try:
-        with open(os.path.join(ordner, "ki_helfer_config.json"), "r", encoding="utf-8") as f:
-            c = json.load(f) or {}
+        with open(pfad, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
-        c = {}
+        return {}
+
+
+def browser_cfg_ergaenzen(cfg, mt5_cfg, local_state):
+    """KA5: Freigabe des normalen Chrome fertig bauen (helfer_kern.browser_freigabe_bauen) — chrome_profil, Tabu-Profile, Hinweis fürs Log."""
+    profile = {}
+    try:
+        profile = {str(d): str((v or {}).get("name") or "") for d, v in ((local_state or {}).get("profile") or {}).get("info_cache", {}).items()}
+    except Exception:
+        profile = {}
+    e, p, tabu, hinweis = K.browser_freigabe_bauen(cfg.pop("_erlaubte_browser_roh", None), cfg.pop("_chrome_profil_roh", None), mt5_cfg, profile)
+    cfg.update(erlaubte_browser=e, chrome_profil=p, chrome_tabu=tabu, browser_hinweis=hinweis)
+    return cfg
+
+
+def cfg_lesen(ordner):
+    """ki_helfer_config.json (optional): Sperrliste und gesperrte Tasten nur ERWEITERN; mt5_ordner/backend; KA5 erlaubte_browser + chrome_profil."""
+    c = _cfg_roh(ordner)
+    cfg = _cfg_aus(c)
+    return browser_cfg_ergaenzen(cfg, _json_datei(os.path.join(cfg["mt5_ordner"], "config.json")),
+                                 _json_datei(os.path.join(os.environ.get("LOCALAPPDATA") or "", "Google", "Chrome", "User Data", "Local State")))
+
+
+def _cfg_roh(ordner):
+    return _json_datei(os.path.join(ordner, "ki_helfer_config.json"))
+
+
+def _cfg_aus(c):
+    """Werte aus der Datei (ohne KA5-Fertigbau)."""
     return {"sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
             "sperr_muster": [str(x) for x in c.get("sperr_muster") or [] if str(x).strip()],
             "sperr_prozesse": [str(x) for x in c.get("sperr_prozesse") or [] if str(x).strip()],
             # KA3e: Erlaubnisliste der Aktions-Typen NUR aus dieser lokalen Datei (das Backend kann sie nicht aufweiten); Standard Version 0/Probe
             "erlaubte_aktionen": K.erlaubte_aktionen_lesen(c.get("erlaubte_aktionen")),
+            # KA5: Browser-Freigabe NUR aus dieser lokalen Datei (Standard nur KI-Chrome; "browser_fremd" = normales Chrome des Benutzers, nur mit
+            # chrome_profil, nie Puls-/Reader-Profil) — unten in cfg_lesen fertig gebaut
+            "erlaubte_browser": K.erlaubte_browser_lesen(c.get("erlaubte_browser")), "_erlaubte_browser_roh": c.get("erlaubte_browser"),
+            "_chrome_profil_roh": c.get("chrome_profil"),
             "gesperrte_tasten": list(K.GESPERRTE_TASTEN_FEST) + [str(x) for x in c.get("gesperrte_tasten") or [] if str(x).strip()],
             "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier",
             # Prüfer-Hinweis 6: der PC-Schlüssel geht nur an Railway oder an eine LOKALE Attrappe — nie an eine andere https-Adresse aus der Datei
@@ -188,10 +220,14 @@ class Helfer:
         if typ not in ("foto", "warten"):
             l["puls_laeuft"], l["puls_grund"] = self.io.puls_laeuft()
             l["titel_vorn"], l["prozess_vorn"], l["art_vorn"] = self.io.fenster_vorn()
+            if l["art_vorn"] == "browser_fremd":   # KA5: Fenster-Kennung, Profil und Adresse des aktiven Tabs im normalen Chrome
+                l["hwnd_vorn"], l["profil_vorn"] = self._kennung_vorn()
+                l["adresse_vorn"] = self._adresse(("browser_fremd",))
             if typ in K.MIT_KOORDINATEN and self.foto and self.bild:
                 try:
                     px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
                     l["titel_ziel"], l["prozess_ziel"], l["art_ziel"] = self.io.fenster_bei(px, py)
+                    l["hwnd_ziel"] = self._kennung_bei(px, py)[0]
                 except (ValueError, KeyError):
                     pass
             if typ in ("tippen", "taste"):
@@ -209,9 +245,17 @@ class Helfer:
         if not str(tv or "").strip() and not str(pv or "").strip():
             raise Abbruch("fenster_unbekannt", "Vordergrundfenster nicht feststellbar — nichts geklickt/getippt")
         code, g = K.fenster_sperre(tv, pv, self.cfg, av)
+        az = None
         if not code and px is not None:
             tz, pz, az = self.io.fenster_bei(px, py)
             code, g = K.fenster_sperre(tz, pz, self.cfg, az)
+        if not code and "browser_fremd" in (av, az):                   # KA5: normales Chrome — Fenster, Profil, Adresse unmittelbar vor der Eingabe
+            hv, pv_ = self._kennung_vorn()
+            g = K.fremd_fenster_sperre({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_,
+                                        "hwnd_ziel": self._kennung_bei(px, py)[0] if px is not None else None,
+                                        "adresse_vorn": self._adresse(("browser_fremd",))}, self.cfg)
+            if g:
+                code = "handelsfenster"
         if code:                                                        # handelsfenster | shell | system | dateidialog
             raise Abbruch(code, g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
         if passwort:
@@ -265,7 +309,7 @@ class Helfer:
             return
         if typ == "url_oeffnen":
             self._handels_pruefen()
-            self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")))
+            self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")), K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("chrome_profil") or "")
             return
         if typ == "tippen":
             for i, c in enumerate(aktion["text"]):
@@ -356,13 +400,39 @@ class Helfer:
         # KA3d (Pflicht des Kopfs im Browser): agent_fenster nur True, wenn vorn UND unter dem Ziel das eigene KI-Chrome liegt;
         # adresse = Adressleiste des KI-Chrome (sonst ''). Unklar → False bzw. '' — der Kopf entscheidet fail-closed.
         body["agent_fenster"] = K.agent_fenster_wert(body.get("fenster_art"), body.get("ziel_art"))
-        try:
-            body["adresse"] = K.adresse_bereinigen(self.io.adresse()) if body["agent_fenster"] else ""
-        except Exception:
-            body["adresse"] = ""
+        # KA5: browser_erlaubt = vorn UND unter dem Ziel ein lokal freigegebenes Browser-Fenster (KI-Chrome oder, per Einstellung, normales Chrome)
+        body["browser_erlaubt"] = K.browser_freigabe_wert(body.get("fenster_art"), body.get("prozess"), body.get("ziel_art"), body.get("prozess_ziel"),
+                                                          self.cfg.get("erlaubte_browser") or K.STANDARD_BROWSER)
+        body["adresse"] = self._adresse(("ki_browser", "browser_fremd")) if (body["agent_fenster"] or body["browser_erlaubt"]) else ""
+        if body["browser_erlaubt"] and body.get("fenster_art") == "browser_fremd":   # Gegenblick 2/3: nur wenn Fenster, Profil und Adresse passen
+            hv, pv_ = self._kennung_vorn()
+            pz = self._ziel or self.io.cursor()
+            if K.fremd_fenster_sperre({"art_vorn": "browser_fremd", "art_ziel": body.get("ziel_art"), "hwnd_vorn": hv, "profil_vorn": pv_,
+                                       "hwnd_ziel": self._kennung_bei(*pz)[0], "adresse_vorn": body["adresse"]}, self.cfg):
+                body["browser_erlaubt"] = False
         antwort = self.netz.post("/ki/helfer/melden", body)
         self._frei_merken(antwort)
         return antwort
+
+    def _kennung_vorn(self):
+        """KA5: (Fenster-Kennung, Chrome-Profil) des Vordergrundfensters; Fehler → (None, '')."""
+        try:
+            return self.io.kennung_vorn()
+        except Exception:
+            return None, ""
+
+    def _kennung_bei(self, px, py):
+        try:
+            return self.io.kennung_bei(px, py)
+        except Exception:
+            return None, ""
+
+    def _adresse(self, arten):
+        """Adresse des aktiven Tabs, nur wenn das Vordergrundfenster eine dieser Browser-Arten ist; Fehler/unlesbar → ''."""
+        try:
+            return K.adresse_bereinigen(self.io.adresse(arten))
+        except Exception:
+            return ""
 
     def _frei_merken(self, antwort):
         self.frei = (antwort or {}).get("frei") is True
@@ -499,7 +569,7 @@ class WindowsIO:
     def fenster_vorn(self): return self.W.fenster_vorn()
     def fenster_bei(self, x, y): return self.W.fenster_bei(x, y)
     def fokus_art(self): return self.W.fokus_art()
-    def adresse(self): return self.W.adresse_ki_chrome()
+    def adresse(self, arten=("ki_browser",)): return self.W.adresse_browser(arten)
     def browser_fenster(self): return self.W.browser_fenster()
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
@@ -512,7 +582,9 @@ class WindowsIO:
     def taste_unten_oben(self, vk, unten): self.W.taste_unten_oben(vk, unten)
     def zeichen(self, c): self.W.zeichen(c)
     def rad(self, m): self.W.rad(m)
-    def url_oeffnen(self, u): self.W.url_oeffnen(u)
+    def url_oeffnen(self, u, ziel="ki_browser", profil=""): self.W.url_oeffnen(u, ziel, profil)
+    def kennung_vorn(self): return self.W.kennung_vorn()
+    def kennung_bei(self, x, y): return self.W.kennung_bei(x, y)
     def mensch_at(self): return self.wache.mensch_at
     def not_aus(self): return self.wache.not_aus
     def konsolen_titel(self, t): self.W.konsolen_titel(t)
@@ -590,7 +662,8 @@ def main(argv=None):
     io = WindowsIO(cfg["mt5_ordner"])
     netz = Netz(a.backend or cfg["backend"], tok)
     h = Helfer(io, netz, pc, cfg, log, HIER)
-    log(f"KI-Helfer {K.VERSION} startet · PC {pc} · DPI {io.dpi} · Bildschirm {io.bildschirm()} · erlaubt: {', '.join(cfg['erlaubte_aktionen'])}")
+    log(f"KI-Helfer {K.VERSION} startet · PC {pc} · DPI {io.dpi} · Bildschirm {io.bildschirm()} · erlaubt: {', '.join(cfg['erlaubte_aktionen'])} · Browser: {', '.join(cfg['erlaubte_browser'])}"
+        + (f" ({cfg['browser_hinweis']})" if cfg.get("browser_hinweis") else ""))
     faden = threading.Thread(target=h.lauf, name="helfer", daemon=True)
     faden.start()
     if a.ohne_fenster:

@@ -113,6 +113,15 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
   - Damit lassen sich weitere gesperrte Fenstertitel, Programme und Tasten **hinzufügen**. Die festen Sperren kann man damit nicht abschalten.
   - `erlaubte_aktionen` legt fest, welche Aktions-Typen der Helfer überhaupt ausführt. Fehlt der Eintrag, gilt der Standard ohne Tippen, Tasten und Rechtsklick.
   - Welche Aktionen gerade erlaubt sind, steht in der ersten Log-Zeile beim Start.
+  - `erlaubte_browser` (ab 0.6.0) legt fest, in welchen Browser-Fenstern der Helfer klicken darf. Fehlt der Eintrag, gilt nur das eigene KI-Chrome (ohne Firmen-Logins).
+    Mit `{"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2"}` darf er auch im **normalen Chrome** des Benutzers klicken und scrollen, dort sind die Firmen angemeldet.
+    `chrome_profil` ist Pflicht: das Chrome-Profil mit den Firmen-Logins (Verzeichnis wie „Default“/„Profile 2“ oder der Anzeigename). Nur Fenster dieses Profils sind frei.
+    Nie frei sind die Profile von Puls und TV-Reader (`tv_chrome_profil`/`tv_reader_profil` aus der config.json des Bots). Ohne `tv_chrome_profil` gilt „Default“ als Puls-Profil.
+    Adressen öffnet er dann in diesem Profil (neuer Tab). Das gilt nur für Chrome, nicht für Edge oder Firefox.
+    Geklickt wird nur, wenn das Fenster unter dem Mauspunkt dasselbe ist wie vorn. Kassen-, Login-, Reset- und Auszahlungsseiten bleiben gesperrt, ebenso chrome://-Seiten und lokale Adressen.
+    Immer gesperrt bleiben: das Puls-Chrome, Tabs mit TradingView, Tradovate, TopstepX und anderen Handels-Seiten, ein Tab mit unlesbarer Adresse, MT5, Konsolen und Systemfenster.
+    Tippen bleibt aus, solange `erlaubte_aktionen` es nicht erlaubt. Prophos kann diese Einstellung nicht aus der Ferne ändern, nur die Datei am PC.
+  - Welche Browser erlaubt sind, steht ebenfalls in der ersten Log-Zeile.
 - Jede Verweigerung meldet ein Kürzel (z. B. `shell`, `system`, `taste_gesperrt`, `aktion_nicht_erlaubt`, `handelsfenster`, `puls`, `mensch`). Die vollständige Liste steht in `helfer_kern.py` unter `VERWEIGERUNG`.
 
 ## 6. Bekannte Lücken (Stand 0.4.1)

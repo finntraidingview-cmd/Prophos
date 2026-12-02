@@ -89,8 +89,16 @@ def helfer_meldung(lage, ok=True, code="", fehler=""):
          "foto_typ": "png", "foto": {"b": 1280, "h": 800},
          "fenster": lage.get("fenster", "Tradeify — Dashboard"), "prozess": lage.get("prozess", "chrome.exe"), "fenster_art": art_v,
          "fenster_ziel": lage.get("fenster_ziel", "Tradeify — Dashboard"), "prozess_ziel": lage.get("prozess_ziel", "chrome.exe"), "ziel_art": art_z,
-         "fokus": lage.get("fokus", "edit"), "agent_fenster": af,
-         "adresse": HK.adresse_bereinigen(lage.get("adresse", "app.tradeify.co/dashboard")) if af else ""}
+         "fokus": lage.get("fokus", "edit"), "agent_fenster": af}
+    # KA5 (Helfer 0.6.0): browser_erlaubt nach der LOKALEN Einstellung erlaubte_browser (Standard nur KI-Chrome); adresse auch im freigegebenen Chrome
+    b["browser_erlaubt"] = HK.browser_freigabe_wert(art_v, b["prozess"], art_z, b["prozess_ziel"], lage.get("erlaubte_browser", HK.STANDARD_BROWSER))
+    b["adresse"] = HK.adresse_bereinigen(lage.get("adresse", "app.tradeify.co/dashboard")) if (af or b["browser_erlaubt"]) else ""
+    if b["browser_erlaubt"] and art_v == "browser_fremd":   # wie ki_helfer._melden 0.6.0: nur wenn Fenster, Profil und Adresse passen
+        eb = lage.get("erlaubte_browser", HK.STANDARD_BROWSER)
+        if HK.fremd_fenster_sperre({"art_vorn": art_v, "art_ziel": art_z, "hwnd_vorn": 1, "hwnd_ziel": lage.get("hwnd_ziel", 1),
+                                    "profil_vorn": lage.get("profil", "Profile 2"), "adresse_vorn": b["adresse"]},
+                                   {"chrome_profil": "profile 2" if "browser_fremd" in eb else "", "chrome_tabu": {"default"}}):
+            b["browser_erlaubt"] = False
     b["fenster_titel"] = b["fenster"]
     return b
 
@@ -113,7 +121,12 @@ def helfer_schritt(aktion, lage):
               "titel_vorn": body0["fenster"], "prozess_vorn": body0["prozess"], "art_vorn": body0["fenster_art"],
               "titel_ziel": body0["fenster_ziel"], "prozess_ziel": body0["prozess_ziel"], "art_ziel": body0["ziel_art"],
               "passwortfeld": lage.get("passwortfeld"), "fokus": lage.get("fokus", "edit")}
-        ok_, c_, g_ = HK.sperre_entscheid(hl, a_, 101.0, HK_CFG)
+        hl["adresse_vorn"] = HK.adresse_bereinigen(lage.get("adresse", "app.tradeify.co/dashboard"))
+        # KA5: Fenster-Kennung und Chrome-Profil wie windows_io.kennung_vorn/kennung_bei (Standard: dasselbe Fenster, eingestelltes Profil)
+        hl.update(hwnd_vorn=1, hwnd_ziel=lage.get("hwnd_ziel", 1), profil_vorn=lage.get("profil", "Profile 2"))
+        eb = lage.get("erlaubte_browser", HK.STANDARD_BROWSER)
+        ok_, c_, g_ = HK.sperre_entscheid(hl, a_, 101.0, dict(HK_CFG, erlaubte_browser=eb, chrome_profil="profile 2" if "browser_fremd" in eb else "",
+                                                               chrome_tabu={"default"}))
         if not ok_:
             code, fehler = c_, g_
     body = helfer_meldung(lage, not code, code, fehler)
@@ -620,7 +633,7 @@ for c in ("shell", "system", "aktion_nicht_erlaubt", "taste_gesperrt", "dateidia
 check(set(K.HELFER_CODE_MODELL) <= set(HK.VERWEIGERUNG_KUERZEL), "Nur echte Helfer-Kürzel gehen ans Modell (aktion_ungueltig, fehler)")
 check(set(HK.STANDARD_ERLAUBT) == set(K.KI_KOPF_AKTIONEN_STANDARD), "Probe-Erlaubnisliste Kopf = Helfer-Standard (STANDARD_ERLAUBT)")
 check(not SPEICHER_ABGELEHNT, f"Alle Aktionen des Kopfs passieren den echten ki_speicher.aktion_pruefen ({SPEICHER_ABGELEHNT[:2]})")
-check({"fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse"} <= set(KS.LAGE_FELDER),
+check({"fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse", "browser_erlaubt"} <= set(KS.LAGE_FELDER),
       "ki_speicher reicht jedes Feld durch, das der Kopf liest")
 _m = KS.aktion_pruefen({"typ": "tippen", "text": "abc", "kein_passwortfeld": True})[0]
 check(_m and _m.get("kein_passwortfeld") is True, "ki_speicher gibt die Kopf-Marke kein_passwortfeld an den Helfer weiter")
@@ -738,6 +751,38 @@ check(helfer_schritt({"typ": "klick", "x": 3, "y": 3}, {"fenster_art": "puls_chr
       and helfer_schritt({"typ": "klick", "x": 3, "y": 3}, {"fenster_art": "unbekannt"}).get("code") == "handelsfenster"
       and helfer_schritt({"typ": "tippen", "text": "a"}, {}).get("code") == "passwort_unklar"
       and helfer_schritt({"typ": "klick", "x": 3, "y": 3}, {}).get("status") == "ok", "I: Attrappe = echte helfer_kern.sperre_entscheid (Puls-Chrome, unklar, Passwort)")
+
+# ── KA5: normales Chrome nur mit lokaler Freigabe des Helfers (browser_erlaubt) ──
+FR = {"fenster_art": "browser_fremd", "ziel_art": "browser_fremd", "erlaubte_browser": ("ki_browser", "browser_fremd")}
+st, sp = regel_ab_start({"fenster_art": "browser_fremd", "ziel_art": "browser_fremd"},
+                        [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")])
+check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], "KA5: Standard — normales Chrome ohne Freigabe → kein Klick, braucht_finn")
+st, sp = regel_ab_start(FR, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check(st == "abgebrochen" and [x[1]["typ"] for x in sp.schritte] == ["foto", "klick"], "KA5: mit lokaler Freigabe → Klick im normalen Chrome (über den echten Helfer-Weg)")
+for lage_, was in ((dict(FR, ziel_art="puls_chrome"), "Puls-Chrome unter dem Ziel"), (dict(FR, adresse="de.tradingview.com/chart/x"), "TradingView-Tab"),
+                   (dict(FR, adresse="app.tradeify.co/checkout/plan"), "Kassen-Seite"), (dict(FR, adresse="app.tradeify.co/login"), "Anmeldeseite"),
+                   (dict(FR, adresse="evil.example.org/"), "fremde Domain"), (dict(FR, adresse=""), "Adresse unlesbar"),
+                   (dict(FR, hwnd_ziel=2), "Ziel in anderem Chrome-Fenster"), (dict(FR, profil="Default"), "Puls-/Default-Profil")):
+    st, sp = regel_ab_start(lage_, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Weiter"), zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Weiter")])
+    check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], f"KA5: mit Freigabe, {was} → kein Klick, braucht_finn")
+NC = dict(VOLL, fenster_art="browser_fremd", ziel_art="browser_fremd", agent_fenster=False, browser_erlaubt=True)
+check(K.normales_chrome_frei(NC) and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, NC, "Klick auf Accounts", E)[0] is None, "KA5: Kopf-Regel — browser_erlaubt + browser_fremd + chrome.exe → frei")
+check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(NC, adresse=""), "Klick auf Accounts", E)[0] == "unklar", "KA5: Adresse auch im freigegebenen Chrome Pflicht (unklar)")
+for was, l_ in (("browser_erlaubt fehlt", dict(NC, browser_erlaubt=None)), ("browser_erlaubt False", dict(NC, browser_erlaubt=False)),
+                ("Edge", dict(NC, prozess="msedge.exe", prozess_ziel="msedge.exe")), ("Puls-Chrome", dict(NC, fenster_art="puls_chrome")),
+                ("unbekannt", dict(NC, fenster_art="unbekannt")), ("Ziel Puls-Chrome", dict(NC, ziel_art="puls_chrome")),
+                ("Ziel anderer Prozess", dict(NC, prozess_ziel="firefox.exe")), ("Ziel-Angaben leer", dict(NC, prozess_ziel="", ziel_art="")),
+                ("Ziel KI-Chrome", dict(NC, ziel_art="ki_browser"))):
+    check(not K.normales_chrome_frei(l_) and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, l_, "Klick auf Accounts", E)[0] in ("braucht_finn", "unklar"),
+          f"KA5: Kopf-Regel — {was} → kein Eingriff")
+check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(NC, adresse="www.tradingview.com/chart"), "Klick", E)[0] == "braucht_finn"
+      and K.pruefe_aktion({"typ": "url_oeffnen", "text": "https://www.topstepx.com/"}, NC, "öffnen", E | {"topstepx.com"})[0] == "braucht_finn",
+      "KA5: Handels-Domains bleiben im normalen Chrome gesperrt (Seite und url_oeffnen)")
+_alt = os.environ.pop("KI_KOPF_AKTIONEN")
+st, sp = regel_ab_start(FR, [zug(tu("type", {"text": "Mike"}), text="Ich tippe ins Suchfeld.")] * 4)
+check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA5: Tippen bleibt im Probe-Standard aus, auch im freigegebenen Chrome")
+os.environ["KI_KOPF_AKTIONEN"] = _alt
+check("normalen Chrome" in K.SYSTEM_PROMPT and "nicht angemeldet" in K.SYSTEM_PROMPT, "KA5: Prompt nennt das lokal freigegebene normale Chrome")
 
 
 class W:

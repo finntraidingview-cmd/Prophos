@@ -308,7 +308,7 @@ class FakeIO:
     def __init__(self, uhr):
         self.uhr = uhr
         self.pos = (100, 100)
-        self.ereignisse = []
+        self.ereignisse, self.url_ziele, self.url_profile = [], [], []
         self.vorn = "Google Chrome"
         self.ziel = "Google Chrome"
         self.prozess = "chrome.exe"
@@ -344,7 +344,7 @@ class FakeIO:
             return True, self.puls_grund
         return False, ""
     def wache_tot(self): return self.tot
-    def adresse(self): return self.url
+    def adresse(self, arten=("ki_browser",)): return self.url if self.art in arten else ""   # wie windows_io.adresse_browser
     def browser_fenster(self): return list(self.browser)
     def eingabe_sperre(self):
         io = self
@@ -369,7 +369,12 @@ class FakeIO:
     def taste_unten_oben(self, vk, unten): self.ereignisse.append(("taste", vk, unten))
     def zeichen(self, c): self.ereignisse.append(("zeichen", c))
     def rad(self, m): self.ereignisse.append(("rad", m))
-    def url_oeffnen(self, u): self.ereignisse.append(("url", u))
+    def url_oeffnen(self, u, ziel="ki_browser", profil=""):
+        self.ereignisse.append(("url", u))
+        self.url_ziele.append(ziel)
+        self.url_profile.append(profil)
+    def kennung_vorn(self): return 1, ""
+    def kennung_bei(self, x, y): return 1, ""
     def mensch_at(self): return self._mensch_at
     def not_aus(self): return self._not
     def konsolen_titel(self, t): pass
@@ -544,7 +549,9 @@ def t_protokoll():
         check(att.meldungen[1]["code"] == "aktion_ungueltig" and urls == ["https://app.fundednext.com/"],
               "S3: tradingview.com verweigert, Firmen-Dashboard geöffnet")
         wsrc = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
-        check("os.startfile" not in wsrc.replace("NIE os.startfile", "") and "--user-data-dir=" in wsrc and "ki-chrome" in wsrc,
+        # KA5: der Startbefehl steht jetzt in helfer_kern.url_befehl (rein, eigener Test); windows_io muss ihn benutzen
+        check("os.startfile" not in wsrc.replace("NIE os.startfile", "") and "K.url_befehl(" in wsrc and "ki-chrome" in wsrc
+              and io.url_ziele == ["ki_browser"],
               "S3: windows_io öffnet nur im eigenen Profil ki-chrome, kein os.startfile")
         att.stoppen()
 
@@ -730,11 +737,148 @@ def t_protokoll():
         shutil.rmtree(ordner, ignore_errors=True)
 
 
+def t_ka5_browser():
+    """KA5 (Finn 02.12.2026: „Zum Testen einfach alles freigeben“): normales Chrome NUR per lokaler Einstellung erlaubte_browser + chrome_profil."""
+    S, F = K.STANDARD_BROWSER, ("ki_browser", "browser_fremd")
+    check(K.erlaubte_browser_lesen(None) == S and K.erlaubte_browser_lesen("browser_fremd") == S and K.erlaubte_browser_lesen([]) == S
+          and K.erlaubte_browser_lesen(["browser_fremd"]) == F and K.erlaubte_browser_lesen([" Browser_Fremd ", "ki_browser"]) == F,
+          "KA5: erlaubte_browser — Standard nur KI-Chrome, Liste mit browser_fremd, KI-Chrome immer dabei")
+    check(K.erlaubte_browser_lesen(["puls_chrome", "unbekannt", "kein_browser", "alles", "*"]) == S, "KA5: puls_chrome/unbekannt/kein_browser/„alles“ nie freigebbar")
+    # Freigabe bauen: Profil Pflicht, Puls-/Reader-Profil tabu (Gegenblick 3)
+    LS = {"Default": "Finn", "Profile 2": "Arbeit", "Profile 3": "TV Reader"}
+    e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], "Arbeit", {"tv_reader_profil": "TV Reader"}, LS)
+    check(e == F and p_ == "profile 2" and {"default", "profile 3"} <= tabu, f"KA5: chrome_profil per Anzeigename → Verzeichnis, Default (UIA-Puls) + Reader tabu ({h_})")
+    for roh, mt5, was in (("", {}, "ohne chrome_profil"), ("Finn", {}, "Default ohne tv_chrome_profil (UIA-Puls)"), ("Profile 3", {"tv_reader_profil": "TV Reader"}, "Reader-Profil"),
+                          ("Profile 2", {"tv_chrome_profil": "Arbeit"}, "Puls-Profil"), ("Gibtsnicht", {}, "unbekanntes Profil"), (["Profile 2"], {}, "falscher Typ")):
+        e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], roh, mt5, LS)
+        check(e == S and p_ == "" and "NICHT" in h_, f"KA5: {was} → normales Chrome nicht freigegeben")
+    e, p_, tabu, h_ = K.browser_freigabe_bauen(["browser_fremd"], "Default", {"tv_chrome_profil": "Profile 3"}, LS)
+    check(e == F and p_ == "default", "KA5: Default frei, wenn tv_chrome_profil ein anderes Profil nennt")
+    ordner = tempfile.mkdtemp(prefix="ka5-")
+    try:
+        pfad = os.path.join(ordner, "ki_helfer_config.json")
+        check(KH.cfg_lesen(ordner)["erlaubte_browser"] == S, "KA5: ohne Datei → Standard")
+        for roh in ("{kaputt", "[1,2", "", "null", '{"erlaubte_browser": "browser_fremd", "chrome_profil": "Profile 2"}',
+                    '{"erlaubte_browser": {"browser_fremd": true}}', '{"erlaubte_browser": ["browser_fremd"]}'):
+            with open(pfad, "w", encoding="utf-8") as f:
+                f.write(roh)
+            check(KH.cfg_lesen(ordner)["erlaubte_browser"] == S, f"KA5: kaputte/unvollständige Datei {roh[:40]!r} → Standard")
+        with open(pfad, "w", encoding="utf-8") as f:
+            f.write('{"erlaubte_browser": ["browser_fremd", "puls_chrome"], "chrome_profil": "Profile 2"}')
+        c_ = KH.cfg_lesen(ordner)
+        check(c_["erlaubte_browser"] == F and c_["chrome_profil"] == "profile 2", "KA5: Datei mit browser_fremd + chrome_profil → frei, nur dieses Profil")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+    check(K.browser_freigegeben("ki_browser", "chrome.exe", S) and not K.browser_freigegeben("browser_fremd", "chrome.exe", S)
+          and K.browser_freigegeben("browser_fremd", r"C:\Program Files\Google\Chrome\Application\chrome.exe", F)
+          and not K.browser_freigegeben("browser_fremd", "msedge.exe", F) and not K.browser_freigegeben("puls_chrome", "chrome.exe", F)
+          and not K.browser_freigegeben("unbekannt", "chrome.exe", F), "KA5: Freigabe nur KI-Chrome bzw. (Einstellung) chrome.exe — nie Puls/unbekannt/Edge")
+    # Sperr-Entscheidung (rein)
+    def lage(art_v="browser_fremd", art_z="browser_fremd", adresse="app.tradeify.co/dashboard", titel="Tradeify – Google Chrome", prozess="chrome.exe",
+             hv=11, hz=11, profil="Profile 2"):
+        return {"frei": True, "frei_at": 100.0, "titel_vorn": titel, "prozess_vorn": prozess, "art_vorn": art_v, "titel_ziel": titel,
+                "prozess_ziel": prozess, "art_ziel": art_z, "adresse_vorn": adresse, "hwnd_vorn": hv, "hwnd_ziel": hz, "profil_vorn": profil}
+    kl = {"typ": "klick", "x": 5, "y": 5}
+    std = {"erlaubte_browser": S}
+    frei_ = {"erlaubte_browser": F, "chrome_profil": "profile 2", "chrome_tabu": {"default", "profile 3"}}
+    check(K.sperre_entscheid(lage(), kl, 101.0, std)[1] == "handelsfenster" and K.sperre_entscheid(lage(), kl, 101.0, {})[1] == "handelsfenster",
+          "KA5: Standard (auch ohne Einstellung) → normales Chrome gesperrt wie bisher")
+    check(K.sperre_entscheid(lage(), kl, 101.0, frei_)[0] is True, "KA5: mit Einstellung → Klick im normalen Chrome (eigenes Profil, dasselbe Fenster) erlaubt")
+    for was, l_ in (("Puls-Chrome vorn", lage(art_v="puls_chrome", art_z="puls_chrome")), ("Puls-Chrome unter dem Ziel", lage(art_z="puls_chrome")),
+                    ("unklarer Browser", lage(art_v="unbekannt", art_z="unbekannt")), ("KI-Chrome vorn, normales unter dem Ziel", lage(art_v="ki_browser")),
+                    ("Ziel anderes Fenster (Gegenblick 2)", lage(hz=12)), ("Ziel-Fenster unlesbar", lage(hz=None)),
+                    ("anderes Profil", lage(profil="Profile 4")), ("Puls-/Default-Profil", lage(profil="Default")), ("Profil unlesbar", lage(profil="")),
+                    ("TopstepX-Titel", lage(titel="TopstepX – Google Chrome")), ("Edge", lage(prozess="msedge.exe"))):
+        check(K.sperre_entscheid(l_, kl, 101.0, frei_)[1] == "handelsfenster", f"KA5: mit Einstellung, {was} → gesperrt")
+    check(K.sperre_entscheid(lage(), kl, 101.0, dict(frei_, chrome_profil=""))[1] == "handelsfenster", "KA5: ohne eingestelltes Profil → gesperrt")
+    for adr in ("www.tradingview.com/chart/abc", "https://trader.tradovate.com/", "topstepx.com", "", "javascript:alert(1)", "suche nach etwas",
+                "chrome://settings/passwords", "chrome-extension://abc/options.html", "devtools://devtools/x", "view-source:https://a.co", "about:blank",
+                "localhost:5000", "127.0.0.1:8790/x", "http://192.168.1.4/", "web-production-bec81.up.railway.app/pc", "tradeify", "TRADINGVIEW.COM.",
+                "app.tradeify.co/checkout/plan", "app.tradeify.co/account/reset", "app.fundednext.com/payouts", "app.tradeify.co/login"):
+        check(K.sperre_entscheid(lage(adresse=adr), kl, 101.0, frei_)[1] == "handelsfenster", f"KA5: Adresse {adr!r} → gesperrt")
+    check(K.fremd_adresse_sperre("app.tradeify.co/dashboard") == "" and K.fremd_adresse_sperre("https://app.fundednext.com/accounts?id=3") == "",
+          "KA5: normale Dashboard-Adressen frei")
+    check(K.sperre_entscheid(lage(), {"typ": "tippen", "text": "a", "kein_passwortfeld": True}, 101.0, frei_)[0] is True
+          and K.aktion_entscheid({"typ": "tippen", "text": "a"}, {"b": 10, "h": 10}, frei_)[1] == "aktion_nicht_erlaubt",
+          "KA5: Tippen bleibt Standard aus (Erlaubnisliste), die Browser-Freigabe ändert daran nichts")
+    check(K.chrome_profil_aus_befehl('"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --profile-directory="Profile 2"') == "Profile 2"
+          and K.chrome_profil_aus_befehl("chrome.exe --profile-directory=Default") == "Default" and K.chrome_profil_aus_befehl("chrome.exe") == "",
+          "KA5: Profil aus dem Relaunch-Befehl")
+    # Startbefehl url_oeffnen
+    kp = r"C:\Users\x\AppData\Local\Prophos\ki-chrome"
+    b_ki, b_fr = K.url_befehl("chrome.exe", "https://a.co/", "ki_browser", kp), K.url_befehl("chrome.exe", "https://a.co/", "browser_fremd", kp, "Profile 2")
+    check(b_ki == ["chrome.exe", "--user-data-dir=" + kp, "--no-first-run", "--new-window", "https://a.co/"]
+          and b_fr == ["chrome.exe", "--profile-directory=Profile 2", "https://a.co/"] and not any("user-data-dir" in x or "debugging" in x for x in b_fr),
+          "KA5: url_oeffnen — KI-Chrome eigenes Profil; normales Chrome nur im eingestellten Profil, kein Debug-Port")
+    for z, prof, cp in (("ki_browser", r"C:\Users\x\AppData\Local\Prophos\puls-chrome", ""), ("puls_chrome", kp, ""), ("", kp, ""),
+                        ("browser_fremd", kp, ""), ("browser_fremd", kp, "Default --remote-debugging-port=9333")):
+        try:
+            K.url_befehl("chrome.exe", "https://a.co/", z, prof, cp)
+            ok_ = False
+        except ValueError:
+            ok_ = True
+        check(ok_, f"KA5: url_befehl verweigert Ziel {z!r} / Profil {cp!r} / Puls-Profil")
+    check(K.url_ziel(S) == "ki_browser" and K.url_ziel(F) == "browser_fremd", "KA5: url_oeffnen-Ziel folgt nur der lokalen Einstellung")
+    # Ablauf mit echtem Helfer + Attrappe
+    ordner = tempfile.mkdtemp(prefix="ka5b-")
+    try:
+        schritte = [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 300, "y": 300, "erlaubte_browser": ["browser_fremd"]}},
+                    {"aktion": {"typ": "url_oeffnen", "text": "https://app.tradeify.co/"}}]
+
+        def io_fremd(io, url="app.tradeify.co/dashboard", profil="Profile 2", hz=7):
+            io.art, io.url = "browser_fremd", url
+            io.kennung_vorn = lambda: (7, profil)
+            io.kennung_bei = lambda x, y: (hz, profil)
+        # (a) Standard + Backend schickt erlaubte_browser/chrome_profil in jeder Antwort → bleibt gesperrt
+        att = Attrappe("geheim-test", list(schritte))
+        alt_antwort = att._antwort
+        att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, erlaubte_browser=["browser_fremd"],
+                                               cfg={"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2"}, chrome_profil="Profile 2")
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io_fremd(io)
+        h.lauf(max_takte=3)
+        codes = [m["code"] for m in att.meldungen]
+        check(codes == ["", "handelsfenster", "handelsfenster"] and not any(e[0] == "knopf" for e in io.ereignisse) and h.cfg["erlaubte_browser"] == S
+              and not h.cfg.get("chrome_profil") and all(m.get("browser_erlaubt") is False and m.get("adresse") == "" for m in att.meldungen) and io.url_ziele == [],
+              f"KA5: Standard — normales Chrome gesperrt (Klick, url_oeffnen), Backend kann nicht aufweiten ({codes})")
+        att.stoppen()
+        # (b) lokale Einstellung → Klick im normalen Chrome, Meldung browser_erlaubt + adresse, url_oeffnen dort im eingestellten Profil
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            f.write('{"erlaubte_browser": ["browser_fremd"], "chrome_profil": "Profile 2"}')
+        att = Attrappe("geheim-test", list(schritte))
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io_fremd(io)
+        h.lauf(max_takte=3)
+        codes = [m["code"] for m in att.meldungen]
+        check(codes == ["", "", ""] and any(e[0] == "knopf" for e in io.ereignisse) and io.url_ziele == ["browser_fremd"] and io.url_profile == ["profile 2"]
+              and all(m.get("fenster_art") == "browser_fremd" and m.get("browser_erlaubt") is True and m.get("agent_fenster") is False
+                      and m.get("adresse") == "app.tradeify.co/dashboard" for m in att.meldungen),
+              f"KA5: mit Einstellung — Klick im normalen Chrome, Meldung browser_erlaubt + adresse, url_oeffnen im Profil ({codes})")
+        att.stoppen()
+        # (c) mit Einstellung, aber Puls-Chrome / TradingView-Tab / anderes Profil / anderes Fenster unter dem Ziel → nichts
+        for was, art_, kw in (("Puls-Chrome", "puls_chrome", {}), ("TradingView-Tab", "browser_fremd", {"url": "de.tradingview.com/chart/x"}),
+                              ("Reader-Profil", "browser_fremd", {"profil": "Default"}), ("anderes Fenster", "browser_fremd", {"hz": 8})):
+            att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 300, "y": 300}}])
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner)
+            io_fremd(io, **kw)
+            io.art = art_
+            h.lauf(max_takte=2)
+            check(att.meldungen[1]["code"] == "handelsfenster" and not any(e[0] == "knopf" for e in io.ereignisse)
+                  and att.meldungen[1].get("browser_erlaubt") is False, f"KA5: mit Einstellung, {was} → kein Klick, browser_erlaubt False")
+            att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
     t_pruefen()
     t_protokoll()
+    t_ka5_browser()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

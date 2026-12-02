@@ -24058,6 +24058,9 @@ def ki_helfer_melden():
            "agent_fenster": b.get("agent_fenster") if isinstance(b.get("agent_fenster"), bool)
            else {"ki_browser": True, "puls_chrome": False, "browser_fremd": False}.get(str(b.get("fenster_art") or "")),
            "adresse": _t("adresse", 2000) or _t("url", 2000),
+           # KA5 (Finn 02.12.2026 „Zum Testen einfach alles freigeben“): Helfer meldet browser_erlaubt = normales Chrome LOKAL freigegeben — nur echtes True
+           # zählt (sonst bleibt es beim Kopf gesperrt)
+           "browser_erlaubt": b.get("browser_erlaubt") is True,
            "bildschirm": _zahlen(b.get("bildschirm")),
            # KA3: Grund-Kürzel bei Abbruch/Verweigerung des Helfers (Mensch am PC, Sperrliste, Not-Aus …) und Maße des gelieferten Fotos (für den Kopf)
            "code": (str(b.get("code"))[:40] if b.get("code") else None), "foto": _zahlen(b.get("foto")), "foto_typ": str(b.get("foto_typ") or "jpg")[:3] if pfad else None}

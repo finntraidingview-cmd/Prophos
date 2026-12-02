@@ -359,18 +359,21 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     # Browser: nur im eigenen Fenster/Profil des Agenten (nie Puls-Chrome) und nur mit bekannter Seitenadresse
     # KA2e: Fenster unter dem Zielpunkt laut Helfer 0.3.0 (ziel_art) — fremder Browser/Puls-Chrome tabu, unbekannt nur, wenn ein Prozess da ist
     ziel_art = str(lage.get("ziel_art") or "").strip().lower()
-    if ziel_art in ("puls_chrome", "browser_fremd"):
-        return "braucht_finn", f"Unter dem Zielpunkt liegt ein fremdes Browser-Fenster ({ziel_art}) — nur das KI-Chrome ist erlaubt"
+    # KA5 (Finn 02.12.2026 „Zum Testen einfach alles freigeben“): das normale Chrome des Benutzers zählt NUR, wenn der Helfer browser_erlaubt meldet
+    # (lokale Einstellung erlaubte_browser am PC) — und nur chrome.exe; Puls-Chrome/unbekannt nie
+    normal_ok = normales_chrome_frei(lage)
+    if ziel_art == "puls_chrome" or (ziel_art == "browser_fremd" and not normal_ok):
+        return "braucht_finn", f"Unter dem Zielpunkt liegt ein fremdes Browser-Fenster ({ziel_art}) — nur das KI-Chrome bzw. lokal freigegebene Chrome"
     browser = any(b_ in prozess for b_ in BROWSER_PROZESSE)
     if ziel_art == "unbekannt":   # Gegenblick H: immer unklar, nicht nur mit prozess_ziel
         fehlt.append("ziel_art")
-    if browser:
+    if browser and not normal_ok:
         if lage.get("agent_fenster") is False:
-            return "braucht_finn", "Fremdes Browser-Fenster (nicht das Agenten-Profil, z. B. Puls-Chrome) — tabu"
+            return "braucht_finn", "Fremdes Browser-Fenster (nicht das Agenten-Profil, z. B. Puls-Chrome; normales Chrome nicht lokal freigegeben) — tabu"
         if lage.get("agent_fenster") is not True:
             fehlt.append("agent_fenster")
-        if typ != "url_oeffnen" and not adresse:
-            fehlt.append("adresse")
+    if browser and typ != "url_oeffnen" and not adresse:   # KA5-Gegenblick 7: Adresse ist auch im freigegebenen normalen Chrome Pflicht
+        fehlt.append("adresse")
     if fehlt:
         return "unklar", "Helfer-Angabe fehlt: " + ", ".join(fehlt) + " — ohne das wird nicht geklickt/getippt"
     # Seite: Handels-/Zahlungs-Domain, Kassen-Pfad, fremde Domain (Prüfer W1 — hartes Merkmal statt Wörter)
@@ -448,6 +451,18 @@ HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "ges
                     "shell": "Konsole/Shell vorn oder unter dem Ziel", "system": "System-Werkzeug vorn oder unter dem Ziel",
                     "aktion_nicht_erlaubt": "Aktions-Typ auf diesem PC nicht freigegeben", "taste_gesperrt": "Tastenkombination gesperrt",
                     "dateidialog": "Datei-Dialog (Speichern/Öffnen/Hochladen)"}
+
+
+def normales_chrome_frei(lage):
+    """REIN (KA5): darf der Kopf im NORMALEN Chrome eingreifen? Nur wenn der Helfer browser_erlaubt True meldet (vorn UND Ziel lokal freigegeben),
+    fenster_art browser_fremd ist und vorn UND unter dem Ziel chrome.exe/browser_fremd liegt. Alles andere (auch leere Ziel-Angaben) → False."""
+    lage = lage or {}
+    if lage.get("browser_erlaubt") is not True or str(lage.get("fenster_art") or "").strip().lower() != "browser_fremd":
+        return False
+    pv = re.split(r"[\\/]", str(lage.get("prozess") or "").strip().lower())[-1]
+    pz = re.split(r"[\\/]", str(lage.get("prozess_ziel") or "").strip().lower())[-1]
+    za = str(lage.get("ziel_art") or "").strip().lower()
+    return pv == "chrome.exe" and pz == "chrome.exe" and za == "browser_fremd"   # Gegenblick 8: nicht weiter als der Helfer
 
 
 def agent_fenster_aus(r):
@@ -624,7 +639,7 @@ Feste Regeln (werden zusätzlich vom Rahmenprogramm geprüft):
 3. Kein Kauf, keine Payout-Anfrage, kein Senden oder Bestätigen einer Zahlung.
 4. Captcha oder Bot-Abfrage: abbrechen.
 5. Bei Unklarheit lieber braucht_finn als raten. Störe keine laufenden Trades; schließe keine Fenster, die du nicht selbst geöffnet hast.
-6. Du arbeitest nur im eigenen KI-Chrome (eigenes Profil ohne gespeicherte Anmeldungen). Dort bist du bei KEINER Firma angemeldet. Zeigt eine Seite eine Anmeldung, „Login with Google“, einen Passwort- oder Code-Schritt: nicht anmelden, sondern braucht_finn mit Grund „nicht angemeldet“. Jedes andere Browser-Fenster (auch das Puls-Chrome) ist tabu.
+6. Du arbeitest im eigenen KI-Chrome (eigenes Profil ohne gespeicherte Anmeldungen) — dort bist du bei KEINER Firma angemeldet. Nur wenn der PC es lokal freigegeben hat, auch im normalen Chrome des Benutzers (dort können Firmen angemeldet sein; Adressen öffnen sich dann dort in einem neuen Tab). Zeigt eine Seite eine Anmeldung, „Login with Google“, einen Passwort- oder Code-Schritt: nicht anmelden, sondern braucht_finn mit Grund „nicht angemeldet“. Das Puls-Chrome und jeder andere Browser sind tabu.
 7. Tippen (nur wenn angeboten): höchstens 60 Zeichen je Eingabe, kein Enter/Tab im Text (dafür eine eigene Taste). Nenne im Satz davor das Feld (z. B. „ins Suchfeld“, „in die Adressleiste“, „ins Notizfeld“) — ohne harmloses Feld wird nicht getippt.
 8. Nie in Eingabeaufforderung, PowerShell, Windows Terminal, Python-Konsole, Ausführen-Dialog, Registry-Editor, Task-Manager, Systemsteuerung/Einstellungen; keine Windows-Taste und keine System-Kürzel. Dann braucht_finn.
 9. Es gibt nur die Werkzeuge, die dir angeboten werden (Probe: schauen, Maus, Klick, Scrollen, Warten, Adresse öffnen). Geht es ohne Tippen nicht weiter: braucht_finn.
@@ -702,7 +717,8 @@ class _Lauf:
         self.schritte += 1
         self.lage = {"fenster": r.get("fenster") or r.get("fenster_titel"), "prozess": r.get("prozess"), "fenster_ziel": r.get("fenster_ziel"),
                      "prozess_ziel": r.get("prozess_ziel"), "fokus": r.get("fokus"), "adresse": r.get("adresse") or r.get("url"),
-                     "agent_fenster": agent_fenster_aus(r), "ziel_art": r.get("ziel_art"), "text": r.get("text")}
+                     "agent_fenster": agent_fenster_aus(r), "ziel_art": r.get("ziel_art"), "text": r.get("text"),
+                     "fenster_art": r.get("fenster_art"), "browser_erlaubt": r.get("browser_erlaubt")}   # KA5
         self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": str(begruendung or "")[:300], "status": r.get("status"),
                                **({"code": r.get("code")} if r.get("code") else {})})
         f = r.get("foto")   # KA3: foto kann {b,h} (Maße) sein, die Bytes dann in foto_b64; jpg und png gehen beide (bild_masse liest beides)

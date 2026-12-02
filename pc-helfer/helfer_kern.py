@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -38,6 +38,12 @@ PFLICHT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")   
 # KA3e: LOKALE Erlaubnisliste der Aktions-Typen — Standard Version 0/Probe. Nur in ki_helfer_config.json am PC änderbar (erlaubte_aktionen),
 # nie vom Backend: der Helfer liest dafür nichts aus den Antworten.
 STANDARD_ERLAUBT = ("foto", "maus_bewegen", "klick", "doppelklick", "scrollen", "warten", "url_oeffnen")
+# KA5 (Finn 02.12.2026 bei der Vorführung: „Kannst du bitte alles freigeben? … Warum ist denn gerade so ein Chrome gesperrt?“): LOKALE Erlaubnis
+# der Browser-Arten, nur in ki_helfer_config.json am PC (erlaubte_browser), nie vom Backend. Standard nur das eigene KI-Chrome. Mit "browser_fremd"
+# auch das normale Chrome des Benutzers (dort sind die Firmen angemeldet) — NUR chrome.exe, nie Puls-Chrome (Profil/Port 9333), nie „unbekannt“.
+STANDARD_BROWSER = ("ki_browser",)
+FREIGEBBARE_BROWSER = ("ki_browser", "browser_fremd")
+NORMAL_CHROME_PROZESS = "chrome.exe"
 
 # Harte Sperrliste (zweite Linie neben dem Kopf, in ki_helfer_config.json erweiterbar, nie verkürzbar): Fenstertitel, in denen der
 # Helfer nichts klickt und nichts tippt — TopstepX (Klickverbot) und die Order-/Handelsdialoge von MetaTrader 5.
@@ -369,6 +375,158 @@ def aktion_entscheid(aktion, foto, cfg=None):
     return False, "aktion_ungueltig", grund
 
 
+def erlaubte_browser_lesen(roh):
+    """REIN RECHNEND (KA5): Wert aus ki_helfer_config.json → Tupel aus FREIGEBBARE_BROWSER; fehlt/Unsinn → STANDARD_BROWSER. ki_browser ist immer
+    dabei; puls_chrome/unbekannt/kein_browser lassen sich nie freigeben (werden still verworfen)."""
+    if not isinstance(roh, (list, tuple)):
+        return STANDARD_BROWSER
+    werte = tuple(dict.fromkeys(str(x).strip().lower() for x in roh if str(x).strip().lower() in FREIGEBBARE_BROWSER))
+    return tuple(dict.fromkeys(STANDARD_BROWSER + werte))
+
+
+def browser_freigegeben(art, prozess, erlaubte):
+    """REIN RECHNEND (KA5): darf der Helfer in DIESEM Browser-Fenster eingreifen? KI-Chrome immer; das normale Chrome nur, wenn erlaubte_browser
+    "browser_fremd" enthält UND der Prozess chrome.exe ist (Edge/Firefox/… bleiben gesperrt). Puls-Chrome, unbekannt, kein Browser → False."""
+    if art == "ki_browser":
+        return True
+    return art == "browser_fremd" and "browser_fremd" in tuple(erlaubte or ()) and os_basis(prozess) == NORMAL_CHROME_PROZESS
+
+
+# KA5-Gegenblick 6: im angemeldeten normalen Chrome reicht ein Klick für Kauf/Reset/Payout — darum auch der Helfer (zweite Linie neben dem Kopf)
+# sperrt Kassen-, Konto-, Anmelde- und Auszahlungs-Pfade der Live-Adresse
+FREMD_PFAD_SPERRE = re.compile(r"/(checkout|payment|payments|pay|billing|cart|purchase|order|orders|subscribe|subscription|reset|resets|payout|payouts|"
+                               r"withdraw|withdrawal|withdrawals|kyc|login|log-in|signin|sign-in|signup|register|password|reset-password|2fa|mfa|otp|"
+                               r"verify|verification|security|wallet)(?=[/?#._-]|$)", re.I)
+# KA5-Gegenblick 4: Prophos-eigene Hosts (Railway-Backend) nie im normalen Chrome bedienen
+PROPHOS_HOSTS = ("railway.app",)
+
+
+def fremd_adresse_sperre(adresse):
+    """REIN RECHNEND (KA5): Adresse des aktiven Tabs im NORMALEN Chrome → Grund oder ''. Fail-closed: nur http(s) bzw. Adresse ohne Schema mit
+    echter Domain (Punkt, keine IP, kein localhost); chrome://, Erweiterungen, devtools:, view-source:, about: → gesperrt; Wort ohne Punkt (Text in der
+    Adressleiste statt Seite) → unlesbar; Handels-Host, Prophos-Host, Kassen-/Konto-/Anmelde-/Auszahlungs-Pfad → gesperrt."""
+    from urllib.parse import urlsplit
+    a = adresse_bereinigen(adresse)
+    if not a:
+        return "Adresse des normalen Chrome nicht lesbar — im Zweifel gesperrt"
+    schema = re.match(r"^([a-z][a-z0-9+.-]*):", a, re.I)
+    if schema and schema.group(1).lower() not in ("http", "https") and not re.match(r"^[^/:]+\.[^/:]+:\d+", a):
+        return f"Keine Web-Seite ({schema.group(1).lower()}:) im normalen Chrome — gesperrt"
+    try:
+        u = urlsplit(a if "://" in a else "https://" + a)
+        host = (u.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return "Adresse des normalen Chrome nicht lesbar — im Zweifel gesperrt"
+    if not host or "." not in host:
+        return "Adresse des normalen Chrome nicht lesbar (Text in der Adressleiste?) — im Zweifel gesperrt"
+    if host == "localhost" or host.endswith(".localhost") or re.fullmatch(r"[\d.]+|\[?[0-9a-f:]+\]?", host):
+        return f"Lokale Adresse/IP {host} im normalen Chrome — gesperrt"
+    for g in GESPERRTE_HOSTS:
+        if host == g or host.endswith("." + g):
+            return f"Handels-Seite {g} im normalen Chrome"
+    for g in PROPHOS_HOSTS:
+        if host == g or host.endswith("." + g):
+            return f"Prophos-Seite {host} im normalen Chrome — gesperrt"
+    if FREMD_PFAD_SPERRE.search(u.path or ""):
+        return f"Kassen-/Konto-/Anmelde-Seite ({(u.path or '')[:40]}) im normalen Chrome — nur durch Finn"
+    return ""
+
+
+_RX_PROFIL_ARG = re.compile(r'--profile-directory=(?:"([^"]+)"|(\S+))', re.I)
+
+
+def chrome_profil_aus_befehl(befehl):
+    """REIN RECHNEND (KA5): Profil-Verzeichnis aus dem Relaunch-Befehl eines Chrome-Fensters (wie order_bot.chrome_profil_aus_relaunch) oder ''."""
+    m = _RX_PROFIL_ARG.search(str(befehl or ""))
+    return (m.group(1) or m.group(2) or "").strip() if m else ""
+
+
+def profil_verzeichnisse(namen, profile):
+    """REIN RECHNEND (KA5): Profil-Namen/-Verzeichnisse (Komma-Liste oder Liste) → Menge der Verzeichnisse in Kleinbuchstaben. profile = {verzeichnis:
+    anzeigename} aus Chrome „Local State“ (darf leer sein). Unbekannte Namen bleiben als Text drin (lieber zu viel sperren)."""
+    teile = namen if isinstance(namen, (list, tuple)) else str(namen or "").split(",")
+    aus = set()
+    for t in teile:
+        t = str(t or "").strip().lower()
+        if not t:
+            continue
+        aus.add(t)
+        for d, n in (profile or {}).items():
+            if t in (str(d).lower(), str(n or "").strip().lower()):
+                aus.add(str(d).lower())
+    return aus
+
+
+def browser_freigabe_bauen(erlaubte_roh, chrome_profil_roh, mt5_cfg, profile):
+    """REIN RECHNEND (KA5-Gegenblick 3): lokale Freigabe des normalen Chrome. Ohne gültiges chrome_profil (Verzeichnis wie „Default“/„Profile 2“ oder
+    Anzeigename) bleibt es beim Standard. Gesperrt (tabu) sind die Prophos-Profile im Standard-Benutzerordner: tv_chrome_profil (UIA-Puls; ohne Eintrag
+    „Default“) und tv_reader_profil (TV-Reader) aus der config.json des Bots. → (erlaubte_browser, chrome_profil (Verzeichnis, klein), tabu, hinweis)."""
+    erlaubte = erlaubte_browser_lesen(erlaubte_roh)
+    m = mt5_cfg if isinstance(mt5_cfg, dict) else {}
+    # tv_chrome_profil leer = UIA-Puls nutzt „Default“ (order_bot); ob dieser PC per CDP-Puls läuft, weiß nur das Backend → lokal fail-closed: Default tabu
+    tabu = profil_verzeichnisse(m.get("tv_chrome_profil") or "Default", profile) | profil_verzeichnisse(m.get("tv_reader_profil"), profile)
+    if "browser_fremd" not in erlaubte:
+        return erlaubte, "", tabu, ""
+    wahl = profil_verzeichnisse(chrome_profil_roh if isinstance(chrome_profil_roh, str) else "", profile)
+    if profile:   # Local State bekannt: nur echte Profil-Verzeichnisse zählen (Anzeigename → Verzeichnis)
+        wahl &= {str(d).lower() for d in profile}
+    if len(wahl) != 1:
+        return STANDARD_BROWSER, "", tabu, "normales Chrome NICHT freigegeben: chrome_profil fehlt oder ist kein eindeutiges Chrome-Profil"
+    profil = next(iter(wahl))
+    if profil in tabu:
+        return STANDARD_BROWSER, "", tabu, f"normales Chrome NICHT freigegeben: Profil {profil} gehört Puls/Reader (tv_chrome_profil/tv_reader_profil)"
+    return erlaubte, profil, tabu, f"normales Chrome freigegeben: nur Profil {profil}"
+
+
+def fremd_fenster_sperre(lage, cfg):
+    """REIN RECHNEND (KA5-Gegenblick 2/3): im normalen Chrome nur, wenn vorn UND unter dem Ziel DASSELBE Fenster liegt (hwnd), dieses Fenster zum
+    eingestellten Profil gehört (nie Puls-/Reader-Profil, unlesbar = gesperrt) und die Adresse des aktiven Tabs passt. → Grund oder ''."""
+    av, az = lage.get("art_vorn"), lage.get("art_ziel")
+    if "browser_fremd" not in (av, az):
+        return ""
+    if av != "browser_fremd" or az not in (None, "", "browser_fremd"):
+        return "Normales Chrome und ein anderes Fenster gemischt (vorn/Ziel) — gesperrt"
+    if az and (lage.get("hwnd_ziel") is None or lage.get("hwnd_ziel") != lage.get("hwnd_vorn")):
+        return "Ziel liegt in einem anderen Chrome-Fenster als vorn (Adresse dort nicht geprüft) — gesperrt"
+    profil, soll, tabu = str(lage.get("profil_vorn") or "").strip().lower(), str(cfg.get("chrome_profil") or "").strip().lower(), cfg.get("chrome_tabu") or set()
+    if not soll:
+        return "Kein chrome_profil eingestellt — normales Chrome gesperrt"
+    if not profil:
+        return "Chrome-Profil des Fensters nicht lesbar — im Zweifel gesperrt"
+    if profil in tabu or profil != soll:
+        return f"Chrome-Profil {profil} ist nicht das freigegebene ({soll}) bzw. gehört Puls/Reader — gesperrt"
+    return fremd_adresse_sperre(lage.get("adresse_vorn"))
+
+
+def browser_freigabe_wert(art_vorn, prozess_vorn, art_ziel, prozess_ziel, erlaubte):
+    """REIN RECHNEND (KA5, Meldung an den Kopf): True NUR, wenn vorn UND unter dem Ziel ein freigegebenes Browser-Fenster liegt."""
+    return browser_freigegeben(art_vorn, prozess_vorn, erlaubte) and browser_freigegeben(art_ziel, prozess_ziel, erlaubte)
+
+
+def url_befehl(exe, url, ziel, ki_profil, chrome_profil=""):
+    """REIN RECHNEND (KA5): Startbefehl für url_oeffnen. ki_browser → eigenes Profil, neues Fenster (wie bisher). browser_fremd → normales
+    Chrome des Benutzers (KEIN --user-data-dir = Standard-Benutzerordner, nie der des Puls-Chrome) im eingestellten Profil (--profile-directory),
+    die Adresse öffnet Chrome dort als neuen Tab.
+    Nie ein Debug-Port, nie die Puls-Kennung — sonst ValueError."""
+    if ziel == "browser_fremd":   # Gegenblick 3: --profile-directory fest (ohne öffnet Chrome im zuletzt benutzten Profil, evtl. Reader/UIA-Puls)
+        if not str(chrome_profil or "").strip():
+            raise ValueError("url_oeffnen im normalen Chrome ohne chrome_profil — nie im zuletzt benutzten Profil")
+        befehl = [exe, "--profile-directory=" + str(chrome_profil).strip(), url]
+    elif ziel == "ki_browser":
+        befehl = [exe, "--user-data-dir=" + ki_profil, "--no-first-run", "--new-window", url]
+    else:
+        raise ValueError(f"url_oeffnen: Ziel {ziel!r} unbekannt")
+    zeile = " ".join(befehl).lower()
+    if any(k in zeile for k in PULS_CHROME_KENNUNG) or "remote-debugging" in zeile:
+        raise ValueError("url_oeffnen: Befehl zeigt auf das Puls-Chrome — nie")
+    return befehl
+
+
+def url_ziel(erlaubte):
+    """REIN RECHNEND (KA5): wohin öffnet url_oeffnen? Mit freigegebenem normalen Chrome dorthin (die Firmen sind dort angemeldet), sonst KI-Chrome."""
+    return "browser_fremd" if "browser_fremd" in tuple(erlaubte or ()) else "ki_browser"
+
+
 def erlaubte_aktionen_lesen(roh):
     """REIN RECHNEND (KA3e): Wert aus ki_helfer_config.json → Tupel bekannter Typen; fehlt/Unsinn → STANDARD_ERLAUBT. foto ist immer dabei."""
     if not isinstance(roh, (list, tuple)):
@@ -478,8 +636,8 @@ def handels_fenster(titel, prozess, cfg=None, art=None):
     cfg = cfg or {}
     if art == "puls_chrome":
         return "Puls-Chrome (ganzes Fenster gesperrt)"
-    if art == "browser_fremd":
-        return f"Browser {os_basis(prozess)} außerhalb des KI-Profils (nur das KI-Chrome ist erlaubt)"
+    if art == "browser_fremd" and not browser_freigegeben(art, prozess, cfg.get("erlaubte_browser") or STANDARD_BROWSER):
+        return f"Browser {os_basis(prozess)} außerhalb des KI-Profils (nur das KI-Chrome ist erlaubt; normales Chrome nur per lokaler Einstellung)"
     if art == "unbekannt":
         return f"Fenster/Prozess {os_basis(prozess) or '?'} nicht sicher zuzuordnen (Browser-Profil bzw. Prozess unlesbar) — im Zweifel gesperrt"
     g = titel_gesperrt(titel, cfg.get("sperr_titel") or (), cfg.get("sperr_muster") or ())
@@ -564,6 +722,10 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
         code, g = fenster_sperre(lage.get(t), lage.get(p), cfg, lage.get(a))
         if code:
             return False, code, g + (" — Handels-Fenster, dort klickt nur Puls oder Finn" if code == "handelsfenster" else "")
+    # KA5: im freigegebenen normalen Chrome zusätzlich: dasselbe Fenster vorn/Ziel, eingestelltes Profil, Adresse des aktiven Tabs
+    g = fremd_fenster_sperre(lage, cfg)
+    if g:
+        return False, "handelsfenster", g + " — dort klickt nur Puls oder Finn"
     if typ in ("tippen", "taste") and taste_schreibt(aktion):
         ok, code, grund = passwort_entscheid(lage.get("passwortfeld"), lage.get("fokus"), aktion)
         if not ok:
