@@ -610,7 +610,7 @@ check(K.pruefe_aktion({"typ": "url_oeffnen", "text": "https://app.fusionmarkets.
 check(HK is not None and KS is not None, f"Referenz: helfer_kern {getattr(HK, 'VERSION', '?')} und ki_speicher geladen")
 check(tuple(int(x) for x in HK.VERSION.split(".")[:2]) >= (0, 5), f"Referenz-Helfer ist ≥ 0.5 ({HK.VERSION})")
 # Kürzel-Konstante des Helfers: JEDES Kürzel braucht eine feste Reaktion; die neuen (0.5.0) gehen nie zurück ans Modell
-check(len(HK.VERWEIGERUNG_KUERZEL) >= 16, f"helfer_kern.VERWEIGERUNG_KUERZEL eingelesen ({len(HK.VERWEIGERUNG_KUERZEL)})")
+check(HK.VERWEIGERUNG_KUERZEL and set(HK.VERWEIGERUNG_KUERZEL) == set(HK.VERWEIGERUNG), f"helfer_kern.VERWEIGERUNG_KUERZEL eingelesen ({len(HK.VERWEIGERUNG_KUERZEL)})")
 for c in HK.VERWEIGERUNG_KUERZEL:
     check(c in K.HELFER_CODE or c in K.HELFER_CODE_MODELL, f"VERWEIGERUNG {c}: feste Reaktion im Kopf")
     if c not in K.HELFER_CODE_MODELL:
@@ -628,7 +628,7 @@ check(_m and _m.get("kein_passwortfeld") is True, "ki_speicher gibt die Kopf-Mar
 codes = set(re.findall(r'return False, "([a-z_]+)"', HK_QUELLE or "")) | set(re.findall(r'Abbruch\("([a-z_]+)"', KH_QUELLE or ""))
 codes |= set(re.findall(r'_melden_sicher\([^)]*?"([a-z_]+)", (?:True|False)\)', KH_QUELLE or ""))
 codes |= {"aktion_ungueltig", "fehler"}
-check(len(codes) >= 11, f"Helfer-Kürzel aus dem Code gelesen ({sorted(codes)})")
+check(codes and codes <= set(HK.VERWEIGERUNG_KUERZEL), f"Kürzel im Helfer-Code stehen alle in VERWEIGERUNG ({sorted(codes)})")
 for c in sorted(codes):
     check(c in K.HELFER_CODE or c in K.HELFER_CODE_MODELL, f"Kürzel {c} hat eine feste Reaktion im Kopf")
 check(K.helfer_reaktion({"status": "fehler", "code": "irgendwas_neues"})[0] == "braucht_finn", "Unbekanntes Kürzel → braucht_finn (fail-closed)")
