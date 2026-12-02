@@ -24202,20 +24202,7 @@ def admin_ki_zonen():
     return jsonify({"ok": True, "pc_id": pc, "zonen_backend": _ki_zonen_backend(pc)})
 
 
-KI_ZONEN_HEIKEL = ("shell", "system", "installer")
-
-
-def _ki_pc_aktiv_14t(pc_id):
-    """KC3: '' wenn an diesem PC in den letzten 14 Tagen nicht gehandelt wurde, sonst ein Grund (Pläne oder Konten der IDs des PCs). Fehler fliegen durch."""
-    ids = _ki_ids_des_pcs(pc_id, None, seit_h=14 * 24)
-    if not ids:
-        return ""
-    u, ab = "in.(" + ",".join(ids) + ")", (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
-    if sb_select("trade_plans", {"select": "id", "user_id": u, "created_at": f"gte.{ab}", "limit": "1"}):
-        return "Pläne der IDs dieses PCs in den letzten 14 Tagen"
-    if sb_select("accounts", {"select": "id", "user_id": u, "updated_at": f"gte.{ab}", "limit": "1"}):
-        return "Konten der IDs dieses PCs in den letzten 14 Tagen geändert"
-    return ""
+KI_ZONEN_HEIKEL = ("shell", "system", "installer")   # Prüfung dazu: _ki_pc_aktiv_14t (KU2b, oben bei admin_ki_status)
 
 
 _ki_archiv_merk = {"bis": 0.0, "wert": None}
