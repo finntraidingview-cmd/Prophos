@@ -24,7 +24,11 @@ AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
 # KB1 (02.12.2026, Finn: „keine 20 oder 30 Minuten Puffer … 1 Minute davor, 1 Minute danach“): kurze Fenster um jeden Vorgang statt 45 min Vorlauf.
 # vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 30 s, Obergrenze 1 h.
 KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_sek": 60, "nach_ende_sek": 120, "tagesdeckel_usd": 10.0,
-                           "neustart_vorlauf_min": 30}   # KB1c: Neustart nur ohne Start in den nächsten 30 min (5–240)
+                           "neustart_vorlauf_min": 30,   # KB1c: Neustart nur ohne Start in den nächsten 30 min (5–240)
+                           # KC1 Impulse (Finn 02.12.2026: „Prophos gibt den Impuls“): Quellen Standard AUS, Tages-Deckel je Quelle und gesamt, Wiedervorlage
+                           "quellen": [], "impuls_deckel": {"review": 10, "mail": 20, "fehlstart": 5, "payout": 10}, "impuls_deckel_gesamt": 20,
+                           "wiedervorlage_h": 24}
+KI_QUELLEN = ("review", "mail", "fehlstart", "payout")
 KI_SEK_GRENZEN = (30, 3600)
 KI_SCHRITT_FENSTER_S = 20       # KB1: ein Schritt beginnt nur, wenn das freie Fenster noch mindestens so lange offen ist (warten: + sekunden)
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
@@ -94,7 +98,23 @@ def einstellung_norm(roh):
         nv = min(240, max(5, nv))
     except (TypeError, ValueError, OverflowError):
         nv = KI_EINSTELLUNG_STANDARD["neustart_vorlauf_min"]
-    return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d, "neustart_vorlauf_min": nv}, **sek)
+    # KC1: nur bekannte Quellen; Deckel je Quelle 0–200, gesamt 0–500, Wiedervorlage 1–168 h
+    quellen = [q for q in (r.get("quellen") if isinstance(r.get("quellen"), list) else []) if q in KI_QUELLEN]
+    deckel = dict(KI_EINSTELLUNG_STANDARD["impuls_deckel"])
+    for q, v in ((r.get("impuls_deckel") or {}).items() if isinstance(r.get("impuls_deckel"), dict) else ()):
+        try:
+            if q in deckel:
+                deckel[q] = min(200, max(0, int(v)))
+        except (TypeError, ValueError):
+            pass
+
+    def _int(k, lo, hi):
+        try:
+            return min(hi, max(lo, int(r.get(k))))
+        except (TypeError, ValueError):
+            return KI_EINSTELLUNG_STANDARD[k]
+    return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d, "neustart_vorlauf_min": nv, "quellen": quellen, "impuls_deckel": deckel,
+                 "impuls_deckel_gesamt": _int("impuls_deckel_gesamt", 0, 500), "wiedervorlage_h": _int("wiedervorlage_h", 1, 168)}, **sek)
 
 
 def aktion_pruefen(a):
@@ -727,3 +747,10 @@ def ki_lauf_melden(auftrag_id, kosten_usd=None, ablehnung=None):
         erg["ablehnungen"] = (list(erg.get("ablehnungen") or []) + [eintrag])[-KI_ABLEHNUNGEN_MAX:]
     n = _f("update")("ki_auftraege", {"id": f"eq.{auftrag_id}", "status": "in.(laeuft,wartet)"}, {"ergebnis": erg}) or []
     return bool(n)
+
+
+
+def firma_woerter(firma):
+    """KC1: kennzeichnende Wörter einer Firma für den Abgleich mit Mail-Absender/Betreff (ohne Allerweltswörter)."""
+    return [w for w in re.split(r"[^a-z0-9]+", str(firma or "").lower()) if len(w) >= 3 and w not in ("trading", "capital", "funded", "futures", "trader",
+                                                                                                    "the", "group", "fund", "prop")]

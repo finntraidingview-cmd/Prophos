@@ -818,5 +818,107 @@ src_ = open(os.path.join(os.path.dirname(HIER), "app" + ".py"), encoding="utf-8"
 mk_ = src_[src_.index("def ki_helfer_melden("):src_.index("def _ki_admin(")]
 check("_ki_neustart_feld(pc, wer[0], frei)" in mk_, "KB1c: melden liefert neustart_erlaubt ebenso")
 
+# ══ KC1 „Prophos gibt den Impuls“: Aufträge aus Ereignissen (rein: app.ki_impulse_rechnen; Takt: app.ki_impulse_tick) ══
+JI = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+EI = K.einstellung_norm({"an": True, "pcs": ["pc-finn01", "pc-emin03"], "quellen": list(K.KI_QUELLEN)})
+check(K.einstellung_norm({})["quellen"] == [] and K.einstellung_norm({"quellen": ["review", "kauf"]})["quellen"] == ["review"], "KC1: Quellen Standard leer, nur bekannte")
+
+
+def DI(**kw):
+    d = {"pcs": ["pc-finn01", "pc-emin03"], "pc_ids": {"pc-finn01": [UA], "pc-emin03": [UE]}, "pc_besitzer": {"pc-finn01": UA, "pc-emin03": UE},
+         "gruppe": {UA: "ht", UE: "g-emin", UB: "ht"}, "gruppen_name": {"ht": "Hermann Technologies", "g-emin": "Emin"}, "namen": {UA: "Finn", UE: "Julian"},
+         "konten": [], "ext_ids": {}, "doktor": [], "mails": [], "auftraege": []}
+    d.update(kw)
+    return d
+
+
+KR = {"id": "acc-r", "user_id": UA, "name": "200k 26962725 → Phase 1", "firm": "The5%ers", "account_type": "phase1", "account_size": 200000,
+      "external_id": "26962725", "ziel_erreicht_at": "2026-12-02T06:00:00+00:00"}
+r_ = app.ki_impulse_rechnen(DI(konten=[KR]), JI, EI)
+z_ = r_["neu"][0] if r_["neu"] else {}
+check(len(r_["neu"]) == 1 and z_["art"] == "review_nachsehen" and z_["pc_id"] == "pc-finn01" and z_["account_id"] == "acc-r"
+      and z_["auftrag"].startswith("Prüfe für Finn · The5%ers 200k …2725 · Hermann Technologies, ob der Nachfolger da ist") and "Lege nichts an." in z_["auftrag"]
+      and z_["kontext"]["wiedervorlage_h"] == 24 and z_["kontext"]["aufgabe"] == "challenge_bestanden",
+      f"KC1 review: ein Nachseh-Auftrag mit Klartext und Kontext ({z_.get('auftrag', '')[:90]})")
+r2_ = app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(z_, id="x1", status="abgebrochen", erstellt_at="2026-11-30T10:00:00+00:00")]), JI, EI)
+check(r2_["neu"] == [], "KC1 review: Anlass schon da (auch abgebrochen) → kein Doppel")
+check(app.ki_impulse_rechnen(DI(konten=[KR]), JI, dict(EI, quellen=[]))["neu"] == [], "KC1: Quelle aus → nichts")
+viele = [dict(KR, id=f"acc-{i}", external_id=f"2696{i:04d}") for i in range(15)]
+check(len(app.ki_impulse_rechnen(DI(konten=viele), JI, EI)["neu"]) == 10, "KC1: Tages-Deckel review 10")
+heute_ = [{"id": f"h{i}", "art": "review_nachsehen", "status": "fertig", "erstellt_at": JI.isoformat(), "kontext": {"quelle": "review", "anlass": f"alt{i}"}} for i in range(18)]
+check(len(app.ki_impulse_rechnen(DI(konten=viele, auftraege=heute_), JI, dict(EI, impuls_deckel=dict(EI["impuls_deckel"], review=100)))["neu"]) == 2,
+      "KC1: Tages-Deckel gesamt 20 (18 heute schon da → noch 2)")
+KE = dict(KR, id="acc-e2", user_id=UE)
+r_ = app.ki_impulse_rechnen(DI(konten=[KE], pc_ids={"pc-finn01": [UA, UE], "pc-emin03": []}), JI, EI)
+check(r_["neu"] == [] and any("Gruppe" in a["grund"] for a in r_["ausgelassen"]), "KC1 Gruppen: Emins Konto an Finns PC → nichts")
+r_ = app.ki_impulse_rechnen(DI(konten=[KE]), JI, EI)
+check(len(r_["neu"]) == 1 and r_["neu"][0]["pc_id"] == "pc-emin03" and "· Emin" in r_["neu"][0]["auftrag"], "KC1 Gruppen: Emins Konto an Emins PC, Unternehmen Emin")
+check(app.ki_impulse_rechnen(DI(konten=[dict(KR, user_id=UB)]), JI, EI)["neu"] == [], "KC1: ID an keinem freigegebenen PC → nichts")
+check(app.ki_impulse_rechnen(DI(konten=[KR], gruppe={UA: None}), JI, EI)["neu"] == [], "KC1: ID ohne Gruppe → nichts (fail-closed)")
+check(app.ki_impulse_rechnen(DI(konten=[dict(KR, account_type="funded")]), JI, EI)["neu"] == [], "KC1 review: Funded mit Ziel → kein Review (kein Nachfolger nötig)")
+# payout: nur Vormerkung
+KP = dict(KR, id="acc-p", account_type="funded_cfd", ziel_erreicht_at=None, waiting_payout_since="2026-12-01T08:00:00+00:00")
+r_ = app.ki_impulse_rechnen(DI(konten=[KP]), JI, EI)
+check(len(r_["neu"]) == 1 and r_["neu"][0]["art"] == "payout_vormerken" and r_["neu"][0]["status"] == "braucht_finn" and r_["neu"][0]["kontext"]["nur_vormerkung"],
+      "KC1 payout: nur Vormerkung mit status braucht_finn (nie ausführbar)")
+check(app.ki_impulse_rechnen(DI(konten=[KP], auftraege=[dict(r_["neu"][0], id="p1", erstellt_at=JI.isoformat())]), JI, EI)["neu"] == [], "KC1 payout: kein Doppel")
+# fehlstart: Doktor ohne Rezept, einer je PC
+FD = [{"id": 11, "fehlstart_id": 501, "at": "2026-12-02T09:00:00+00:00", "pc": "pc-finn01", "user_id": UA, "rezept": "unbekannt", "plan_id": "plan-1",
+       "msg": "Konto LFE15084019460007 nicht gefunden", "bild_pfad": "fehler/pc-finn01/501.jpg", "firma": "Lucid Trading", "konto": "LFE15084019460007"},
+      {"id": 12, "fehlstart_id": 502, "at": "2026-12-02T09:05:00+00:00", "pc": "pc-finn01", "user_id": UA, "rezept": "unklar", "plan_id": "plan-2", "msg": "x"}]
+r_ = app.ki_impulse_rechnen(DI(doktor=FD), JI, EI)
+z_ = r_["neu"][0] if r_["neu"] else {}
+check(len(r_["neu"]) == 1 and z_["art"] == "fehlstart_ansehen" and z_["kontext"]["foto_pfad"] == "fehler/pc-finn01/501.jpg" and z_["kontext"]["plan_id"] == "plan-1"
+      and "LFE15084019460007" not in str(z_["kontext"]) and "Nichts anklicken außer zum Ansehen." in z_["auftrag"],
+      "KC1 fehlstart: ein Auftrag je PC gleichzeitig, Plan/Fehler/Foto im Kontext, Nummern maskiert")
+r2_ = app.ki_impulse_rechnen(DI(doktor=FD, auftraege=[dict(z_, id="f1", status="fertig", erstellt_at=JI.isoformat())]), JI, EI)
+check(len(r2_["neu"]) == 1 and r2_["neu"][0]["kontext"]["anlass"] == "fehlstart:502", "KC1 fehlstart: erster fertig → zweiter Fehlstart kommt dran, kein Doppel")
+check(app.ki_impulse_rechnen(DI(doktor=FD, auftraege=[dict(z_, id="f1", status="laeuft", erstellt_at=JI.isoformat())]), JI, EI)["neu"] == [],
+      "KC1 fehlstart: solange einer an dem PC offen ist, kein zweiter")
+check(app.ki_impulse_rechnen(DI(doktor=[dict(FD[0], pc="pc-xyz")]), JI, EI)["neu"] == [], "KC1 fehlstart: PC nicht freigegeben → nichts")
+# mail: weckt den wartenden Review-Auftrag
+RW = {"id": "rw1", "art": "review_nachsehen", "status": "wartet", "user_id": UA, "erstellt_at": "2026-12-01T10:00:00+00:00",
+      "kontext": {"quelle": "review", "anlass": "review:acc-r:x", "firma": "The5%ers", "account_id": "acc-r"}}
+ML = [{"id": 901, "user_id": UA, "von": "The5%ers <support@the5ers.com>", "betreff": "Your new account 27001122 is ready", "datum": "2026-12-02T08:00:00+00:00"},
+      {"id": 902, "user_id": UA, "von": "FTMO <x@ftmo.com>", "betreff": "Account 55554444 created", "datum": "2026-12-02T08:00:00+00:00"}]
+r_ = app.ki_impulse_rechnen(DI(auftraege=[RW], mails=ML, ext_ids={UA: {"26962725"}}), JI, EI)
+check(r_["neu"] == [] and len(r_["wecken"]) == 1 and r_["wecken"][0]["id"] == "rw1" and r_["wecken"][0]["konto"] == "…1122"
+      and r_["wecken"][0]["kontext"]["geweckt"][0]["mail_id"] == 901, "KC1 mail: neue Nummer derselben Firma weckt den wartenden Auftrag statt neu anzulegen")
+check(app.ki_impulse_rechnen(DI(auftraege=[RW], mails=ML, ext_ids={UA: {"26962725", "27001122"}}), JI, EI)["wecken"] == [], "KC1 mail: bekannte Nummer weckt nicht")
+check(app.ki_impulse_rechnen(DI(auftraege=[r_["wecken"][0] | {"art": "review_nachsehen", "status": "wartet", "user_id": UA, "erstellt_at": RW["erstellt_at"]}],
+                                mails=ML, ext_ids={UA: {"26962725"}}), JI, EI)["wecken"] == [], "KC1 mail: dieselbe Mail weckt nur einmal")
+check(app.ki_impulse_rechnen(DI(auftraege=[dict(RW, status="fertig")], mails=ML), JI, EI)["wecken"] == [], "KC1 mail: nur WARTENDE Aufträge")
+check(app.ki_impulse_rechnen(DI(auftraege=[RW], mails=ML), JI, dict(EI, quellen=["review"]))["wecken"] == [], "KC1 mail: Quelle aus → nicht wecken")
+# Takt: Standard aus = nichts gelesen, nichts angelegt; Trockenlauf-Tür nur Admin
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+n0 = len(DB["ki_auftraege"])
+t_ = app.ki_impulse_tick()
+check(t_.get("aus") is True and len(DB["ki_auftraege"]) == n0, "KC1 Takt: quellen [] (Standard) → nichts")
+_lad = app._ki_impulse_laden
+app._ki_impulse_laden = lambda j, e: DI(konten=[KR], pcs=["pc-finn01"])
+ti_ = C.get("/admin/ki/impulse").get_json()
+check(ti_["ok"] and ti_["quellen_an"] == [] and ti_["je_quelle"]["review"] == 1 and len(DB["ki_auftraege"]) == n0, "KC1 Trockenlauf: zeigt auch bei quellen [] und legt nichts an")
+ADMIN["ja"] = False
+check(C.get("/admin/ki/impulse").status_code == 403, "KC1 Trockenlauf nur Admin")
+ADMIN["ja"] = True
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "quellen": ["review"]}
+t_ = app.ki_impulse_tick()
+neu_ = [a for a in DB["ki_auftraege"][n0:] if (a.get("kontext") or {}).get("quelle") == "review"]
+check(t_.get("angelegt") == 1 and len(neu_) == 1 and neu_[0]["status"] == "offen", "KC1 Takt: Quelle an → genau ein Auftrag angelegt")
+app._ki_impulse_laden = lambda j, e: DI(konten=[KR], pcs=["pc-finn01"], auftraege=list(DB["ki_auftraege"]))
+check(app.ki_impulse_tick().get("angelegt") == 0, "KC1 Takt: zweiter Takt → kein Doppel")
+app._ki_impulse_laden = lambda j, e: (_ for _ in ()).throw(RuntimeError("weg"))
+check("fehler" in app.ki_impulse_tick(), "KC1 Takt wirft nie")
+app._ki_impulse_laden = _lad
+for a_ in DB["ki_auftraege"][n0:]:
+    a_["status"] = "fertig"
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+src_ = open(os.path.join(os.path.dirname(HIER), "app" + ".py"), encoding="utf-8").read()
+kl_ = src_[src_.index("def _ki_kopf_loop("):src_.index("\n\n\n", src_.index("def _ki_kopf_loop("))]
+check("ki_impulse_tick()" in kl_ and "ki_impulse_tick" not in src_[src_.index("def ap_loop("):src_.index("\n\n\n", src_.index("def ap_loop("))],
+      "KC1: Impulse laufen im KI-Thread, nie im Planer-/Order-Takt")
+sqk_ = open(os.path.join(os.path.dirname(HIER), "sql", "2026-12-02_kc1_ki_impulse.sql"), encoding="utf-8").read()
+check("create unique index if not exists ki_auftraege_ein_anlass" in sqk_, "KC1: DB-Riegel je Anlass (idempotent)")
+
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)

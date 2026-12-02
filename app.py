@@ -24447,6 +24447,273 @@ def admin_ki_wissen_verwerfen(wid):
     return admin_ki_wissen_entscheiden(wid, "verwerfen")
 
 
+# ══ KC1 „PROPHOS GIBT DEN IMPULS“ (02.12.2026, Finn: „Account kommt zu Review → Prophos sagt: KI, mach. Payout kommt rein, E-Mail kommt rein → Prophos
+# checkt die Informationen und sagt: okay, mach. Oder ein Fehlstart: … sagt zu KI: okay, schau. Nur dieser Impuls … was genau, weiß man nicht, man weiß
+# nur die Richtung.“) ki_impulse_tick im KI-Thread (nie im Order-Takt, wirft nie) legt aus Ereignissen KI-Aufträge an — je Anlass höchstens EINER (Schlüssel
+# kontext.anlass, auch nach fertig/abgebrochen nie neu; DB-Riegel sql/2026-12-02_kc1_ki_impulse.sql), Tages-Deckel je Quelle und gesamt (Dubai-Tag), nur
+# Quellen aus ki_einstellung.quellen (Standard []), nur für PCs aus ki_einstellung.pcs, Konto-ID muss auf dem PC laufen (mt5_live 24 h) und in der GRUPPE
+# des PC-Besitzers sein (HT/Emin getrennt; ohne Gruppe nichts). Version 0: nur Nachseh-Aufträge — Schreiben in Prophos bleibt aus, Geld nur als Vormerkung.
+#   review     bestanden (ziel_erreicht_at, Challenge/Phase 1/Phase 2), nicht archiviert/deaktiviert → art review_nachsehen; „noch nicht da“ → der Kopf
+#              setzt wartet + wartet_bis (kontext.wiedervorlage_h, Standard 24 h)
+#   mail       neu gelesene Firmen-Mail mit unbekannter Kontonummer zu einem WARTENDEN Review-Auftrag derselben ID × Firma → weckt ihn (wartet_bis = jetzt)
+#   fehlstart  Fehlstart-Doktor ohne Rezept (rezept unbekannt/unklar, 24 h) → art fehlstart_ansehen, höchstens einer je PC gleichzeitig
+#   payout     Konto im Waiting for Payout → art payout_vormerken, status braucht_finn (Finn gibt jede Anfrage einzeln frei — nie ausführbar)
+KI_IMPULS_TAKT_S = (240.0, 360.0)   # gestreut (Jitter-Regel)
+KI_IMPULS_ARTEN = {"review": "review_nachsehen", "fehlstart": "fehlstart_ansehen", "payout": "payout_vormerken"}
+KI_IMPULS_OFFEN = ("offen", "laeuft", "wartet")
+_ki_impuls = {"naechster": 0.0, "letztes": None, "fehler": ""}
+
+
+def _ki_dubai_tag(t):
+    return (t.astimezone(timezone.utc) + timedelta(hours=4)).date().isoformat()
+
+
+def _ki_bez(a, namen, gname):
+    """„Julian · The5%ers 200k …2095 · Emin“ (Konto-Angabe: Name · Firma Größe …4 · Unternehmen)."""
+    try:
+        gr = f" {int(float(a.get('account_size')) // 1000)}k" if a.get("account_size") else ""
+    except (TypeError, ValueError):
+        gr = ""
+    ext = str(a.get("external_id") or "").strip()
+    return f"{namen.get(str(a.get('user_id')), '?')} · {a.get('firm') or '?'}{gr}{(' …' + ext[-4:]) if ext else ''} · {gname or '?'}"
+
+
+def ki_impulse_rechnen(d, jetzt, e, quellen=None):
+    """REIN RECHNEND (KC1, testbar): → {neu: [ki_auftraege-Zeilen], wecken: [{id, kontext}], je_quelle: {q: n}, ausgelassen: [{quelle, grund, anlass}]}.
+    quellen = None → e['quellen'] (Trockenlauf übergibt alle). d: pcs, pc_ids {pc: [uid]}, pc_besitzer {pc: uid}, gruppe {uid: g|None}, gruppen_name {g: name},
+    namen {uid: name}, konten [accounts], ext_ids {uid: set}, doktor [fehlstart_doktor + fehlstart], mails [mails], auftraege [ki_auftraege]."""
+    quellen = list(e.get("quellen") or []) if quellen is None else list(quellen)
+    heute = _ki_dubai_tag(jetzt)
+    aus, neu, wecken = [], [], []
+    je = {q: 0 for q in ki_speicher.KI_QUELLEN}
+    vorhanden = {}
+    heute_je = {q: 0 for q in ki_speicher.KI_QUELLEN}
+    for a in d.get("auftraege") or ():
+        k = a.get("kontext") if isinstance(a.get("kontext"), dict) else {}
+        if k.get("anlass"):
+            vorhanden[str(k["anlass"])] = a
+        q = k.get("quelle")
+        if q in heute_je and _ap_ts(a.get("erstellt_at")) and _ki_dubai_tag(_ap_ts(a["erstellt_at"])) == heute:
+            heute_je[q] += 1
+        for g in k.get("geweckt") or () if isinstance(k.get("geweckt"), list) else ():
+            if isinstance(g, dict) and _ap_ts(g.get("at")) and _ki_dubai_tag(_ap_ts(g["at"])) == heute:
+                heute_je["mail"] += 1
+    gesamt = [sum(heute_je.values())]
+
+    def platz(q, anlass):
+        if q not in quellen:
+            aus.append({"quelle": q, "grund": "Quelle aus (ki_einstellung.quellen)", "anlass": anlass})
+            return False
+        if heute_je[q] + je[q] >= int(e["impuls_deckel"].get(q, 0)):
+            aus.append({"quelle": q, "grund": f"Tages-Deckel {q} erreicht", "anlass": anlass})
+            return False
+        if gesamt[0] >= int(e["impuls_deckel_gesamt"]):
+            aus.append({"quelle": q, "grund": "Tages-Deckel gesamt erreicht", "anlass": anlass})
+            return False
+        return True
+
+    def pc_von(uid, q, anlass):
+        g = (d.get("gruppe") or {}).get(str(uid))
+        if g is None:
+            aus.append({"quelle": q, "grund": "ID ohne Gruppe — nichts (fail-closed)", "anlass": anlass})
+            return None
+        for pc in d.get("pcs") or ():
+            if str(uid) in (d.get("pc_ids") or {}).get(pc, ()):
+                if (d.get("gruppe") or {}).get(str((d.get("pc_besitzer") or {}).get(pc))) != g:
+                    aus.append({"quelle": q, "grund": f"Gruppe der ID ≠ Gruppe des PCs {pc}", "anlass": anlass})
+                    return None
+                return pc
+        aus.append({"quelle": q, "grund": "ID an keinem freigegebenen PC (ki_einstellung.pcs)", "anlass": anlass})
+        return None
+
+    def anlegen(q, zeile):
+        neu.append(zeile)
+        je[q] += 1
+        gesamt[0] += 1
+        vorhanden[zeile["kontext"]["anlass"]] = zeile
+
+    namen, gname = d.get("namen") or {}, d.get("gruppen_name") or {}
+    mails = sorted(d.get("mails") or (), key=lambda m: str(m.get("datum") or ""), reverse=True)
+
+    def mail_treffer(uid, firma):
+        fw = ki_speicher.firma_woerter(firma)
+        out = []
+        for m in mails:
+            if str(m.get("user_id")) != str(uid) or not fw or not any(w in (str(m.get("von") or "") + " " + str(m.get("betreff") or "")).lower() for w in fw):
+                continue
+            nr = ki_speicher.konto_im_text(m.get("betreff")) or ki_speicher.konto_im_text(f"{m.get('betreff') or ''} {m.get('snippet') or ''}")
+            out.append({"id": m.get("id"), "datum": m.get("datum"), "betreff": ki_speicher.text_maskieren(m.get("betreff"))[:200], "nr": nr})
+        return out
+
+    for a in d.get("konten") or ():
+        uid, kid = str(a.get("user_id") or ""), str(a.get("id") or "")
+        g = (d.get("gruppe") or {}).get(uid)
+        bez = _ki_bez(a, namen, gname.get(g))
+        # (1) review: bestanden ohne Nachfolger (archiviert = Nachfolger steht; das Laden filtert Archiv und deaktiviert)
+        if a.get("ziel_erreicht_at") and a.get("account_type") in HAND_NACH:
+            anlass = f"review:{kid}:{str(a['ziel_erreicht_at'])[:19]}"
+            if anlass not in vorhanden and platz("review", anlass):
+                pc = pc_von(uid, "review", anlass)
+                if pc:
+                    tr = [{"datum": t["datum"], "betreff": t["betreff"], "konto": ki_speicher.nummer_kurz(t["nr"]) if t.get("nr") else None}
+                          for t in mail_treffer(uid, a.get("firm"))[:3]]
+                    anlegen("review", {"pc_id": pc, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["review"], "status": "offen",
+                                       "auftrag": f"Prüfe für {bez}, ob der Nachfolger da ist: erst Prophos-Mails, dann das Firmen-Dashboard. "
+                                                  f"Melde die neue Kontonummer. Lege nichts an.",
+                                       "kontext": {"quelle": "review", "anlass": anlass, "account_id": kid, "firma": a.get("firm"),
+                                                   "aufgabe": "challenge_bestanden", "konto": bez, "mail_treffer": tr,
+                                                   "wiedervorlage_h": int(e["wiedervorlage_h"]), "nur_nachsehen": True}})
+        # (4) payout: nur Vormerkung, braucht_finn
+        if a.get("waiting_payout_since"):
+            anlass = f"payout:{kid}:{str(a['waiting_payout_since'])[:19]}"
+            if anlass not in vorhanden and platz("payout", anlass):
+                pc = pc_von(uid, "payout", anlass)
+                if pc:
+                    anlegen("payout", {"pc_id": pc, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["payout"], "status": "braucht_finn",
+                                       "auftrag": f"Payout für {bez} vormerken (Waiting for Payout seit {str(a['waiting_payout_since'])[:10]}). Nichts ausführen — "
+                                                  f"Finn gibt jede Payout-Anfrage einzeln frei.",
+                                       "kontext": {"quelle": "payout", "anlass": anlass, "account_id": kid, "firma": a.get("firm"), "konto": bez,
+                                                   "nur_vormerkung": True}})
+    # (3) fehlstart: Doktor ohne Rezept, höchstens einer je PC gleichzeitig
+    pc_belegt = {str(x.get("pc_id")) for x in vorhanden.values() if x.get("art") == KI_IMPULS_ARTEN["fehlstart"] and x.get("status") in KI_IMPULS_OFFEN}
+    for f in sorted(d.get("doktor") or (), key=lambda x: str(x.get("at") or "")):
+        anlass = f"fehlstart:{f.get('fehlstart_id') or f.get('id')}"
+        pc = str(f.get("pc") or "")
+        if anlass in vorhanden or not platz("fehlstart", anlass):
+            continue
+        if pc not in (d.get("pcs") or ()):
+            aus.append({"quelle": "fehlstart", "grund": "PC nicht freigegeben", "anlass": anlass})
+            continue
+        if pc in pc_belegt:
+            aus.append({"quelle": "fehlstart", "grund": f"schon ein Fehlstart-Auftrag offen an {pc}", "anlass": anlass})
+            continue
+        uid = str(f.get("user_id") or "")
+        g = (d.get("gruppe") or {}).get(uid)
+        if g is None or (d.get("gruppe") or {}).get(str((d.get("pc_besitzer") or {}).get(pc))) != g:
+            aus.append({"quelle": "fehlstart", "grund": "Gruppe fehlt oder ≠ Gruppe des PCs", "anlass": anlass})
+            continue
+        pc_belegt.add(pc)
+        anlegen("fehlstart", {"pc_id": pc, "user_id": uid, "art": KI_IMPULS_ARTEN["fehlstart"], "status": "offen",
+                              "auftrag": "Sieh am PC nach, was auf dem Bildschirm steht, und beschreibe es. Nichts anklicken außer zum Ansehen.",
+                              "kontext": {"quelle": "fehlstart", "anlass": anlass, "plan_id": f.get("plan_id"), "firma": f.get("firma"),
+                                          "konto": ki_speicher.text_maskieren(f.get("konto")), "fehler": ki_speicher.text_maskieren(f.get("msg"))[:400],
+                                          "schritt": f.get("schritt"), "foto_pfad": f.get("bild_pfad"), "befund_doktor": str(f.get("befund") or "")[:300],
+                                          "aufgabe": "fehlstart_ansehen", "nur_nachsehen": True}})
+    # (2) mail: weckt den WARTENDEN Review-Auftrag derselben ID × Firma, wenn eine neue (unbekannte) Kontonummer in einer Mail steht
+    for a in list(vorhanden.values()):
+        k = a.get("kontext") if isinstance(a.get("kontext"), dict) else {}
+        if a.get("art") != KI_IMPULS_ARTEN["review"] or a.get("status") != "wartet" or not a.get("id"):
+            continue
+        seit = _ap_ts(a.get("erstellt_at"))
+        schon = {str(g.get("mail_id")) for g in (k.get("geweckt") or []) if isinstance(g, dict)}
+        for t in mail_treffer(a.get("user_id"), k.get("firma")):
+            dt = _ap_ts(t.get("datum"))
+            if not t.get("nr") or str(t["nr"]) in (d.get("ext_ids") or {}).get(str(a.get("user_id")), set()) or str(t.get("id")) in schon \
+                    or (seit and dt and dt < seit):
+                continue
+            anlass = f"mail:{t.get('id')}"
+            if not platz("mail", anlass):
+                break
+            kn = dict(k, geweckt=(list(k.get("geweckt") or []) + [{"mail_id": t.get("id"), "at": jetzt.isoformat(), "konto": ki_speicher.nummer_kurz(t["nr"])}])[-20:])
+            wecken.append({"id": a["id"], "kontext": kn, "konto": ki_speicher.nummer_kurz(t["nr"])})
+            je["mail"] += 1
+            gesamt[0] += 1
+            break
+    return {"neu": neu, "wecken": wecken, "je_quelle": je, "ausgelassen": aus}
+
+
+def _ki_impulse_laden(jetzt, e):
+    """Liest alles für ki_impulse_rechnen. Fehler fliegen durch (der Takt fängt sie, der Trockenlauf antwortet 502)."""
+    pcs = list(e.get("pcs") or [])
+    pc_ids = {pc: _ki_ids_des_pcs(pc, None, seit_h=24) for pc in pcs}
+    besitzer = {pc: _pc_feed_besitzer(pc) for pc in pcs}
+    uids = sorted({u for v in pc_ids.values() for u in v} | {str(b) for b in besitzer.values() if b})
+    d = {"pcs": pcs, "pc_ids": pc_ids, "pc_besitzer": besitzer, "gruppe": {}, "gruppen_name": {}, "namen": {}, "konten": [], "ext_ids": {},
+         "doktor": [], "mails": [], "auftraege": []}
+    if not uids:
+        return d
+    u = "in.(" + ",".join(uids) + ")"
+    d["gruppe"] = {x: _ki_gruppe_von(x) for x in uids}
+    gd = admin_gruppen_daten()
+    d["gruppen_name"] = {("ht" if not g.get("verwalter_id") else g["id"]): g.get("name") for g in gd.get("gruppen") or ()}
+    try:
+        for x in (_auth_liste_anfrage().json() or {}).get("users", []):
+            m = str(x.get("email") or "")
+            d["namen"][str(x.get("id"))] = str((x.get("user_metadata") or {}).get("name") or "").strip() or (m.split("@")[0] if "@" in m else "?")
+    except Exception:
+        pass
+    archiv = _ap_archiviert()
+    alle = _sb_all("accounts", {"select": "id,user_id,name,firm,account_type,account_size,external_id,ziel_erreicht_at,waiting_payout_since,deaktiviert_at",
+                                "user_id": u})
+    for a in alle:
+        if a.get("external_id"):
+            d["ext_ids"].setdefault(str(a.get("user_id")), set()).add(str(a["external_id"]).strip())
+    d["konten"] = [a for a in alle if str(a.get("id")) not in archiv and not a.get("deaktiviert_at")
+                   and (a.get("ziel_erreicht_at") or a.get("waiting_payout_since"))]
+    dok = sb_select("fehlstart_doktor", {"select": "id,at,fehlstart_id,plan_id,user_id,pc,rezept,befund", "rezept": "in.(unbekannt,unklar)",
+                                         "at": f"gte.{(jetzt - timedelta(hours=24)).isoformat()}", "pc": "in.(" + ",".join(pcs) + ")", "limit": "200"}) or []
+    fs_ids = sorted({str(x["fehlstart_id"]) for x in dok if x.get("fehlstart_id")})
+    fs = {str(x.get("id")): x for x in (sb_select("puls_fehlstarts", {"select": "id,msg,bild_pfad,firma,konto,schritt", "id": "in.(" + ",".join(fs_ids) + ")"})
+                                        or [])} if fs_ids else {}
+    d["doktor"] = [dict(x, **{k: v for k, v in (fs.get(str(x.get("fehlstart_id"))) or {}).items() if k != "id"}) for x in dok]
+    d["mails"] = sb_select("mails", {"select": "id,user_id,von,betreff,datum,snippet", "user_id": u, "datum": f"gte.{(jetzt - timedelta(hours=72)).isoformat()}",
+                                     "order": "datum.desc", "limit": "500"}) or []
+    d["auftraege"] = sb_select("ki_auftraege", {"select": "id,art,pc_id,user_id,account_id,status,kontext,erstellt_at,wartet_bis",
+                                                "erstellt_at": f"gte.{(jetzt - timedelta(days=90)).isoformat()}", "order": "erstellt_at.desc",
+                                                "limit": "2000"}) or []
+    return d
+
+
+def ki_impulse_tick(trocken=False, jetzt=None):
+    """KC1: Impulse rechnen und (nicht trocken) anlegen/wecken. Wirft nie. → Ergebnis von ki_impulse_rechnen (+ angelegt/geweckt/fehler)."""
+    jetzt = jetzt or datetime.now(timezone.utc)
+    try:
+        e = ki_speicher.einstellung_norm(_ki_einstellung_roh())
+        if not trocken and (not e["an"] or not e["quellen"] or not e["pcs"]):
+            return {"neu": [], "wecken": [], "je_quelle": {}, "ausgelassen": [], "aus": True}
+        erg = ki_impulse_rechnen(_ki_impulse_laden(jetzt, e), jetzt, e, quellen=list(ki_speicher.KI_QUELLEN) if trocken else None)
+        if trocken:
+            return erg
+        n_neu = n_weck = 0
+        for z in erg["neu"]:
+            try:
+                sb_insert("ki_auftraege", z)
+                n_neu += 1
+            except Exception as ex:   # DB-Riegel (Anlass doppelt) oder Lesefehler: dieser Anlass nicht, die anderen weiter
+                print(f"[ki-impuls] ⚠️ {z['kontext'].get('anlass')}: {type(ex).__name__}", flush=True)
+        for w in erg["wecken"]:
+            if sb_update("ki_auftraege", {"id": f"eq.{w['id']}", "status": "eq.wartet"}, {"wartet_bis": jetzt.isoformat(), "kontext": w["kontext"]}):
+                n_weck += 1
+        if n_neu or n_weck:
+            print(f"[ki-impuls] {n_neu} Auftrag/Aufträge angelegt, {n_weck} geweckt ({erg['je_quelle']})", flush=True)
+        return dict(erg, angelegt=n_neu, geweckt=n_weck)
+    except Exception as ex:
+        _ki_impuls["fehler"] = f"{type(ex).__name__}: {str(ex)[:150]}"
+        print(f"[ki-impuls] ⚠️ {_ki_impuls['fehler']}", flush=True)
+        return {"neu": [], "wecken": [], "je_quelle": {}, "ausgelassen": [], "fehler": _ki_impuls["fehler"]}
+
+
+def admin_ki_impulse():
+    """GET → Trockenlauf (KC1): was ki_impulse_tick HEUTE anlegen/wecken würde — alle Quellen gerechnet, auch wenn ki_einstellung.quellen leer ist; legt
+    nichts an. {ok, quellen_an, je_quelle, neu [{quelle, art, pc_id, auftrag, anlass}], wecken, ausgelassen}"""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    erg = ki_impulse_tick(trocken=True)
+    if erg.get("fehler"):
+        return jsonify({"ok": False, "msg": erg["fehler"]}), 502
+    try:
+        an = ki_speicher.einstellung_norm(_ki_einstellung_roh())["quellen"]
+    except Exception:
+        an = []
+    return jsonify({"ok": True, "quellen_an": an, "je_quelle": erg["je_quelle"],
+                    "neu": [{"quelle": z["kontext"]["quelle"], "art": z["art"], "status": z["status"], "pc_id": z["pc_id"], "auftrag": z["auftrag"],
+                             "anlass": z["kontext"]["anlass"]} for z in erg["neu"]],
+                    "wecken": [{"id": w["id"], "konto": w.get("konto")} for w in erg["wecken"]], "ausgelassen": erg["ausgelassen"][:200]})
+
+
 KI_KOPF_TAKT_S = (15.0, 30.0)   # gestreut (Jitter-Regel)
 _ki_kopf = {"started": False, "fehler": "", "letztes": None}
 
@@ -24466,6 +24733,13 @@ def _ki_kopf_loop():
             except Exception as e:
                 print(f"[ki] ⚠️ Aufräumen beim Start: {type(e).__name__} — nächster Takt", flush=True)
         time.sleep(random.uniform(*KI_KOPF_TAKT_S))
+        # KC1: Impulse alle 4–6 min (gestreut) — eigener try, wirft nie, nur mit Schalter an + Quellen + PCs (prüft ki_impulse_tick selbst)
+        if ki_speicher is not None and time.time() >= _ki_impuls["naechster"]:
+            _ki_impuls["naechster"] = time.time() + random.uniform(*KI_IMPULS_TAKT_S)
+            try:
+                _ki_impuls["letztes"] = {k: v for k, v in ki_impulse_tick().items() if k in ("je_quelle", "angelegt", "geweckt", "aus", "fehler")}
+            except Exception as e:
+                _ki_impuls["fehler"] = f"{type(e).__name__}"
         try:
             if ki_speicher is None or not (os.environ.get("ANTHROPIC_API_KEY") or "").strip() or not ki_speicher.ki_einstellung()["an"]:
                 continue
@@ -61053,6 +61327,7 @@ def _ki_registrieren():
                                 # Prüfung KA2 (02.12.2026): Wissen-Vorschläge freigeben/verwerfen, nur Admin
                                 ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
                                 ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC
+                                ("/admin/ki/impulse", admin_ki_impulse, ["GET", "OPTIONS"]),   # KC1: Trockenlauf der Impulse
                                 ("/admin/ki/wissen/<wid>/freigeben", admin_ki_wissen_freigeben, ["POST", "OPTIONS"]),
                                 ("/admin/ki/wissen/<wid>/verwerfen", admin_ki_wissen_verwerfen, ["POST", "OPTIONS"])):
         app.add_url_rule(regel, fn.__name__, fn, methods=methoden)
