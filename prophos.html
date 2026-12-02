@@ -26609,20 +26609,40 @@
     const zmEinrLaeuft = new Set()
     // ZM1 1c (Master 02.12.2026, Finn: „schlecht beschriftet → ich check gar nichts“): Betrag wie getippt lesen — 1.234,56 · 1234,56 · 1234.56 · −50
     // (type=number verwirft „1.234,56“ je nach Browser still). REIN RECHNEND (Test-Haken) → Zahl oder null (nicht erkannt)
-    function zmEinrZahl(s){
-      let t = String(s ?? '').trim().replace(/[\u2212\u2013]/g, '-').replace(/[\s\u00a0'€$]|EUR|USDT?|USD/gi, '')
-      if(!t) return null
-      const neg = /^-/.test(t); t = t.replace(/^[-+]/, '')
-      if(!/^[\d.,]+$/.test(t)) return null
-      const iP = t.lastIndexOf('.'), iK = t.lastIndexOf(',')
-      if(iP >= 0 && iK >= 0){ const dez = iP > iK ? '.' : ',', tau = dez === '.' ? ',' : '.'
-        const [ganz, rest, ...zuviel] = t.split(dez); if(zuviel.length || rest.includes(tau) || !/^\d{1,3}([.,]\d{3})*$/.test(ganz)) return null
-        t = ganz.split(tau).join('') + '.' + rest }
-      else if(iK >= 0){ if(t.split(',').length > 2) return null; t = t.replace(',', '.') }   // Komma = Dezimal (deutsch)
-      else if(iP >= 0 && (t.split('.').length > 2 || /^\d{1,3}\.\d{3}$/.test(t))){ if(!/^\d{1,3}(\.\d{3})+$/.test(t)) return null; t = t.split('.').join('') }   // 1.234 = Tausender
-      if(!/^\d+(\.\d+)?$/.test(t)) return null
-      const v = Number(t); return Number.isFinite(v) ? (neg ? -v : v) : null
+    // ZM1 1d (Prüfer-Stopp zu 1ed88ef8): nie raten. „1,000“ / „1.234“ (genau EIN Trenner, davor 1–3, danach genau 3 Ziffern) ist mehrdeutig → abgelehnt;
+    // mehr als 2 Nachkommastellen → abgelehnt, nur Wallet-Zeilen (USDT/USDC, viel = true) runden auf Cent. REIN RECHNEND → { v } | { grund }
+    function zmEinrZahlPruef(s, viel){
+      const NICHT = { grund: 'Zahl nicht erkannt — z. B. 1.234,56 oder 1234,56' }
+      let t = String(s ?? '').trim().replace(/[\s '’€$]|EUR|USDT|USDC|USD/gi, '')
+      if(!t) return { grund: 'leer' }
+      let neg = false
+      if(/^[-−–+]/.test(t)){ neg = t[0] !== '+'; t = t.slice(1) }
+      if(!/^[\d.,]+$/.test(t) || !/^\d/.test(t)) return NICHT
+      const nP = t.split('.').length - 1, nK = t.split(',').length - 1
+      let ganz, nach = ''
+      if(nP && nK){
+        const dez = t.lastIndexOf('.') > t.lastIndexOf(',') ? '.' : ',', tau = dez === '.' ? ',' : '.'
+        if((dez === '.' ? nP : nK) !== 1) return NICHT
+        ;[ganz, nach] = t.split(dez)
+        if(!new RegExp('^\\d{1,3}(\\' + tau + '\\d{3})+$').test(ganz) || !/^\d+$/.test(nach)) return NICHT
+        ganz = ganz.split(tau).join('')
+      }else if(nP + nK === 1){
+        const tr = nP ? '.' : ','
+        ;[ganz, nach] = t.split(tr)
+        if(!/^\d+$/.test(ganz) || !/^\d+$/.test(nach)) return NICHT
+        if(ganz.length <= 3 && nach.length === 3) return { grund: 'Mehrdeutig — bitte 1.234,00 oder 1234 schreiben' }
+      }else if(nP + nK > 1){
+        const tr = nP ? '.' : ','
+        if(!new RegExp('^\\d{1,3}(\\' + tr + '\\d{3})+$').test(t)) return NICHT
+        ganz = t.split(tr).join('')
+      }else ganz = t
+      if(nach.length > 2 && !viel) return { grund: 'höchstens 2 Nachkommastellen' }
+      let v = Number(ganz + (nach ? '.' + nach : ''))
+      if(!Number.isFinite(v)) return NICHT
+      v = Math.round(v * 100) / 100
+      return { v: neg && v !== 0 ? -v : v }
     }
+    const zmEinrZahl = (s, viel) => { const r = zmEinrZahlPruef(s, viel); return 'v' in r ? r.v : null }
     const zmEinrZahlText = v => Number(v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     // ZM1 1c: Auswahl-Text eindeutig „Name · Art · Währung“, bei gleichem Text dazu die Kennung (letzte 4 der Adresse/IBAN, sonst der Nummer)
     function zmEinrOptText(z, alle){
@@ -26725,7 +26745,7 @@
           return zmEinrWs(z).map((w, iw) => {
             const key = `${z.id}|${w}`, r = z.waehrung === 'EUR+USD' ? st[w] : st.irgendein, lf = zmEinrLaeuft.has('stand:' + key)
             return `<tr><td>${iw ? `<span class="zm-einr-vor">… ${zmEsc(w)}-Teil</span>` : zmName(z)}</td><td class="m-weg">${r ? `${zmEsc(zmGeld(r.betrag, r.waehrung || w))} <span class="zm-einr-vor">am ${zmEsc(tag(r.stichtag))}</span>` : '<span class="zm-einr-vor">noch nicht eingetragen</span>'}</td>
-            <td class="m-weg" style="white-space:nowrap">${heute && !iw ? zmEsc(zmGeld(heute.wert, heute.w || w)) : '<span class="zm-einr-vor">–</span>'}</td>
+            <td class="m-weg" style="white-space:nowrap">${heute && !iw ? zmEsc(zmGeld(heute.wert, heute.w || w)) + (z.waehrung === 'EUR+USD' ? ' <span class="zm-einr-vor">gesamt in €</span>' : '') : '<span class="zm-einr-vor">–</span>'}</td>
             <td><input type="text" inputmode="decimal" autocomplete="off" class="zm-einr-betrag" data-zm-einr-betrag="${zmEsc(key)}" value="${zmEsc(werte[key] ?? '')}" placeholder="z. B. 1.234,56"${lf ? ' disabled' : ''}> ${zmEsc(w)}${chain != null && !iw ? ` <button type="button" class="btn btn-ghost zm-einr-vor chain" data-zm-einr-chain="${zmEsc(key)}" data-wert="${chain}" title="Bestand laut Chain gerade eben — nur übernehmen, wenn sich seit dem 01.12. nichts bewegt hat" style="padding:2px 7px">Chain heute: ${zmEsc(zmGeld(chain, 'USDT'))} übernehmen</button>` : ''}</td>
             <td class="r"><button type="button" class="btn btn-primary" data-zm-einr-stand="${zmEsc(key)}" style="padding:4px 10px"${lf ? ' disabled' : ''}>${r ? 'ändern' : 'setzen'}</button></td></tr>` }) }).join('')}</table>` : '<div class="zm-einr-hilfe">Erst ein Zahlungsmittel anlegen.</div>'}</div>`
       // (3) Standard je Firma (nur Firmen mit Konten dieser Person)
@@ -26773,9 +26793,9 @@
         const key = t.dataset.zmEinrStand, [zid, w] = key.split('|'), inp = $('zm-einr').querySelector(`input[data-zm-einr-betrag="${CSS.escape(key)}"]`)
         const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === zid); if(!z || !inp) return
         // Gegenblick ZM1s1: nur ein eingetragener Wert wird gespeichert — nie der Platzhalter oder ein Chain-Bestand von heute
-        const roh = String(inp.value || '').trim(), zahl = zmEinrZahl(roh), wo = `„${z.name}“${z.waehrung === 'EUR+USD' ? ' (' + w + ')' : ''}`
-        if(roh === '' || zahl == null){ inp.classList.add('zm-feld-fehler'); $('zm-l-msg').className = 'zm-msgzeile'; $('zm-l-msg').textContent = roh === '' ? `${wo}: Anfangsstand eintragen (0 ist erlaubt).` : `${wo}: Zahl nicht erkannt — z. B. 1.234,56 oder 1234.56.`; inp.focus(); return }
-        const wert = Math.round(zahl * 100) / 100, wertText = roh
+        const roh = String(inp.value || '').trim(), pr = zmEinrZahlPruef(roh, z.art === 'wallet'), wo = `„${z.name}“${z.waehrung === 'EUR+USD' ? ' (' + w + ')' : ''}`
+        if(!('v' in pr)){ inp.classList.add('zm-feld-fehler'); $('zm-l-msg').className = 'zm-msgzeile'; $('zm-l-msg').textContent = roh === '' ? `${wo}: Anfangsstand eintragen (0 ist erlaubt).` : `${wo}: ${pr.grund}.`; inp.focus(); return }
+        const wert = pr.v, wertText = roh
         const body = { zahlungsmittel_id: zid, betrag: wert, stichtag: ZM_STICHTAG, notiz: 'Anfangsstand (Einrichten ZM1)' }
         if(z.waehrung === 'EUR+USD') body.waehrung = w
         inp.value = ''   // nach Erfolg leer (der neue Stand steht links); bei Fehler zurück ins Feld
@@ -26795,9 +26815,9 @@
     $('zm-einr')?.addEventListener('focusout', ev => {   // ZM1 1c: beim Verlassen formatiert zeigen, Unsinn rot markieren
       const i = ev.target.closest?.('input[data-zm-einr-betrag]'); if(!i) return
       const roh = i.value.trim(); if(!roh){ i.classList.remove('zm-feld-fehler'); return }
-      const v = zmEinrZahl(roh)
-      if(v == null){ i.classList.add('zm-feld-fehler'); $('zm-l-msg').className = 'zm-msgzeile'; $('zm-l-msg').textContent = 'Zahl nicht erkannt — z. B. 1.234,56 oder 1234.56.' }
-      else { i.classList.remove('zm-feld-fehler'); i.value = zmEinrZahlText(v) }
+      const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === String(i.dataset.zmEinrBetrag).split('|')[0]), pr = zmEinrZahlPruef(roh, z?.art === 'wallet')
+      if(!('v' in pr)){ i.classList.add('zm-feld-fehler'); $('zm-l-msg').className = 'zm-msgzeile'; $('zm-l-msg').textContent = pr.grund + '.' }
+      else { i.classList.remove('zm-feld-fehler'); i.value = zmEinrZahlText(pr.v) }
     })
     $('zm-einr')?.addEventListener('input', ev => { ev.target.closest?.('input[data-zm-einr-betrag]')?.classList.remove('zm-feld-fehler') })
     $('zm-einr')?.addEventListener('keydown', ev => {
@@ -65457,7 +65477,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2411'
+  const OS_TAB_BUILD = '2026-09-22.2412'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
