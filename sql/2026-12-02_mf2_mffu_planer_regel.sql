@@ -53,21 +53,28 @@ update public.auto_plan_regeln
  where id = 1;
 
 -- 2) liq_regeln id 10 (MyFundedFutures, alle Kontotypen): EOD-trailing statt „statisch angenommen“, Lock bei Größe + 100.
---    Rückweg: update public.liq_regeln set maxdd_art = 'statisch', maxdd_lock_ueber_groesse_usd = null,
+--    Dazu abo_kuendigen_tage = 25 (Finn 02.12.2026: „Bei denen bitte auch das Gleiche machen, dass man die kündigen muss.“) → MFFU erscheint in
+--    „Zu kündigen“ (Radar + Accounts, GET /konto/abo-kuendigen, AK1/AK3) wie Topstep/FTMO Futures, Frist = Kaufdatum + 25 Tage. ak1_firmen_laden
+--    vergleicht accounts.firm EXAKT mit liq_regeln.firma — alle MFFU-Konten heißen „MyFundedFutures“ (8 von 8, geprüft 02.12.2026).
+--    Rückweg: update public.liq_regeln set maxdd_art = 'statisch', maxdd_lock_ueber_groesse_usd = null, abo_kuendigen_tage = null,
 --             notiz = 'Offen: Drawdown-Art nicht in firm_rules.json — statisch angenommen (Größe − Max DD). Keine eigene Liq-Regel — nur Konto-Boden.',
 --             quelle = 'Annahme 30.09.2026 (Master-Auftrag LIQ-KONTOBODEN)', updated_at = '2026-09-30 03:37:27.18647+00' where id = 10;
 update public.liq_regeln
    set maxdd_art = 'eod_trailing',
        maxdd_lock_ueber_groesse_usd = 100,
+       abo_kuendigen_tage = 25,
        notiz = 'MF2 02.12.2026: MFFU Pro — Max Loss EOD-trailing hinter der höchsten Tages-End-Balance (150k 4.500), lockt bei Größe + 100 $ (150.100), '
-            || 'im Funded spätestens ab der 1. genehmigten Auszahlung fest. Kein Daily Loss.',
+            || 'im Funded spätestens ab der 1. genehmigten Auszahlung fest. Kein Daily Loss. Abo kündigen: 25 Tage nach Kauf (Finn 02.12.2026).',
        quelle = 'help.myfundedfutures.com 8348565 + 17573707 (abgerufen 02.12.2026), Finn 02.12.2026 (MF2 über den Master)',
        updated_at = now()
  where id = 10 and firma = 'MyFundedFutures';
 
--- 3) bulk_vorlagen (MyFundedFutures 150k): Pro 150k, 310 €, Consistency 50 %.
+-- 3) bulk_vorlagen = SCHABLONE (Finn: „Mach die Schablone auch noch gleich ready“): MyFundedFutures Pro 150k, challenge, 310 €, Consistency 50 %,
+--    Max Loss 4.500 (EOD-trailing steht in liq_regeln), kein Daily Loss (Feld = DD wie bei Topstep), Tageshöchstgewinn 4.500 (= 50 % von 9.000),
+--    Tradovate, Kontonummern-Muster MFFUEV… Der Kontoname kommt im Bulk-Fenster aus kontoNameRegel („150k <External ID> → Challenge“), die
+--    Namensvorlage wirkt dort nicht (.1472) und steht nur der Ordnung halber da. Das Ziel 9.000 kommt aus der Planer-Regel (ziel_pct 6).
 --    Rückweg: update public.bulk_vorlagen set name = 'MyFundedFutures 150k Eval Pro', purchase_cost = 300, consistency_pct = null,
---             updated_at = '2026-10-25 15:26:23.372157+00' where id = 'c12b963d-57af-4f55-9038-0f4af070b16b';
+--             name_template = '150k MFF {ex}', updated_at = '2026-10-25 15:26:23.372157+00' where id = 'c12b963d-57af-4f55-9038-0f4af070b16b';
 update public.bulk_vorlagen
    set name = 'MyFundedFutures 150k Pro',
        purchase_cost = 310,
@@ -75,7 +82,15 @@ update public.bulk_vorlagen
        account_size = 150000,
        starting_balance = 150000,
        max_drawdown = 4500,
+       max_daily_drawdown = 4500,
+       max_loss_per_trade = 4500,
+       max_profit_per_trade = 4500,
+       account_type = 'challenge',
+       plattform = 'Tradovate',
+       muster_praefix = 'MFFUEV',
+       name_template = '150k {ex} → Challenge',
        consistency_pct = 50,
+       aktiv = true,
        updated_at = now()
  where id = 'c12b963d-57af-4f55-9038-0f4af070b16b';
 
