@@ -38,7 +38,7 @@ ns = {"os": os, "re": re, "json": json, "random": random, "threading": threading
 NAMEN = {"_tsx_stand", "_tsx_stand_lock", "TSX_STAND_ALT_S", "TSX_STAND_TABS", "_tsx_jemals", "_TSX_PANEL_START", "AUGE_KARENZ_S", "AUGE_KARENZ_ORDER_S", "_tsx_ruhe",
          "_TSX_AUGE_SPERRE", "tsx_ruhe_schritt", "tsx_auge_sperre", "tsx_stand_merken", "tsx_lader_kurz", "tsx_stand_ausgabe", "SCHARF_TSX_STAND_MAX_S",
          "SCHARF_TSX_MESSUNG_MAX_S", "SCHARF_TSX_FLACH_S", "SCHARF_TSX_FLACH_FOLGE", "SCHARF_TSX_LESUNGEN", "SCHARF_TSX_MIN_SCRIPT", "SCHARF_TSX_SICHT_NEU_S",
-         "SCHARF_OFFEN_MIN_S", "_tsx_norm", "scharf_tsx_konto_passt", "_tsx_wurzel", "_tsx_position_da", "_tsx_script_ok", "tsx_flach_bestaetigt", "scharf_entscheid_tsx"}
+         "SCHARF_OFFEN_MIN_S", "_tsx_norm", "scharf_tsx_konto_passt", "_tsx_wurzel", "_tsx_position_da", "_tsx_script_ok", "tsx_kopf_bezug", "TSX_SPRUNG_MIN_USD", "tsx_flach_bestaetigt", "scharf_entscheid_tsx"}
 teile = [ast.get_source_segment(PANEL, n) for n in ast.parse(PANEL).body
          if (isinstance(n, ast.FunctionDef) and n.name in NAMEN) or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in NAMEN for t in n.targets))]
 exec("\n\n".join(teile), ns)
@@ -80,19 +80,26 @@ check(B({"karte_contract": "NQZ26"}, "NQ")[0] and B({"karte_contract": "NQH27"},
       and B({"karte_contract": "MNQZ26"}, "MNQ")[0], "Beleg A: Kontrakt der Karte = Plan-Wurzel (Verfallsmonat egal, NQ ≠ MNQ)")
 check(B({"karte_contract": "MNQZ26", "grid": {"da": True, "zeilen": 0}}, "NQ")[0] and not B({"karte_contract": "MNQZ26", "grid": {"da": True, "zeilen": None}}, "NQ")[0]
       and not B({"karte_contract": "MNQZ26", "grid": {"da": False, "zeilen": 0}}, "NQ")[0], "Beleg B: Positions-Grid da mit 0 Zeilen")
-check(B({"karte_contract": "MNQZ26", "kopf": {"upl": 0}}, "NQ")[0] and not B({"karte_contract": "MNQZ26", "kopf": {"upl": -412.5}}, "NQ")[0]
-      and not B({"kopf": {"upl": None}}, "NQ")[0] and not B({"kopf": {"upl": False}}, "NQ")[0], "Beleg C: Unrealized P&L genau 0")
+# AU2b (Prüfer-Stopp 02.12.2026 zu a8f0ed76): UP&L 0,00 allein zeigt auch eine OFFENE Position mit Kurs = Einstieg — C nur mit RP&L-/Balance-Sprung
+BZ = {"rpl": 100.0, "balance": 150000.0}
+check(not B({"karte_contract": "MNQZ26", "kopf": {"upl": 0}}, "NQ")[0] and not B({"karte_contract": "MNQZ26", "kopf": {"upl": 0, "rpl": 100.0, "balance": 150000.0}}, "NQ", BZ)[0],
+      "Beleg C: Unrealized P&L 0 OHNE Ergebnis-Sprung (offene Position, Kurs = Einstieg) bzw. ohne Bezug → nie")
+check(B({"karte_contract": "MNQZ26", "kopf": {"upl": 0, "rpl": 612.5, "balance": 150000.0}}, "NQ", BZ)[0]
+      and B({"kopf": {"upl": 0, "rpl": None, "balance": 150512.5}}, "NQ", BZ)[0] and not B({"kopf": {"upl": 0, "rpl": 100.4}}, "NQ", BZ)[0]
+      and not B({"karte_contract": "MNQZ26", "kopf": {"upl": -412.5, "rpl": 612.5}}, "NQ", BZ)[0] and not B({"kopf": {"upl": False, "rpl": 612.5}}, "NQ", BZ)[0],
+      "Beleg C: Unrealized P&L genau 0 UND RP&L oder Balance ≥ 1 $ gesprungen (Master hat realisiert)")
 check("flach unbestätigt" in B({"karte_contract": "MNQZ26", "kopf": {"upl": -412.5}}, "NQ")[1], "ohne Beleg: „flach unbestätigt“")
 
 E = ns["scharf_entscheid_tsx"]
 jetzt = 5000.0
-basis = {"at": jetzt - 600, "ext_id": K, "wurzel": "NQ", "richtung": "sell", "nachbarn": [K], "gesehen": True, "gesehen_ts": (jetzt - 120) * 1000, "flach_ts": []}
+basis = {"at": jetzt - 600, "ext_id": K, "wurzel": "NQ", "richtung": "sell", "nachbarn": [K], "gesehen": True, "gesehen_ts": (jetzt - 120) * 1000, "flach_ts": [],
+         "kopf_sicht": {"rpl": 100.0, "balance": 150000.0}}   # AU2b: Kopf bei der letzten Sichtung
 
 
-def auge(fs_alter=6.0, ruhe_ab=None, sperre=None, ts_alter=0.1, karte="NQZ26", upl=None):
+def auge(fs_alter=6.0, ruhe_ab=None, sperre=None, ts_alter=0.1, karte="NQZ26", upl=None, rpl=100.0):
     a = {"ok": True, "tabs": 1, "alter_s": 0.1, "script": "0.3.5", "karenz_s": 60.0,
          "stand": {"ts": (jetzt - ts_alter) * 1000, "konto": KO, "ausgeloggt": False, "positionen": [], "flach": True, "flach_folge": 30,
-                   "flach_seit": (jetzt - fs_alter) * 1000, "karte_contract": karte, "kopf": {"upl": upl}}}
+                   "flach_seit": (jetzt - fs_alter) * 1000, "karte_contract": karte, "kopf": {"upl": upl, "rpl": rpl, "balance": 150000.0}}}
     if ruhe_ab is not None:
         a["ruhe_ab"] = ruhe_ab
     if sperre is not None:
@@ -114,7 +121,13 @@ def lauf(a, e=None, n=4):
 check(lauf(auge(ruhe_ab=jetzt - 600))[0] is True, "Panel: ruhige Seite, Karte NQ, flach seit 6 s, Messungen danach → zu")
 z, g = lauf(auge(ruhe_ab=jetzt - 600, karte="MNQZ26", upl=-412.5))
 check(z is False and "unbestätigt" in g, f"Panel: VORFALL-Karte MNQZ26 bei Master NQ, Unrealized P&L ≠ 0 → nie zu ({g})")
-check(lauf(auge(ruhe_ab=jetzt - 600, karte="MNQZ26", upl=0.0))[0] is True, "Panel: Karte MNQ, aber Unrealized P&L 0 → zu (Beleg C)")
+z, g = lauf(auge(ruhe_ab=jetzt - 600, karte="MNQZ26", upl=0.0), n=6)
+check(z is False and "unbestätigt" in g, f"Panel: Karte MNQ, Master OFFEN, UP&L 0,00 über 5 s (Kurs = Einstieg, RP&L unverändert) → nie zu ({g})")
+check(lauf(auge(ruhe_ab=jetzt - 600, karte="MNQZ26", upl=0.0, rpl=612.5))[0] is True, "Panel: Karte MNQ, Master real zu (RP&L 100 → 612,5, UP&L 0) → zu (Beleg C)")
+e_s = ns["scharf_entscheid_tsx"](dict(basis, kopf_sicht=None, gesehen_ts=(jetzt - 200) * 1000),
+                                  dict(auge(ruhe_ab=jetzt - 600), stand=dict(auge()["stand"], positionen=[{"symbol": "NQZ6", "menge": 3, "seite": "sell"}],
+                                                                                    flach=False, kopf={"upl": -50.0, "rpl": 321.0, "balance": 150000.0})), jetzt)[1]
+check(e_s.get("kopf_sicht") == {"rpl": 321.0, "balance": 150000.0}, "Panel: Sichtung des Masters merkt den Kopf-Bezug (RP&L/Balance)")
 z, g = lauf(auge(ruhe_ab=jetzt - 30))
 check(z is False and "Karenz" in g, f"Panel: Seite erst 30 s ruhig (Neuladen/Login) → nie zu ({g})")
 z, g = lauf(auge(ruhe_ab=jetzt - 61.0))
@@ -163,7 +176,7 @@ const unbestaetigt = []; const hedgeReaderWartetMelden = (p, g) => { unbestaetig
 const hedgeMasterWegStempeln = () => {}, hedgeMasterWegAusfuehren = async (p) => { spur.zu.push(uhr); p.mt5Baseline.hedge.status = 'geschlossen' }
 """
 AU2 = [zeile("  const TSX_AUGE_KARENZ_MS"), zeile("  let _tsxAugeRuhe"), zeile("  const _tsxAugeZweit "), fn("  function tsxRuheSchritt("), fn("  function tsxAugeWegFrei("),
-       fn("  function tsxAugeZweitMs("), fn("  function tsxAugeSperreLage("), fn("  function tsxFlachBestaetigt("), zeile("  let _tsxAugeSperreSpur"), zeile("  const _tsxAugeWartetSpur"), zeile("  const _tsxAugeBelegSeit")]
+       fn("  function tsxAugeZweitMs("), fn("  function tsxAugeSperreLage("), fn("  function tsxKopfBezug("), zeile("  const TSX_SPRUNG_MIN_USD"), fn("  function tsxFlachBestaetigt("), zeile("  let _tsxAugeSperreSpur"), zeile("  const _tsxAugeWartetSpur"), zeile("  const _tsxAugeBelegSeit")]
 code = "\n".join([UMGEBUNG, zeile("  const TSX_FLACH_FOLGE ="), zeile("  const TSX_MESSUNG_MAX_MS"), zeile("  const TSX_STAND_MAX_S"), zeile("  function tsxMessungJung("),
                   fn("  function tsxFlachSchnell("), fn("  function hedgeMasterTeilweise("), fn("  function tsxKontoEndung("), fn("  function tsxKontoAusEndung("),
                   fn("  function tsxKontoPasst("), "const tsxKontoExtIdsJetzt = () => []", fn("  function tsxFillBeleg("), zeile("  const _tsxSichtung"), fn("  function tsxSichtungGilt(")]
@@ -200,7 +213,7 @@ async function fall(o){
     antwort = { ok: true, tab, tabs: 1, script: '0.3.5', alter_s: 0.05,
       stand: { ts: uhr - 50, konto: abgemeldet ? {} : { kontonr: K, abgekuerzt: false, liste_offen: false }, ausgeloggt: abgemeldet, karte_contract: abgemeldet ? null : k,
                positionen: (offen && tvSymbolWurzel(k) === 'NQ') ? [{ symbol: 'NQZ6', wurzel: 'NQ', richtung: 'sell', menge_zahl: 3 }] : [],
-               grid: g, kopf: { upl: o.upl ? o.upl(uhr, offen) : null },
+               grid: g, kopf: { upl: o.upl ? o.upl(uhr, offen) : null, rpl: o.rpl ? o.rpl(uhr, offen) : 100, balance: 150000 },
                flach: karteFlach, flach_folge: karteFlach ? folge : 0, flach_seit: karteFlach ? flachSeit : null } }
     if(o.panel !== false) antwort.ruhe_ab = panelRuhe / 1000
     if(o.panelSperre){ const e = (o.sperre || []).filter(([a, b]) => uhr >= b).pop()   // Sperre nur aus dem Panel (r.sperre, Sekunden)
@@ -232,7 +245,14 @@ async function fall(o){
   out.echt = await fall({ start: s, ende: s + 60000, seiten: [[0, 'tsx-1']], pos: [[0, s + 30000]] })
   // echtes Ende, Karte steht (seit einem früheren Neuladen) auf MNQ, aber Unrealized P&L 0 → zu (Beleg C); dasselbe mit leerem Grid (Beleg B)
   const mnq = t => t < s + 10000 ? 'NQZ26' : 'MNQZ26'   // Master im NQ gesehen, danach steht die Karte auf MNQ
-  out.echt_mnq_upl0 = await fall({ start: s, ende: s + 60000, seiten: [[0, 'tsx-1']], pos: [[0, s + 30000]], karte: mnq, upl: (t, offen) => offen ? -80 : 0 })
+  out.echt_mnq_upl0 = await fall({ start: s, ende: s + 60000, seiten: [[0, 'tsx-1']], pos: [[0, s + 30000]], karte: mnq, upl: (t, offen) => offen ? -80 : 0,
+                                   rpl: (t, offen) => offen ? 100 : 612.5 })   // Master real zu: RP&L springt
+  // AU2b: Karte MNQ, Master OFFEN, Kurs = Einstieg → UP&L 0,00 für 5 s (t+20…t+25), RP&L unverändert → Hedge bleibt offen
+  out.offen_upl0 = await fall({ start: s, ende: s + 60000, seiten: [[0, 'tsx-1']], pos: [[0, s + 900000]], karte: mnq,
+                                upl: (t, offen) => (t >= s + 20000 && t < s + 25000) ? 0 : -80 })
+  // dasselbe mit altem Auge (ohne karte_contract) → nur über C, und C braucht den Sprung → bleibt offen
+  out.offen_upl0_alt = await fall({ start: s, ende: s + 60000, seiten: [[0, 'tsx-1']], pos: [[0, s + 900000]], karte: t => t < s + 10000 ? 'NQZ26' : '',
+                                    upl: (t, offen) => (t >= s + 20000 && t < s + 25000) ? 0 : -80 })
   out.echt_mnq_grid = await fall({ start: s, ende: s + 60000, seiten: [[0, 'tsx-1']], pos: [[0, s + 30000]], karte: mnq, grid: (t, offen) => ({ da: true, zeilen: offen ? 1 : 0 }) })
   // echtes Ende, Karte MNQ, kein Grid, UP&L nicht lesbar → nie über das Auge (nur Spur „flach unbestätigt"; Radar/Level/Notfall bleiben)
   out.echt_mnq_ohne_beleg = await fall({ start: s, ende: s + 60000, seiten: [[0, 'tsx-1']], pos: [[0, s + 30000]], karte: mnq })
@@ -294,8 +314,10 @@ check(zp is not None and 62.0 <= zp <= 63.5, f"Panel-Sperre: echtes Ende in der 
 check((e.get("abgemeldet") or {}).get("zu") is None, "abgemeldete Seite → nie „weg“")
 ze = nach("echt", S + 30000)
 check(ze is not None and 2.0 <= ze <= 3.5, f"echtes Ende auf ruhiger Seite (Karte NQ): zu nach {ze} s (Soll 2–3,5 s, vorher ~0,2 s)")
+check((e.get("offen_upl0") or {}).get("zu") is None, "AU2b: Karte MNQ, Master offen, UP&L 0,00 für 5 s (RP&L unverändert) → Hedge bleibt offen")
+check((e.get("offen_upl0_alt") or {}).get("zu") is None, "AU2b: altes Auge ohne Karten-Kontrakt, Master offen, UP&L 0,00 für 5 s → Hedge bleibt offen")
 z1, z2 = nach("echt_mnq_upl0", S + 30000), nach("echt_mnq_grid", S + 30000)
-check(z1 is not None and 2.0 <= z1 <= 3.5 and z2 is not None and 2.0 <= z2 <= 3.5, f"echtes Ende, Karte MNQ: mit Unrealized P&L 0 ({z1} s) bzw. leerem Grid ({z2} s) → zu")
+check(z1 is not None and 2.0 <= z1 <= 3.5 and z2 is not None and 2.0 <= z2 <= 3.5, f"echtes Ende, Karte MNQ: Unrealized P&L 0 + RP&L-Sprung ({z1} s) bzw. leeres Grid ({z2} s) → zu")
 check((e.get("echt_mnq_ohne_beleg") or {}).get("zu") is None and (e.get("echt_mnq_ohne_beleg") or {}).get("unbestaetigt", 0) >= 1,
       "echtes Ende, Karte MNQ, kein Beleg → Auge schließt nicht (Spur „flach unbestätigt“; Radar/Level/Notfall bleiben)")
 zr = nach("ende_im_reload", S + 25000)

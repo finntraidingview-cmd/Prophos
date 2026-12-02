@@ -39830,15 +39830,28 @@
     return { laeuft: sp.laeuft === true || Number(lo.n) > 0, ende, karenzMs: ende === eP ? (ende === eL ? Math.max(kP, kL) : kP) : kL,
              art: sp.laeuft === true ? (sp.art || 'Panel') : (Number(lo.n) > 0 ? (lo.art || 'Tab') : '') }
   }
+  // AU2b (Prüfer-Stopp 02.12.2026 zu a8f0ed76): RP&L/Balance der Kopfzeile bei der Sichtung des Masters — Bezug für Beleg C
+  function tsxKopfBezug(st){
+    const kp = (st && st.kopf) || {}, z = x => (typeof x === 'number' && isFinite(x)) ? x : null
+    return { rpl: z(kp.rpl), balance: z(kp.balance) }
+  }
+  const TSX_SPRUNG_MIN_USD = 1
   // REIN RECHNEND (window._tsxFlachBestaetigt): Beleg für ein Auge-flach — wie tsx_flach_bestaetigt im Panel. → { ok, beleg }
-  function tsxFlachBestaetigt(st, wz){
+  // C (Unrealized P&L 0) nur mit Ergebnis-Sprung: RP&L oder Balance ≥ 1 $ anders als bei der Sichtung (bezug) — UP&L 0,00 zeigt auch eine OFFENE Position mit Kurs = Einstieg
+  function tsxFlachBestaetigt(st, wz, bezug){
     const k = String((st && st.karte_contract) || '').trim(), kw = k && typeof tvSymbolWurzel === 'function' ? tvSymbolWurzel(k) : ''
     if(kw && kw === wz) return { ok: true, beleg: 'Karte ' + k }
     const g = st && st.grid
     if(g && g.da === true && g.zeilen === 0) return { ok: true, beleg: 'Positions-Grid leer' }
     const upl = st && st.kopf ? st.kopf.upl : null
-    if(typeof upl === 'number' && upl === 0) return { ok: true, beleg: 'Unrealized P&L 0' }
-    return { ok: false, beleg: `flach unbestätigt (Karte ${k || '?'} statt ${wz}, kein leeres Grid, Unrealized P&L ${typeof upl === 'number' ? upl : '?'})` }
+    if(typeof upl === 'number' && upl === 0 && bezug && typeof bezug === 'object'){
+      const jk = tsxKopfBezug(st)
+      for(const f of ['rpl', 'balance']){
+        const a = bezug[f], b = jk[f]
+        if(typeof a === 'number' && typeof b === 'number' && Math.abs(b - a) >= TSX_SPRUNG_MIN_USD) return { ok: true, beleg: `Unrealized P&L 0 + ${f === 'rpl' ? 'RP&L' : 'Balance'} ${a} → ${b}` }
+      }
+    }
+    return { ok: false, beleg: `flach unbestätigt (Karte ${k || '?'} statt ${wz}, kein leeres Grid, Unrealized P&L ${typeof upl === 'number' ? upl : '?'} ohne RP&L-/Balance-Sprung)` }
   }
   window._tsxFlachBestaetigt = tsxFlachBestaetigt
   /* AU2 Punkt 3 (02.12.2026): „Beendet"/„Jetzt lesen" bei LAUFENDEM Topstep-Trade mit offenem Fusion-Hedge — zeigt das Auge den Master frisch im
@@ -39988,7 +40001,7 @@
         if(!kontoPlan || !tsxKontoPasst(k, kontoPlan, tsxKontoExtIdsJetzt())) continue   // (1) nur das Plan-Konto zählt
         const wz = ((typeof tvSymbolWurzel === 'function') && tvSymbolWurzel(h.symbol_nq || p.masterSymbol || '')) === 'MNQ' ? 'MNQ' : 'NQ'
         const richtung = (p.richtung === 'buy' || p.richtung === 'sell') ? p.richtung : null
-        if(hedgeMasterTeilweise(liste, wz, richtung, 1e9) != null){ _hedgeMasterGesehen.add(pid); _tsxSichtung.set(pid, { ticket: h.ticket, at: jetzt }); continue }   // Master im Plan-Konto gesehen (an DIESEN Hedge gebunden)
+        if(hedgeMasterTeilweise(liste, wz, richtung, 1e9) != null){ _hedgeMasterGesehen.add(pid); _tsxSichtung.set(pid, { ticket: h.ticket, at: jetzt, kopf: tsxKopfBezug(st) }); continue }   // AU2b: Kopf-Bezug für Beleg C   // Master im Plan-Konto gesehen (an DIESEN Hedge gebunden)
         if(st.flach !== true){ _tsxAugeBelegSeit.delete(pid); continue }   // flach nur mit Beweis — sonst keine Aussage (AU2: Beleg-Uhr zurück)
         if(!tsxMessungJung(st, jetzt)) continue   // (1) Messung frisch (Nachzügler zählen nie)
         if(!tsxSichtungGilt(p) && !tsxFillBeleg(p, wz, richtung)){   // (2) Schutz „Master nie gefüllt" — Sichtung nur zu diesem Hedge-Ticket (Prüfer MUSS 2)
@@ -39996,7 +40009,7 @@
           continue
         }
         // (5a) AU2/TS1: Beleg (Kontrakt der Karte / leeres Grid / Unrealized P&L 0) je Messung verfolgen — auch er braucht zwei Lesungen ≥ 2–3 s
-        const _bel = tsxFlachBestaetigt(st, wz)
+        const _bel = tsxFlachBestaetigt(st, wz, (_tsxSichtung.get(pid) || {}).kopf || null)
         if(!_bel.ok) _tsxAugeBelegSeit.delete(pid); else if(!_tsxAugeBelegSeit.has(pid)) _tsxAugeBelegSeit.set(pid, jetzt)
         const mehrTabs = Number(r.tabs) > 1, flachSeit = Number(st.flach_seit) || 0
         if(mehrTabs ? !(flachSeit && jetzt - flachSeit >= TSX_FLACH_ALT_MS) : !(Number(st.flach_folge) >= TSX_FLACH_FOLGE_SOFORT)) continue   // (3) zwei flach-Lesungen
@@ -65602,7 +65615,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2415'
+  const OS_TAB_BUILD = '2026-09-22.2416'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

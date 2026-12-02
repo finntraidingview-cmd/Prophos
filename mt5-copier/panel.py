@@ -4231,11 +4231,23 @@ def _tsx_script_ok(v):
         return False
 
 
-def tsx_flach_bestaetigt(st, wurzel):
+def tsx_kopf_bezug(st):
+    """REIN RECHNEND: RP&L und Balance der Kopfzeile ({rpl, balance}, je Zahl oder None) — Bezug bei der Sichtung des Masters (AU2b)."""
+    kp = (st or {}).get("kopf") if isinstance((st or {}).get("kopf"), dict) else {}
+    zahl = lambda x: float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None   # noqa: E731
+    return {"rpl": zahl(kp.get("rpl")), "balance": zahl(kp.get("balance"))}
+
+
+TSX_SPRUNG_MIN_USD = 1.0   # AU2b: RP&L/Balance gilt als gesprungen ab 1 $ Abweichung zum Stand bei der Sichtung
+
+
+def tsx_flach_bestaetigt(st, wurzel, bezug=None):
     """REIN RECHNEND (testbar) — AU2 (02.12.2026, Nachlese TS1 zu a6f659c5): das Auge setzt flach allein aus der ORDER-KARTE („No Active Position" +
     „Close Position" gesperrt), und die Karte zeigt nur den gewählten KONTRAKT. Nach dem Neuladen/Login stand TopstepX auf dem Standard MNQZ26, der
     Master war Short 3 NQ → Karte „flach". Flach zählt deshalb nur mit einem dieser Belege: (A) Kontrakt der Karte hat die Plan-Wurzel (NQ/MNQ,
-    Verfallsmonat egal), (B) Positions-Grid mit Kopfzeile und 0 Zeilen (zeigt alle Kontrakte des Kontos), (C) Unrealized P&L der Kopfzeile genau 0.
+    Verfallsmonat egal), (B) Positions-Grid mit Kopfzeile und 0 Zeilen (zeigt alle Kontrakte des Kontos), (C) Unrealized P&L der Kopfzeile genau 0 UND
+    ein Ergebnis-Sprung: RP&L oder Balance weicht ≥ TSX_SPRUNG_MIN_USD vom Stand bei der letzten Sichtung des Masters ab (bezug = tsx_kopf_bezug) — AU2b
+    (Prüfer-Stopp 02.12.2026 zu a8f0ed76): UP&L 0,00 allein zeigt auch eine OFFENE Position mit Kurs = Einstieg; ohne Bezug zählt C nie.
     → (True, beleg) | (False, „flach unbestätigt …")."""
     st = st if isinstance(st, dict) else {}
     k = str(st.get("karte_contract") or "").strip()
@@ -4247,10 +4259,14 @@ def tsx_flach_bestaetigt(st, wurzel):
         return True, "Positions-Grid leer"
     kp = st.get("kopf") if isinstance(st.get("kopf"), dict) else {}
     upl = kp.get("upl")
-    if isinstance(upl, (int, float)) and not isinstance(upl, bool) and upl == 0:
-        return True, "Unrealized P&L 0"
+    if isinstance(upl, (int, float)) and not isinstance(upl, bool) and upl == 0 and isinstance(bezug, dict):
+        jetzt_k = tsx_kopf_bezug(st)
+        for f in ("rpl", "balance"):
+            a, b = bezug.get(f), jetzt_k.get(f)
+            if isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(b - a) >= TSX_SPRUNG_MIN_USD:
+                return True, f"Unrealized P&L 0 + {'RP&L' if f == 'rpl' else 'Balance'} {a:g} → {b:g}"
     return False, (f"flach unbestätigt (Karte {k or '?'} statt {wurzel or '?'}, kein leeres Grid, Unrealized P&L "
-                   f"{upl if isinstance(upl, (int, float)) else '?'})")
+                   f"{upl if isinstance(upl, (int, float)) else '?'} ohne RP&L-/Balance-Sprung)")
 
 
 def scharf_entscheid_tsx(e, aus, jetzt):
@@ -4287,7 +4303,7 @@ def scharf_entscheid_tsx(e, aus, jetzt):
         g0 = e.get("gesehen_ts")
         if e.get("gesehen") and isinstance(g0, (int, float)) and 0 <= ts - g0 < SCHARF_TSX_SICHT_NEU_S * 1000.0 and not e.get("flach_ts"):
             return False, e, "Position da"
-        return nein("Position da", gesehen=True, gesehen_ts=ts)
+        return nein("Position da", gesehen=True, gesehen_ts=ts, kopf_sicht=tsx_kopf_bezug(st))   # AU2b: Bezug für Beleg C
     if st.get("flach") is not True:
         return nein("keine flach-Aussage")
     if not e.get("gesehen"):
@@ -4302,7 +4318,7 @@ def scharf_entscheid_tsx(e, aus, jetzt):
         lesungen.append(ts)
     e.update(flach_ts=lesungen[-5:])
     # AU2: Beleg (Kontrakt/Grid/UP&L) je Messung verfolgen — auch er muss zwei Lesungen im Abstand zweit_s stehen (geprüft unten)
-    ok_b, beleg = tsx_flach_bestaetigt(st, e.get("wurzel"))
+    ok_b, beleg = tsx_flach_bestaetigt(st, e.get("wurzel"), e.get("kopf_sicht") if isinstance(e.get("kopf_sicht"), dict) else None)
     if not ok_b:
         e.update(beleg_ts=None)
     elif not isinstance(e.get("beleg_ts"), (int, float)):
