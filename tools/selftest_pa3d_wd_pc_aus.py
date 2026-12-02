@@ -63,20 +63,28 @@ def sb_select(tab, params):
     return []
 
 
+USER_SETTINGS = []   # PA3e: was ein Login selbst schreiben kann — der Takt darf das nie lesen
+
+
 def sb_all(tab, params):
+    if tab == "wd_pc_wartet":
+        return [dict(v) for v in SETTINGS.values()]
     if tab == "user_settings":
-        return [{"id": "e-" + k, "user_id": UID, "key": k, "value": v} for k, v in SETTINGS.items()]
+        return list(USER_SETTINGS)
     return []
 
 
 def sb_anfrage(meth, url, **k):
-    if url.endswith("/user_settings") and meth == "POST":
+    if url.endswith("/wd_pc_wartet") and meth == "POST":
         for z in k.get("json") or []:
-            SETTINGS[z["key"]] = z["value"]
-    elif url.endswith("/user_settings") and meth == "DELETE":
-        kk = str((k.get("params") or {}).get("id", "")).replace("eq.e-", "")
+            SETTINGS[f"{z['tag']}:{z['konto_id']}"] = dict(z)
+    elif url.endswith("/wd_pc_wartet") and meth == "DELETE":
+        p = k.get("params") or {}
+        kk = f"{str(p.get('tag', '')).replace('eq.', '')}:{str(p.get('konto_id', '')).replace('eq.', '')}"
         SETTINGS.pop(kk, None)
         GELOESCHT.append(kk)
+    elif "/user_settings" in url:
+        raise AssertionError("PA3e: user_settings darf der WD-Farmer nicht mehr benutzen")
     return R()
 
 
@@ -125,9 +133,9 @@ def grund(d):
 # (1) PC aus
 d = post()
 check(not d.get("angelegt") and not INSERTS and grund(d) == app.AP_GRUND_PC_AUS, f"(1) PC aus → kein Plan, uebersprungen mit Grund „{grund(d)}“")
-k_merk = f"{app.WD_PC_WARTET_KEY}{HEUTE}:{MID}"
-check(k_merk in SETTINGS and SETTINGS[k_merk]["row"]["master_tp"] == 287 and SETTINGS[k_merk]["row"]["master_contracts"] == 2,
-      "(1) Eingangszeile gemerkt (user_settings wd_pc_wartet:<tag>:<konto>) — mit gewürfeltem TP/Kontrakten")
+k_merk = f"{HEUTE}:{MID}"
+check(k_merk in SETTINGS and SETTINGS[k_merk]["zeile"]["master_tp"] == 287 and SETTINGS[k_merk]["zeile"]["master_contracts"] == 2
+      and SETTINGS[k_merk]["user_id"] == UID, "(1) Eingangszeile gemerkt (Tabelle wd_pc_wartet, nur Service-Key) — mit gewürfeltem TP/Kontrakten")
 check(not ALARME, "(1) kein Alarm")
 # (2) Gates zuerst
 SETTINGS.clear()
@@ -158,11 +166,12 @@ check(app.AP_GRUND_PC_AUS not in HTML and "PC aus" not in auto and "PC aus" not 
 JETZT = datetime.now(timezone.utc).replace(microsecond=0)
 
 
-def merken_und_zeile():
+def merken_und_zeile(wuerfel=None):
     SETTINGS.clear()
     # gemerkte Startzeit liegt zurück (PC war beim Start aus) → neuer Start ab jetzt
-    SETTINGS[k_merk] = {"row": dict(ROW, start_um=(JETZT - timedelta(hours=2)).isoformat()), "tag": HEUTE, "konto_id": MID, "at": "x"}
-    ZEILE.update(updated_at="u1", status="geplant", konten=[{"id": MID, "aktiv": False, "hinweis": app.AP_GRUND_PC_AUS, "plan_id": None},
+    SETTINGS[k_merk] = {"konto_id": MID, "tag": HEUTE, "user_id": UID, "zeile": dict(ROW, start_um=(JETZT - timedelta(hours=2)).isoformat()), "angelegt_at": "x"}
+    ZEILE.update(updated_at="u1", status="geplant", konten=[{"id": MID, "aktiv": False, "hinweis": app.AP_GRUND_PC_AUS, "plan_id": None,
+                                                             "wuerfel": wuerfel or {"tp": 287, "kt": 2}},
                                                             {"id": "andere", "aktiv": True, "start_um": None}])
     ZEILEN_UPD.clear()
     INSERTS.clear()
@@ -201,6 +210,41 @@ merken_und_zeile()
 ZEILE["konten"][0]["hinweis"] = "von Hand raus"
 o = takt()
 check(o["weg"] == 1 and not INSERTS and k_merk not in SETTINGS, "(7) Zeile inzwischen anders entschieden → nicht anfassen, Eintrag weg")
+
+# (9) PA3e: Manipulation — erfundene Merker in user_settings, geänderter Würfel in der (selbst schreibbaren) Tageszeile, fremdes Konto
+merken_und_zeile()
+SETTINGS.clear()
+USER_SETTINGS[:] = [{"id": "x", "user_id": UID, "key": f"wd_pc_wartet:{HEUTE}:{MID}",
+                     "value": {"row": dict(ROW, master_contracts=20), "tag": HEUTE, "konto_id": MID}}]
+o = takt()
+check(not INSERTS and o == {"angelegt": [], "wartet": 0, "raus": [], "weg": 0}, "(9) erfundene Merker-Zeile in user_settings (vom Login selbst geschrieben) → ignoriert, kein Plan")
+USER_SETTINGS[:] = []
+merken_und_zeile(wuerfel={"tp": 287, "kt": 20})
+o = takt()
+check(not INSERTS and k_merk not in SETTINGS and o["weg"] == 1, "(9) Kontrakte ×10 im Würfel der Tageszeile → weicht von der gemerkten Zeile ab → verworfen, kein Plan")
+merken_und_zeile()
+SETTINGS[k_merk]["zeile"] = dict(SETTINGS[k_merk]["zeile"], master_account_id="fremd-konto-0000000000")
+o = takt()
+check(not INSERTS and k_merk not in SETTINGS, "(9) gemerkte Zeile für ein anderes Konto → verworfen")
+merken_und_zeile()
+SETTINGS[k_merk]["user_id"] = "00000000-0000-0000-0000-0000000000ff"
+o = takt()
+check(not INSERTS and k_merk not in SETTINGS, "(9) Besitzer laut accounts ≠ ID des Merkers → verworfen")
+merken_und_zeile()
+ZEILE["konten"][0]["wuerfel"] = {"tp": 287, "kt": 2}
+ZEILE["konten"][0]["kt"] = 20   # sonstige Felder der Tageszeile werden nie übernommen
+o = takt()
+check(o["angelegt"] == [MID] and INSERTS and INSERTS[0].get("master_contracts") == 2, "(9) Felder der Tageszeile werden nie übernommen — Plan mit den gemerkten 2 Kontrakten")
+P = app.wd_pc_eintrag_pruefen
+e0 = {"konto_id": MID, "tag": HEUTE, "user_id": UID, "zeile": dict(ROW)}
+check(P(e0, {"id": MID, "user_id": UID}, {"hinweis": app.AP_GRUND_PC_AUS})[0] == dict(ROW) and P(e0, None, {"hinweis": app.AP_GRUND_PC_AUS})[0] is None
+      and P(dict(e0, zeile=None), {"id": MID, "user_id": UID}, {"hinweis": app.AP_GRUND_PC_AUS})[0] is None,
+      "(9) wd_pc_eintrag_pruefen: Konto nicht lesbar / Merker ohne Zeile → verworfen")
+_tk = SRC[SRC.index("def wd_pc_wartet_tick("):].split("\n\n\n")[0] + SRC[SRC.index("def _wd_pc_wartet_merken("):].split("\n\n\n")[0]
+check('"user_settings"' not in _tk and "/user_settings" not in _tk, "(9) Takt und Merken benutzen user_settings nicht (nur die Tabelle wd_pc_wartet)")
+sql = open(os.path.join(W, "sql", "2026-12-02_pa3e_wd_pc_wartet.sql"), encoding="utf-8").read()
+check("enable row level security" in sql and "revoke all on table public.wd_pc_wartet from anon, authenticated" in sql and "create policy" not in sql.lower(),
+      "(9) SQL: RLS an, keine Policy, Rechte für anon/authenticated entzogen")
 
 # (8) Startzeit rein
 S = app.wd_pc_rueckkehr_start

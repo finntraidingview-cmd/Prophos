@@ -19647,13 +19647,13 @@ def wd_payout_abgleich(rows, offen, plaene, jetzt, regeln, rnd=None, geprueft=()
 # ══ PA3d WD-FARMER: PC AUS → WARTEN, PC ZURÜCK → ÜBER DEN SERVER-WEG ANLEGEN (Finn 02.12.2026: „PC aus → einfach keine Trades planen; wenn der PC wieder
 # erreichbar ist, wieder weitermachen“; Prüfer-Stopp zu d6bbcefc: der Tab-Rückfall wdPlanAnlegen ist NICHT gleichwertig zum POST — keine vorrat_matrix, kein
 # frischer Payout-Stand, kein DL2b). POST /admin/wd-plaene prüft „PC aus“ NACH allen Gates und DL2b, direkt vor dem Anlegen: uebersprungen mit AP_GRUND_PC_AUS
-# (der Mac setzt die Zeile auf aktiv=false; der Tab reaktiviert diesen Hinweis nie → kein Rückfall-Plan) + Eingangszeile in user_settings
-# (wd_pc_wartet:<tag>:<konto>). wd_pc_wartet_tick nimmt sie wieder auf, sobald ap_pc_aus_ids die ID nicht mehr führt: Startzeit ab jetzt + 3–6 min (gestreut),
+# (der Mac setzt die Zeile auf aktiv=false; der Tab reaktiviert diesen Hinweis nie → kein Rückfall-Plan) + Eingangszeile in der Tabelle wd_pc_wartet
+# (PA3e: nur Service-Key; vorher user_settings — dort hätte eine ID eine Zeile mit eigenen Plan-Feldern am Gate vorbei einschleusen können). wd_pc_wartet_tick nimmt sie wieder auf, sobald ap_pc_aus_ids die ID nicht mehr führt: Startzeit ab jetzt + 3–6 min (gestreut),
 # Abstand 80 s zu den anderen Konten der Zeile, hinter die Marktpause (MP1, gleicher CME-Tag), nur bis zum Fensterende (wd_farmer_regeln.bis_hhmm) — und legt
 # den Plan über GENAU denselben POST-Code an (interner Aufruf, alle Gates/DL2b/Liq-Schutz, Würfel = TP/Kontrakte der gemerkten Zeile). Danach Zeile wie beim
 # Mac: plan_id/start_um/tp/sl/kt, aktiv, Hinweis leer. Neues Hindernis (Payout offen, Firma gesperrt …) → Grund in die Zeile. PC bleibt aus → nichts, kein Alarm.
 WD_INTERN_ENV = "prophos.wd_intern"   # WSGI-environ-Schlüssel des internen POST (nie aus einem HTTP-Header setzbar)
-WD_PC_WARTET_KEY = "wd_pc_wartet:"
+WD_PC_WARTET_TAB = "wd_pc_wartet"   # PA3e: eigene Tabelle, nur Service-Key (vorher user_settings — dort schreibt jeder Login seine Zeilen)
 WD_PC_WARTET_TAKT_S = (60.0, 120.0)
 WD_PC_NACH_MIN = (3, 6)              # Start nach der Rückkehr: jetzt + 3–6 min (gestreut, Puls-Jitter-Regel)
 _wd_pc_wartet = {"naechster": 0.0, "letztes": None}
@@ -19665,17 +19665,42 @@ def _wd_dubai_heute(jetzt=None):
 
 
 def _wd_pc_wartet_merken(uid, mid, r, body):
-    """PA3d: Eingangszeile eines wegen „PC aus“ nicht angelegten WD-Plans merken (user_settings, eindeutig user_id + key). Fehler → Log (das Konto bleibt dann
-    wie vor PA3d bis morgen draußen — nie ein Plan ohne die Gates)."""
+    """PA3d/PA3e: Eingangszeile eines wegen „PC aus“ nicht angelegten WD-Plans merken — Tabelle wd_pc_wartet (sql/2026-12-02_pa3e_wd_pc_wartet.sql: RLS an,
+    keine Policy, nur Service-Key). Aufgerufen nur im POST NACH dem Planer-Gate und allen Plan-Gates. Fehler (z. B. Tabelle fehlt) → Log; das Konto bleibt dann
+    wie vor PA3d bis morgen draußen — nie ein Plan ohne die Gates."""
     try:
         tag = str((r or {}).get("planned_for") or (body or {}).get("planned_for") or "")[:10] or _wd_dubai_heute()
-        zeile = {"user_id": str(uid), "key": f"{WD_PC_WARTET_KEY}{tag}:{mid}",
-                 "value": {"row": dict(r or {}), "tag": tag, "konto_id": str(mid), "at": datetime.now(timezone.utc).isoformat()},
-                 "updated_at": datetime.now(timezone.utc).isoformat()}
-        _sb_pruefen(_sb_anfrage("POST", f"{SUPABASE_URL}/rest/v1/user_settings", params={"on_conflict": "user_id,key"}, json=[zeile],
+        zeile = {"konto_id": str(mid), "tag": tag, "user_id": str(uid), "zeile": dict(r or {}), "angelegt_at": datetime.now(timezone.utc).isoformat()}
+        _sb_pruefen(_sb_anfrage("POST", f"{SUPABASE_URL}/rest/v1/{WD_PC_WARTET_TAB}", params={"on_conflict": "konto_id,tag"}, json=[zeile],
                                 headers=_sb_headers("resolution=merge-duplicates,return=minimal"), timeout=(5, 15)))
     except Exception as e:
-        print(f"[wd-pc-wartet] ⚠️ merken {str(mid)[:8]}: {type(e).__name__}: {e}", flush=True)
+        print(f"[wd-pc-wartet] ⚠️ merken {str(mid)[:8]}: {type(e).__name__}: {e} — Konto bleibt heute draußen", flush=True)
+
+
+def wd_pc_eintrag_pruefen(e, konto, k_zeile):
+    """REIN (testbar, PA3e): darf der Takt diesen Merker anlegen? e = wd_pc_wartet-Zeile, konto = accounts-Zeile (frisch, Service-Key), k_zeile = Konto-Eintrag
+    der Tageszeile (von der ID selbst schreibbar — daraus wird NICHTS übernommen, nur verglichen). → (row | None, grund | None).
+    Zeile = genau die gemerkte Eingangszeile (gleiche Vertrauensstufe wie der POST, der sie nach dem Gate schrieb). Verworfen, wenn: Besitzer laut accounts ≠
+    user_id des Merkers bzw. der Zeile, Konto der Zeile ≠ konto_id, Tageszeile ohne Hinweis „PC aus“ oder schon mit Plan, oder ihr Würfel (TP/Kontrakte) weicht
+    von der gemerkten Zeile ab (dann wurde etwas geändert — lieber kein Plan)."""
+    e = e or {}
+    row = e.get("zeile") if isinstance(e.get("zeile"), dict) else None
+    mid, uid = str(e.get("konto_id") or ""), str(e.get("user_id") or "")
+    if not row or not mid or not uid:
+        return None, "Merker unvollständig"
+    if not konto or str(konto.get("id")) != mid or str(konto.get("user_id")) != uid:
+        return None, "Konto gehört nicht (mehr) zu dieser ID"
+    if str(row.get("master_account_id") or "") != mid or str(row.get("user_id") or "") != uid:
+        return None, "gemerkte Zeile passt nicht zum Konto"
+    if not k_zeile or k_zeile.get("plan_id") or k_zeile.get("hinweis") != AP_GRUND_PC_AUS:
+        return None, "Tageszeile inzwischen anders entschieden"
+    w = k_zeile.get("wuerfel") if isinstance(k_zeile.get("wuerfel"), dict) else None
+    if w:
+        tp_w, kt_w = _wd_num(w.get("tp")), _wd_num(w.get("kt"))
+        tp_r, kt_r = _wd_num(row.get("master_tp")), _wd_num(row.get("master_contracts"))
+        if (tp_w is not None and tp_r is not None and abs(tp_w - tp_r) > 0.5) or (kt_w is not None and kt_r is not None and abs(kt_w - kt_r) > 1e-9):
+            return None, "Würfel der Tageszeile weicht von der gemerkten Zeile ab"
+    return dict(row), None
 
 
 def wd_pc_rueckkehr_start(zeile, konto_id, start_alt, jetzt, regeln, rnd=None):
@@ -19730,11 +19755,12 @@ def _wd_post_intern(rows):
     return resp.get_json(silent=True) or {}
 
 
-def _wd_pc_eintrag_weg(eid):
+def _wd_pc_eintrag_weg(e):
     try:
-        _sb_anfrage("DELETE", f"{SUPABASE_URL}/rest/v1/user_settings", params={"id": f"eq.{eid}"}, headers=_sb_headers(), timeout=(5, 15))
-    except Exception as e:
-        print(f"[wd-pc-wartet] ⚠️ Eintrag löschen: {type(e).__name__}", flush=True)
+        _sb_anfrage("DELETE", f"{SUPABASE_URL}/rest/v1/{WD_PC_WARTET_TAB}", params={"konto_id": f"eq.{e.get('konto_id')}", "tag": f"eq.{e.get('tag')}"},
+                    headers=_sb_headers(), timeout=(5, 15))
+    except Exception as ex:
+        print(f"[wd-pc-wartet] ⚠️ Eintrag löschen: {type(ex).__name__}", flush=True)
 
 
 def wd_pc_wartet_tick(jetzt=None, rnd=None, force=False):
@@ -19746,7 +19772,8 @@ def wd_pc_wartet_tick(jetzt=None, rnd=None, force=False):
     jetzt = jetzt or datetime.now(timezone.utc)
     rnd = rnd or random.random
     out = {"angelegt": [], "wartet": 0, "raus": [], "weg": 0}
-    eintraege = _sb_all("user_settings", {"select": "id,user_id,key,value", "key": f"like.{WD_PC_WARTET_KEY}*"}) or []
+    # PA3e: nur die geschützte Tabelle (Service-Key) — nie user_settings, die jeder Login für sich schreiben kann
+    eintraege = _sb_all(WD_PC_WARTET_TAB, {"select": "konto_id,tag,user_id,zeile,angelegt_at"}) or []
     if not eintraege:
         _wd_pc_wartet["letztes"] = out
         return out
@@ -19756,10 +19783,9 @@ def wd_pc_wartet_tick(jetzt=None, rnd=None, force=False):
     regeln = (sb_select("wd_farmer_regeln", {"select": "tz,start_hhmm,bis_hhmm", "id": "eq.1"}) or [{}])[0]
     heute = _wd_dubai_heute(jetzt)
     for e in eintraege:
-        v = e.get("value") if isinstance(e.get("value"), dict) else {}
-        tag, mid, uid, row = str(v.get("tag") or "")[:10], str(v.get("konto_id") or ""), str(e.get("user_id") or ""), v.get("row")
-        if not tag or tag < heute or not mid or not isinstance(row, dict):
-            _wd_pc_eintrag_weg(e.get("id"))
+        tag, mid, uid = str(e.get("tag") or "")[:10], str(e.get("konto_id") or ""), str(e.get("user_id") or "")
+        if not tag or tag < heute or not mid:
+            _wd_pc_eintrag_weg(e)
             out["weg"] += 1
             continue
         if uid in pc_aus:
@@ -19769,14 +19795,17 @@ def wd_pc_wartet_tick(jetzt=None, rnd=None, force=False):
             z = (sb_select("wd_tagesplan", {"select": "tag,user_id,status,start_um,updated_at,konten", "tag": f"eq.{tag}", "user_id": f"eq.{uid}"}) or [None])[0]
             konten = [dict(k) for k in ((z or {}).get("konten") or []) if isinstance(k, dict)]
             k = next((q for q in konten if str(q.get("id")) == mid), None)
-            if not z or not k or k.get("plan_id") or k.get("hinweis") != AP_GRUND_PC_AUS:
-                _wd_pc_eintrag_weg(e.get("id"))      # inzwischen anders entschieden (Hand, neuer Lauf, Konto raus) — nicht anfassen
+            konto = (sb_select("accounts", {"select": "id,user_id", "id": f"eq.{mid}"}) or [None])[0]
+            row, warum = wd_pc_eintrag_pruefen(e, konto, k)
+            if not z or row is None:
+                print(f"[wd-pc-wartet] {mid[:8]}: {warum or 'keine Tageszeile'} — verworfen, kein Plan", flush=True)
+                _wd_pc_eintrag_weg(e)                # inzwischen anders entschieden oder nicht stimmig — nicht anfassen
                 out["weg"] += 1
                 continue
             start, grund = wd_pc_rueckkehr_start(z, mid, row.get("start_um"), jetzt, regeln, rnd)
             if not start:
                 print(f"[wd-pc-wartet] {mid[:8]}: {grund} — Konto bleibt heute draußen", flush=True)
-                _wd_pc_eintrag_weg(e.get("id"))
+                _wd_pc_eintrag_weg(e)
                 out["weg"] += 1
                 continue
             res = _wd_post_intern([dict(row, start_um=start)])
@@ -19802,7 +19831,7 @@ def wd_pc_wartet_tick(jetzt=None, rnd=None, force=False):
             if p and str(z.get("status") or "") in ("leer", "fertig", "verpasst"):
                 felder["status"] = "geplant"
             if sb_update("wd_tagesplan", filt, felder):
-                _wd_pc_eintrag_weg(e.get("id"))
+                _wd_pc_eintrag_weg(e)
             # Zeile dazwischen geändert → Eintrag bleibt; der nächste Takt verknüpft den schon angelegten Plan über den POST (gleicher Tag → verknuepft)
         except Exception as ex:
             print(f"[wd-pc-wartet] ⚠️ {mid[:8]}: {type(ex).__name__}: {ex} — nächster Takt", flush=True)
@@ -20453,7 +20482,8 @@ def admin_wd_plaene():
                                               + WD_SL_FRUEHER_NAECHSTER}); continue
                 # PA3d (Finn 02.12.2026: „PC aus → keine Trades planen; wenn der PC wieder erreichbar ist, wieder weitermachen“): NACH allen Gates und DL2b, direkt vor
                 # dem Anlegen. Grund in uebersprungen → der Mac setzt die Tageszeile auf aktiv=false mit diesem Hinweis, und der Tab-Rückfall (wdAbgleich (2)) plant
-                # das Konto NICHT (kein Hinweis aus WD_AUTO_HINWEISE / der Reaktivier-Liste des Tabs). Die Eingangszeile wird gemerkt (user_settings); kommt der PC
+                # das Konto NICHT (kein Hinweis aus WD_AUTO_HINWEISE / der Reaktivier-Liste des Tabs). Die Eingangszeile wird gemerkt (Tabelle wd_pc_wartet, nur
+                # Service-Key — PA3e); kommt der PC
                 # zurück, legt wd_pc_wartet_tick den Plan über diesen POST-Weg an. Lesefehler → None = kein Filter
                 if pc_aus and uid in pc_aus:
                     uebersprungen.append({"master_account_id": mid, "grund": AP_GRUND_PC_AUS})
