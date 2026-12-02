@@ -666,5 +666,83 @@ K.einrichten(pc_frei=lambda pc, uid=None: (False, "Start in 20 s (tvv2)", None))
 check(K.ki_schritt_anlegen(AF["id"], {"typ": "foto"})["status"] == "pc_nicht_frei" and len(DB["ki_schritte"]) == n0, "PC unfrei → Schritt gar nicht erst angelegt")
 K.einrichten(pc_frei=_pf)
 
+# ══ KB1b ══
+# (1) HT und Emin getrennt: ein PC mit IDs aus beiden Gruppen — der Auftrag sieht nur die IDs seiner Gruppe
+UE = "eeeeeeee-0000-4000-8000-000000000005"
+K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA, UE], "pc-mike02": [UB]}.get(pc, []))
+DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_user_id": None}, {"id": "g-emin", "name": "Emin", "verwalter_user_id": UE}]
+DB["id_gruppe_mitglied"] = [{"user_id": UE, "gruppe_id": "g-emin"}]
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+DB["accounts"].append({"id": "acc-e", "user_id": UE, "name": "Emin 100k 77665544", "firm": "FundingPips", "external_id": "77665544"})
+check([k["id"] for k in K.prophos_konten(AF["id"])] == ["acc-a"], "KB1b: Auftrag einer HT-ID sieht am gemischten PC nur HT-Konten")
+AE = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UE, "status": "fertig", "art": "test", "auftrag": "e"}
+DB["ki_auftraege"].append(AE)
+check([k["id"] for k in K.prophos_konten(AE["id"])] == ["acc-e"], "KB1b: Auftrag einer Emin-ID sieht nur Emins Konten")
+try:
+    K.prophos_konten(AE["id"], user_id=UA)
+    r_ = False
+except PermissionError:
+    r_ = True
+check(r_, "KB1b: Emin-Auftrag fragt eine HT-ID ab → PermissionError")
+_gv = K._db["gruppe_von"]
+K._db["gruppe_von"] = lambda u: (_ for _ in ()).throw(RuntimeError("weg"))
+try:
+    K.prophos_konten(AF["id"])
+    r_ = False
+except PermissionError:
+    r_ = True
+K._db["gruppe_von"] = _gv
+check(r_, "KB1b: Gruppen nicht lesbar → PermissionError (fail-closed)")
+AO = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": None, "status": "fertig", "art": "test", "auftrag": "o"}
+DB["ki_auftraege"].append(AO)
+try:
+    K.prophos_konten(AO["id"])
+    r_ = False
+except PermissionError:
+    r_ = True
+check(r_, "KB1b: Auftrag ohne ID → PermissionError")
+DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []))
+# (2) Schwärzung: Zugangsdaten/Codes weg, Kontonummern lesbar
+for roh_, geheim_ in (("Ihr Passwort für Konto lautet Xy9!", "Xy9"), ("AB12CD is your login code", "AB12CD"), ("Code: 12-34-56", "34-56"),
+                      ("482913 is your verification code", "482913"), ("Use Code XYZ12 for 10% off", "XYZ12"), ("Your PIN 0815 for login", "0815")):
+    check(geheim_ not in T_(roh_), f"KB1b Schwärzung: „{roh_}“ → „{T_(roh_)}“")
+check(T_("[21178534] Phase 1 passed") == "[…8534] Phase 1 passed" and K.konto_im_text("[21178534] Phase 1 passed") == "21178534",
+      "KB1b: Kontonummer im Betreff bleibt lesbar (…4) und wird erkannt")
+check(T_("Password reset requested") == "Password reset requested" and T_("Ihr Passwort wurde geändert") == "Ihr Passwort wurde geändert",
+      "KB1b: „Passwort zurücksetzen/geändert“ ohne Wert bleibt lesbar")
+DB["mails"].append({"user_id": UA, "von": "FTMO <x@ftmo.com>", "betreff": "[21178534] Phase 1 passed", "snippet": "", "datum": datetime.now(timezone.utc).isoformat()})
+mf = K.prophos_mails(AF["id"], firma="FTMO")
+check(len(mf) == 1 and mf[0]["konto_erkannt"] == "…8534" and mf[0]["betreff"] == "[…8534] Phase 1 passed", f"KB1b: FTMO-Betreff einem Konto zuordenbar ({mf})")
+# (3) Kosten/Ablehnungen während des Laufs + ziel_text
+AL = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UA, "status": "laeuft", "art": "test", "auftrag": "l", "ergebnis": None,
+      "updated_at": datetime.now(timezone.utc).isoformat()}
+DB["ki_auftraege"].append(AL)
+check(K.ki_lauf_melden(AL["id"], kosten_usd=0.42) and K.ki_lauf_melden(AL["id"], ablehnung={"nr": 3, "regel": "Handelsfenster", "grund": "TradingView vorn"}),
+      "ki_lauf_melden schreibt während des Laufs")
+la = C.get(f"/admin/ki/auftrag/{AL['id']}").get_json()
+check(la["lauf"]["kosten_usd"] == 0.42 and la["lauf"]["ablehnungen"][0]["regel"] == "Handelsfenster", f"GET /admin/ki/auftrag liefert lauf {{kosten_usd, ablehnungen}} ({la['lauf']})")
+K.ki_auftrag_status(AL["id"], "fertig", ergebnis={"bericht": "ok"})
+check(AL["ergebnis"].get("kosten", {}).get("usd") == 0.42 and AL["ergebnis"].get("ablehnungen") and not K.ki_lauf_melden(AL["id"], kosten_usd=9),
+      "Ende ohne kosten/ablehnungen behält beide; nach dem Ende schreibt ki_lauf_melden nichts mehr")
+check(A({"typ": "klick", "x": 3, "y": 4, "ziel_text": "  Knopf „Upgrade“  "})[0]["ziel_text"] == "Knopf „Upgrade“" and "ziel_text" not in A({"typ": "foto"})[0],
+      "ziel_text wird durchgereicht (gekürzt), sonst nicht gesetzt")
+# (4) GET /admin/ki/status je PC
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+app._pc_namen_daten = lambda: {"pc-finn01": {"name": "Finn"}}
+DB["ki_schritte"].append({"id": str(uuid.uuid4()), "auftrag_id": AL["id"], "nr": 9, "status": "erledigt", "erledigt_at": datetime.now(timezone.utc).isoformat(),
+                          "ergebnis": {"ok": False, "code": "mensch"}})
+AL["status"] = "laeuft"
+ks = C.get("/admin/ki/status").get_json()
+p0 = (ks.get("pcs") or [{}])[0]
+check(ks["ok"] and p0["pc_id"] == "pc-finn01" and p0["pc_name"] == "PC von Finn" and p0["helfer"] and p0["helfer"]["version"] is not None
+      and "frei" in p0 and "frei_bis" in p0 and p0["letzter_code"]["code"] == "mensch" and p0["laufend"] and p0["laufend"]["status"] in ("laeuft", "wartet"),
+      f"GET /admin/ki/status je PC ({str(p0)[:200]})")
+ADMIN["ja"] = False
+check(C.get("/admin/ki/status").status_code == 403, "Status-Tür nur Admin")
+ADMIN["ja"] = True
+AL["status"] = "fertig"
+
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)

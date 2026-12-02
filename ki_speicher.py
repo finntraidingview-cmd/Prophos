@@ -171,6 +171,9 @@ def aktion_pruefen(a):
         if not 0 < s <= KI_WARTEN_MAX_S:
             return None, f"warten: 0–{KI_WARTEN_MAX_S} s"
         out["sekunden"] = s
+    zt = a.get("ziel_text")   # KB1b: Klartext des Ziels (vom Kopf gesetzt) — nur durchgereicht, für Protokoll und Oberfläche
+    if isinstance(zt, str) and zt.strip():
+        out["ziel_text"] = zt.strip()[:200]
     return out, ""
 
 
@@ -254,10 +257,12 @@ def ki_auftrag_status(auftrag_id, status, ergebnis=None, merkzettel=None, wartet
     if ergebnis is not None:
         # Prüfer KA1 (02.12.2026): ergebnis ersetzt die ganze Spalte — bisher gebuchte kosten (Tagesdeckel) bleiben, wenn das neue ergebnis keine nennt
         # (sonst zählt ein abgebrochener Lauf mit 0 $ und der Deckel wäre aushebelbar)
-        if isinstance(ergebnis, dict) and "kosten" not in ergebnis:
+        if isinstance(ergebnis, dict) and ("kosten" not in ergebnis or "ablehnungen" not in ergebnis):
             alt = (_f("select")("ki_auftraege", {"select": "ergebnis", "id": f"eq.{auftrag_id}"}) or [{}])[0].get("ergebnis") or {}
-            if isinstance(alt, dict) and alt.get("kosten") is not None:
-                ergebnis = dict(ergebnis, kosten=alt["kosten"])
+            if isinstance(alt, dict):
+                for k in ("kosten", "ablehnungen"):   # KB1b: auch die während des Laufs gemeldeten Ablehnungen bleiben
+                    if k not in ergebnis and alt.get(k) is not None:
+                        ergebnis = dict(ergebnis, **{k: alt[k]})
         body["ergebnis"] = ergebnis
     if merkzettel is not None:
         body["merkzettel"] = merkzettel
@@ -475,11 +480,29 @@ def ki_tagesdeckel():
 KI_LESE_MAX = 200
 # Prüfer KB1: Nummern auch klein geschrieben (ftmo1234567); Geheimnis-Stichwort + Füllwörter („is“, „lautet“, „:“, „-“) + Wert → Wert geschwärzt;
 # reine 4–8-stellige Zahlen (Einmal-Codes, PINs) in Texten ganz geschwärzt
+# KB1b (Prüfer KB1, 02.12.2026): Schwärzung über Wörter statt über ein festes Muster —
+#   · nach einem Geheimnis-Stichwort (Passwort/Password/Kennwort/Code/OTP/PIN/TAN/Token …) wird das nächste Wort, das kein Füllwort ist („für Konto lautet“,
+#     „is your“, „:“ …), geschwärzt — auch ohne Doppelpunkt und mehrere Wörter weiter;
+#   · VOR dem Stichwort ein code-artiges Wort mit nur Füllwörtern dazwischen („AB12CD is your login code“) → geschwärzt;
+#   · Ziffern-Gruppen „12-34-56“ → geschwärzt;
+#   · Kontonummern bleiben LESBAR als „…1234“ (auch „[21178534] Phase 1 passed“ → „[…8534] …“), damit der Kopf einen Betreff einem Konto zuordnen kann.
 _RE_NUMMER = re.compile(r"(?i)\b(?=[A-Z0-9]*\d)[A-Z]*[0-9][A-Z0-9]{4,}\b")
-_RE_GEHEIM = re.compile(r"(?i)\b((?:passw\w*|kennw\w*|pass|pw|pwd|code|otp|pin|tan|token|zugangsdaten|credentials|login details)\b"
-                        r"(?:\s*(?:is|ist|lautet|are|sind|:|=|#|-|–))*\s*)(\S+)")
-_RE_KURZZAHL = re.compile(r"(?<![\d.,…])\d{4,8}(?![\d.,])")
+_RE_STICHWORT = re.compile(r"(?i)^(passw\w*|kennw\w*|pass|pw|pwd|code|codes|otp|pin|tan|token|zugangsdaten|credentials|sicherheitscode|bestätigungscode|"
+                           r"einmalcode|anmeldecode|verifizierungscode|2fa)$")
+_FUELL = {"für", "fuer", "for", "des", "der", "die", "das", "the", "your", "you", "ihr", "ihre", "ihren", "dein", "deine", "konto", "account", "accounts",
+          "lautet", "lauten", "is", "ist", "are", "sind", "neues", "neue", "new", "login", "log-in", "sign-in", "signin", "anmelde", "anmeldung", "verification",
+          "bestätigungs", "einmal", "one-time", "temporary", "temporäres", "zum", "zur", "to", "of", "here", "hier", "below", "unten", "and", "und", "with",
+          "mit", "this", "dies", "dieser", "will", "wird", "dashboard", "platform", "plattform", "e-mail", "email", "mail", "security", "sicherheits", "follow",
+          "following", "folgende", "folgendes", "use", "nutze", "enter", "eingeben", "gib", "ein", "a", "an", "ein", "eine", "einen"}
+# Wörter, nach denen KEIN Wert folgt („Password reset“, „Passwort wurde geändert“) — dort wird nichts geschwärzt
+_HALT = {"reset", "zurücksetzen", "zurückgesetzt", "has", "have", "had", "was", "were", "been", "wurde", "wurden", "changed", "geändert", "updated",
+         "aktualisiert", "expires", "expired", "abgelaufen", "läuft", "sent", "gesendet", "verschickt", "request", "requested", "anfrage", "vergessen",
+         "forgot", "forgotten", "change", "ändern", "required", "erforderlich", "needed", "benötigt", "policy", "richtlinie"}
+_RE_CODE_WORT = re.compile(r"^(?=.*\d)[A-Za-z0-9][A-Za-z0-9-]{3,15}$")
+_RE_ZIFFERN_GRUPPEN = re.compile(r"\b\d{2,4}(?:[- ]\d{2,4}){1,3}\b")
 _RE_KONTO_IN_MAIL = re.compile(r"(?i)(?:account|konto|login|acc\.?)\s*(?:no\.?|nr\.?|number|id|#)?\s*[:#]?\s*([A-Z]{0,6}\d{5,14})\b")
+_RE_KONTO_KLAMMER = re.compile(r"^\s*[\[(#]\s*([A-Z]{0,6}\d{5,14})\s*[\])]?")
+_GESCHW = "[geschwärzt]"
 
 
 def nummer_kurz(x):
@@ -488,25 +511,66 @@ def nummer_kurz(x):
     return ("…" + s[-4:]) if s else None
 
 
+def _kern(w):
+    return w.strip(".,;:!?()[]{}\"'„“«»<>*").lower()
+
+
 def text_maskieren(t):
-    """Zugangsdaten/Codes nach ihrem Stichwort → [geschwärzt]; lange Nummern (External IDs, Logins) → „…1234“."""
-    s = _RE_GEHEIM.sub(lambda m: m.group(1) + "[geschwärzt]", str(t or ""))
-    s = _RE_NUMMER.sub(lambda m: nummer_kurz(m.group(0)) if len(m.group(0)) > 8 or not m.group(0).isdigit() else m.group(0), s)
-    return _RE_KURZZAHL.sub("[Zahl]", s)
+    """Zugangsdaten/Codes → [geschwärzt] (nach und vor ihrem Stichwort, Ziffern-Gruppen); lange Nummern (External IDs, Logins) → „…1234“ (lesbar)."""
+    teile = re.split(r"(\s+)", str(t or ""))
+    w = [i for i, x in enumerate(teile) if x and not x.isspace()]
+    schwarz = set()
+    for k, i in enumerate(w):
+        kern = _kern(teile[i])
+        if not _RE_STICHWORT.match(kern):
+            continue
+        for j in w[k + 1:k + 8]:                       # vorwärts: erstes Nicht-Füllwort nach dem Stichwort
+            kj = _kern(teile[j])
+            if not kj or kj in _FUELL or set(kj) <= set(":=#-–") or _RE_STICHWORT.match(kj):
+                continue
+            if kj in _HALT:
+                break
+            schwarz.add(j)
+            break
+        for j in reversed(w[max(0, k - 5):k]):          # rückwärts: Code VOR dem Stichwort, nur Füllwörter dazwischen
+            kj = _kern(teile[j])
+            if kj in _FUELL or _RE_STICHWORT.match(kj):
+                continue
+            if _RE_CODE_WORT.match(teile[j].strip(".,;:!?()[]{}\"'")):
+                schwarz.add(j)
+            break
+    for i in schwarz:
+        teile[i] = _GESCHW
+    s = _RE_ZIFFERN_GRUPPEN.sub(_GESCHW, "".join(teile))
+    return _RE_NUMMER.sub(lambda m: nummer_kurz(m.group(0)), s)
+
+
+def konto_im_text(roh):
+    """Kontonummer in Betreff/Snippet: „Account 123456“, „Login: LFE…“ oder „[21178534] …“ am Anfang → Nummer | None."""
+    m = _RE_KONTO_IN_MAIL.search(str(roh or "")) or _RE_KONTO_KLAMMER.search(str(roh or ""))
+    return m.group(1) if m else None
 
 
 def _ki_scope(auftrag_id):
-    """→ (auftrag, erlaubte user_ids): die ID des Auftrags + die IDs seines PCs. Auftrag fehlt / keine ID → PermissionError."""
+    """→ (auftrag, erlaubte user_ids): die ID des Auftrags + die IDs seines PCs — KB1b (STANDING „zwei Unternehmen getrennt“): nur IDs derselben Gruppe wie
+    die ID des Auftrags (HT bzw. Emins Gruppe, gruppe_von aus app.py). Auftrag fehlt / ohne ID / Gruppen nicht lesbar → PermissionError."""
     au = (_f("select")("ki_auftraege", {"select": "id,pc_id,user_id,status", "id": f"eq.{auftrag_id}"}) or [None])[0]
     if not au:
         raise PermissionError("Auftrag unbekannt")
     ids = set()
     if callable(_db.get("ids_des_pcs")):
         ids |= {str(i) for i in (_db["ids_des_pcs"](au.get("pc_id")) or [])}
-    if au.get("user_id"):
-        ids.add(str(au["user_id"]))
-    if not ids:
-        raise PermissionError("keine ID für diesen Auftrag")
+    if not au.get("user_id"):
+        raise PermissionError("Auftrag ohne ID — Gruppe nicht bestimmbar")
+    ids.add(str(au["user_id"]))
+    gv = _db.get("gruppe_von")
+    if not callable(gv):
+        raise PermissionError("Gruppen nicht prüfbar (gruppe_von fehlt)")
+    try:
+        g0 = gv(str(au["user_id"]))
+        ids = {i for i in ids if gv(i) == g0}
+    except Exception as e:
+        raise PermissionError(f"Gruppen nicht lesbar ({type(e).__name__})")
     return au, sorted(ids)
 
 
@@ -598,7 +662,8 @@ def prophos_mails(auftrag_id, account_id=None, firma=None, seit=None):
         roh = f"{m.get('betreff') or ''} {m.get('snippet') or ''}"
         if f_l and not any(w in (str(m.get("von") or "") + " " + str(m.get("betreff") or "")).lower() for w in f_l):
             continue
-        treffer = _RE_KONTO_IN_MAIL.findall(roh)
+        k_nr = konto_im_text(m.get("betreff")) or konto_im_text(roh)
+        treffer = [k_nr] if k_nr else []
         if nummer and nummer not in roh and not any(nummer.endswith(t[-6:]) for t in treffer):
             continue
         out.append({"datum": m.get("datum"), "von_domain": _von_domain(m.get("von")), "betreff": text_maskieren(m.get("betreff"))[:300],
@@ -616,3 +681,28 @@ def prophos_fehlstarts(auftrag_id, seit=None):
                                             "order": "at.desc", "limit": str(KI_LESE_MAX)}) or []
     return [{"at": r.get("at"), "firma": r.get("firma"), "konto": text_maskieren(r.get("konto")), "weg": r.get("route"), "schritt": r.get("schritt"),
              "msg": text_maskieren(r.get("msg"))[:400], "pc": r.get("pc")} for r in rows]
+
+
+
+KI_ABLEHNUNGEN_MAX = 50
+
+
+def ki_lauf_melden(auftrag_id, kosten_usd=None, ablehnung=None):
+    """KB1b — Kopf meldet WÄHREND des Laufs (Oberfläche + Tagesdeckel sehen es sofort): kosten_usd = Gesamtkosten des Laufs bisher (ersetzt
+    ergebnis.kosten.usd, zählt damit live in ki_kosten_heute), ablehnung = {nr?, regel?, grund, aktion?} → an ergebnis.ablehnungen angehängt (höchstens
+    KI_ABLEHNUNGEN_MAX, die neuesten). Nur solange der Auftrag laeuft/wartet. → True, wenn geschrieben."""
+    z = (_f("select")("ki_auftraege", {"select": "id,status,ergebnis", "id": f"eq.{auftrag_id}"}) or [None])[0]
+    if not z or z.get("status") not in ("laeuft", "wartet"):
+        return False
+    erg = dict(z.get("ergebnis") or {}) if isinstance(z.get("ergebnis"), dict) else {}
+    if kosten_usd is not None:
+        try:
+            erg["kosten"] = dict(erg.get("kosten") or {}, usd=round(max(0.0, float(kosten_usd)), 4))
+        except (TypeError, ValueError):
+            pass
+    if isinstance(ablehnung, dict):
+        eintrag = {"at": _iso(_jetzt()), "nr": ablehnung.get("nr"), "regel": str(ablehnung.get("regel") or "")[:80] or None,
+                   "grund": str(ablehnung.get("grund") or "")[:300], "aktion": ablehnung.get("aktion") if isinstance(ablehnung.get("aktion"), dict) else None}
+        erg["ablehnungen"] = (list(erg.get("ablehnungen") or []) + [eintrag])[-KI_ABLEHNUNGEN_MAX:]
+    n = _f("update")("ki_auftraege", {"id": f"eq.{auftrag_id}", "status": "in.(laeuft,wartet)"}, {"ergebnis": erg}) or []
+    return bool(n)

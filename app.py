@@ -23793,8 +23793,9 @@ def code_pfad_fuer(pfad, mini):
 # sql/2026-12-02_ka1_ki_agent.sql), der KOPF (ki_kopf.py, Claude über die API, eigener Thread auf Railway) entscheidet jeden Schritt über ki_speicher.py, der HELFER
 # (pc-helfer/, je Windows-PC) holt Schritte über POST /ki/helfer/abholen, bewegt die echte Maus/Tastatur und meldet über POST /ki/helfer/melden (Foto → privater Bucket
 # ki-fotos). Anmeldung des Helfers = derselbe PC-Schlüssel wie Code-Sync/Reader (X-Code-Token → _code_zugang, (uid, pc)); die pc_id im Körper muss die des Schlüssels sein.
-# SPERRE ki_pc_frei bei JEDEM Abholen und Melden (Rechnung ki_speicher.pc_frei_rechnen): läuft auf dem PC ein Plan, ist ein Hedge offen, ist ein Plan geclaimt, steht ein
-# Start in den nächsten start_vorlauf_min Minuten an oder ist ein Puls-/Balance-/Lese-Auftrag offen — dann frei:false, offene Schritte verworfen, Auftrag → wartet.
+# SPERRE ki_pc_frei bei JEDEM Abholen und Melden (Rechnung ki_sperre_rechnen + ki_speicher.pc_frei_rechnen, seit KB1 kurze Fenster): gesperrt nur um echte
+# Vorgänge — Start ab vorlauf_sek vor dem ersten Handgriff bis nachlauf_sek nach dem Start, Puls-/Lese-Auftrag offen bzw. eben beendet, Hedge-Vorgang,
+# End-Lesung, Auto-Close, Tages-Neustart (Einzelheiten über ki_sperre_rechnen) — dann frei:false, offene Schritte verworfen, Auftrag → wartet.
 # Schalter Standard AUS; ohne PC in ki_einstellung.pcs passiert nirgends etwas. Version 0: nur Test-Aufträge von Hand (Admin-Türen), keine Geld-Freigabe, keine
 # Passwörter, keine automatischen Aufträge.
 try:
@@ -24218,6 +24219,52 @@ def _ki_admin():
     return err
 
 
+def _ki_gruppe_von(uid):
+    """KB1b (STANDING „zwei Unternehmen getrennt“): Gruppen-Schlüssel einer ID — gruppe_id aus id_gruppe_mitglied, Hermann Technologies (ohne Zeile oder
+    Gruppe ohne Verwalter) = 'ht'. admin_gruppen_daten wirft bei Lesefehlern ohne bekannten Stand → der Lese-Bereich sperrt (PermissionError)."""
+    d = admin_gruppen_daten()
+    ht = {g["id"] for g in d.get("gruppen") or () if not g.get("verwalter_id")}
+    g = next((m["gruppe_id"] for m in d.get("mitglieder") or () if m["user_id"] == str(uid)), None)
+    return "ht" if (g is None or g in ht) else g
+
+
+def admin_ki_status():
+    """GET → {ok, pcs: [{pc_id, pc_name („PC von Finn“), helfer {at, version} | null, frei, grund, frei_bis, letzter_code {code, at, schritt_nr} | null,
+    laufend {id, art, auftrag, status, erstellt_at} | null}], einstellung} — je PC aus ki_einstellung.pcs (KB1b, Oberfläche demo/ki-agent.html)."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    try:
+        einst = ki_speicher.einstellung_norm(_ki_einstellung_roh())
+        try:
+            namen = _pc_namen_daten() or {}
+        except Exception:
+            namen = {}
+        out = []
+        for pc in einst["pcs"]:
+            h = _ki_helfer.get(pc)
+            frei, grund, bis = ki_pc_frei(pc, (h or {}).get("uid") or None)
+            aus = sb_select("ki_auftraege", {"select": "id,art,auftrag,status,erstellt_at,updated_at", "pc_id": f"eq.{pc}", "order": "updated_at.desc",
+                                             "limit": "20"}) or []
+            lauf = next((a for a in aus if a.get("status") in ("laeuft", "wartet")), None)
+            code = None
+            if aus:
+                sc = sb_select("ki_schritte", {"select": "nr,erledigt_at,ergebnis", "auftrag_id": "in.(" + ",".join(str(a["id"]) for a in aus) + ")",
+                                               "status": "eq.erledigt", "order": "erledigt_at.desc", "limit": "30"}) or []
+                sc = [x for x in sc if isinstance(x.get("ergebnis"), dict) and x["ergebnis"].get("code")]
+                if sc:
+                    code = {"code": sc[0]["ergebnis"]["code"], "at": sc[0].get("erledigt_at"), "schritt_nr": sc[0].get("nr")}
+            name = (namen.get(pc) or {}).get("name")
+            out.append({"pc_id": pc, "pc_name": f"PC von {name}" if name else pc, "helfer": {"at": h.get("at"), "version": h.get("version")} if h else None,
+                        "frei": bool(frei), "grund": grund, "frei_bis": bis, "letzter_code": code,
+                        "laufend": {k: lauf.get(k) for k in ("id", "art", "auftrag", "status", "erstellt_at")} if lauf else None})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
+    return jsonify({"ok": True, "pcs": out, "einstellung": einst})
+
+
 def admin_ki_auftrag_neu():
     """POST {pc_id, art, auftrag (Klartext), kontext?, account_id?, user_id?} → {ok, auftrag}. Test-Auftrag von Hand (Version 0)."""
     if request.method == "OPTIONS":
@@ -24277,7 +24324,11 @@ def admin_ki_auftrag(aid):
         return jsonify({"ok": False, "msg": "Auftrag nicht gefunden"}), 404
     for s in schritte:
         s["foto_link"] = _ki_foto_link(s["foto_pfad"]) if s.get("foto_pfad") else None
-    return jsonify({"ok": True, "auftrag": au, "schritte": schritte})
+    # KB1b: Kosten und Ablehnungen des Kopfs schon WÄHREND des Laufs (ki_speicher.ki_lauf_melden → ergebnis.kosten / ergebnis.ablehnungen)
+    erg = au.get("ergebnis") if isinstance(au.get("ergebnis"), dict) else {}
+    lauf = {"kosten_usd": (erg.get("kosten") or {}).get("usd") if isinstance(erg.get("kosten"), dict) else None,
+            "ablehnungen": erg.get("ablehnungen") if isinstance(erg.get("ablehnungen"), list) else []}
+    return jsonify({"ok": True, "auftrag": au, "schritte": schritte, "lauf": lauf})
 
 
 def admin_ki_auftrag_abbrechen(aid):
@@ -60947,6 +60998,7 @@ def _ki_registrieren():
                                 ("/admin/ki/auftrag/<aid>/abbrechen", admin_ki_auftrag_abbrechen, ["POST", "OPTIONS"]),
                                 # Prüfung KA2 (02.12.2026): Wissen-Vorschläge freigeben/verwerfen, nur Admin
                                 ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
+                                ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC
                                 ("/admin/ki/wissen/<wid>/freigeben", admin_ki_wissen_freigeben, ["POST", "OPTIONS"]),
                                 ("/admin/ki/wissen/<wid>/verwerfen", admin_ki_wissen_verwerfen, ["POST", "OPTIONS"])):
         app.add_url_rule(regel, fn.__name__, fn, methods=methoden)
@@ -60955,6 +61007,7 @@ def _ki_registrieren():
                                storage_hochladen=lambda pfad, roh, mime="image/jpeg": _ki_foto_hochladen(pfad, roh, mime),
                                storage_holen=lambda pfad: _ki_foto_holen(pfad), rpc=_ki_rpc,
                                ids_des_pcs=lambda pc: _ki_ids_des_pcs(pc, None, seit_h=24),   # KB1: Lese-Werkzeuge sehen nur die IDs des Auftrags-PCs (24 h)
+                               gruppe_von=_ki_gruppe_von,   # KB1b: und davon nur die der Gruppe der Auftrags-ID (HT / Emin getrennt)
                                pc_frei=lambda pc, uid=None: ki_pc_frei(pc, uid),   # Prüfer KB1: mit der ID des Auftrags (deren Pläne zählen mit)
                                einstellung=lambda: _ki_einstellung_roh())
 
