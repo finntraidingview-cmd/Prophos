@@ -27208,12 +27208,16 @@ def fk1_archiv_je_konto(profile, kids):
     return aus
 
 
-def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None, firmen=None):
+def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None, firmen=None, aktiv=False):
     """REIN RECHNEND: Konten (accounts-Zeilen) → Hinweis-Zeilen [{konto_id, user_id, person, firma, konto, ende4, kauf, verlaengert_am, tage, rot}],
     nach Verlängerungstag sortiert. Nur FTMO Futures · challenge · Archiv reason 'blown' (archiv_je_konto aus fk1_archiv_je_konto) · ohne
     abo_gekuendigt_at. kauf_je_konto = {id: date} (erste Kauf-Buchung), sonst created_at (Dubai-Tag).
     AK1 (02.12.2026): firmen = {firma: frist_tage} aus ak1_firmen (None = nur FTMO Futures, 25 Tage) — je Zeile zusätzlich die Kündigen-Frist
-    frist_am = Kauf + frist_tage (einmal, kein 30-Tage-Zyklus), rest_tage (≤ 0 = abgelaufen), hinweis = Zeile für „Braucht dich" (FK1, nur FTMO Futures)."""
+    frist_am = Kauf + frist_tage (einmal, kein 30-Tage-Zyklus), rest_tage (≤ 0 = abgelaufen), hinweis = Zeile für „Braucht dich" (FK1, nur FTMO Futures).
+    AK3 (Finn 02.12.2026 für Pascal: „… wenn er Accounts kündigt, ohne dass sie geblowt werden … aktive Accounts hier angezeigt werden: einmal geblowte
+    Accounts und einmal noch aktive Accounts"): aktiv=True liefert zusätzlich die NICHT archivierten Challenges ohne Ziel-Marke (ziel_erreicht_at — seit
+    02.11. heißt „bestanden“ Review statt Archiv) mit zustand 'aktiv'; geblowte tragen zustand 'geblowt'. Bestandene (Archiv passed/passed_pending,
+    ziel_erreicht_at), Funded/WD und gekündigte nie. hinweis („Braucht dich“) nur für geblowte."""
     firmen = {FK1_FIRMA: AK1_FRIST_T} if firmen is None else firmen
     from zoneinfo import ZoneInfo   # ZI1: kein Modul-Import in app.py — ohne ihn NameError bei Konten ohne Kauf-Buchung
     aus = []
@@ -27223,7 +27227,11 @@ def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None, firmen
         if firma not in firmen or a.get("account_type") != "challenge" or a.get("abo_gekuendigt_at"):
             continue
         e = (archiv_je_konto or {}).get(kid) or {}
-        if not (isinstance(e, dict) and e.get("archived") and e.get("reason") == "blown"):
+        if isinstance(e, dict) and e.get("archived") and e.get("reason") == "blown":
+            zustand = "geblowt"
+        elif aktiv and not (isinstance(e, dict) and e.get("archived")) and not a.get("ziel_erreicht_at"):
+            zustand = "aktiv"
+        else:
             continue
         kauf = (kauf_je_konto or {}).get(kid)
         if not kauf:
@@ -27237,7 +27245,8 @@ def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None, firmen
         frist = kauf + timedelta(days=frist_t)
         rest = (frist - heute).days
         aus.append({"konto_id": kid, "user_id": uid, "person": (namen or {}).get(uid) or uid[:8], "firma": firma, "konto": a.get("name") or "",
-                    "frist_t": frist_t, "frist_am": frist.isoformat(), "rest_tage": rest, "abgelaufen": rest <= 0, "hinweis": firma == FK1_FIRMA,
+                    "frist_t": frist_t, "frist_am": frist.isoformat(), "rest_tage": rest, "abgelaufen": rest <= 0, "zustand": zustand,
+                    "hinweis": firma == FK1_FIRMA and zustand == "geblowt",   # AK3: aktive erzeugen nie einen „Braucht dich“-Hinweis
                     "ende4": re.sub(r"[^0-9]", "", str(a.get("external_id") or ""))[-4:], "kauf": kauf.isoformat(), "verlaengert_am": v.isoformat(),
                     "tage": tage, "rot": tage <= FK1_ROT_T})
     aus.sort(key=lambda z: (z["verlaengert_am"], z["person"]))
@@ -27246,8 +27255,12 @@ def fk1_faelle(konten, archiv_je_konto, kauf_je_konto, heute, namen=None, firmen
 
 @app.route("/konto/abo-kuendigen", methods=["GET", "POST", "OPTIONS"])
 def konto_abo_kuendigen():
-    """GET [?alle=1] → {ok, faelle:[…fk1_faelle]} · POST {konto_id} → Marke abo_gekuendigt_at (eigene ID oder Admin-Gate) → {ok}.
-    AK1: Firmen aus ak1_firmen_laden (liq_regeln.abo_kuendigen_tage), nicht mehr fest FTMO Futures."""
+    """GET [?alle=1][&aktiv=1] → {ok, faelle:[…fk1_faelle + darf_abhaken], zaehler:{geblowt, aktiv}} · POST {konto_id[, zurueck: true]} → Marke
+    abo_gekuendigt_at setzen bzw. (zurueck) wieder leeren → {ok}. AK1: Firmen aus ak1_firmen_laden (liq_regeln.abo_kuendigen_tage).
+    AK3 (Finn 02.12.2026: „Mach das Abhaken doch aus jeder einzelnen ID. Jede ID soll abhaken können.“): Recht wie seit FK1 (_konto_ziel_uid) —
+    jede ID setzt/nimmt die Marke für ihre EIGENEN Konten, fremde nur mit dem Admin-Gate (ADMIN_EMAILS/admin_mail_leser, Verwalter nur seine Gruppe),
+    sonst 403. Neu: Rücknahme (zurueck), je Zeile darf_abhaken. aktiv=1 liefert zusätzlich die noch aktiven Challenges (zustand 'aktiv'); ohne den
+    Parameter wie bisher nur geblowte (der Radar-Kasten und „Braucht dich“ zeigen jede Zeile — erst die neue Oberfläche fragt aktiv=1)."""
     if request.method == "OPTIONS":
         return "", 200
     if request.method == "POST":
@@ -27255,44 +27268,51 @@ def konto_abo_kuendigen():
         kid = str(b.get("konto_id") or "").strip().lower()
         if not ADMIN_MAIL_UID_RE.fullmatch(kid):
             return jsonify({"ok": False, "msg": "konto_id ungültig"}), 400
+        zurueck = b.get("zurueck") is True
         try:
             acc = (sb_select("accounts", {"select": "id,user_id,firm", "id": f"eq.{kid}", "limit": "1"}) or [None])[0]
         except Exception as e:
             return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
         if not acc or acc.get("firm") not in ak1_firmen_laden():   # AK1: Abo-Firmen aus liq_regeln (vorher fest FTMO Futures)
             return jsonify({"ok": False, "msg": "kein Konto einer Abo-Firma"}), 404
-        _ziel, err = _konto_ziel_uid({"user_id": str(acc.get("user_id"))})
+        _au, err = _konto_ziel_uid({"user_id": str(acc.get("user_id"))})   # AK3: Recht unverändert — eigene ID immer, fremde nur mit Admin-Gate
         if err:
             return err
         try:
-            sb_update("accounts", {"id": f"eq.{kid}", "abo_gekuendigt_at": "is.null"}, {"abo_gekuendigt_at": datetime.now(timezone.utc).isoformat()})
+            if zurueck:   # AK3: Rücknahme der Marke (gleiches Recht wie Setzen) — das Konto erscheint wieder in der Liste
+                sb_update("accounts", {"id": f"eq.{kid}", "abo_gekuendigt_at": "not.is.null"}, {"abo_gekuendigt_at": None})
+            else:
+                sb_update("accounts", {"id": f"eq.{kid}", "abo_gekuendigt_at": "is.null"}, {"abo_gekuendigt_at": datetime.now(timezone.utc).isoformat()})
         except Exception as e:
             if "abo_gekuendigt_at" in str(getattr(getattr(e, "response", None), "text", "") or e):
                 return jsonify({"ok": False, "msg": f"Datenbank noch nicht bereit ({FK1_SQL})"}), 503
             return jsonify({"ok": False, "msg": f"nicht gespeichert ({type(e).__name__})"}), 502
-        print(f"[fk1] Abo gekündigt markiert: {kid} ({str(acc.get('user_id'))[:8]})", flush=True)
-        return jsonify({"ok": True})
+        print(f"[fk1] Abo {'Marke zurückgenommen' if zurueck else 'gekündigt markiert'}: {kid} ({str(acc.get('user_id'))[:8]}) von {str(_au)[:8]}", flush=True)
+        return jsonify({"ok": True, "zurueck": zurueck})
     uid, _mail, err = _login_uid_mail()
     if err:
         return err
     ids = [str(uid)]
+    ids_gate = False   # AK3: False = Admin-Gate nicht erfüllt/nicht gefragt; None = alle IDs; Menge = Verwalter-Gruppe
     if str(request.args.get("alle") or "") == "1":
         erlaubt, err2 = _admin_konto_gate()
         if not err2:   # kein Admin → still nur die eigene ID
             ids = None if erlaubt is None else sorted(set(erlaubt) | {str(uid)})
+            ids_gate = None if erlaubt is None else set(str(x) for x in erlaubt)
+    aktiv = str(request.args.get("aktiv") or "") == "1"   # AK3: auch die noch aktiven Challenges
     firmen = ak1_firmen_laden()   # AK1: {firma: frist_tage}
     if not firmen:
-        return jsonify({"ok": True, "faelle": []})
+        return jsonify({"ok": True, "faelle": [], "zaehler": {"geblowt": 0, "aktiv": 0}})
     try:
         firm_in = ",".join('"' + f.replace('"', "") + '"' for f in sorted(firmen))
-        q = {"select": "id,user_id,name,firm,account_type,external_id,created_at,abo_gekuendigt_at", "firm": f"in.({firm_in})", "account_type": "eq.challenge",
-             "abo_gekuendigt_at": "is.null"}
+        q = {"select": "id,user_id,name,firm,account_type,external_id,created_at,abo_gekuendigt_at" + (",ziel_erreicht_at" if aktiv else ""),
+             "firm": f"in.({firm_in})", "account_type": "eq.challenge", "abo_gekuendigt_at": "is.null"}
         if ids is not None:
             q["user_id"] = f"in.({','.join(ids)})"
         konten = _sb_all("accounts", q) or []
     except Exception as e:
         if "abo_gekuendigt_at" in str(getattr(getattr(e, "response", None), "text", "") or e):
-            return jsonify({"ok": True, "faelle": [], "sql_fehlt": True})
+            return jsonify({"ok": True, "faelle": [], "sql_fehlt": True, "zaehler": {"geblowt": 0, "aktiv": 0}})
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
     archiv, kauf = {}, {}
     try:
@@ -27300,8 +27320,10 @@ def konto_abo_kuendigen():
             profile = [r.get("value") for r in (_sb_all("user_settings", {"select": "value", "key": "eq.archive"}) or [])]
             archiv = fk1_archiv_je_konto(profile, [a.get("id") for a in konten])
         kids = [k for k, e in archiv.items() if e.get("archived") and e.get("reason") == "blown"]
-        if kids:
-            for t in sb_select("transactions", {"select": "account_id,occurred_at", "kind": "eq.account_purchase", "account_id": f"in.({','.join(kids)})"}) or []:
+        if aktiv:   # AK3: Kaufdatum auch für die aktiven (nicht archivierten) — sonst rechnete ihre Frist ab dem Anlegetag
+            kids += [str(a.get("id")) for a in konten if not (archiv.get(str(a.get("id"))) or {}).get("archived") and not a.get("ziel_erreicht_at")]
+        for i in range(0, len(kids), 80):
+            for t in sb_select("transactions", {"select": "account_id,occurred_at", "kind": "eq.account_purchase", "account_id": f"in.({','.join(kids[i:i + 80])})"}) or []:
                 try:
                     d = datetime.strptime(str(t.get("occurred_at"))[:10], "%Y-%m-%d").date()
                 except ValueError:
@@ -27317,7 +27339,11 @@ def konto_abo_kuendigen():
     # ZI1 (30.11.2026): Import fehlte — seit FK1 warf jeder GET hier NameError → 500, „Abo kündigen“ erschien nie in „Braucht dich“
     from zoneinfo import ZoneInfo
     heute = datetime.now(ZoneInfo("Asia/Dubai")).date()
-    return jsonify({"ok": True, "faelle": fk1_faelle(konten, archiv, kauf, heute, namen, firmen)})
+    faelle = fk1_faelle(konten, archiv, kauf, heute, namen, firmen, aktiv=aktiv)
+    for f in faelle:   # AK3: dieselbe Regel wie der POST (_konto_ziel_uid) — eigene ID immer, fremde nur, wenn das Admin-Gate sie freigibt
+        f["darf_abhaken"] = str(f.get("user_id")) == str(uid) or (ids_gate is not False and (ids_gate is None or str(f.get("user_id")) in ids_gate))
+    zaehler = {"geblowt": sum(1 for f in faelle if f.get("zustand") == "geblowt"), "aktiv": sum(1 for f in faelle if f.get("zustand") == "aktiv")}
+    return jsonify({"ok": True, "faelle": faelle, "zaehler": zaehler})   # AK3: Zähler je zustand
 
 
 # ══ PA1 „GEKAUFT" → PULS LEGT DIE FUTURES-KONTEN AN (Finn 25.11.2026: „Wenn ich bei Futures gekauft habe, drücke ich nur auf ‚Gekauft'. Dann

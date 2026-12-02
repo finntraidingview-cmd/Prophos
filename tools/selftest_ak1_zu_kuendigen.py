@@ -83,9 +83,118 @@ ohne_kb = faelle([K(9, created_at="2026-11-20T22:30:00+00:00")], {"k9": {"archiv
 check(ohne_kb["kauf"] == "2026-11-21" and ohne_kb["frist_am"] == "2026-12-16", "ohne Kaufbuchung: Anlegetag (Dubai-Tag) + 25 Tage")
 
 r = SRC[SRC.index('@app.route("/konto/abo-kuendigen"'):SRC.index("# ══ PA1", SRC.index('@app.route("/konto/abo-kuendigen"'))]
-check("firmen = ak1_firmen_laden()" in r and 'f"in.({firm_in})"' in r and "fk1_faelle(konten, archiv, kauf, heute, namen, firmen)" in r,
+check("firmen = ak1_firmen_laden()" in r and 'f"in.({firm_in})"' in r and "fk1_faelle(konten, archiv, kauf, heute, namen, firmen, aktiv=aktiv)" in r,
       "GET: Firmen aus der Einstellung, Konten per in.(…), Frist je Firma an fk1_faelle")
-check('acc.get("firm") not in ak1_firmen_laden()' in r and "_konto_ziel_uid(" in r, "POST: nur Konten einer Abo-Firma, Gate eigene ID/Admin bleibt")
+check('acc.get("firm") not in ak1_firmen_laden()' in r and "_konto_ziel_uid(" in r, "POST: nur Konten einer Abo-Firma, Gate eigene ID/Admin bleibt (AK3: Finn „Jede ID soll abhaken können“)")
+
+# ── AK3 (Finn 02.12.2026): auch AKTIVE Challenges (zustand), Abhaken jede ID für eigene Konten, gekündigt bleibt weg — fk1_faelle echt ──
+ka = [K(21), K(22, firm="FTMO Futures"), K(23, ziel_erreicht_at="2026-11-28T10:00:00Z"), K(24), K(25, abo_gekuendigt_at="2026-11-30T00:00:00Z"),
+      K(26, account_type="funded"), K(27, firm="Tradeify"), K(28), K(29)]
+aa = {"k24": {"archived": True, "reason": "passed"}, "k28": {"archived": True, "reason": "blown"}, "k29": {"archived": True, "reason": "breached_other"}}
+kk = {"k21": date(2026, 11, 20), "k22": date(2026, 11, 30), "k28": date(2026, 11, 4)}
+za = {x["konto_id"]: x for x in faelle(ka, aa, kk, H, {}, F, aktiv=True)}
+check(set(za) == {"k21", "k22", "k28"}, f"aktiv=1: aktive + geblowte; nie bestanden (ziel_erreicht_at/Archiv passed), gekündigt, Funded, fremde Firma, anders archiviert → {sorted(za)}")
+check(za["k21"]["zustand"] == "aktiv" and za["k22"]["zustand"] == "aktiv" and za["k28"]["zustand"] == "geblowt", "zustand je Eintrag: aktiv / geblowt")
+check(za["k21"]["kauf"] == "2026-11-20" and za["k21"]["frist_am"] == "2026-12-15" and za["k21"]["rest_tage"] == 14, "aktive: Kauf/frist_am/rest_tage wie bei geblowten")
+check(za["k22"]["hinweis"] is False and za["k28"]["hinweis"] is False and faelle([K(30, firm="FTMO Futures")], {"k30": {"archived": True, "reason": "blown"}}, {}, H, {}, F)[0]["hinweis"] is True,
+      "hinweis („Braucht dich“) nur für geblowte FTMO Futures, nie für aktive")
+check({x["konto_id"] for x in faelle(ka, aa, kk, H, {}, F)} == {"k28"} and all(x["zustand"] == "geblowt" for x in faelle(ka, aa, kk, H, {}, F)),
+      "ohne aktiv=1 wie bisher nur geblowte (der heutige Radar-Kasten zeigt jede Zeile)")
+spaeter = dict(aa, k25={"archived": True, "reason": "blown"})
+check("k25" not in {x["konto_id"] for x in faelle(ka, spaeter, kk, H, {}, F, aktiv=True)}, "aktiv gekündigt markiert, später geblowt → taucht nicht wieder auf")
+
+# Route + _konto_ziel_uid echt ausgeführt mit Attrappen (Flask/Supabase): Recht + Zähler + Marke setzen/zurücknehmen
+rf = [n for n in ast.parse(SRC).body if isinstance(n, ast.FunctionDef) and n.name in ("konto_abo_kuendigen", "_konto_ziel_uid")]
+U3 = "33333333-aaaa-4aaa-8aaa-333333333333"
+
+
+class Req:
+    def __init__(s, method, body=None, args=None):
+        s.method, s._b, s.args = method, body, args or {}
+
+    def get_json(s, silent=False):
+        return s._b
+
+
+DB = {"konten": [], "updates": []}
+LOGIN = {"uid": U2}
+GATE = {"v": (None, ({"ok": False, "msg": "Kein Zugriff"}, 403))}   # (None, None) = Admin alle · ({…}, None) = Verwalter-Gruppe · (None, 403) = keiner
+KID = "33333333-3333-4333-8333-333333333333"
+
+
+def _sel(tab, q):
+    if tab == "accounts" and q.get("id") == f"eq.{KID}":
+        return [{"id": KID, "user_id": U1, "firm": "Topstep"}]
+    return []
+
+
+def _upd(tab, q, werte):
+    DB["updates"].append((tab, dict(q), dict(werte)))
+    for k in DB["konten"]:
+        if q.get("id") == f"eq.{k['id']}":
+            k.update(werte)
+
+
+rns = {"request": None, "jsonify": lambda d: d, "datetime": datetime, "timezone": timezone, "ADMIN_MAIL_UID_RE": re.compile(r"[0-9a-f-]{36}"),
+       "ak1_firmen_laden": lambda: dict(F), "sb_select": _sel, "sb_update": _upd, "_sb_all": lambda tab, q: [dict(k) for k in DB["konten"] if not (q.get("abo_gekuendigt_at") == "is.null" and k.get("abo_gekuendigt_at"))] if tab == "accounts" else [],
+       "fk1_archiv_je_konto": lambda profile, ids: {}, "fk1_faelle": faelle, "_ap_namen": lambda: ({}, None), "FK1_SQL": "x",
+       "_login_uid_mail": lambda: (LOGIN["uid"], "x@y", None), "_admin_konto_gate": lambda: GATE["v"]}
+for n in rf:
+    exec(ast.get_source_segment(SRC, n), rns)
+route = rns["konto_abo_kuendigen"]
+KEIN, ALLE = GATE["v"], (None, None)
+
+
+def ruf(method, body=None, args=None):
+    rns["request"] = Req(method, body, args)
+    out = route()
+    return out if isinstance(out, tuple) else (out, 200)
+
+
+LOGIN["uid"], GATE["v"] = U2, KEIN   # fremde ID ohne Admin-Gate (Konto KID gehört U1)
+b, st = ruf("POST", {"konto_id": KID})
+check(st == 403 and not DB["updates"], "fremdes Konto ohne Admin-Gate → 403, nichts geschrieben")
+check(ruf("POST", {"konto_id": KID, "zurueck": True})[1] == 403 and not DB["updates"], "fremdes Konto: auch Zurücknehmen 403")
+GATE["v"] = ({U3}, None)   # Verwalter einer anderen Gruppe
+check(ruf("POST", {"konto_id": KID})[1] == 403 and not DB["updates"], "Verwalter: Konto außerhalb seiner Gruppe → 403")
+LOGIN["uid"], GATE["v"] = U1, KEIN   # Besitzer, kein Admin
+b, st = ruf("POST", {"konto_id": KID})
+check(st == 200 and b.get("ok") and DB["updates"][-1][1] == {"id": f"eq.{KID}", "abo_gekuendigt_at": "is.null"} and DB["updates"][-1][2]["abo_gekuendigt_at"],
+      "eigene ID (kein Admin) → Marke gesetzt (nur wenn noch leer)")
+b, st = ruf("POST", {"konto_id": KID, "zurueck": True})
+check(st == 200 and b.get("zurueck") is True and DB["updates"][-1][1]["abo_gekuendigt_at"] == "not.is.null" and DB["updates"][-1][2] == {"abo_gekuendigt_at": None},
+      "eigene ID → Rücknahme leert die Marke")
+LOGIN["uid"], GATE["v"] = U2, ALLE   # Admin-ID „Finn + Pascal“: fremde Konten auch
+DB["updates"].clear()
+check(ruf("POST", {"konto_id": KID})[1] == 200 and len(DB["updates"]) == 1, "Admin-Gate → fremdes Konto abhaken ok")
+check(ruf("POST", {"konto_id": KID, "zurueck": "ja"})[0].get("zurueck") is False, "zurueck nur bei echtem true")
+check(ruf("POST", {"konto_id": "kaputt"})[1] == 400, "ungültige konto_id → 400")
+
+DB["konten"] = [dict(k, id=f"{i:08d}-aaaa-4aaa-8aaa-aaaaaaaaaaaa") for i, k in enumerate([K(41), K(42, user_id=U2), K(43)])]   # U1 · U2 · U1
+rns["fk1_archiv_je_konto"] = lambda profile, ids: {DB["konten"][0]["id"]: {"archived": True, "reason": "blown"}}
+LOGIN["uid"], GATE["v"] = U2, KEIN   # Attrappe filtert nicht nach user_id — so prüft der Test die darf_abhaken-Regel auch für fremde Zeilen
+g, _ = ruf("GET", args={"aktiv": "1", "alle": "1"})
+check(g.get("ok") and g.get("zaehler") == {"geblowt": 1, "aktiv": 2} and len(g["faelle"]) == 3 and "darf_abhaken" not in g,
+      f"GET aktiv=1: Zähler je zustand → {g.get('zaehler')}")
+dj = {f["user_id"]: f["darf_abhaken"] for f in g["faelle"]}
+check(dj == {U2: True, U1: False}, f"darf_abhaken je Zeile: eigene true, fremde ohne Admin-Gate false → {dj}")
+GATE["v"] = ALLE
+g, _ = ruf("GET", args={"aktiv": "1", "alle": "1"})
+check(all(f["darf_abhaken"] for f in g["faelle"]), "Admin-ID (alle=1): darf_abhaken überall true")
+GATE["v"] = ({U3}, None)
+g, _ = ruf("GET", args={"aktiv": "1", "alle": "1"})
+check({f["user_id"]: f["darf_abhaken"] for f in g["faelle"]} == {U2: True, U1: False}, "Verwalter: nur eigene + Gruppe true")
+GATE["v"] = ALLE
+g, _ = ruf("GET", args={"aktiv": "1"})
+check({f["user_id"]: f["darf_abhaken"] for f in g["faelle"]} == {U2: True, U1: False}, "ohne alle=1 wird das Admin-Gate nicht gefragt: fremd false")
+g, _ = ruf("GET")
+check(g.get("zaehler") == {"geblowt": 1, "aktiv": 0} and [f["zustand"] for f in g["faelle"]] == ["geblowt"], "GET ohne aktiv: wie bisher nur geblowte")
+DB["konten"][1]["abo_gekuendigt_at"] = "2026-12-02T08:00:00Z"   # aktiv als gekündigt markiert …
+rns["fk1_archiv_je_konto"] = lambda profile, ids: {k["id"]: {"archived": True, "reason": "blown"} for k in DB["konten"]}   # … später alle geblowt
+g, _ = ruf("GET", args={"aktiv": "1"})
+check(DB["konten"][1]["id"] not in {f["konto_id"] for f in g["faelle"]} and g.get("zaehler") == {"geblowt": 2, "aktiv": 0},
+      "markiert, später geblowt → erscheint nicht wieder (Abfrage abo_gekuendigt_at is.null)")
+check(not any(t != "accounts" or set(w) != {"abo_gekuendigt_at"} for t, _q, w in DB["updates"]), "nur die Marke wird geschrieben — nichts deaktiviert/archiviert/stoppt Pläne")
 ld = SRC[SRC.index("def ak1_firmen_laden():"):SRC.index("def fk1_verlaengerung(")]
 check('"abo_kuendigen_tage": "not.is.null"' in ld and "return {FK1_FIRMA: AK1_FRIST_T}" in ld, "Laden: eigene kleine Abfrage; Spalte fehlt → nur FTMO Futures (nichts bricht ohne SQL)")
 check("add column if not exists abo_kuendigen_tage integer" in SQL and "create table" not in SQL.lower()
