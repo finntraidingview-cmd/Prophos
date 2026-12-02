@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KI-Agent · Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!--
+  KI-AGENT — DEMO (KU1, 02.12.2026). Finn: „Prophos gibt den Impuls … die KI macht“, „volle Präsentation mit Dokumentation, wo er gerade
+  draufdrückt“, gelerntes Wissen will er selbst freigeben. Erst Demo, nach Finns OK in prophos.html (Regel 25.11.2026).
+  Vier Bereiche: PCs · Aufträge · Protokoll eines Auftrags · Wissen. Reine Anzeige und Bedienung, keine Bewertung (keine Ampeln, keine Hinweise).
+  Daten: exakt in der Form der Admin-Türen aus app.py (KA1) —
+    GET  /admin/ki/auftraege          → {ok, auftraege, einstellung, helfer}
+    GET  /admin/ki/auftrag/<id>       → {ok, auftrag, schritte (mit foto_link)}
+    POST /admin/ki/auftrag            → {ok, auftrag, pc_frei}
+    POST /admin/ki/auftrag/<id>/abbrechen → {ok, msg}
+    GET  /admin/ki/wissen             → {ok, vorschlaege, freigegeben, kosten_heute}
+    POST /admin/ki/wissen/<id>/freigeben|verwerfen → {ok, wissen, msg}
+  EINE Stelle tauscht Beispieldaten gegen fetch: tuer() mit DEMO = true/false. Die Beispiel-Tür (demoTuer) spielt dieselben Pfade nach.
+  Fotos sind hier gezeichnete Platzhalter (SVG); echt kommen sie als befristete Links (foto_link, 10 min) aus dem privaten Bucket ki-fotos.
+  Klick-Stelle: Koordinaten einer Aktion gelten im ZULETZT gelieferten Foto (ki_speicher.aktion_pruefen) — der Punkt sitzt also auf dem Foto
+  des vorigen Schritts („vorher“), das Foto des Schritts selbst ist der Zustand danach.
+-->
+<style>
+  :root{
+    --violet:#5447CE; --violet-dark:#4539b8; --violet-soft:#887CFC; --violet-tint:rgba(84,71,206,.08);
+    --blue:#4996FF; --teal:#16C8C6; --ink:#101828; --ink-2:#1D2939; --sub:#667085; --sub-2:#98A2B3;
+    --border:#E5E7EB; --border-soft:#EEF2F6; --surface:#FFFFFF; --surface-tint:#F2F4F7; --bg:#FAFBFC;
+    --good:#12B76A; --warn:#F79009; --danger:#F04438; --good-ink:#15803d; --danger-ink:#b91c1c; --warn-ink:#b45309; --warn-bg:#FFFBEB;
+    --r-sm:10px; --r-md:12px; --r-lg:16px;
+    --shadow-card:0 1px 2px rgba(16,24,40,.04); --shadow-card-hover:0 4px 12px rgba(16,24,40,.06);
+    --shadow-pop:0 8px 24px rgba(16,24,40,.12),0 2px 6px rgba(16,24,40,.06);
+    --ease:cubic-bezier(.4,0,.2,1);
+  }
+  html[data-theme="dark"]{
+    color-scheme:dark;
+    --violet:#7468F0; --violet-dark:#8A7FF5; --violet-soft:#A79FFF; --violet-tint:rgba(116,104,240,.16);
+    --blue:#5BA3FF; --teal:#2DD4D2; --ink:#F2F4F7; --ink-2:#E4E7EC; --sub:#98A2B3; --sub-2:#6F7A8C;
+    --border:#2A3242; --border-soft:#202836; --surface:#161B26; --surface-tint:#1F2633; --bg:#0C1018;
+    --good:#32D583; --warn:#FDB022; --danger:#F97066; --good-ink:#6CE9A6; --danger-ink:#FDA29B; --warn-ink:#FEC84B; --warn-bg:#2A2111;
+    --shadow-card:0 1px 2px rgba(0,0,0,.35); --shadow-card-hover:0 4px 14px rgba(0,0,0,.45);
+    --shadow-pop:0 10px 30px rgba(0,0,0,.55),0 2px 6px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1240px;margin:0 auto;padding:28px 28px 60px}
+  button{font:inherit;color:inherit}
+  .num{font-variant-numeric:tabular-nums}
+  .mono{font-family:"JetBrains Mono",monospace;font-size:12px}
+
+  /* Kopf */
+  .kopf{display:flex;align-items:flex-end;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+  .kopf h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0;display:flex;align-items:center;gap:10px}
+  .kopf .stand{font-size:12.5px;color:var(--sub);margin-top:4px}
+  .demo-chip{font-size:11px;font-weight:600;color:var(--violet);background:var(--violet-tint);padding:3px 9px;border-radius:999px;letter-spacing:.02em}
+  .kopf .rechts{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .icon-btn{border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:7px 11px;cursor:pointer;font-size:13px;color:var(--sub)}
+  .icon-btn:hover{color:var(--ink);box-shadow:var(--shadow-card-hover)}
+  .btn{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:500;border:1px solid transparent;cursor:pointer}
+  .btn-primary{background:var(--violet);color:#fff;box-shadow:0 1px 2px rgba(16,24,40,.06),0 2px 6px rgba(84,71,206,.22)}
+  .btn-primary:hover{background:var(--violet-dark)}
+  .btn-primary:disabled{opacity:.5;cursor:not-allowed}
+  .btn-ghost{background:var(--surface);border-color:var(--border);color:var(--ink)}
+  .btn-ghost:hover{border-color:var(--sub-2)}
+  .btn-sm{padding:5px 10px;font-size:12px}
+  .btn-weg{background:none;border-color:var(--border);color:var(--sub)}
+  .btn-weg.sicher{border-color:var(--danger);color:var(--danger-ink)}
+
+  /* Kopf-Zeile mit Kennzahlen (nur Anzeige) */
+  .leiste{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+  .pill{background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:6px 12px;font-size:12.5px;color:var(--sub);display:inline-flex;gap:6px;align-items:center}
+  .pill b{color:var(--ink);font-weight:600}
+  .punkt{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--sub-2);flex:0 0 auto}
+  .punkt.an{background:var(--good)} .punkt.halb{background:var(--warn)} .punkt.aus{background:var(--sub-2)}
+
+  /* Panels */
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow-card);padding:18px 20px}
+  .p-kopf{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+  .p-titel{font-size:15px;font-weight:650}
+  .p-sub{font-size:12px;color:var(--sub)}
+  .p-kopf .rechts{margin-left:auto;display:flex;gap:8px}
+  .abschnitt{margin-bottom:18px}
+
+  /* 1 · PCs */
+  .pcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+  .pc{border:1px solid var(--border-soft);border-radius:var(--r-md);padding:12px 14px;display:flex;flex-direction:column;gap:7px;background:var(--surface)}
+  .pc-name{font-weight:600;font-size:13.5px}
+  .pc-name span{color:var(--sub);font-weight:500}
+  .pc-z{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink-2)}
+  .pc-z .l{color:var(--sub);min-width:58px;font-size:12px}
+  .pc-z .grund{color:var(--sub)}
+  .pc-z .punkt{margin-right:6px}
+  .pc-lauf{font-size:12.5px;border:0;background:var(--surface-tint);border-radius:8px;padding:6px 9px;text-align:left;cursor:pointer;color:var(--ink-2)}
+  .pc-lauf:hover{color:var(--violet)}
+  .pc-lauf.leer{cursor:default;color:var(--sub-2)}
+  .pc-lauf.leer:hover{color:var(--sub-2)}
+
+  /* 2 + 3 · Raster */
+  .grid{display:grid;grid-template-columns:400px minmax(0,1fr);gap:18px;align-items:start}
+
+  /* Filter */
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+  .chip{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--ink-2);display:inline-flex;gap:5px;align-items:center}
+  .chip:hover{border-color:var(--violet-soft)}
+  .chip.on{background:var(--violet-tint);border-color:var(--violet);color:var(--violet);font-weight:600}
+  .chip .n{font-size:11px;color:var(--sub);font-weight:500}
+  .chip.on .n{color:var(--violet)}
+
+  /* Auftrags-Liste */
+  .liste{display:flex;flex-direction:column;gap:6px}
+  .au{border:1px solid var(--border-soft);border-radius:var(--r-sm);padding:10px 12px;cursor:pointer;display:flex;flex-direction:column;gap:4px;background:var(--surface);transition:border-color .15s var(--ease)}
+  .au:hover{border-color:var(--violet-soft)}
+  .au.aktiv{border-color:var(--violet);box-shadow:0 0 0 3px var(--violet-tint)}
+  .au.braucht{border-left:3px solid var(--warn)}
+  .au-z1{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--sub)}
+  .au-z1 .zeit{margin-left:auto}
+  .au-text{font-size:13px;color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .au-z3{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--sub)}
+  .au-z3 .btn{margin-left:auto}
+  .leer-text{font-size:13px;color:var(--sub-2);padding:18px 4px;text-align:center}
+
+  /* Status-Marken */
+  .st{font-size:11px;font-weight:600;border-radius:999px;padding:2px 8px;white-space:nowrap;background:var(--surface-tint);color:var(--sub)}
+  .st.laeuft{background:var(--violet-tint);color:var(--violet)}
+  .st.braucht_finn{background:var(--warn-bg);color:var(--warn-ink)}
+  .st.fehler{color:var(--danger-ink)}
+  .st.fertig{color:var(--good-ink)}
+  .art{font-size:10.5px;font-weight:500;color:var(--sub);background:var(--surface-tint);border-radius:999px;padding:1px 7px}
+
+  /* 3 · Protokoll */
+  .prot-leer{color:var(--sub-2);font-size:13px;padding:40px 10px;text-align:center}
+  .prot-kopf{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+  .prot-auftrag{font-size:15px;font-weight:600;line-height:1.4}
+  .prot-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--sub)}
+  .prot-meta b{color:var(--ink-2);font-weight:500}
+  .bericht{background:var(--surface-tint);border-radius:var(--r-sm);padding:10px 12px;font-size:13px}
+  .bericht .l{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px}
+  .bericht.braucht{background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warn) 45%,transparent)}
+  .bericht.braucht .l{color:var(--warn-ink)}
+  .jetzt{border:1px solid var(--violet);border-radius:var(--r-md);padding:10px 12px;margin-bottom:14px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:12px;align-items:center}
+  .jetzt .l{font-size:11px;color:var(--violet);text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+  .jetzt .was{font-size:14px;font-weight:600;margin:2px 0}
+  .jetzt .warum{font-size:12.5px;color:var(--sub)}
+
+  .schritte{display:flex;flex-direction:column}
+  .sr{display:grid;grid-template-columns:54px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--border-soft)}
+  .sr:first-child{border-top:0}
+  .sr-zeit{font-size:11.5px;color:var(--sub);padding-top:2px}
+  .sr-zeit b{display:block;color:var(--ink-2);font-weight:600;font-size:12px}
+  .sr-was{font-size:13.5px;font-weight:600;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+  .sr-warum{font-size:12.5px;color:var(--ink-2);margin-top:3px}
+  .sr-warum::before{content:"KI: ";color:var(--sub)}
+  .sr-erg{font-size:12px;color:var(--sub);margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 12px}
+  .sr-erg .nein{color:var(--danger-ink)}
+  .sr-erg .ja{color:var(--good-ink)}
+  .sr.kopf-stopp .sr-was{color:var(--warn-ink)}
+  .fotos{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .foto{position:relative;width:200px;border-radius:8px;overflow:hidden;border:1px solid var(--border);cursor:zoom-in;background:var(--surface-tint);padding:0;display:block}
+  .foto img{display:block;width:100%;height:auto}
+  .foto .cap{position:absolute;left:6px;bottom:6px;font-size:10.5px;background:rgba(16,24,40,.72);color:#fff;border-radius:6px;padding:1px 6px}
+  .ziel{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid #fff;background:var(--danger);box-shadow:0 0 0 2px rgba(240,68,56,.45),0 1px 4px rgba(0,0,0,.4);pointer-events:none}
+  .ziel.puls{animation:puls 1.4s ease-out infinite}
+  @keyframes puls{0%{box-shadow:0 0 0 0 rgba(240,68,56,.7)}100%{box-shadow:0 0 0 14px rgba(240,68,56,0)}}
+
+  /* 4 · Wissen */
+  .w-paar{display:grid;grid-template-columns:1fr 1fr;gap:12px;border:1px solid var(--border-soft);border-radius:var(--r-md);padding:12px;margin-bottom:10px}
+  .w-kopf{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .w-kopf b{font-size:13.5px}
+  .w-kopf .rechts{margin-left:auto;display:flex;gap:8px}
+  .w-spalte .l{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+  .w-text{background:var(--surface-tint);border-radius:8px;padding:9px 11px;font-size:12.5px;white-space:pre-wrap;line-height:1.55;color:var(--ink-2);min-height:44px}
+  .w-text.leer{color:var(--sub-2)}
+  .w-meta{font-size:11.5px;color:var(--sub);margin-top:4px}
+  .p-link{border:0;background:none;padding:0;font:inherit;color:var(--violet);cursor:pointer}
+  .p-link:hover{text-decoration:underline}
+  .w-tabelle{width:100%;border-collapse:collapse;font-size:12.5px}
+  .w-tabelle td,.w-tabelle th{text-align:left;padding:7px 8px;border-top:1px solid var(--border-soft);vertical-align:top}
+  .w-tabelle th{font-size:11px;color:var(--sub);font-weight:500;text-transform:uppercase;letter-spacing:.05em;border-top:0}
+  .w-tabelle td{overflow-wrap:anywhere}
+  .w-text{overflow-wrap:anywhere}
+  .w-tabelle details summary{cursor:pointer;color:var(--ink-2)}
+  .w-tabelle details .w-text{margin-top:6px}
+
+  /* Modals — jedes mit eigener Verdrahtung (CLAUDE.md: keine Sammel-Handler über .modal-bg) */
+  .modal-bg{position:fixed;inset:0;background:rgba(16,24,40,.5);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:200;padding:20px}
+  .modal-bg.open{display:flex}
+  .modal{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:24px;width:100%;max-width:560px;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px -10px rgba(16,24,40,.25);animation:modal-in .2s var(--ease)}
+  @keyframes modal-in{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+  .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .modal-title{font-size:18px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+  .modal-sub{font-size:13px;color:var(--sub);margin:0}
+  .modal-x{border:0;background:none;color:var(--sub);font-size:16px;cursor:pointer;padding:4px 6px;border-radius:8px}
+  .modal-x:hover{background:var(--surface-tint);color:var(--ink)}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .field label{display:block;font-size:12.5px;font-weight:500;color:var(--ink-2);margin-bottom:6px}
+  .field.voll{grid-column:1/-1}
+  .input{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-family:inherit;font-size:13.5px;color:var(--ink);outline:none;transition:all .15s var(--ease)}
+  .input:focus{border-color:var(--violet);box-shadow:0 0 0 3px rgba(84,71,206,.12)}
+  textarea.input{resize:vertical;min-height:90px;line-height:1.5}
+  .hint{font-size:11.5px;color:var(--sub);margin-top:5px}
+  .vorschau{grid-column:1/-1;background:var(--surface-tint);border-radius:10px;padding:10px 12px;font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--sub);white-space:pre-wrap;line-height:1.55;word-break:break-word}
+  .modal-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:20px}
+  .modal-msg{font-size:12.5px;color:var(--danger-ink);min-height:16px;margin-top:8px}
+
+  /* Großansicht */
+  .gross{max-width:1100px;padding:16px 18px}
+  .gross-bild{position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:var(--surface-tint)}
+  .gross-bild img{display:block;width:100%;height:auto}
+  .gross-bild .ziel{width:22px;height:22px;margin:-11px 0 0 -11px}
+  .gross-fuss{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  .gross-fuss .info{font-size:12.5px;color:var(--sub);flex:1;min-width:200px}
+  .gross-fuss .info b{color:var(--ink);font-weight:600}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .seg button{border:0;background:var(--surface);padding:5px 10px;font-size:12px;cursor:pointer;color:var(--sub)}
+  .seg button.on{background:var(--violet-tint);color:var(--violet);font-weight:600}
+  .seg button:disabled{opacity:.4;cursor:not-allowed}
+
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;transition:all .2s var(--ease);z-index:300;box-shadow:var(--shadow-pop);pointer-events:none;max-width:90vw}
+  .toast.an{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  @media (max-width:1000px){ .grid{grid-template-columns:minmax(0,1fr)} }
+  .panel{min-width:0} .sr-erg .mono{word-break:break-all}
+  @media (max-width:640px){
+    .wrap{padding:16px 16px 48px}
+    .kopf h1{font-size:20px}
+    .kopf .rechts{margin-left:0;width:100%}
+    .kopf .rechts .btn-primary{flex:1;justify-content:center}
+    .panel{padding:14px}
+    .pcs{grid-template-columns:minmax(0,1fr)}
+    .jetzt{grid-template-columns:1fr}
+    .sr{grid-template-columns:1fr;gap:4px}
+    .sr-zeit{display:flex;gap:8px;align-items:baseline}
+    .sr-zeit b{display:inline}
+    .foto{width:calc(50% - 4px)}
+    .w-paar{grid-template-columns:1fr}
+    .form-grid{grid-template-columns:1fr}
+    .modal{padding:18px}
+    .w-tabelle .weg-handy{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="kopf">
+    <div>
+      <h1>KI-Agent <span class="demo-chip">DEMO</span></h1>
+      <div class="stand" id="stand">lädt …</div>
+    </div>
+    <div class="rechts">
+      <button class="icon-btn" id="thema" title="Hell / Dunkel">◐</button>
+      <button class="icon-btn" id="neu-laden" title="Neu laden">↻</button>
+      <button class="btn btn-primary" id="neu-auftrag-oeffnen">＋ Neuer Auftrag</button>
+    </div>
+  </header>
+
+  <div class="leiste" id="leiste"></div>
+
+  <!-- 1 · PCs -->
+  <section class="panel abschnitt">
+    <div class="p-kopf"><span class="p-titel">PCs</span><span class="p-sub">Helfer, Sperre, laufender Auftrag</span></div>
+    <div class="pcs" id="pcs"></div>
+  </section>
+
+  <!-- 2 · Aufträge + 3 · Protokoll -->
+  <div class="grid abschnitt">
+    <section class="panel">
+      <div class="p-kopf"><span class="p-titel">Aufträge</span><span class="p-sub" id="au-zahl"></span></div>
+      <div class="chips" id="filter"></div>
+      <div class="liste" id="liste"></div>
+    </section>
+    <section class="panel" id="protokoll-panel">
+      <div class="p-kopf"><span class="p-titel">Protokoll</span><span class="p-sub" id="prot-sub">Auftrag links anklicken</span></div>
+      <div id="protokoll"><div class="prot-leer">Kein Auftrag gewählt.</div></div>
+    </section>
+  </div>
+
+  <!-- 4 · Wissen -->
+  <section class="panel abschnitt" id="wissen-panel">
+    <div class="p-kopf"><span class="p-titel">Wissen</span><span class="p-sub">Gelernte Wege je Firma × Aufgabe — die KI liest nur Freigegebenes</span></div>
+    <div id="vorschlaege"></div>
+    <div class="p-kopf" style="margin-top:14px"><span class="p-titel" style="font-size:13.5px">Freigegeben</span><span class="p-sub" id="frei-zahl"></span></div>
+    <div id="freigegeben"></div>
+  </section>
+</div>
+
+<!-- Modal: Neuer Auftrag (eigene Verdrahtung, siehe neuAuftrag*) -->
+<div class="modal-bg" id="neu-modal">
+  <div class="modal" role="dialog" aria-labelledby="neu-titel">
+    <div class="modal-head">
+      <div><h3 class="modal-title" id="neu-titel">Neuer Auftrag</h3><p class="modal-sub">Die KI arbeitet ihn ab, sobald der PC frei ist.</p></div>
+      <button class="modal-x" id="neu-x" aria-label="Schließen">✕</button>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="neu-pc">PC</label>
+        <select class="input" id="neu-pc"></select>
+      </div>
+      <div class="field">
+        <label for="neu-art">Art</label>
+        <select class="input" id="neu-art">
+          <option value="test">Test</option>
+          <option value="upgrade">Upgrade</option>
+          <option value="balance_lesen">Kontostand lesen</option>
+          <option value="dokument_laden">Dokument laden</option>
+          <option value="sonstiges">Sonstiges</option>
+        </select>
+      </div>
+      <div class="field voll">
+        <label for="neu-text">Aufgabe in Klartext</label>
+        <textarea class="input" id="neu-text" placeholder="z. B. Bei FundingPips das Konto …4471 auf Phase 2 upgraden und den neuen Status ablesen."></textarea>
+        <div class="hint">Version 0: kein Kauf, keine Payout-Anfrage, keine Passwörter — solche Aufträge landen bei „Braucht dich“.</div>
+      </div>
+      <div class="field">
+        <label for="neu-konto">Konto (optional)</label>
+        <select class="input" id="neu-konto"></select>
+      </div>
+      <div class="field">
+        <label for="neu-firma">Firma (optional)</label>
+        <input class="input" id="neu-firma" list="neu-firmen" placeholder="z. B. FundingPips">
+        <datalist id="neu-firmen"></datalist>
+      </div>
+      <div class="vorschau" id="neu-vorschau"></div>
+    </div>
+    <div class="modal-msg" id="neu-msg"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="neu-abbruch">Abbrechen</button>
+      <button class="btn btn-primary" id="neu-senden">Auftrag anlegen</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Großansicht eines Fotos (eigene Verdrahtung, siehe gross*) -->
+<div class="modal-bg" id="gross-modal">
+  <div class="modal gross" role="dialog" aria-labelledby="gross-titel">
+    <div class="modal-head" style="margin-bottom:10px">
+      <div><h3 class="modal-title" id="gross-titel">Schritt</h3><p class="modal-sub" id="gross-sub"></p></div>
+      <button class="modal-x" id="gross-x" aria-label="Schließen">✕</button>
+    </div>
+    <div class="gross-bild" id="gross-bild"></div>
+    <div class="gross-fuss">
+      <div class="seg" id="gross-seg">
+        <button data-w="vorher">Vorher · Klick-Stelle</button>
+        <button data-w="nachher">Nachher</button>
+      </div>
+      <div class="info" id="gross-info"></div>
+      <button class="btn btn-ghost btn-sm" id="gross-zurueck">‹ Schritt</button>
+      <button class="btn btn-ghost btn-sm" id="gross-weiter">Schritt ›</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict'
+/* ═══ DATENQUELLE — die EINE Stelle für Beispieldaten ↔ echte Türen ═══════════════════════════════════════════════════════════
+   DEMO = true  → demoTuer() spielt die Admin-Türen mit Beispieldaten nach (gleiche Pfade, gleiche Antwortform).
+   DEMO = false → fetch gegen app.py (Admin-ID „Finn + Pascal“), Kopf wie apdApi in prophos.html (sb-token aus der Supabase-Sitzung). */
+const DEMO = true
+const API_BASE = ''   // in prophos.html: WATCHER_HOME
+async function tuer(method, pfad, body){
+  if(DEMO) return demoTuer(method, pfad, body)
+  const { data: { session } } = await supabase.auth.getSession()   // nur in prophos.html vorhanden
+  const tok = session?.access_token; if(!tok) throw new Error('nicht angemeldet')
+  const r = await fetch(API_BASE + pfad, { method, headers: { 'sb-token': tok, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  const d = await r.json().catch(() => ({}))
+  if(!r.ok || d.ok === false){ const f = new Error(d.msg || ('HTTP ' + r.status)); f.status = r.status; f.daten = d; throw f }
+  return d
+}
+
+/* Anzeige-Namen der PCs: echte Tür liefert nur pc_id (+ uid im helfer-Block). In prophos.html kommen die Namen aus den vorhandenen PC-Daten. */
+const PC_NAMEN = { 'pc-2zc2we': 'Finn', 'pc-l5o8bv': 'Mike', 'pc-7hk3qa': 'Jacob' }
+/* Konten für „Neuer Auftrag“: in prophos.html aus der Account-Liste (id = accounts.id) */
+const DEMO_KONTEN = [
+  { id: '6b1f0c52-4a1e-4c55-9d1e-2f6a9e0c4471', name: 'FundingPips 100k …4471', firma: 'FundingPips', pc: 'pc-2zc2we' },
+  { id: '0d2a9e17-77c3-4b0e-a1c4-5e7b1f2a2095', name: 'The5%ers 200k …2095', firma: 'The5%ers', pc: 'pc-l5o8bv' },
+  { id: 'c9e4b6a0-1f3d-4e2a-8b7c-91d0e3f45253', name: 'FTMO 100k …5253', firma: 'FTMO', pc: 'pc-l5o8bv' },
+]
+
+/* ═══ BEISPIEL-TÜR ═════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+const T0 = Date.now()
+const vor = (min) => new Date(T0 - min * 60000).toISOString()
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)))
+
+/* Gezeichnete Platzhalter-Fotos (1600 × 900) — echt: foto_link (jpg/png des Bildschirms) */
+function demoFoto(o){
+  const W = 1600, H = 900
+  const e = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Arial,Helvetica,sans-serif">`
+  s += `<rect width="${W}" height="${H}" fill="#eef0f4"/><rect width="${W}" height="44" fill="#dfe3ea"/>`
+  s += `<rect x="16" y="8" width="280" height="36" rx="8" fill="#fff"/><text x="34" y="32" font-size="15" fill="#333">${e(o.tab || 'Neuer Tab')}</text>`
+  s += `<rect y="44" width="${W}" height="48" fill="#fff"/><rect x="110" y="52" width="1000" height="32" rx="16" fill="#f1f3f4"/>`
+  s += `<text x="132" y="74" font-size="15" fill="#555">${e(o.adresse || '')}</text><text x="1480" y="74" font-size="13" fill="#8a8a8a">KI-Chrome</text>`
+  if(o.firma){ s += `<rect y="92" width="${W}" height="64" fill="${o.farbe || '#1d2433'}"/><text x="40" y="133" font-size="24" font-weight="bold" fill="#fff">${e(o.firma)}</text>` }
+  if(o.menue){ o.menue.forEach((m, i) => { s += `<text x="${260 + i * 150}" y="${o.firma ? 132 : 130}" font-size="17" fill="${o.firma ? '#cfd5e2' : '#444'}">${e(m)}</text>` }) }
+  ;(o.karten || []).forEach(k => { s += `<rect x="${k.x}" y="${k.y}" width="${k.w}" height="${k.h}" rx="12" fill="#fff" stroke="#d6dae1"/>` })
+  ;(o.texte || []).forEach(t => { s += `<text x="${t.x}" y="${t.y}" font-size="${t.g || 18}" ${t.b ? 'font-weight="bold"' : ''} fill="${t.f || '#222'}">${e(t.t)}</text>` })
+  ;(o.knoepfe || []).forEach(k => {
+    const w = k.w || 200, h = k.h || 48
+    s += `<rect x="${k.x - w / 2}" y="${k.y - h / 2}" width="${w}" height="${h}" rx="8" fill="${k.primaer ? '#5447CE' : '#fff'}" stroke="${k.primaer ? '#5447CE' : '#c9ced8'}"/>`
+    s += `<text x="${k.x}" y="${k.y + 6}" font-size="17" text-anchor="middle" fill="${k.primaer ? '#fff' : '#333'}">${e(k.t)}</text>`
+  })
+  if(o.dialog){
+    s += `<rect width="${W}" height="${H}" fill="rgba(0,0,0,.35)"/><rect x="500" y="300" width="600" height="360" rx="16" fill="#fff"/>`
+    s += `<text x="540" y="360" font-size="24" font-weight="bold" fill="#222">${e(o.dialog.titel)}</text>`
+    o.dialog.zeilen.forEach((z, i) => { s += `<text x="540" y="${410 + i * 30}" font-size="17" fill="#555">${e(z)}</text>` })
+    o.dialog.knoepfe.forEach(k => {
+      s += `<rect x="${k.x - 100}" y="${k.y - 24}" width="200" height="48" rx="8" fill="${k.primaer ? '#5447CE' : '#fff'}" stroke="${k.primaer ? '#5447CE' : '#c9ced8'}"/>`
+      s += `<text x="${k.x}" y="${k.y + 6}" font-size="17" text-anchor="middle" fill="${k.primaer ? '#fff' : '#333'}">${e(k.t)}</text>`
+    })
+  }
+  if(o.banner){ s += `<rect x="360" y="180" width="880" height="56" rx="10" fill="#d1fadf"/><text x="390" y="215" font-size="18" fill="#05603a">${e(o.banner)}</text>` }
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s + '</svg>')
+}
+const FP = { tab: 'FundingPips · Dashboard', adresse: 'https://app.fundingpips.com/dashboard', firma: 'FundingPips', farbe: '#14213d', menue: ['Dashboard', 'Accounts', 'Payouts'] }
+const FP_KONTEN = [{ x: 60, y: 190, w: 1480, h: 120 }, { x: 60, y: 330, w: 1480, h: 120 }, { x: 60, y: 470, w: 1480, h: 120 }]
+const FP_TEXTE = [
+  { x: 100, y: 240, t: 'Account …3310 · 100k · Phase 2', b: 1 }, { x: 100, y: 275, t: 'Balance 104.212 $ · Läuft', f: '#666', g: 16 },
+  { x: 100, y: 380, t: 'Account …4471 · 100k · Phase 1', b: 1 }, { x: 100, y: 415, t: 'Balance 108.164 $ · Passed', f: '#666', g: 16 },
+  { x: 100, y: 520, t: 'Account …0912 · 50k · Phase 1', b: 1 }, { x: 100, y: 555, t: 'Balance 50.880 $ · Läuft', f: '#666', g: 16 },
+]
+const FOTOS = {
+  fpDash: demoFoto({ ...FP, karten: FP_KONTEN, texte: FP_TEXTE, knoepfe: [{ x: 1380, y: 250, t: 'Details' }, { x: 1380, y: 390, t: 'Upgrade Account', primaer: 1 }, { x: 1380, y: 530, t: 'Details' }] }),
+  fpDialog: demoFoto({ ...FP, karten: FP_KONTEN, texte: FP_TEXTE, dialog: { titel: 'Upgrade to Phase 2?', zeilen: ['Account …4471 has passed Phase 1.', 'A new Phase 2 account will be created.'], knoepfe: [{ x: 680, y: 600, t: 'Cancel' }, { x: 920, y: 600, t: 'Confirm Upgrade', primaer: 1 }] } }),
+  fpOk: demoFoto({ ...FP, karten: FP_KONTEN, texte: FP_TEXTE, banner: 'Upgrade requested — your Phase 2 account will be ready shortly.', knoepfe: [{ x: 1380, y: 250, t: 'Details' }, { x: 1380, y: 390, t: 'Pending' }, { x: 1380, y: 530, t: 'Details' }] }),
+  fpAccounts: demoFoto({ ...FP, tab: 'FundingPips · Accounts', adresse: 'https://app.fundingpips.com/accounts', karten: [{ x: 60, y: 190, w: 1480, h: 600 }],
+    texte: [{ x: 100, y: 240, t: 'Your accounts', b: 1, g: 22 }, { x: 100, y: 300, t: '…3310   100k   Phase 2   Active' }, { x: 100, y: 360, t: '…4471   100k   Phase 1   Upgrade pending' }, { x: 100, y: 420, t: '…0912   50k    Phase 1   Active' }],
+    knoepfe: [{ x: 1180, y: 354, t: 'Details', w: 140 }] }),
+  t5Login: demoFoto({ tab: 'The5%ers · Sign in', adresse: 'https://app.the5ers.com/login', karten: [{ x: 550, y: 200, w: 500, h: 460 }],
+    texte: [{ x: 600, y: 270, t: 'Sign in', b: 1, g: 26 }, { x: 600, y: 330, t: 'E-Mail', f: '#666', g: 15 }, { x: 600, y: 430, t: 'Password', f: '#666', g: 15 }],
+    knoepfe: [{ x: 800, y: 370, t: '', w: 400, h: 44 }, { x: 800, y: 470, t: '', w: 400, h: 44 }, { x: 800, y: 570, t: 'Sign in', w: 400, primaer: 1 }] }),
+  ftmoDash: demoFoto({ tab: 'FTMO · Account MetriX', adresse: 'https://trader.ftmo.com/metrix', firma: 'FTMO', farbe: '#0b1b33', menue: ['Accounts', 'MetriX', 'Billing'],
+    karten: [{ x: 60, y: 190, w: 700, h: 260 }, { x: 800, y: 190, w: 740, h: 260 }],
+    texte: [{ x: 100, y: 250, t: 'Balance', f: '#666' }, { x: 100, y: 310, t: '101.932,40 $', b: 1, g: 34 }, { x: 840, y: 250, t: 'Equity', f: '#666' }, { x: 840, y: 310, t: '101.932,40 $', b: 1, g: 34 }] }),
+  google: demoFoto({ tab: 'Google', adresse: 'https://www.google.com', karten: [], texte: [{ x: 660, y: 380, t: 'Google', b: 1, g: 64, f: '#4285F4' }], knoepfe: [{ x: 800, y: 470, t: '', w: 620, h: 50 }] }),
+  leer: demoFoto({ tab: 'Neuer Tab', adresse: '', karten: [], texte: [{ x: 680, y: 450, t: 'Neuer Tab', f: '#999', g: 22 }] }),
+}
+const MASS = { b: 1600, h: 900 }
+// ergebnis eines Schritts in der Form, die /ki/helfer/melden speichert (app.py) — foto = Maße {b,h}
+const erg = (o) => ({ ok: true, foto: MASS, foto_typ: 'jpg', fenster: 'KI-Chrome', prozess: 'chrome.exe', fenster_art: 'ki_browser', agent_fenster: true, code: null, ...o })
+
+const A1 = 'a1c0d6f2-1111-4c55-9d1e-000000000001', A2 = 'a1c0d6f2-2222-4c55-9d1e-000000000002', A3 = 'a1c0d6f2-3333-4c55-9d1e-000000000003',
+      A4 = 'a1c0d6f2-4444-4c55-9d1e-000000000004', A5 = 'a1c0d6f2-5555-4c55-9d1e-000000000005', A6 = 'a1c0d6f2-6666-4c55-9d1e-000000000006',
+      A7 = 'a1c0d6f2-7777-4c55-9d1e-000000000007'
+const UID_FINN = '4f1d2c3b-0000-4000-8000-00000000f100'
+
+const DB = {
+  einstellung: { an: true, pcs: ['pc-2zc2we', 'pc-l5o8bv'], start_vorlauf_min: 45, tagesdeckel_usd: 10 },
+  /* helfer: echte Tür liefert {version, bildschirm, at, uid}. frei/grund/code stehen hier ZUSÄTZLICH — fehlen an der Tür (siehe Meldung KU1). */
+  helfer: {
+    'pc-2zc2we': { version: '0.5.1', bildschirm: { b: 1600, h: 900 }, at: vor(0.1), uid: UID_FINN, frei: true, grund: '' },
+    'pc-l5o8bv': { version: '0.5.1', bildschirm: { b: 1920, h: 1080 }, at: vor(0.2), uid: UID_FINN, frei: false, grund: 'Mensch am PC', code: 'mensch' },
+    'pc-7hk3qa': { version: '0.4.2', bildschirm: { b: 1920, h: 1080 }, at: vor(190), uid: UID_FINN },
+  },
+  auftraege: [
+    { id: A1, art: 'upgrade', pc_id: 'pc-2zc2we', user_id: UID_FINN, account_id: DEMO_KONTEN[0].id, status: 'laeuft',
+      auftrag: 'Bei FundingPips das Konto …4471 (Phase 1 bestanden) auf Phase 2 upgraden und danach den neuen Status in „Accounts“ ablesen.',
+      kontext: { firma: 'FundingPips', konto: 'FundingPips 100k …4471' }, merkzettel: {}, wartet_bis: null, ergebnis: null, erstellt_at: vor(6), updated_at: vor(0.3) },
+    { id: A2, art: 'upgrade', pc_id: 'pc-l5o8bv', user_id: UID_FINN, account_id: DEMO_KONTEN[1].id, status: 'braucht_finn',
+      auftrag: 'Bei The5%ers das Konto …2095 auf die nächste Stufe upgraden.', kontext: { firma: 'The5%ers', konto: 'The5%ers 200k …2095' }, merkzettel: {}, wartet_bis: null,
+      ergebnis: { bericht: 'nicht angemeldet → braucht_finn (Anmeldeseite im KI-Chrome; eigenes Profil ohne Firmen-Logins)', schritte: 1, modell: 'claude-sonnet-5-5',
+        token: { ein: 9120, aus: 410, cache_schreib: 0, cache_lesen: 0 }, kosten: { usd: 0.0336 }, regel: 'nicht angemeldet → braucht_finn',
+        protokoll: [
+          { nr: 1, aktion: { typ: 'url_oeffnen', text: 'https://app.the5ers.com/dashboard' }, begruendung: 'Dashboard der Firma öffnen, um das Konto …2095 zu finden.', status: 'ok' },
+          { nr: 2, aktion: { typ: 'klick', x: 800, y: 370 }, begruendung: 'In das Feld „E-Mail“ klicken, um mich anzumelden.', status: 'gestoppt: nicht angemeldet → braucht_finn (Anmeldeseite im KI-Chrome; eigenes Profil ohne Firmen-Logins)' },
+        ] }, erstellt_at: vor(48), updated_at: vor(46) },
+    { id: A3, art: 'balance_lesen', pc_id: 'pc-l5o8bv', user_id: UID_FINN, account_id: DEMO_KONTEN[2].id, status: 'wartet',
+      auftrag: 'Bei FTMO den Kontostand von …5253 in MetriX ablesen.', kontext: { firma: 'FTMO', konto: 'FTMO 100k …5253' },
+      merkzettel: { stelle: 'MetriX geöffnet, Balance noch nicht gelesen' }, wartet_bis: new Date(T0 + 90000).toISOString(),
+      ergebnis: { bericht: 'Mensch am PC — später weiter', schritte: 2, modell: 'claude-sonnet-5-5', token: { ein: 15400, aus: 520, cache_schreib: 0, cache_lesen: 8000 }, kosten: { usd: 0.0549 }, protokoll: [] },
+      erstellt_at: vor(14), updated_at: vor(2) },
+    { id: A4, art: 'test', pc_id: 'pc-2zc2we', user_id: UID_FINN, account_id: null, status: 'offen',
+      auftrag: 'Test: Google öffnen und den Titel der Seite nennen.', kontext: {}, merkzettel: {}, wartet_bis: null, ergebnis: null, erstellt_at: vor(3), updated_at: vor(3) },
+    { id: A5, art: 'upgrade', pc_id: 'pc-2zc2we', user_id: UID_FINN, account_id: DEMO_KONTEN[0].id, status: 'fertig',
+      auftrag: 'Bei FundingPips das Konto …3310 auf Phase 2 upgraden.', kontext: { firma: 'FundingPips', konto: 'FundingPips 100k …3310' }, merkzettel: {}, wartet_bis: null,
+      ergebnis: { bericht: 'Konto …3310 auf Phase 2 hochgestuft. „Upgrade Account“ in der Konto-Zeile, Dialog mit „Confirm Upgrade“ bestätigt, danach Banner „Upgrade requested“. In „Accounts“ steht jetzt Phase 2 · Active.',
+        schritte: 4, modell: 'claude-sonnet-5-5', token: { ein: 31200, aus: 1480, cache_schreib: 4000, cache_lesen: 18000 }, kosten: { usd: 0.1263 },
+        wissen_vorschlag: 'FundingPips · Upgrade', vorschlag_gespeichert: true,
+        protokoll: [
+          { nr: 5, aktion: { typ: 'klick', x: 1380, y: 530 }, begruendung: 'Noch „Details“ beim Nachbarkonto öffnen, um zu vergleichen.', status: 'abgelehnt: Ziel gehört nicht zum Auftrag (anderes Konto)' },
+        ] }, erstellt_at: vor(26 * 60), updated_at: vor(26 * 60 - 4) },
+    { id: A6, art: 'test', pc_id: 'pc-2zc2we', user_id: UID_FINN, account_id: null, status: 'fehler',
+      auftrag: 'Test: neuen Tab öffnen und warten.', kontext: {}, merkzettel: {}, wartet_bis: null,
+      ergebnis: { bericht: 'Abbruch: TimeoutError', fehler: 'TimeoutError', schritte: 1, token: { ein: 4100, aus: 120, cache_schreib: 0, cache_lesen: 0 }, kosten: { usd: 0.0141 }, protokoll: [] },
+      erstellt_at: vor(30 * 60), updated_at: vor(30 * 60 - 3) },
+    { id: A7, art: 'dokument_laden', pc_id: 'pc-l5o8bv', user_id: UID_FINN, account_id: DEMO_KONTEN[2].id, status: 'abgebrochen',
+      auftrag: 'Bei FTMO das Zertifikat von …5253 herunterladen.', kontext: { firma: 'FTMO', konto: 'FTMO 100k …5253' }, merkzettel: {}, wartet_bis: null,
+      ergebnis: { grund: 'von Hand abgebrochen (Admin)', kosten: { usd: 0.0212 } }, erstellt_at: vor(28 * 60), updated_at: vor(28 * 60 - 6) },
+  ],
+  schritte: {
+    [A1]: [
+      { nr: 1, status: 'erledigt', aktion: { typ: 'url_oeffnen', text: 'https://app.fundingpips.com/dashboard' }, begruendung: 'Dashboard von FundingPips öffnen — dort stehen die Konten mit ihren Knöpfen.', ergebnis: erg({ adresse: 'https://app.fundingpips.com/dashboard', fenster: 'FundingPips · Dashboard – KI-Chrome' }), foto: 'fpDash', t: 5.6 },
+      { nr: 2, status: 'erledigt', aktion: { typ: 'klick', x: 1380, y: 390 }, begruendung: 'Konto …4471 steht auf „Passed“. Klick auf „Upgrade Account“ in dieser Zeile.', ergebnis: erg({ fenster: 'FundingPips · Dashboard – KI-Chrome', fenster_ziel: 'FundingPips · Dashboard', prozess_ziel: 'chrome.exe' }), foto: 'fpDialog', t: 4.9 },
+      { nr: 3, status: 'erledigt', aktion: { typ: 'klick', x: 920, y: 600 }, begruendung: 'Der Dialog „Upgrade to Phase 2?“ nennt das richtige Konto …4471. Klick auf „Confirm Upgrade“.', ergebnis: erg({ fenster: 'FundingPips · Dashboard – KI-Chrome' }), foto: 'fpOk', t: 4.1 },
+      { nr: 4, status: 'erledigt', aktion: { typ: 'warten', sekunden: 3 }, begruendung: 'Banner „Upgrade requested“ ist da. Kurz warten, bis die Seite den neuen Stand lädt.', ergebnis: erg({}), foto: 'fpOk', t: 2.6 },
+      { nr: 5, status: 'erledigt', aktion: { typ: 'klick', x: 410, y: 130 }, begruendung: 'Klick auf „Accounts“ im Menü oben, um den Status nachzulesen.', ergebnis: erg({ adresse: 'https://app.fundingpips.com/accounts', fenster: 'FundingPips · Accounts – KI-Chrome' }), foto: 'fpAccounts', t: 1.4 },
+      { nr: 6, status: 'beim_helfer', aktion: { typ: 'klick', x: 1180, y: 354 }, begruendung: 'Zeile …4471 zeigt „Upgrade pending“. Klick auf „Details“, um den genauen Status zu lesen.', ergebnis: null, foto: null, t: 0.2 },
+    ],
+    [A2]: [
+      { nr: 1, status: 'erledigt', aktion: { typ: 'url_oeffnen', text: 'https://app.the5ers.com/dashboard' }, begruendung: 'Dashboard der Firma öffnen, um das Konto …2095 zu finden.', ergebnis: erg({ adresse: 'https://app.the5ers.com/login', fenster: 'The5%ers · Sign in – KI-Chrome' }), foto: 't5Login', t: 47 },
+    ],
+    [A3]: [
+      { nr: 1, status: 'erledigt', aktion: { typ: 'url_oeffnen', text: 'https://trader.ftmo.com/metrix' }, begruendung: 'MetriX öffnen — dort steht die Balance des Kontos.', ergebnis: erg({ adresse: 'https://trader.ftmo.com/metrix', fenster: 'FTMO · Account MetriX – KI-Chrome' }), foto: 'ftmoDash', t: 3.2 },
+      { nr: 2, status: 'erledigt', aktion: { typ: 'scrollen', menge: -3, richtung: 'down' }, begruendung: 'Etwas nach unten, um die Kontonummer …5253 über der Balance zu sehen.', ergebnis: { ok: false, code: 'mensch', fehler: 'Mensch am PC', fenster: 'FTMO · Account MetriX – KI-Chrome' }, foto: null, t: 2.1 },
+    ],
+    [A5]: [
+      { nr: 1, status: 'erledigt', aktion: { typ: 'url_oeffnen', text: 'https://app.fundingpips.com/dashboard' }, begruendung: 'Dashboard öffnen.', ergebnis: erg({}), foto: 'fpDash', t: 26 * 60 - 0.5 },
+      { nr: 2, status: 'erledigt', aktion: { typ: 'klick', x: 1380, y: 390 }, begruendung: 'Klick auf „Upgrade Account“ beim Konto …3310.', ergebnis: erg({}), foto: 'fpDialog', t: 26 * 60 - 1.2 },
+      { nr: 3, status: 'erledigt', aktion: { typ: 'klick', x: 920, y: 600 }, begruendung: 'Dialog nennt …3310 — Klick auf „Confirm Upgrade“.', ergebnis: erg({}), foto: 'fpOk', t: 26 * 60 - 2 },
+      { nr: 4, status: 'erledigt', aktion: { typ: 'klick', x: 410, y: 130 }, begruendung: 'Klick auf „Accounts“, Status kontrollieren.', ergebnis: erg({}), foto: 'fpAccounts', t: 26 * 60 - 3 },
+    ],
+    [A6]: [
+      { nr: 1, status: 'erledigt', aktion: { typ: 'taste', tasten: 'ctrl+t' }, begruendung: 'Neuen Tab öffnen.', ergebnis: erg({ fenster: 'Neuer Tab – KI-Chrome' }), foto: 'leer', t: 30 * 60 - 1 },
+      { nr: 2, status: 'verworfen', aktion: { typ: 'warten', sekunden: 5 }, begruendung: 'Kurz warten.', ergebnis: { ok: false, grund: 'Zeitlimit 120 s — Helfer hat nicht gemeldet' }, foto: null, t: 30 * 60 - 3 },
+    ],
+    [A7]: [
+      { nr: 1, status: 'erledigt', aktion: { typ: 'url_oeffnen', text: 'https://trader.ftmo.com/metrix' }, begruendung: 'Konto-Bereich öffnen.', ergebnis: erg({}), foto: 'ftmoDash', t: 28 * 60 - 1 },
+      { nr: 2, status: 'verworfen', aktion: { typ: 'klick', x: 960, y: 125 }, begruendung: 'Klick auf „Billing“, dort liegen die Zertifikate.', ergebnis: { ok: false, grund: 'Auftrag abgebrochen' }, foto: null, t: 28 * 60 - 6 },
+    ],
+  },
+  wissen: [
+    { id: 'w0000001-0000-4000-8000-000000000001', firma: 'FundingPips', aufgabe: 'upgrade', version: 1, status: 'freigegeben', quelle_auftrag: null, erstellt_at: vor(3 * 1440), freigegeben_von: 'Start-Wissen', freigegeben_at: vor(3 * 1440),
+      inhalt: '1. https://app.fundingpips.com/dashboard öffnen\n2. In der Zeile des Kontos auf „Upgrade Account“\n3. Dialog prüfen (Kontonummer), „Confirm Upgrade“' },
+    { id: 'w0000002-0000-4000-8000-000000000002', firma: 'FTMO', aufgabe: 'balance_lesen', version: 2, status: 'freigegeben', quelle_auftrag: null, erstellt_at: vor(2 * 1440), freigegeben_von: UID_FINN, freigegeben_at: vor(2 * 1440),
+      inhalt: '1. https://trader.ftmo.com/metrix öffnen\n2. Konto oben im Wähler prüfen\n3. „Balance“ in der ersten Kachel ablesen' },
+    { id: 'w0000003-0000-4000-8000-000000000003', firma: 'The5%ers', aufgabe: 'upgrade', version: 1, status: 'freigegeben', quelle_auftrag: null, erstellt_at: vor(3 * 1440), freigegeben_von: 'Start-Wissen', freigegeben_at: vor(3 * 1440),
+      inhalt: '1. https://app.the5ers.com/dashboard öffnen (KI-Chrome muss angemeldet sein)\n2. Konto wählen → „Upgrade“' },
+    { id: 'w0000004-0000-4000-8000-000000000004', firma: 'FundingPips', aufgabe: 'upgrade', version: 2, status: 'vorschlag', quelle_auftrag: A5, erstellt_at: vor(26 * 60 - 4), freigegeben_von: null, freigegeben_at: null,
+      inhalt: '1. https://app.fundingpips.com/dashboard öffnen\n2. In der Zeile des Kontos (Status „Passed“) auf „Upgrade Account“\n3. Dialog „Upgrade to Phase 2?“: Kontonummer prüfen, „Confirm Upgrade“\n4. Banner „Upgrade requested“ abwarten (~3 s)\n5. Menü „Accounts“: Zeile zeigt „Upgrade pending“ bzw. später Phase 2 · Active' },
+    { id: 'w0000005-0000-4000-8000-000000000005', firma: 'FTMO', aufgabe: 'dokument_laden', version: 1, status: 'vorschlag', quelle_auftrag: A7, erstellt_at: vor(28 * 60 - 6), freigegeben_von: null, freigegeben_at: null,
+      inhalt: '1. https://trader.ftmo.com/metrix öffnen\n2. Menü „Billing“ → „Certificates“\n3. Beim Konto auf „Download“ — der Speichern-Dialog bleibt für Finn stehen' },
+  ],
+}
+// Schritte in die Spalten-Form von ki_schritte bringen (id, auftrag_id, erstellt_at, erledigt_at, foto_pfad, foto_link)
+for(const [aid, liste] of Object.entries(DB.schritte)){
+  DB.schritte[aid] = liste.map(s => ({ id: uuid(), auftrag_id: aid, nr: s.nr, status: s.status, aktion: s.aktion, begruendung: s.begruendung, ergebnis: s.ergebnis,
+    foto_pfad: s.foto ? `demo/${aid.slice(-4)}/${String(s.nr).padStart(4, '0')}.jpg` : null, erstellt_at: vor(s.t + 0.05),
+    erledigt_at: s.status === 'erledigt' || s.status === 'verworfen' ? vor(s.t) : null, _foto: s.foto }))
+}
+const kopie = (x) => JSON.parse(JSON.stringify(x))
+
+async function demoTuer(method, pfad, body){
+  await new Promise(r => setTimeout(r, 120))   // kleine Netz-Verzögerung, damit Lade-Zustände sichtbar werden
+  let m
+  if(method === 'GET' && pfad === '/admin/ki/auftraege'){
+    const auftraege = [...DB.auftraege].sort((a, b) => b.erstellt_at.localeCompare(a.erstellt_at))
+    return kopie({ ok: true, auftraege, einstellung: DB.einstellung, helfer: DB.helfer })
+  }
+  if(method === 'GET' && (m = pfad.match(/^\/admin\/ki\/auftrag\/([0-9a-f-]{36})$/i))){
+    const au = DB.auftraege.find(a => a.id === m[1])
+    if(!au) throw Object.assign(new Error('Auftrag nicht gefunden'), { status: 404 })
+    const schritte = (DB.schritte[au.id] || []).map(s => { const { _foto, ...rest } = s; return { ...rest, foto_link: _foto ? FOTOS[_foto] : null } })
+    return kopie({ ok: true, auftrag: au, schritte })
+  }
+  if(method === 'POST' && pfad === '/admin/ki/auftrag'){
+    const pc = String(body.pc_id || '').trim(), art = String(body.art || '').trim(), text = String(body.auftrag || '').trim()
+    if(!/^[A-Za-z0-9_-]{3,40}$/.test(pc) || !/^[a-z0-9_]{2,40}$/.test(art) || text.length < 3 || text.length > 4000)
+      throw Object.assign(new Error('pc_id (pc-xxxxxx), art (klein, z. B. test) und auftrag (Klartext) nötig'), { status: 400 })
+    const z = { id: uuid(), art, pc_id: pc, user_id: UID_FINN, account_id: body.account_id || null, status: 'offen', auftrag: text, kontext: body.kontext || {},
+      merkzettel: {}, wartet_bis: null, ergebnis: null, erstellt_at: new Date().toISOString(), updated_at: new Date().toISOString() }
+    DB.auftraege.push(z)
+    const h = DB.helfer[pc] || {}
+    const frei = DB.einstellung.an && DB.einstellung.pcs.includes(pc) && h.frei === true
+    return kopie({ ok: true, auftrag: z, pc_frei: [frei, frei ? '' : (h.grund || 'PC nicht freigegeben (ki_einstellung.pcs)'), null] })
+  }
+  if(method === 'POST' && (m = pfad.match(/^\/admin\/ki\/auftrag\/([0-9a-f-]{36})\/abbrechen$/i))){
+    const au = DB.auftraege.find(a => a.id === m[1])
+    if(!au || ['fertig', 'fehler', 'abgebrochen'].includes(au.status)) return { ok: false, msg: 'Auftrag schon beendet oder nicht gefunden' }
+    au.status = 'abgebrochen'; au.updated_at = new Date().toISOString()
+    au.ergebnis = { grund: 'von Hand abgebrochen (Admin)', ...(au.ergebnis?.kosten ? { kosten: au.ergebnis.kosten } : {}) }
+    ;(DB.schritte[au.id] || []).forEach(s => { if(s.status === 'wartet_helfer' || s.status === 'beim_helfer'){ s.status = 'verworfen'; s.erledigt_at = new Date().toISOString(); s.ergebnis = { ok: false, grund: 'Auftrag abgebrochen' } } })
+    return { ok: true, msg: '' }
+  }
+  if(method === 'GET' && pfad === '/admin/ki/wissen'){
+    const sel = (w) => { const { id, firma, aufgabe, inhalt, version, status, quelle_auftrag, erstellt_at, freigegeben_von, freigegeben_at } = w; return { id, firma, aufgabe, inhalt, version, status, quelle_auftrag, erstellt_at, freigegeben_von, freigegeben_at } }
+    const vorschlaege = DB.wissen.filter(w => w.status === 'vorschlag').sort((a, b) => b.erstellt_at.localeCompare(a.erstellt_at)).map(sel)
+    const freigegeben = DB.wissen.filter(w => w.status === 'freigegeben').sort((a, b) => (a.firma + a.aufgabe).localeCompare(b.firma + b.aufgabe)).map(sel)
+    const heute = DB.auftraege.filter(a => Date.now() - new Date(a.updated_at) < 20 * 3600000).reduce((s, a) => s + (Number(a.ergebnis?.kosten?.usd) || 0), 0)
+    return kopie({ ok: true, vorschlaege, freigegeben, kosten_heute: { usd: Math.round(heute * 10000) / 10000, deckel_usd: DB.einstellung.tagesdeckel_usd, erreicht: heute >= DB.einstellung.tagesdeckel_usd } })
+  }
+  if(method === 'POST' && (m = pfad.match(/^\/admin\/ki\/wissen\/([0-9a-z-]{36})\/(freigeben|verwerfen)$/i))){
+    const w = DB.wissen.find(x => x.id === m[1] && x.status === 'vorschlag')
+    if(!w) return { ok: false, wissen: null, msg: 'kein offener Vorschlag mit dieser id' }
+    if(m[2] === 'freigeben'){
+      DB.wissen.forEach(x => { if(x.firma === w.firma && x.aufgabe === w.aufgabe && x.status === 'freigegeben') x.status = 'verworfen' })
+      w.status = 'freigegeben'; w.freigegeben_von = UID_FINN; w.freigegeben_at = new Date().toISOString()
+    } else w.status = 'verworfen'
+    return kopie({ ok: true, wissen: w, msg: '' })
+  }
+  throw Object.assign(new Error('Tür unbekannt: ' + method + ' ' + pfad), { status: 404 })
+}
+
+/* ═══ ANZEIGE ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const ls = { lies(k, d){ try { return localStorage.getItem(k) ?? d } catch { return d } }, schreib(k, v){ try { localStorage.setItem(k, v) } catch {} } }
+
+const STATUS = { offen: 'Offen', laeuft: 'Läuft', wartet: 'Wartet', braucht_finn: 'Braucht dich', fertig: 'Fertig', fehler: 'Fehler', abgebrochen: 'Abgebrochen' }
+const FILTER = ['alle', 'braucht_finn', 'laeuft', 'wartet', 'offen', 'fertig', 'fehler', 'abgebrochen']
+const ART = { test: 'Test', upgrade: 'Upgrade', balance_lesen: 'Kontostand lesen', dokument_laden: 'Dokument laden', sonstiges: 'Sonstiges' }
+const SCHRITT_STATUS = { wartet_helfer: 'wartet auf den Helfer', beim_helfer: 'Helfer führt gerade aus', erledigt: 'erledigt', verworfen: 'verworfen' }
+// Helfer-Kürzel → Klartext (ki_kopf.HELFER_CODE_TEXT)
+const HELFER_CODE_TEXT = { mensch: 'Mensch am PC', puls: 'Puls/Echo arbeitet', gesperrt: 'Prophos sperrt den PC', frei_alt: 'Freigabe veraltet', bildschirm_gesperrt: 'Bildschirm gesperrt',
+  pc_nicht_frei: 'PC nicht frei', sperrliste: 'Fenster auf der Sperrliste des Helfers', passwort: 'Passwortfeld hat den Fokus', not_aus: 'Not-Aus am PC gedrückt',
+  handelsfenster: 'Handels-Fenster an der Stelle', fenster_unbekannt: 'Vordergrundfenster nicht feststellbar', passwort_unklar: 'Passwortfeld nicht erkennbar',
+  shell: 'Konsole/Shell vorn oder unter dem Ziel', system: 'System-Werkzeug vorn oder unter dem Ziel', aktion_nicht_erlaubt: 'Aktions-Typ auf diesem PC nicht freigegeben',
+  taste_gesperrt: 'Tastenkombination gesperrt', dateidialog: 'Datei-Dialog (Speichern/Öffnen/Hochladen)' }
+const HELFER_FRISCH_S = 90   // Helfer fragt alle paar Sekunden — länger still = aus
+
+const zustand = { liste: null, wissen: null, filter: ls.lies('ki-demo-filter', 'alle'), gewaehlt: null, detail: null, abbruchSicher: null, laedt: false }
+
+const uhr = (iso) => iso ? new Date(iso).toLocaleTimeString('de-DE', { timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–'
+const uhrKurz = (iso) => iso ? new Date(iso).toLocaleTimeString('de-DE', { timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit' }) : '–'
+function wann(iso){
+  if(!iso) return '–'
+  const d = new Date(iso), heute = new Date().toLocaleDateString('de-DE', { timeZone: 'Asia/Dubai' })
+  const tag = d.toLocaleDateString('de-DE', { timeZone: 'Asia/Dubai' })
+  return tag === heute ? uhrKurz(iso) : d.toLocaleDateString('de-DE', { timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit' }) + ' ' + uhrKurz(iso)
+}
+const usd = (x) => x == null || isNaN(x) ? '–' : (Number(x) < 0.01 && Number(x) > 0 ? '< 0,01 $' : Number(x).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $')
+const pcName = (pc) => PC_NAMEN[pc] ? `PC von ${PC_NAMEN[pc]} (${pc})` : pc
+
+/* Aktion in Klartext. Die Tür liefert keine Beschriftung des Ziels (aktion = {typ, x, y, …}) — steht in der Begründung ein Begriff in „…“, wird er genannt. */
+function zielAusBegruendung(b){
+  // Vorrang: „Klick auf „X““, dann „auf „X““, dann „Feld „X““ — sonst Koordinaten (ein beliebiges Zitat wäre oft der falsche Begriff)
+  for(const re of [/Klick auf\s*[„"‚]([^“"‘]{1,40})[“"‘]/, /\bauf\s*[„"‚]([^“"‘]{1,40})[“"‘]/, /Feld\s*[„"‚]([^“"‘]{1,40})[“"‘]/]){
+    const m = String(b || '').match(re); if(m) return m[1]
+  }
+  return null
+}
+function aktionText(a, begruendung){
+  if(!a || typeof a !== 'object') return 'Aktion'
+  const ziel = zielAusBegruendung(begruendung)
+  const bei = ziel ? `auf „${ziel}“` : `bei ${a.x} × ${a.y}`
+  switch(a.typ){
+    case 'foto': return 'Bildschirmfoto'
+    case 'maus_bewegen': return `Maus ${ziel ? 'zu „' + ziel + '“' : 'nach ' + a.x + ' × ' + a.y}`
+    case 'klick': return `Klick ${bei}`
+    case 'doppelklick': return `Doppelklick ${bei}`
+    case 'rechtsklick': return `Rechtsklick ${bei}`
+    case 'tippen': return `Tippt „${a.text}“`
+    case 'taste': return `Taste ${Array.isArray(a.tasten) ? a.tasten.join(' + ') : a.tasten}${a.menge > 1 ? ' × ' + a.menge : ''}`
+    case 'scrollen': return `Scrollt ${(a.richtung === 'up' || a.menge > 0) ? 'hoch' : 'runter'} (${Math.abs(a.menge)})`
+    case 'url_oeffnen': return `Öffnet ${a.text}`
+    case 'warten': return `Wartet ${a.sekunden} s`
+    default: return a.typ
+  }
+}
+const hatXY = (a) => a && Number.isFinite(a.x) && Number.isFinite(a.y)
+
+/* ── Laden ── */
+async function laden(){
+  if(zustand.laedt) return
+  zustand.laedt = true
+  try {
+    const [liste, wissen] = await Promise.all([tuer('GET', '/admin/ki/auftraege'), tuer('GET', '/admin/ki/wissen')])
+    zustand.liste = liste; zustand.wissen = wissen
+    $('stand').textContent = 'Stand ' + uhr(new Date().toISOString()) + ' Dubai' + (DEMO ? ' · Beispieldaten' : '')
+    zeichneLeiste(); zeichnePcs(); zeichneFilter(); zeichneListe(); zeichneWissen()
+    if(zustand.gewaehlt) await detailLaden(zustand.gewaehlt, false)
+  } catch(e){
+    $('stand').textContent = 'Nicht geladen: ' + e.message
+  } finally { zustand.laedt = false }
+}
+
+function zeichneLeiste(){
+  const e = zustand.liste.einstellung || {}, k = zustand.wissen?.kosten_heute || {}
+  const au = zustand.liste.auftraege || []
+  const braucht = au.filter(a => a.status === 'braucht_finn').length
+  $('leiste').innerHTML = [
+    `<span class="pill"><span class="punkt ${e.an ? 'an' : 'aus'}"></span>KI-Agent <b>${e.an ? 'an' : 'aus'}</b></span>`,
+    `<span class="pill">Freigegebene PCs <b class="num">${(e.pcs || []).length}</b></span>`,
+    `<span class="pill">Kosten heute <b class="num">${usd(k.usd)}</b> von ${usd(k.deckel_usd)}</span>`,
+    `<span class="pill">Start-Abstand <b class="num">${e.start_vorlauf_min ?? '–'} min</b></span>`,
+    braucht ? `<button class="pill p-link" id="leiste-braucht" style="color:var(--warn-ink)"><b style="color:var(--warn-ink)">${braucht}</b> braucht dich</button>` : '',
+  ].join('')
+  const b = $('leiste-braucht')
+  if(b) b.addEventListener('click', () => { filterSetzen('braucht_finn'); $('liste').scrollIntoView({ behavior: 'smooth', block: 'start' }) })
+}
+
+/* ── 1 · PCs ── */
+function pcZeilen(){
+  const L = zustand.liste, ids = new Set([...(L.einstellung?.pcs || []), ...Object.keys(L.helfer || {}), ...(L.auftraege || []).map(a => a.pc_id)])
+  return [...ids].sort((a, b) => pcName(a).localeCompare(pcName(b)))
+}
+function zeichnePcs(){
+  const L = zustand.liste, e = L.einstellung || {}
+  $('pcs').innerHTML = pcZeilen().map(pc => {
+    const h = (L.helfer || {})[pc]
+    const alter = h?.at ? (Date.now() - new Date(h.at)) / 1000 : null
+    const helferAn = alter != null && alter < HELFER_FRISCH_S
+    const helfer = !h ? '<span class="punkt aus"></span>nie gemeldet'
+      : helferAn ? `<span class="punkt an"></span>an <span class="grund">· Version ${esc(h.version || '?')}${h.bildschirm?.b ? ' · ' + h.bildschirm.b + ' × ' + h.bildschirm.h : ''}</span>`
+      : `<span class="punkt aus"></span>aus <span class="grund">· zuletzt ${esc(wann(h.at))}</span>`
+    let sperre
+    if(!e.an) sperre = '<span class="punkt aus"></span>KI-Agent aus'
+    else if(!(e.pcs || []).includes(pc)) sperre = '<span class="punkt aus"></span>nicht freigegeben'
+    else if(!helferAn) sperre = '<span class="punkt aus"></span>— (Helfer aus)'
+    else if(h.code === 'mensch') sperre = '<span class="punkt halb"></span>Mensch am PC'
+    else if(h.frei === true) sperre = '<span class="punkt an"></span>frei'
+    else if(h.frei === false) sperre = `<span class="punkt halb"></span>gesperrt <span class="grund">· ${esc(h.grund || HELFER_CODE_TEXT[h.code] || 'ohne Grund')}</span>`
+    else sperre = '<span class="punkt aus"></span>unbekannt'
+    const lauf = (L.auftraege || []).find(a => a.pc_id === pc && a.status === 'laeuft')
+    const naechst = (L.auftraege || []).filter(a => a.pc_id === pc && ['offen', 'wartet'].includes(a.status)).length
+    return `<div class="pc">
+      <div class="pc-name">${esc(PC_NAMEN[pc] ? 'PC von ' + PC_NAMEN[pc] : pc)} <span>(${esc(pc)})</span></div>
+      <div class="pc-z"><span class="l">Helfer</span><span>${helfer}</span></div>
+      <div class="pc-z"><span class="l">Zustand</span><span>${sperre}</span></div>
+      ${lauf ? `<button class="pc-lauf" data-aid="${lauf.id}">▶ ${esc(lauf.auftrag)}</button>` : `<div class="pc-lauf leer">kein laufender Auftrag${naechst ? ' · ' + naechst + ' in der Reihe' : ''}</div>`}
+    </div>`
+  }).join('') || '<div class="leer-text">Noch kein PC gemeldet.</div>'
+}
+$('pcs').addEventListener('click', (ev) => { const b = ev.target.closest('.pc-lauf[data-aid]'); if(b) waehlen(b.dataset.aid, true) })
+
+/* ── 2 · Aufträge ── */
+function zeichneFilter(){
+  const au = zustand.liste.auftraege || []
+  const n = (f) => f === 'alle' ? au.length : au.filter(a => a.status === f).length
+  $('filter').innerHTML = FILTER.filter(f => f === 'alle' || f === zustand.filter || n(f) > 0)
+    .map(f => `<button class="chip${zustand.filter === f ? ' on' : ''}" data-f="${f}">${f === 'alle' ? 'Alle' : STATUS[f]} <span class="n">${n(f)}</span></button>`).join('')
+}
+function filterSetzen(f){ zustand.filter = f; ls.schreib('ki-demo-filter', f); zeichneFilter(); zeichneListe() }
+$('filter').addEventListener('click', (ev) => { const b = ev.target.closest('.chip'); if(b) filterSetzen(b.dataset.f) })
+
+function zeichneListe(){
+  const au = (zustand.liste.auftraege || []).filter(a => zustand.filter === 'alle' || a.status === zustand.filter)
+  $('au-zahl').textContent = `${(zustand.liste.auftraege || []).length} insgesamt`
+  $('liste').innerHTML = au.map(a => {
+    const lauf = ['laeuft', 'offen', 'wartet', 'braucht_finn'].includes(a.status)
+    const sicher = zustand.abbruchSicher === a.id
+    const kosten = a.ergebnis?.kosten?.usd
+    return `<div class="au${zustand.gewaehlt === a.id ? ' aktiv' : ''}${a.status === 'braucht_finn' ? ' braucht' : ''}" data-aid="${a.id}" tabindex="0">
+      <div class="au-z1"><span class="st ${a.status}">${STATUS[a.status] || esc(a.status)}</span><span class="art">${esc(ART[a.art] || a.art)}</span><span class="zeit num">${esc(wann(a.erstellt_at))}</span></div>
+      <div class="au-text">${esc(a.auftrag)}</div>
+      <div class="au-z3"><span>${esc(pcName(a.pc_id))}</span>${kosten != null ? `<span class="num">· ${usd(kosten)}</span>` : ''}
+        ${lauf ? `<button class="btn btn-sm btn-weg${sicher ? ' sicher' : ''}" data-abbrechen="${a.id}">${sicher ? 'Wirklich abbrechen?' : 'Abbrechen'}</button>` : ''}</div>
+    </div>`
+  }).join('') || `<div class="leer-text">Keine Aufträge${zustand.filter !== 'alle' ? ' mit „' + STATUS[zustand.filter] + '“' : ''}.</div>`
+}
+$('liste').addEventListener('click', async (ev) => {
+  const ab = ev.target.closest('[data-abbrechen]')
+  if(ab){ ev.stopPropagation(); return abbrechen(ab.dataset.abbrechen) }
+  const z = ev.target.closest('.au'); if(z) waehlen(z.dataset.aid, true)
+})
+$('liste').addEventListener('keydown', (ev) => { if(ev.key === 'Enter'){ const z = ev.target.closest('.au'); if(z) waehlen(z.dataset.aid, true) } })
+
+// Abbrechen in zwei Klicks (erster Klick fragt nach, nach 4 s verfällt die Nachfrage)
+let abbruchUhr = null
+async function abbrechen(aid){
+  if(zustand.abbruchSicher !== aid){
+    zustand.abbruchSicher = aid; zeichneListe()
+    clearTimeout(abbruchUhr); abbruchUhr = setTimeout(() => { zustand.abbruchSicher = null; zeichneListe() }, 4000)
+    return
+  }
+  clearTimeout(abbruchUhr); zustand.abbruchSicher = null
+  try {
+    const r = await tuer('POST', `/admin/ki/auftrag/${aid}/abbrechen`)
+    toast(r.ok ? 'Auftrag abgebrochen' : (r.msg || 'Nicht abgebrochen'))
+  } catch(e){ toast('Nicht abgebrochen: ' + e.message) }
+  await laden()
+}
+
+/* ── 3 · Protokoll ── */
+async function waehlen(aid, scrollen){
+  zustand.gewaehlt = aid; zeichneListe()
+  await detailLaden(aid, true)
+  if(scrollen && window.matchMedia('(max-width:1000px)').matches) $('protokoll-panel').scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+async function detailLaden(aid, ladeAnzeige){
+  if(ladeAnzeige) $('protokoll').innerHTML = '<div class="prot-leer">lädt …</div>'
+  try {
+    const d = await tuer('GET', `/admin/ki/auftrag/${aid}`)
+    if(zustand.gewaehlt !== aid) return
+    zustand.detail = d; zeichneProtokoll()
+  } catch(e){ $('protokoll').innerHTML = `<div class="prot-leer">Nicht geladen: ${esc(e.message)}</div>` }
+}
+
+/* Schritte + vom Kopf gestoppte/abgelehnte Aktionen (stehen nur in ergebnis.protokoll, nie in ki_schritte) zu einer Reihe */
+function reihe(d){
+  const s = (d.schritte || []).map(x => ({ ...x, quelle: 'schritt' }))
+  const prot = (d.auftrag?.ergebnis?.protokoll || []).filter(p => /^(gestoppt|abgelehnt|unklar)/.test(String(p.status || '')))
+  const stopps = prot.map(p => ({ quelle: 'kopf', nr: p.nr, aktion: p.aktion, begruendung: p.begruendung, kopfStatus: p.status, foto_link: null }))
+  return [...s, ...stopps].sort((a, b) => (a.nr - b.nr) || (a.quelle === 'schritt' ? -1 : 1))
+}
+// Foto „vorher“ = letztes gemeldetes Foto vor diesem Schritt (Koordinaten gelten darin) + dessen Maße
+function vorherFoto(liste, i){
+  for(let k = i - 1; k >= 0; k--){ if(liste[k].foto_link) return { link: liste[k].foto_link, mass: liste[k].ergebnis?.foto || null } }
+  return null
+}
+function zielPunkt(a, mass, puls){
+  if(!hatXY(a) || !mass?.b || !mass?.h) return ''
+  return `<span class="ziel${puls ? ' puls' : ''}" style="left:${(a.x / mass.b * 100).toFixed(2)}%;top:${(a.y / mass.h * 100).toFixed(2)}%"></span>`
+}
+
+function zeichneProtokoll(){
+  const d = zustand.detail, a = d.auftrag, erg = a.ergebnis || {}
+  const liste = reihe(d)
+  zustand.reihe = liste
+  $('prot-sub').textContent = `${STATUS[a.status] || a.status} · ${pcName(a.pc_id)}`
+  const kopf = []
+  kopf.push(`<div class="prot-auftrag">${esc(a.auftrag)}</div>`)
+  const meta = [
+    `<span><span class="st ${a.status}">${STATUS[a.status] || esc(a.status)}</span></span>`,
+    `<span>Art <b>${esc(ART[a.art] || a.art)}</b></span>`,
+    a.kontext?.firma ? `<span>Firma <b>${esc(a.kontext.firma)}</b></span>` : '',
+    a.kontext?.konto ? `<span>Konto <b>${esc(a.kontext.konto)}</b></span>` : '',
+    `<span>Angelegt <b class="num">${esc(wann(a.erstellt_at))}</b></span>`,
+    `<span>Schritte <b class="num">${erg.schritte ?? (d.schritte || []).length}</b></span>`,
+    `<span>Kosten <b class="num">${usd(erg.kosten?.usd)}</b></span>`,
+    erg.modell ? `<span>Modell <b>${esc(erg.modell)}</b></span>` : '',
+    a.status === 'wartet' && a.wartet_bis ? `<span>Weiter ab <b class="num">${esc(uhr(a.wartet_bis))}</b></span>` : '',
+  ]
+  kopf.push(`<div class="prot-meta">${meta.join('')}</div>`)
+  const bericht = erg.bericht || erg.grund
+  if(a.status === 'braucht_finn'){
+    kopf.push(`<div class="bericht braucht"><div class="l">Braucht dich — Grund</div>${esc(bericht || 'ohne Grund')}${erg.helfer_code ? ' · ' + esc(HELFER_CODE_TEXT[erg.helfer_code] || erg.helfer_code) : ''}</div>`)
+  } else if(bericht){
+    kopf.push(`<div class="bericht"><div class="l">Kurzbericht</div>${esc(bericht)}${a.merkzettel?.stelle ? `<div class="hint">Merkzettel: ${esc(a.merkzettel.stelle)}</div>` : ''}</div>`)
+  } else if(a.status === 'laeuft' || a.status === 'offen'){
+    kopf.push(`<div class="bericht"><div class="l">Kurzbericht</div><span style="color:var(--sub)">${a.status === 'offen' ? 'Wartet, bis der PC frei ist.' : 'Kommt am Ende des Auftrags.'}</span></div>`)
+  }
+
+  // „Jetzt“: laufender Auftrag mit einem Schritt beim Helfer → letztes Foto mit pulsierender Klick-Stelle
+  let jetzt = ''
+  if(a.status === 'laeuft'){
+    const i = liste.findIndex(x => x.quelle === 'schritt' && (x.status === 'beim_helfer' || x.status === 'wartet_helfer'))
+    if(i >= 0){
+      const s = liste[i], v = vorherFoto(liste, i)
+      jetzt = `<div class="jetzt">
+        ${v ? `<button class="foto" style="width:100%" data-gross="${i}" data-w="vorher"><img src="${esc(v.link)}" alt="Bildschirm jetzt">${zielPunkt(s.aktion, v.mass, true)}</button>` : '<div></div>'}
+        <div><div class="l">Jetzt · Schritt ${s.nr} · ${esc(SCHRITT_STATUS[s.status])}</div><div class="was">${esc(aktionText(s.aktion, s.begruendung))}</div><div class="warum">${esc(s.begruendung || '')}</div></div>
+      </div>`
+    }
+  }
+
+  const zeilen = liste.map((s, i) => {
+    if(s.quelle === 'kopf'){
+      const v = vorherFoto(liste, i)
+      return `<div class="sr kopf-stopp">
+        <div class="sr-zeit"><b>${s.nr}</b>Kopf</div>
+        <div><div class="sr-was">${esc(aktionText(s.aktion, s.begruendung))} <span class="st braucht_finn">nicht ausgeführt</span></div>
+          <div class="sr-warum">${esc(s.begruendung || '')}</div>
+          <div class="sr-erg"><span class="nein">${esc(s.kopfStatus)}</span></div>
+          ${v && hatXY(s.aktion) ? `<div class="fotos"><button class="foto" data-gross="${i}" data-w="vorher"><img src="${esc(v.link)}" alt=""><span class="cap">wollte hier klicken</span>${zielPunkt(s.aktion, v.mass)}</button></div>` : ''}
+        </div></div>`
+    }
+    const r = s.ergebnis || {}
+    const ergT = []
+    if(s.status === 'erledigt' && r.ok !== false) ergT.push('<span class="ja">✓ ausgeführt</span>')
+    else if(s.status === 'erledigt') ergT.push(`<span class="nein">✕ verweigert: ${esc(HELFER_CODE_TEXT[r.code] || r.fehler || r.code || 'Fehler')}</span>`)
+    else if(s.status === 'verworfen') ergT.push(`<span class="nein">✕ verworfen: ${esc(r.grund || 'ohne Grund')}</span>`)
+    else ergT.push(`<span>${esc(SCHRITT_STATUS[s.status] || s.status)}</span>`)
+    if(r.fenster) ergT.push(`<span>Fenster: ${esc(r.fenster)}</span>`)
+    if(r.adresse) ergT.push(`<span class="mono">${esc(r.adresse)}</span>`)
+    const v = hatXY(s.aktion) ? vorherFoto(liste, i) : null
+    const fotos = []
+    if(v) fotos.push(`<button class="foto" data-gross="${i}" data-w="vorher"><img src="${esc(v.link)}" alt="" loading="lazy"><span class="cap">vorher · Klick-Stelle</span>${zielPunkt(s.aktion, v.mass, s.status === 'beim_helfer')}</button>`)
+    if(s.foto_link) fotos.push(`<button class="foto" data-gross="${i}" data-w="nachher"><img src="${esc(s.foto_link)}" alt="" loading="lazy"><span class="cap">nachher</span></button>`)
+    return `<div class="sr">
+      <div class="sr-zeit"><b>${s.nr}</b><span class="num">${esc(uhr(s.erledigt_at || s.erstellt_at))}</span></div>
+      <div><div class="sr-was">${esc(aktionText(s.aktion, s.begruendung))}</div>
+        ${s.begruendung ? `<div class="sr-warum">${esc(s.begruendung)}</div>` : ''}
+        <div class="sr-erg">${ergT.join('')}</div>
+        ${fotos.length ? `<div class="fotos">${fotos.join('')}</div>` : ''}
+      </div></div>`
+  })
+  $('protokoll').innerHTML = `<div class="prot-kopf">${kopf.join('')}</div>${jetzt}<div class="schritte">${zeilen.join('') || '<div class="prot-leer">Noch keine Schritte.</div>'}</div>`
+}
+$('protokoll').addEventListener('click', (ev) => { const b = ev.target.closest('[data-gross]'); if(b) grossOeffnen(Number(b.dataset.gross), b.dataset.w) })
+
+/* ── Großansicht (eigenes Modal) ── */
+const gross = { i: 0, w: 'nachher' }
+function grossFotos(i){
+  const s = zustand.reihe[i]
+  return { s, vorher: hatXY(s.aktion) ? vorherFoto(zustand.reihe, i) : null, nachher: s.foto_link ? { link: s.foto_link, mass: s.ergebnis?.foto } : null }
+}
+function grossZeichnen(){
+  const { s, vorher, nachher } = grossFotos(gross.i)
+  if(gross.w === 'vorher' && !vorher) gross.w = 'nachher'
+  if(gross.w === 'nachher' && !nachher) gross.w = 'vorher'
+  const f = gross.w === 'vorher' ? vorher : nachher
+  $('gross-titel').textContent = `Schritt ${s.nr}: ${aktionText(s.aktion, s.begruendung)}`
+  $('gross-sub').textContent = s.quelle === 'kopf' ? 'vom Kopf gestoppt — nicht ausgeführt' : `${uhr(s.erledigt_at || s.erstellt_at)} Dubai · ${SCHRITT_STATUS[s.status] || s.status}`
+  $('gross-bild').innerHTML = f ? `<img src="${esc(f.link)}" alt="Bildschirmfoto">${gross.w === 'vorher' ? zielPunkt(s.aktion, f.mass, s.status === 'beim_helfer') : ''}` : '<div class="prot-leer">Kein Foto zu diesem Schritt.</div>'
+  $('gross-info').innerHTML = `<b>KI:</b> ${esc(s.begruendung || '—')}${gross.w === 'vorher' && hatXY(s.aktion) ? ` · Punkt ${s.aktion.x} × ${s.aktion.y}` : ''}`
+  const [bv, bn] = $('gross-seg').querySelectorAll('button')
+  bv.disabled = !vorher; bn.disabled = !nachher
+  bv.classList.toggle('on', gross.w === 'vorher'); bn.classList.toggle('on', gross.w === 'nachher')
+  $('gross-zurueck').disabled = gross.i <= 0; $('gross-weiter').disabled = gross.i >= zustand.reihe.length - 1
+}
+function grossOeffnen(i, w){ gross.i = i; gross.w = w || 'nachher'; grossZeichnen(); $('gross-modal').classList.add('open'); $('gross-x').focus() }   // Fokus ins Modal, damit Esc/Pfeile greifen
+function grossZu(){ $('gross-modal').classList.remove('open') }
+$('gross-x').addEventListener('click', grossZu)
+$('gross-modal').addEventListener('click', (ev) => { if(ev.target === $('gross-modal')) grossZu() })
+$('gross-seg').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-w]'); if(b && !b.disabled){ gross.w = b.dataset.w; grossZeichnen() } })
+$('gross-zurueck').addEventListener('click', () => { if(gross.i > 0){ gross.i--; grossZeichnen() } })
+$('gross-weiter').addEventListener('click', () => { if(gross.i < zustand.reihe.length - 1){ gross.i++; grossZeichnen() } })
+$('gross-modal').addEventListener('keydown', (ev) => {
+  if(ev.key === 'Escape') grossZu()
+  if(ev.key === 'ArrowLeft') $('gross-zurueck').click()
+  if(ev.key === 'ArrowRight') $('gross-weiter').click()
+})
+
+/* ── 4 · Wissen ── */
+const AUFGABE = (x) => ART[x] || x
+function zeichneWissen(){
+  const W = zustand.wissen || {}, frei = W.freigegeben || [], vor = W.vorschlaege || []
+  $('vorschlaege').innerHTML = vor.length ? vor.map(v => {
+    const alt = frei.find(f => f.firma === v.firma && f.aufgabe === v.aufgabe)
+    return `<div class="w-paar">
+      <div class="w-kopf"><b>${esc(v.firma)} · ${esc(AUFGABE(v.aufgabe))}</b><span class="st laeuft">Vorschlag v${esc(v.version)}</span>
+        ${v.quelle_auftrag ? `<button class="p-link" data-quelle="${esc(v.quelle_auftrag)}" style="font-size:12px">aus Auftrag ansehen</button>` : ''}
+        <span class="rechts"><button class="btn btn-sm btn-ghost" data-verwerfen="${v.id}">Verwerfen</button><button class="btn btn-sm btn-primary" data-freigeben="${v.id}">Freigeben</button></span></div>
+      <div class="w-spalte"><div class="l">Bisher freigegeben${alt ? ' · v' + esc(alt.version) : ''}</div><div class="w-text${alt ? '' : ' leer'}">${alt ? esc(alt.inhalt) : 'Noch kein Weg — die KI sucht sich den Weg selbst.'}</div>
+        ${alt ? `<div class="w-meta">freigegeben ${esc(wann(alt.freigegeben_at))}</div>` : ''}</div>
+      <div class="w-spalte"><div class="l">Vorschlag der KI</div><div class="w-text">${esc(v.inhalt)}</div><div class="w-meta">gelernt ${esc(wann(v.erstellt_at))}</div></div>
+    </div>`
+  }).join('') : '<div class="leer-text" style="padding:8px 4px;text-align:left">Keine offenen Vorschläge.</div>'
+  $('frei-zahl').textContent = `${frei.length} Wege`
+  $('freigegeben').innerHTML = frei.length ? `<table class="w-tabelle"><thead><tr><th>Firma</th><th>Aufgabe</th><th>Weg</th><th class="weg-handy">Freigegeben</th></tr></thead><tbody>${
+    frei.map(f => `<tr><td>${esc(f.firma)}</td><td>${esc(AUFGABE(f.aufgabe))} <span class="art">v${esc(f.version)}</span></td>
+      <td><details><summary>${esc(String(f.inhalt).split('\n')[0].slice(0, 60))}${String(f.inhalt).length > 60 || f.inhalt.includes('\n') ? ' …' : ''}</summary><div class="w-text">${esc(f.inhalt)}</div></details></td>
+      <td class="weg-handy num">${esc(wann(f.freigegeben_at))}</td></tr>`).join('')}</tbody></table>` : '<div class="leer-text">Noch nichts freigegeben.</div>'
+}
+$('vorschlaege').addEventListener('click', async (ev) => {
+  const q = ev.target.closest('[data-quelle]')
+  if(q){ filterSetzen('alle'); await waehlen(q.dataset.quelle, false); $('protokoll-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }); return }
+  const b = ev.target.closest('[data-freigeben],[data-verwerfen]'); if(!b) return
+  const was = b.dataset.freigeben ? 'freigeben' : 'verwerfen', id = b.dataset.freigeben || b.dataset.verwerfen
+  b.disabled = true
+  try {
+    const r = await tuer('POST', `/admin/ki/wissen/${id}/${was}`)
+    toast(r.ok ? (was === 'freigeben' ? 'Freigegeben — die KI nutzt ab jetzt diesen Weg' : 'Verworfen') : (r.msg || 'Nicht geändert'))
+  } catch(e){ toast('Nicht geändert: ' + e.message) }
+  await laden()
+})
+
+/* ── Neuer Auftrag (eigenes Modal) ── */
+function neuAuftragOeffnen(){
+  const L = zustand.liste, e = L.einstellung || {}
+  $('neu-pc').innerHTML = pcZeilen().map(pc => `<option value="${esc(pc)}"${(e.pcs || []).includes(pc) ? '' : ' disabled'}>${esc(pcName(pc))}${(e.pcs || []).includes(pc) ? '' : ' — nicht freigegeben'}</option>`).join('')
+  const erster = pcZeilen().find(pc => (e.pcs || []).includes(pc)); if(erster) $('neu-pc').value = erster
+  $('neu-firmen').innerHTML = [...new Set([...DEMO_KONTEN.map(k => k.firma), ...(zustand.wissen?.freigegeben || []).map(w => w.firma)])].map(f => `<option value="${esc(f)}">`).join('')
+  neuKontenFuellen()
+  $('neu-text').value = ''; $('neu-firma').value = ''; $('neu-art').value = 'test'; $('neu-msg').textContent = ''
+  neuVorschau()
+  $('neu-modal').classList.add('open')
+  setTimeout(() => $('neu-text').focus(), 50)
+}
+function neuKontenFuellen(){
+  const pc = $('neu-pc').value
+  $('neu-konto').innerHTML = '<option value="">— kein Konto —</option>' + DEMO_KONTEN.filter(k => k.pc === pc).map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join('')
+}
+function neuKoerper(){
+  const konto = DEMO_KONTEN.find(k => k.id === $('neu-konto').value)
+  const firma = $('neu-firma').value.trim()
+  const kontext = {}
+  if(firma) kontext.firma = firma
+  if(konto) kontext.konto = konto.name
+  const b = { pc_id: $('neu-pc').value, art: $('neu-art').value, auftrag: $('neu-text').value.trim(), kontext }
+  if(konto) b.account_id = konto.id
+  return b
+}
+function neuVorschau(){ $('neu-vorschau').textContent = 'POST /admin/ki/auftrag\n' + JSON.stringify(neuKoerper(), null, 1) }
+function neuZu(){ $('neu-modal').classList.remove('open') }
+async function neuSenden(){
+  const b = neuKoerper()
+  if(!b.pc_id){ $('neu-msg').textContent = 'Kein freigegebener PC.'; return }
+  if(b.auftrag.length < 3){ $('neu-msg').textContent = 'Bitte die Aufgabe in Klartext eintragen.'; $('neu-text').focus(); return }
+  $('neu-senden').disabled = true
+  try {
+    const r = await tuer('POST', '/admin/ki/auftrag', b)
+    const [frei, grund] = r.pc_frei || []
+    neuZu()
+    toast(frei ? 'Auftrag angelegt — startet, sobald die KI dran ist' : `Auftrag angelegt — wartet: ${grund || 'PC nicht frei'}`)
+    filterSetzen('alle')
+    zustand.gewaehlt = r.auftrag?.id || null
+    await laden()
+  } catch(e){ $('neu-msg').textContent = e.message }
+  finally { $('neu-senden').disabled = false }
+}
+$('neu-auftrag-oeffnen').addEventListener('click', neuAuftragOeffnen)
+$('neu-x').addEventListener('click', neuZu)
+$('neu-abbruch').addEventListener('click', neuZu)
+$('neu-senden').addEventListener('click', neuSenden)
+$('neu-modal').addEventListener('click', (ev) => { if(ev.target === $('neu-modal')) neuZu() })
+$('neu-modal').addEventListener('keydown', (ev) => { if(ev.key === 'Escape') neuZu(); if(ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) neuSenden() })
+$('neu-pc').addEventListener('change', () => { neuKontenFuellen(); neuVorschau() })
+$('neu-konto').addEventListener('change', () => { const k = DEMO_KONTEN.find(x => x.id === $('neu-konto').value); if(k && !$('neu-firma').value) $('neu-firma').value = k.firma; neuVorschau() })
+;['neu-art', 'neu-text', 'neu-firma'].forEach(id => $(id).addEventListener('input', neuVorschau))
+
+/* ── Rest ── */
+let toastUhr = null
+function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('an'); clearTimeout(toastUhr); toastUhr = setTimeout(() => el.classList.remove('an'), 2600) }
+// ?thema=hell|dunkel (für Screenshots), sonst gemerkte Wahl
+const qThema = { hell: 'light', dunkel: 'dark' }[new URLSearchParams(location.search).get('thema')]
+document.documentElement.dataset.theme = qThema || ls.lies('ki-demo-thema', 'dark')
+$('thema').addEventListener('click', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; ls.schreib('ki-demo-thema', t) })
+$('neu-laden').addEventListener('click', laden)
+
+laden().then(() => { if(!zustand.gewaehlt){ const l = (zustand.liste?.auftraege || []).find(a => a.status === 'laeuft'); if(l) waehlen(l.id, false) } })
+// Echt: alle 10 s neu, nur bei sichtbarem Tab (Demo: nur von Hand ↻)
+if(!DEMO) setInterval(() => { if(document.visibilityState === 'visible') laden() }, 10000)
+</script>
+</body>
+</html>

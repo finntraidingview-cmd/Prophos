@@ -9667,6 +9667,125 @@
     #zm-seite .zmd-z > :last-child{grid-column:4;grid-row:1 / span 2}
     #zm-seite .zmd-z.zmd-k{display:none}
   }
+
+  /* ══ KI-AGENT (KU2, 02.12.2026, Finn: „volle Präsentation mit Dokumentation, wo er gerade draufdrückt“) — 1:1 nach demo/ki-agent.html (Slave 5),
+     Klassen mit Präfix kia- (keine Kollision mit .panel/.chip/.modal der übrigen Seite), Farben aus den Design-Tokens oben (hell/dunkel). ══ */
+  #adm-pane-ki{font-size:14px}
+  .kia-kopf{display:flex;align-items:center;gap:10px;margin:4px 0 14px;flex-wrap:wrap}
+  .kia-kopf .kia-stand{font-size:12.5px;color:var(--sub)}
+  .kia-kopf .kia-rechts{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .kia-icon{border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:6px 10px;cursor:pointer;font-size:13px;color:var(--sub)}
+  .kia-icon:hover{color:var(--ink)}
+  .kia-btn{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:500;border:1px solid transparent;cursor:pointer;font-family:inherit}
+  .kia-btn-p{background:var(--violet);color:#fff}
+  .kia-btn-p:hover{filter:brightness(.95)} .kia-btn-p:disabled{opacity:.5;cursor:not-allowed}
+  .kia-btn-g{background:var(--surface);border-color:var(--border);color:var(--ink)}
+  .kia-btn-s{padding:5px 10px;font-size:12px}
+  .kia-btn-weg{background:none;border-color:var(--border);color:var(--sub)}
+  .kia-btn-weg.sicher{border-color:var(--danger);color:var(--danger-ink)}
+  .kia-leiste{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .kia-pill{background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:5px 11px;font-size:12.5px;color:var(--sub);display:inline-flex;gap:6px;align-items:center}
+  .kia-pill b{color:var(--ink);font-weight:600}
+  .kia-punkt{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--sub-2);flex:0 0 auto}
+  .kia-punkt.an{background:var(--good)} .kia-punkt.halb{background:var(--warn)}
+  .kia-panel{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px 18px;min-width:0}
+  .kia-abschnitt{margin-bottom:16px}
+  .kia-pkopf{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+  .kia-ptitel{font-size:15px;font-weight:650} .kia-psub{font-size:12px;color:var(--sub)}
+  .kia-pkopf .kia-rechts{margin-left:auto;display:flex;gap:8px}
+  .kia-pcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+  .kia-pc{border:1px solid var(--border-soft);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:7px}
+  .kia-pc-name{font-weight:600;font-size:13.5px} .kia-pc-name span{color:var(--sub);font-weight:500}
+  .kia-pc-z{display:flex;gap:8px;align-items:baseline;font-size:12.5px;color:var(--ink-2)}
+  .kia-pc-z .l{color:var(--sub);min-width:58px;font-size:12px;flex:0 0 auto}
+  .kia-pc-z .kia-grund{color:var(--sub)} .kia-pc-z .kia-punkt{margin-right:6px}
+  .kia-zonen{display:flex;gap:4px;flex-wrap:wrap}
+  .kia-zone{font-size:10.5px;border-radius:999px;padding:1px 7px;background:var(--surface-tint);color:var(--sub)}
+  .kia-zone.an{background:var(--violet-tint);color:var(--violet);font-weight:600}
+  .kia-pc-lauf{font-size:12.5px;border:0;background:var(--surface-tint);border-radius:8px;padding:6px 9px;text-align:left;cursor:pointer;color:var(--ink-2);font-family:inherit}
+  .kia-pc-lauf:hover{color:var(--violet)} .kia-pc-lauf.leer{cursor:default;color:var(--sub-2)}
+  .kia-grid{display:grid;grid-template-columns:380px minmax(0,1fr);gap:16px;align-items:start}
+  .kia-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+  .kia-chip{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--ink-2);display:inline-flex;gap:5px;align-items:center;font-family:inherit}
+  .kia-chip.on{background:var(--violet-tint);border-color:var(--violet);color:var(--violet);font-weight:600}
+  .kia-chip .n{font-size:11px;color:var(--sub)}
+  .kia-liste{display:flex;flex-direction:column;gap:6px}
+  .kia-au{border:1px solid var(--border-soft);border-radius:10px;padding:10px 12px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
+  .kia-au:hover{border-color:var(--violet-soft)} .kia-au.aktiv{border-color:var(--violet);box-shadow:0 0 0 3px var(--violet-tint)}
+  .kia-au.braucht{border-left:3px solid var(--warn)}
+  .kia-au-z1{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--sub)} .kia-au-z1 .kia-zeit{margin-left:auto}
+  .kia-au-text{font-size:13px;color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+  .kia-au-z3{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--sub)} .kia-au-z3 .kia-btn{margin-left:auto}
+  .kia-leer{font-size:13px;color:var(--sub-2);padding:16px 4px;text-align:center}
+  .kia-st{font-size:11px;font-weight:600;border-radius:999px;padding:2px 8px;white-space:nowrap;background:var(--surface-tint);color:var(--sub)}
+  .kia-st.laeuft{background:var(--violet-tint);color:var(--violet)} .kia-st.braucht_finn{background:var(--warn-bg);color:var(--warn-ink)}
+  .kia-st.fehler{color:var(--danger-ink)} .kia-st.fertig{color:var(--good-ink)}
+  .kia-art{font-size:10.5px;font-weight:500;color:var(--sub);background:var(--surface-tint);border-radius:999px;padding:1px 7px}
+  .kia-prot-kopf{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+  .kia-prot-auftrag{font-size:15px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+  .kia-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--sub)} .kia-meta b{color:var(--ink-2);font-weight:500}
+  .kia-bericht{background:var(--surface-tint);border-radius:10px;padding:10px 12px;font-size:13px;overflow-wrap:anywhere}
+  .kia-bericht .l{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px}
+  .kia-bericht.braucht{background:var(--warn-bg)} .kia-bericht.braucht .l{color:var(--warn-ink)}
+  .kia-jetzt{border:1px solid var(--violet);border-radius:12px;padding:10px 12px;margin-bottom:14px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:12px;align-items:center}
+  .kia-jetzt .l{font-size:11px;color:var(--violet);text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+  .kia-jetzt .was{font-size:14px;font-weight:600;margin:2px 0} .kia-jetzt .warum{font-size:12.5px;color:var(--sub)}
+  .kia-sr{display:grid;grid-template-columns:54px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--border-soft)}
+  .kia-sr:first-child{border-top:0}
+  .kia-sr-zeit{font-size:11.5px;color:var(--sub);padding-top:2px} .kia-sr-zeit b{display:block;color:var(--ink-2);font-weight:600;font-size:12px}
+  .kia-sr-was{font-size:13.5px;font-weight:600;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere}
+  .kia-sr-warum{font-size:12.5px;color:var(--ink-2);margin-top:3px;overflow-wrap:anywhere} .kia-sr-warum::before{content:"KI: ";color:var(--sub)}
+  .kia-sr-erg{font-size:12px;color:var(--sub);margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 12px;overflow-wrap:anywhere}
+  .kia-sr-erg .nein{color:var(--danger-ink)} .kia-sr-erg .ja{color:var(--good-ink)}
+  .kia-sr.kopf-stopp .kia-sr-was{color:var(--warn-ink)}
+  .kia-mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;word-break:break-all}
+  .kia-fotos{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .kia-foto{position:relative;width:200px;border-radius:8px;overflow:hidden;border:1px solid var(--border);cursor:zoom-in;background:var(--surface-tint);padding:0;display:block}
+  .kia-foto img{display:block;width:100%;height:auto}
+  .kia-foto .cap{position:absolute;left:6px;bottom:6px;font-size:10.5px;background:rgba(16,24,40,.72);color:#fff;border-radius:6px;padding:1px 6px}
+  .kia-ziel{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid #fff;background:var(--danger);box-shadow:0 0 0 2px rgba(240,68,56,.45),0 1px 4px rgba(0,0,0,.4);pointer-events:none}
+  .kia-ziel.puls{animation:kia-puls 1.4s ease-out infinite}
+  @keyframes kia-puls{0%{box-shadow:0 0 0 0 rgba(240,68,56,.7)}100%{box-shadow:0 0 0 14px rgba(240,68,56,0)}}
+  .kia-w-paar{display:grid;grid-template-columns:1fr 1fr;gap:12px;border:1px solid var(--border-soft);border-radius:12px;padding:12px;margin-bottom:10px}
+  .kia-w-kopf{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap} .kia-w-kopf .kia-rechts{margin-left:auto;display:flex;gap:8px}
+  .kia-w-spalte .l{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+  .kia-w-text{background:var(--surface-tint);border-radius:8px;padding:9px 11px;font-size:12.5px;white-space:pre-wrap;line-height:1.55;color:var(--ink-2);min-height:44px;overflow-wrap:anywhere}
+  .kia-w-text.leer{color:var(--sub-2)} .kia-w-meta{font-size:11.5px;color:var(--sub);margin-top:4px}
+  .kia-link{border:0;background:none;padding:0;font:inherit;color:var(--violet);cursor:pointer} .kia-link:hover{text-decoration:underline}
+  .kia-tab{width:100%;border-collapse:collapse;font-size:12.5px}
+  .kia-tab td,.kia-tab th{text-align:left;padding:7px 8px;border-top:1px solid var(--border-soft);vertical-align:top;overflow-wrap:anywhere}
+  .kia-tab th{font-size:11px;color:var(--sub);font-weight:500;text-transform:uppercase;letter-spacing:.05em;border-top:0}
+  .kia-tab details summary{cursor:pointer;color:var(--ink-2)}
+  /* Modals des Reiters — jedes mit eigener Verdrahtung (kiaNeu*, kiaGross*, kiaZonen*), eigene Klasse statt .modal-bg */
+  .kia-modal-bg{position:fixed;inset:0;background:rgba(16,24,40,.5);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;z-index:400;padding:20px}
+  .kia-modal-bg.open{display:flex}
+  .kia-modal{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:22px;width:100%;max-width:560px;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px -10px rgba(16,24,40,.25);color:var(--ink);font-size:14px}
+  .kia-modal.gross{max-width:1100px;padding:16px 18px}
+  .kia-mkopf{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}
+  .kia-mtitel{font-size:18px;font-weight:600;margin:0 0 4px} .kia-msub{font-size:13px;color:var(--sub);margin:0}
+  .kia-mx{border:0;background:none;color:var(--sub);font-size:16px;cursor:pointer;padding:4px 6px;border-radius:8px}
+  .kia-form{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .kia-feld label{display:block;font-size:12.5px;font-weight:500;color:var(--ink-2);margin-bottom:6px} .kia-feld.voll{grid-column:1/-1}
+  .kia-input{width:100%;padding:9px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-family:inherit;font-size:13.5px;color:var(--ink);box-sizing:border-box}
+  textarea.kia-input{resize:vertical;min-height:90px;line-height:1.5}
+  .kia-hint{font-size:11.5px;color:var(--sub);margin-top:5px}
+  .kia-mactions{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:18px}
+  .kia-mmsg{font-size:12.5px;color:var(--danger-ink);min-height:16px;margin-top:8px}
+  .kia-gross-bild{position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:var(--surface-tint)}
+  .kia-gross-bild img{display:block;width:100%;height:auto} .kia-gross-bild .kia-ziel{width:22px;height:22px;margin:-11px 0 0 -11px}
+  .kia-gross-fuss{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  .kia-gross-fuss .info{font-size:12.5px;color:var(--sub);flex:1;min-width:200px;overflow-wrap:anywhere}
+  .kia-seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .kia-seg button{border:0;background:var(--surface);padding:5px 10px;font-size:12px;cursor:pointer;color:var(--sub);font-family:inherit}
+  .kia-seg button.on{background:var(--violet-tint);color:var(--violet);font-weight:600} .kia-seg button:disabled{opacity:.4;cursor:not-allowed}
+  .kia-zonen-zeile{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:9px 0;border-top:1px solid var(--border-soft);align-items:start}
+  .kia-zonen-zeile:first-child{border-top:0} .kia-zonen-zeile b{font-size:13px} .kia-zonen-zeile .t{font-size:12px;color:var(--sub);margin-top:2px}
+  .kia-warn{background:var(--warn-bg);border-radius:10px;padding:10px 12px;font-size:12.5px;color:var(--warn-ink);margin-top:12px}
+  @media (max-width:1000px){ .kia-grid{grid-template-columns:minmax(0,1fr)} }
+  @media (max-width:640px){
+    .kia-pcs{grid-template-columns:minmax(0,1fr)} .kia-jetzt{grid-template-columns:1fr} .kia-sr{grid-template-columns:1fr;gap:4px}
+    .kia-foto{width:calc(50% - 4px)} .kia-w-paar{grid-template-columns:1fr} .kia-form{grid-template-columns:1fr} .kia-tab .weg-handy{display:none}
+  }
 </style>
 </head>
 <body>
@@ -11273,6 +11392,76 @@
           <button class="modal-x" id="apKontoX" aria-label="Schließen">✕</button>
         </div>
         <div class="modal-body" id="apKontoBody" style="font-size:13px"></div>
+      </div>
+    </div>
+    <!-- KI-AGENT · Neuer Auftrag (KU2, 02.12.2026): eigene Verdrahtung kiaNeu*, kein Sammel-Handler. Ziel: ein PC ODER „nur lesen“ für eine ID. -->
+    <div class="kia-modal-bg" id="kia-neu-modal">
+      <div class="kia-modal" role="dialog" aria-labelledby="kia-neu-titel">
+        <div class="kia-mkopf">
+          <div><h3 class="kia-mtitel" id="kia-neu-titel">Neuer Auftrag</h3><p class="kia-msub">Die KI arbeitet ihn ab, sobald der PC frei ist — „nur lesen“ braucht keinen PC.</p></div>
+          <button type="button" class="kia-mx" id="kia-neu-x" aria-label="Schließen">✕</button>
+        </div>
+        <div class="kia-form">
+          <div class="kia-feld voll">
+            <label>Wo arbeitet die KI?</label>
+            <div class="kia-seg" id="kia-neu-modus">
+              <button type="button" data-modus="pc" class="on">Am PC (Maus &amp; Tastatur)</button>
+              <button type="button" data-modus="lesen">Nur lesen (Prophos-Daten, kein PC)</button>
+            </div>
+          </div>
+          <div class="kia-feld" id="kia-neu-pc-feld"><label for="kia-neu-pc">PC</label><select class="kia-input" id="kia-neu-pc"></select></div>
+          <div class="kia-feld" id="kia-neu-id-feld" hidden><label for="kia-neu-id">Über welche ID?</label><select class="kia-input" id="kia-neu-id"></select></div>
+          <div class="kia-feld">
+            <label for="kia-neu-art">Art</label>
+            <select class="kia-input" id="kia-neu-art">
+              <option value="test">Test</option><option value="upgrade">Upgrade</option><option value="balance_lesen">Kontostand lesen</option>
+              <option value="dokument_laden">Dokument laden</option><option value="frage">Frage</option><option value="sonstiges">Sonstiges</option>
+            </select>
+          </div>
+          <div class="kia-feld voll">
+            <label for="kia-neu-text">Aufgabe in Klartext</label>
+            <textarea class="kia-input" id="kia-neu-text" placeholder="z. B. Welche Review-Konten von Finn haben laut Mails schon einen Nachfolger?"></textarea>
+            <div class="kia-hint">Version 0: kein Kauf, keine Payout-Anfrage, keine Passwörter — solche Aufträge landen bei „Braucht dich“.</div>
+          </div>
+          <div class="kia-feld voll"><label for="kia-neu-firma">Firma (optional)</label><input class="kia-input" id="kia-neu-firma" placeholder="z. B. FundingPips"></div>
+        </div>
+        <div class="kia-mmsg" id="kia-neu-msg"></div>
+        <div class="kia-mactions">
+          <button type="button" class="kia-btn kia-btn-g" id="kia-neu-abbruch">Abbrechen</button>
+          <button type="button" class="kia-btn kia-btn-p" id="kia-neu-senden">Auftrag anlegen</button>
+        </div>
+      </div>
+    </div>
+    <!-- KI-AGENT · Großansicht eines Fotos (KU2): eigene Verdrahtung kiaGross*. Fotos nur über die befristeten Links der Tür (10 min), nie gespeichert. -->
+    <div class="kia-modal-bg" id="kia-gross-modal">
+      <div class="kia-modal gross" role="dialog" aria-labelledby="kia-gross-titel">
+        <div class="kia-mkopf" style="margin-bottom:10px">
+          <div><h3 class="kia-mtitel" id="kia-gross-titel">Schritt</h3><p class="kia-msub" id="kia-gross-sub"></p></div>
+          <button type="button" class="kia-mx" id="kia-gross-x" aria-label="Schließen">✕</button>
+        </div>
+        <div class="kia-gross-bild" id="kia-gross-bild"></div>
+        <div class="kia-gross-fuss">
+          <div class="kia-seg" id="kia-gross-seg"><button type="button" data-w="vorher">Vorher · Klick-Stelle</button><button type="button" data-w="nachher">Nachher</button></div>
+          <div class="info" id="kia-gross-info"></div>
+          <button type="button" class="kia-btn kia-btn-g kia-btn-s" id="kia-gross-zurueck">‹ Schritt</button>
+          <button type="button" class="kia-btn kia-btn-g kia-btn-s" id="kia-gross-weiter">Schritt ›</button>
+        </div>
+      </div>
+    </div>
+    <!-- KI-AGENT · Zonen je PC (KU2): eigene Verdrahtung kiaZonen*. Offen ist nur, was die Datei am PC UND diese Einstellung erlauben (Schnitt). -->
+    <div class="kia-modal-bg" id="kia-zonen-modal">
+      <div class="kia-modal" role="dialog" aria-labelledby="kia-zonen-titel">
+        <div class="kia-mkopf">
+          <div><h3 class="kia-mtitel" id="kia-zonen-titel">Zonen</h3><p class="kia-msub" id="kia-zonen-sub"></p></div>
+          <button type="button" class="kia-mx" id="kia-zonen-x" aria-label="Schließen">✕</button>
+        </div>
+        <div id="kia-zonen-liste"></div>
+        <div class="kia-warn" id="kia-zonen-warn" hidden></div>
+        <div class="kia-mmsg" id="kia-zonen-msg"></div>
+        <div class="kia-mactions">
+          <button type="button" class="kia-btn kia-btn-g" id="kia-zonen-abbruch">Abbrechen</button>
+          <button type="button" class="kia-btn kia-btn-p" id="kia-zonen-speichern">Speichern</button>
+        </div>
       </div>
     </div>
     <!-- HANDARBEIT (09.10.2026, Finn: „Welche Accounts brauchen genau die Hilfe? Wo muss ich die Phase hinzufügen?"): eigene Verdrahtung
@@ -14021,6 +14210,8 @@
           <!-- Mail (21.10.2026, Finn: „alle Gmail-Accounts jeder einzelnen ID im Überblick … nach jeder ID filtern oder alles") — nur Hermann Technologies
                (KASSE_REITER_HT), Server nur ADMIN_EMAILS -->
           <button class="subtab adm-tab" data-admtab="mail">Mail</button>
+          <!-- KI-AGENT (KU2, 02.12.2026): nur Admin „Finn + Pascal“ (KIA_ADMIN_IDS, Server _admin_voll) — versteckt, bis kasseReiterFuer ihn freigibt -->
+          <button class="subtab adm-tab" data-admtab="ki" data-nur-eigene-aus="1" style="display:none">KI-Agent</button>
           <!-- Konten aus Mail (29.10.2026, Finn: „ein Reiter, der alle neuen Accounts zeigt, die per E-Mail dazugekommen sind … wenn das proof ist,
                müssen wir nie wieder Accounts in Prophos hinzufügen") — Test-Reiter, nur Hermann Technologies wie Mail, Daten GET /admin/konto-mails -->
           <!-- seit 29.10.2026 kein eigener Reiter mehr (Finn: „Es gibt ‚Konten aus Mail' und ‚Mail' — das zusammenfassen"): Umschalter
@@ -14847,6 +15038,44 @@
              und gleiche Mail-Ansicht mailLesenZeigen) — Daten aus /admin/mail, geladen beim Öffnen und auf ↻ -->
         <!-- Umschalter Mails · Konten (29.10.2026, Finn: „‚Konten aus Mail' und ‚Mail' — das zusammenfassen"): nur im Reiter Mail sichtbar,
              schaltet zwischen adm-pane-mail und adm-pane-kontomail (Render-Funktionen unverändert, _admMailOeffnen / _admKontoMailOeffnen) -->
+        <!-- KI-AGENT (KU2, 02.12.2026): PCs · Aufträge · Protokoll · Wissen · Impulse — 1:1 nach demo/ki-agent.html. Alle Texte aus Aufträgen,
+             Schritten, Mails und Begründungen der KI sind fremde Daten: eingesetzt nur escaped (kiaEsc) bzw. per textContent. -->
+        <div id="adm-pane-ki" hidden>
+          <div class="kia-kopf">
+            <div class="kia-stand" id="kia-stand">lädt …</div>
+            <div class="kia-rechts">
+              <button type="button" class="kia-icon" id="kia-laden" title="Neu laden">↻</button>
+              <button type="button" class="kia-btn kia-btn-p" id="kia-neu-oeffnen">＋ Neuer Auftrag</button>
+            </div>
+          </div>
+          <div class="kia-leiste" id="kia-leiste"></div>
+          <section class="kia-panel kia-abschnitt">
+            <div class="kia-pkopf"><span class="kia-ptitel">PCs</span><span class="kia-psub">Helfer, Sperre, Zonen, laufender Auftrag</span></div>
+            <div class="kia-pcs" id="kia-pcs"></div>
+          </section>
+          <div class="kia-grid kia-abschnitt">
+            <section class="kia-panel">
+              <div class="kia-pkopf"><span class="kia-ptitel">Aufträge</span><span class="kia-psub" id="kia-au-zahl"></span></div>
+              <div class="kia-chips" id="kia-filter"></div>
+              <div class="kia-liste" id="kia-liste"></div>
+            </section>
+            <section class="kia-panel" id="kia-prot-panel">
+              <div class="kia-pkopf"><span class="kia-ptitel">Protokoll</span><span class="kia-psub" id="kia-prot-sub">Auftrag links anklicken</span></div>
+              <div id="kia-prot"><div class="kia-leer">Kein Auftrag gewählt.</div></div>
+            </section>
+          </div>
+          <section class="kia-panel kia-abschnitt">
+            <div class="kia-pkopf"><span class="kia-ptitel">Wissen</span><span class="kia-psub">Gelernte Wege je Firma × Aufgabe — die KI liest nur Freigegebenes</span></div>
+            <div id="kia-vorschlaege"></div>
+            <div class="kia-pkopf" style="margin-top:14px"><span class="kia-ptitel" style="font-size:13.5px">Freigegeben</span><span class="kia-psub" id="kia-frei-zahl"></span></div>
+            <div id="kia-freigegeben"></div>
+          </section>
+          <section class="kia-panel kia-abschnitt">
+            <div class="kia-pkopf"><span class="kia-ptitel">Impulse</span><span class="kia-psub">Was Prophos heute von selbst anlegen würde (Probelauf — legt nichts an)</span>
+              <span class="kia-rechts"><button type="button" class="kia-btn kia-btn-g kia-btn-s" id="kia-impulse-laden">Probelauf neu</button></span></div>
+            <div id="kia-impulse"><div class="kia-leer">lädt …</div></div>
+          </section>
+        </div>
         <div class="adm-mail-sicht" id="adm-mail-sicht" hidden>
           <button type="button" class="adm-vl-chip is-on" data-adm-mail-sicht="mails">Mails</button>
           <button type="button" class="adm-vl-chip" data-adm-mail-sicht="konten">Konten aus Mail &amp; TV</button>
@@ -18267,10 +18496,13 @@
     // Trade-Planer für Verwalter seit 09.10.2026 aus — seit 13.10.2026 WIEDER AN (Gruppen-Planer, Finn: „genau so soll er in seinem
     // Admin-Panel die Trades bestätigen, genau in der gleichen Ansicht wie Hermann Technologies"): der Server liefert ihm dort nur seine
     // Gruppe (sicht=admin → ap_sicht_uid/ap_eingriff_sicht), Planer-Haken (HT user_ids) bleiben 403
-    const KASSE_REITER_HT = new Set(['rg', 'kasse', 'auftrag', 'mail', 'kontomail'])   // mail (21.10.2026): Mails aller IDs nie für Verwalter; kontomail (29.10.2026) ebenso — kapital ist für Verwalter frei (Finn 29.10.2026 04:30, nur seine Gruppe, Server-Gate)
+    const KASSE_REITER_HT = new Set(['rg', 'kasse', 'auftrag', 'mail', 'kontomail', 'ki'])   // mail (21.10.2026): Mails aller IDs nie für Verwalter; kontomail (29.10.2026) ebenso — kapital ist für Verwalter frei (Finn 29.10.2026 04:30, nur seine Gruppe, Server-Gate)
+    // KI-AGENT (KU2, 02.12.2026): Reiter nur für „Finn + Pascal“ und „Pascal“ (Server: _admin_voll) — feste Liste wie ADMIN_KRONE_IDS ohne Emin
+    const KIA_ADMIN_IDS = new Set(['48f272b4-913e-4598-a06a-1dcc3d5679fb', '728b4d23-ff5c-45f9-b6de-9b75c1f9a78a'])
     const admEingeschraenkt = () => !!(admData && Array.isArray(admData.sicht_ids))
     const admIstVerwalter = () => !!(admData && admData.verwalter)
     function kasseReiterErlaubt(name, ec){
+      if(name === 'ki') return KIA_ADMIN_IDS.has(String(currentUserId || '')) && !admIstVerwalter() && !ec && !admEingeschraenkt()
       if(admIstVerwalter()) return !KASSE_REITER_HT.has(name)
       // SICHT JE GRUPPE (30.10.2026, Finn: „Eine ID von Emin soll … im Planer genau das Gleiche"): Mitglied einer Verwalter-Gruppe sieht den
       // Challenge-Planer seiner Gruppe — nur lesen (Server: Mitglied bestätigt/ändert weiter nur eigene Pläne)
@@ -27872,6 +28104,8 @@
         $('adm-pane-stat').hidden     = name !== 'stat'
         $('adm-pane-radarstat').hidden = name !== 'radarstat'   // Radar-Statistik (28.10.2026)
         $('adm-pane-auftrag').hidden  = name !== 'auftrag'
+        if($('adm-pane-ki')) $('adm-pane-ki').hidden = name !== 'ki'   // KI-Agent (KU2, 02.12.2026)
+        if(name === 'ki') window._kiaOeffnen?.(); else window._kiaSchliessen?.()   // lädt nur, solange der Reiter offen ist
         // Funded-Planer (27.10.2026, Finn: „1:1 wie der Challenge-Planer"): derselbe Bereich, nur die Datenquelle wechselt (window._apIdsArt)
         $('adm-pane-planer').hidden   = name !== 'planer' && name !== 'fplaner' && name !== 'fcfd'
         if(name === 'planer' || name === 'fplaner' || name === 'fcfd'){ window._apIdsArt?.(name === 'fplaner' ? 'funded' : name === 'fcfd' ? 'fcfd' : 'challenge'); window._apIdsTabOeffnen?.() }   // Trade-Planer-IDs (08.10.2026)
@@ -91567,6 +91801,522 @@
   })()
   window._admMailOeffnen = () => admMailLaden(false)
   window._admMailStub = fn => { _admMail.stub = typeof fn === 'function' ? fn : null }   // Test-Haken (Stub ohne Login): fn(pfad, opt) → Antwort
+
+  /* ══ KI-AGENT — Admin-Reiter (KU2, 02.12.2026) ══════════════════════════════════════════════════════════════════════════════════════
+   * Finn: „volle Präsentation mit Dokumentation, wo er gerade draufdrückt“, gelerntes Wissen selbst freigeben, „Prophos gibt den Impuls“.
+   * 1:1 nach demo/ki-agent.html (Slave 5), an den echten Türen aus app.py:
+   *   GET  /admin/ki/status   PCs (Name, Helfer, frei/gesperrt/Grund, letzter Helfer-Code, laufender Auftrag, Zonen lokal/Backend/wirksam)
+   *   GET  /admin/ki/auftraege · POST /admin/ki/auftrag (PC oder „nur lesen“ für eine ID) · POST /admin/ki/auftrag/<id>/abbrechen
+   *   GET  /admin/ki/auftrag/<id>  Schritte (ziel_text, Begründung, Ergebnis/Kürzel, Fotos als befristete Links) + lauf {kosten_usd, ablehnungen}
+   *   GET  /admin/ki/wissen · POST /admin/ki/wissen/<id>/freigeben|verwerfen · GET /admin/ki/impulse (Probelauf) · POST /admin/ki/zonen
+   * Schalter „an/aus“ und PC-Liste werden NUR angezeigt — eingeschaltet wird vorerst per SQL (Master). Alle Texte aus Aufträgen, Schritten, Mails
+   * und Begründungen sind fremde Daten (die KI liest Mails/Webseiten): eingesetzt NUR über kiaEsc bzw. textContent — nie roh als HTML.
+   * Takt: nur solange der Reiter offen und die Seite sichtbar ist, gestreut 20–30 s (Jitter-Regel), kein Takt im Hintergrund. */
+  ;(() => {
+    const el = id => document.getElementById(id)
+    const kiaEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    const ls = { lies(k, d){ try{ return localStorage.getItem(k) ?? d }catch(_){ return d } }, schreib(k, v){ try{ localStorage.setItem(k, v) }catch(_){} } }
+    const STATUS = { offen: 'Offen', laeuft: 'Läuft', wartet: 'Wartet', braucht_finn: 'Braucht dich', fertig: 'Fertig', fehler: 'Fehler', abgebrochen: 'Abgebrochen' }
+    const FILTER = ['alle', 'braucht_finn', 'laeuft', 'wartet', 'offen', 'fertig', 'fehler', 'abgebrochen']
+    const ART = { test: 'Test', upgrade: 'Upgrade', balance_lesen: 'Kontostand lesen', dokument_laden: 'Dokument laden', sonstiges: 'Sonstiges', frage: 'Frage',
+      nur_lesen: 'Nur lesen', review_nachsehen: 'Review nachsehen', fehlstart_ansehen: 'Fehlstart ansehen', payout_vormerken: 'Payout vormerken', neustart: 'Neustart' }
+    const SCHRITT_STATUS = { wartet_helfer: 'wartet auf den Helfer', beim_helfer: 'Helfer führt gerade aus', erledigt: 'erledigt', verworfen: 'verworfen' }
+    const HELFER_CODE_TEXT = { mensch: 'Mensch am PC', puls: 'Puls/Echo arbeitet', gesperrt: 'Prophos sperrt den PC', frei_alt: 'Freigabe veraltet', bildschirm_gesperrt: 'Bildschirm gesperrt',
+      pc_nicht_frei: 'PC nicht frei', sperrliste: 'Fenster auf der Sperrliste des Helfers', passwort: 'Passwortfeld hat den Fokus', not_aus: 'Not-Aus am PC gedrückt',
+      handelsfenster: 'Handels-Fenster an der Stelle', fenster_unbekannt: 'Vordergrundfenster nicht feststellbar', passwort_unklar: 'Passwortfeld nicht erkennbar',
+      shell: 'Konsole/Shell vorn oder unter dem Ziel', system: 'System-Werkzeug vorn oder unter dem Ziel', aktion_nicht_erlaubt: 'Aktions-Typ auf diesem PC nicht freigegeben',
+      taste_gesperrt: 'Tastenkombination gesperrt', dateidialog: 'Datei-Dialog (Speichern/Öffnen/Hochladen)', aktion_ungueltig: 'Aktion ungültig' }
+    // Zonen (pc-helfer helfer_kern.ZONEN ohne shell_frei — gibt es hier nicht): Klartext, was die Zone der KI erlaubt
+    const ZONEN = [
+      ['browser_eigen', 'Eigener KI-Browser', 'Nur im eigenen Chrome-Profil der KI klicken und tippen. Immer an — ohne geht nichts.', false],
+      ['browser_normal', 'Normaler Chrome des PCs', 'Auch im normalen Chrome des PCs (mit den Firmen-Logins) klicken und tippen — nie im Puls-Chrome.', true],
+      ['tippen', 'Tippen außerhalb des Browsers', 'Text in Felder anderer Programme tippen (keine Passwörter).', true],
+      ['programme', 'Freigegebene Programme', 'Programme aus der Liste am PC starten und bedienen (z. B. Editor).', true],
+      ['dateien', 'Dateien', 'Dateien auflisten, kopieren und verschieben — nie in Bot-, Helfer- oder Config-Ordnern.', true],
+      ['shell', 'Konsole', 'Befehle aus einer festen Liste in einer Konsole ausführen.', true],
+      ['system', 'Neustart / Herunterfahren', 'Den PC neu starten oder herunterfahren — nur wenn Prophos sagt, dass nichts läuft und nichts ansteht.', true],
+      ['installer', 'Installieren', 'Programme installieren bzw. Installer bedienen.', true],
+    ]
+    const HELFER_FRISCH_S = 90
+    const k = { liste: null, wissen: null, status: null, impulse: null, filter: ls.lies('prophos_kia_filter', 'alle'), gewaehlt: null, detail: null, reihe: [],
+      abbruchSicher: null, laedt: false, offen: false, naechster: 0, stub: null }
+
+    async function tuer(method, pfad, body){
+      if(k.stub) return JSON.parse(JSON.stringify(await k.stub(method, pfad, body)))   // Test-Haken ohne Login (window._kiaStub)
+      const { data: { session } } = await supabase.auth.getSession()
+      const tok = session?.access_token; if(!tok) throw new Error('nicht angemeldet')
+      const r = await fetch(`${WATCHER_HOME}${pfad}`, { method, headers: { 'sb-token': tok, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+      const d = await r.json().catch(() => ({}))
+      if(!r.ok || d.ok === false){ const f = new Error(d.msg || d.error || ('HTTP ' + r.status)); f.status = r.status; f.daten = d; throw f }
+      return d
+    }
+
+    const uhr = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–'
+    const uhrKurz = iso => iso ? new Date(iso).toLocaleTimeString('de-DE', { timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit' }) : '–'
+    function wann(iso){
+      if(!iso) return '–'
+      const d = new Date(iso), heute = new Date().toLocaleDateString('de-DE', { timeZone: 'Asia/Dubai' })
+      return d.toLocaleDateString('de-DE', { timeZone: 'Asia/Dubai' }) === heute ? uhrKurz(iso) : d.toLocaleDateString('de-DE', { timeZone: 'Asia/Dubai', day: '2-digit', month: '2-digit' }) + ' ' + uhrKurz(iso)
+    }
+    const usd = x => x == null || isNaN(x) ? '–' : (Number(x) < 0.01 && Number(x) > 0 ? '< 0,01 $' : Number(x).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' $')
+    const pcEintrag = pc => ((k.status && k.status.pcs) || []).find(p => p.pc_id === pc)
+    // PCs als „PC von Finn (pc-2zc2we)“; nur-lesen-Aufträge haben keinen PC
+    function pcName(pc, a){
+      if(!pc) return a && a.kontext && a.kontext.nur_lesen ? 'nur lesen · ' + idName(a.user_id) : '—'
+      const p = pcEintrag(pc)
+      return p && p.pc_name && p.pc_name !== pc ? `${p.pc_name} (${pc})` : pc
+    }
+    function idName(uid){
+      const p = ((window._admData && window._admData.people) || []).find(x => String(x.user_id) === String(uid))
+      return p ? p.name : (uid ? String(uid).slice(0, 8) : '?')
+    }
+    function zielAusBegruendung(b){
+      for(const re of [/Klick auf\s*[„"‚]([^“"‘]{1,40})[“"‘]/, /\bauf\s*[„"‚]([^“"‘]{1,40})[“"‘]/, /Feld\s*[„"‚]([^“"‘]{1,40})[“"‘]/]){
+        const m = String(b || '').match(re); if(m) return m[1]
+      }
+      return null
+    }
+    // Aktion in Klartext — ziel_text vom Kopf hat Vorrang, sonst ein Begriff aus der Begründung, sonst Koordinaten
+    function aktionText(a, begruendung){
+      if(!a || typeof a !== 'object') return 'Aktion'
+      const ziel = (typeof a.ziel_text === 'string' && a.ziel_text.trim()) || zielAusBegruendung(begruendung)
+      const bei = ziel ? `auf „${ziel}“` : `bei ${a.x} × ${a.y}`
+      switch(a.typ){
+        case 'foto': return 'Bildschirmfoto'
+        case 'maus_bewegen': return `Maus ${ziel ? 'zu „' + ziel + '“' : 'nach ' + a.x + ' × ' + a.y}`
+        case 'klick': return `Klick ${bei}`
+        case 'doppelklick': return `Doppelklick ${bei}`
+        case 'rechtsklick': return `Rechtsklick ${bei}`
+        case 'tippen': return `Tippt „${a.text}“`
+        case 'taste': return `Taste ${Array.isArray(a.tasten) ? a.tasten.join(' + ') : a.tasten}${a.menge > 1 ? ' × ' + a.menge : ''}`
+        case 'scrollen': return `Scrollt ${(a.richtung === 'up' || a.menge > 0) ? 'hoch' : 'runter'} (${Math.abs(a.menge)})`
+        case 'url_oeffnen': return `Öffnet ${a.text}`
+        case 'warten': return `Wartet ${a.sekunden} s`
+        case 'programm_starten': return `Startet Programm „${a.name}“`
+        case 'datei': return `Datei: ${a.op || ''}`
+        default: return String(a.typ || 'Aktion')
+      }
+    }
+    const hatXY = a => a && Number.isFinite(a.x) && Number.isFinite(a.y)
+
+    /* ── Laden (Status + Liste + Wissen; Impulse nur beim Öffnen und auf Knopfdruck) ── */
+    async function laden(mitImpulsen){
+      if(k.laedt) return
+      k.laedt = true
+      try{
+        const [liste, wissen, status] = await Promise.all([tuer('GET', '/admin/ki/auftraege'), tuer('GET', '/admin/ki/wissen'), tuer('GET', '/admin/ki/status')])
+        k.liste = liste; k.wissen = wissen; k.status = status
+        el('kia-stand').textContent = 'Stand ' + uhr(new Date().toISOString()) + ' Dubai' + (k.stub ? ' · Beispieldaten' : '')
+        zeichneLeiste(); zeichnePcs(); zeichneFilter(); zeichneListe(); zeichneWissen()
+        if(k.gewaehlt) await detailLaden(k.gewaehlt, false)
+        else { const l = (liste.auftraege || []).find(a => a.status === 'laeuft'); if(l) await waehlen(l.id, false) }
+      }catch(e){
+        el('kia-stand').textContent = 'Nicht geladen: ' + ((e && e.message) || e)
+      }finally{ k.laedt = false }
+      if(mitImpulsen) impulseLaden()
+    }
+    async function impulseLaden(){
+      el('kia-impulse').innerHTML = '<div class="kia-leer">lädt …</div>'
+      try{ k.impulse = await tuer('GET', '/admin/ki/impulse'); zeichneImpulse() }
+      catch(e){ el('kia-impulse').innerHTML = `<div class="kia-leer">Nicht geladen: ${kiaEsc(e && e.message)}</div>` }
+    }
+
+    function zeichneLeiste(){
+      const e = k.liste.einstellung || {}, ko = (k.wissen && k.wissen.kosten_heute) || {}
+      const braucht = (k.liste.auftraege || []).filter(a => a.status === 'braucht_finn').length
+      el('kia-leiste').innerHTML = [
+        `<span class="kia-pill" title="Eingeschaltet wird vorerst per SQL (Master)"><span class="kia-punkt ${e.an ? 'an' : ''}"></span>KI-Agent <b>${e.an ? 'an' : 'aus'}</b></span>`,
+        `<span class="kia-pill">Freigegebene PCs <b class="num">${(e.pcs || []).length}</b></span>`,
+        `<span class="kia-pill">Kosten heute <b class="num">${usd(ko.usd)}</b> von ${usd(ko.deckel_usd)} Tagesdeckel</span>`,
+        `<span class="kia-pill">Abstand zu Trades <b class="num">${kiaEsc(e.vorlauf_sek ?? 60)} s</b> davor · <b class="num">${kiaEsc(e.nachlauf_sek ?? 60)} s</b> danach</span>`,
+        `<span class="kia-pill">Impulse <b>${(e.quellen || []).length ? kiaEsc((e.quellen || []).join(', ')) : 'aus'}</b></span>`,
+        braucht ? `<button type="button" class="kia-pill kia-link" id="kia-leiste-braucht" style="color:var(--warn-ink)"><b style="color:var(--warn-ink)">${braucht}</b> braucht dich</button>` : '',
+      ].join('')
+      el('kia-leiste-braucht')?.addEventListener('click', () => { filterSetzen('braucht_finn'); el('kia-liste').scrollIntoView({ behavior: 'smooth', block: 'start' }) })
+    }
+
+    /* ── 1 · PCs (aus /admin/ki/status) ── */
+    const zoneName = z => (ZONEN.find(x => x[0] === z) || [z, z])[1]
+    function zeichnePcs(){
+      const e = k.liste.einstellung || {}
+      const pcs = (k.status && k.status.pcs) || []
+      el('kia-pcs').innerHTML = pcs.map(p => {
+        const h = p.helfer
+        const alter = h && h.at ? (Date.now() - new Date(h.at)) / 1000 : null
+        const helferAn = alter != null && alter < HELFER_FRISCH_S
+        const helfer = !h ? '<span class="kia-punkt"></span>nie gemeldet'
+          : helferAn ? `<span class="kia-punkt an"></span>an <span class="kia-grund">· Version ${kiaEsc(h.version || '?')}${h.bildschirm && h.bildschirm.b ? ' · ' + kiaEsc(h.bildschirm.b) + ' × ' + kiaEsc(h.bildschirm.h) : ''}</span>`
+          : `<span class="kia-punkt"></span>aus <span class="kia-grund">· zuletzt ${kiaEsc(wann(h.at))}</span>`
+        let sperre
+        if(!e.an) sperre = '<span class="kia-punkt"></span>KI-Agent aus'
+        else if(p.frei) sperre = `<span class="kia-punkt an"></span>frei${p.frei_bis ? ` <span class="kia-grund">· bis ${kiaEsc(uhrKurz(p.frei_bis))}</span>` : ''}`
+        else sperre = `<span class="kia-punkt halb"></span>gesperrt <span class="kia-grund">· ${kiaEsc(p.grund || 'ohne Grund')}</span>`
+        const code = p.letzter_code ? `<div class="kia-pc-z"><span class="l">Helfer sagt</span><span>${kiaEsc(HELFER_CODE_TEXT[p.letzter_code.code] || p.letzter_code.code)} <span class="kia-grund">· ${kiaEsc(wann(p.letzter_code.at))}</span></span></div>` : ''
+        const z = p.zonen || {}, wirk = new Set(z.wirksam || [])
+        const zonen = `<span class="kia-zonen">${(z.backend || ['browser_eigen']).map(x => `<span class="kia-zone${wirk.has(x) ? ' an' : ''}" title="${wirk.has(x) ? 'wirksam' : 'am PC nicht offen'}">${kiaEsc(zoneName(x))}</span>`).join('')}</span>`
+        const lauf = p.laufend
+        return `<div class="kia-pc">
+          <div class="kia-pc-name">${kiaEsc(p.pc_name || p.pc_id)} <span>(${kiaEsc(p.pc_id)})</span></div>
+          <div class="kia-pc-z"><span class="l">Helfer</span><span>${helfer}</span></div>
+          <div class="kia-pc-z"><span class="l">Zustand</span><span>${sperre}</span></div>
+          ${code}
+          <div class="kia-pc-z"><span class="l">Zonen</span><span>${zonen} <button type="button" class="kia-link" data-zonen="${kiaEsc(p.pc_id)}" style="font-size:12px">ändern</button></span></div>
+          ${lauf ? `<button type="button" class="kia-pc-lauf" data-aid="${kiaEsc(lauf.id)}">▶ ${kiaEsc(lauf.auftrag)}</button>` : '<div class="kia-pc-lauf leer">kein laufender Auftrag</div>'}
+        </div>`
+      }).join('') || '<div class="kia-leer">Kein PC freigegeben (ki_einstellung.pcs) — eingeschaltet wird vorerst per SQL.</div>'
+    }
+    el('kia-pcs')?.addEventListener('click', ev => {
+      const z = ev.target.closest('[data-zonen]'); if(z){ zonenOeffnen(z.dataset.zonen); return }
+      const b = ev.target.closest('.kia-pc-lauf[data-aid]'); if(b) waehlen(b.dataset.aid, true)
+    })
+
+    /* ── 2 · Aufträge ── */
+    function zeichneFilter(){
+      const au = k.liste.auftraege || []
+      const n = f => f === 'alle' ? au.length : au.filter(a => a.status === f).length
+      el('kia-filter').innerHTML = FILTER.filter(f => f === 'alle' || f === k.filter || n(f) > 0)
+        .map(f => `<button type="button" class="kia-chip${k.filter === f ? ' on' : ''}" data-f="${f}">${f === 'alle' ? 'Alle' : STATUS[f]} <span class="n">${n(f)}</span></button>`).join('')
+    }
+    function filterSetzen(f){ k.filter = f; ls.schreib('prophos_kia_filter', f); zeichneFilter(); zeichneListe() }
+    el('kia-filter')?.addEventListener('click', ev => { const b = ev.target.closest('.kia-chip'); if(b) filterSetzen(b.dataset.f) })
+    function zeichneListe(){
+      const alle = k.liste.auftraege || []
+      const au = alle.filter(a => k.filter === 'alle' || a.status === k.filter)
+      el('kia-au-zahl').textContent = `${alle.length} insgesamt`
+      el('kia-liste').innerHTML = au.map(a => {
+        const lauf = ['laeuft', 'offen', 'wartet', 'braucht_finn'].includes(a.status)
+        const sicher = k.abbruchSicher === a.id
+        const kosten = a.ergebnis && a.ergebnis.kosten && a.ergebnis.kosten.usd
+        return `<div class="kia-au${k.gewaehlt === a.id ? ' aktiv' : ''}${a.status === 'braucht_finn' ? ' braucht' : ''}" data-aid="${kiaEsc(a.id)}" tabindex="0">
+          <div class="kia-au-z1"><span class="kia-st ${kiaEsc(a.status)}">${kiaEsc(STATUS[a.status] || a.status)}</span><span class="kia-art">${kiaEsc(ART[a.art] || a.art)}</span><span class="kia-zeit num">${kiaEsc(wann(a.erstellt_at))}</span></div>
+          <div class="kia-au-text">${kiaEsc(a.auftrag)}</div>
+          <div class="kia-au-z3"><span>${kiaEsc(pcName(a.pc_id, a))}</span>${kosten != null ? `<span class="num">· ${usd(kosten)}</span>` : ''}
+            ${lauf ? `<button type="button" class="kia-btn kia-btn-s kia-btn-weg${sicher ? ' sicher' : ''}" data-abbrechen="${kiaEsc(a.id)}">${sicher ? 'Wirklich abbrechen?' : 'Abbrechen'}</button>` : ''}</div>
+        </div>`
+      }).join('') || `<div class="kia-leer">Keine Aufträge${k.filter !== 'alle' ? ' mit „' + kiaEsc(STATUS[k.filter]) + '“' : ''}.</div>`
+    }
+    el('kia-liste')?.addEventListener('click', ev => {
+      const ab = ev.target.closest('[data-abbrechen]')
+      if(ab){ ev.stopPropagation(); abbrechen(ab.dataset.abbrechen); return }
+      const z = ev.target.closest('.kia-au'); if(z) waehlen(z.dataset.aid, true)
+    })
+    el('kia-liste')?.addEventListener('keydown', ev => { if(ev.key === 'Enter'){ const z = ev.target.closest('.kia-au'); if(z) waehlen(z.dataset.aid, true) } })
+    let abbruchUhr = null
+    async function abbrechen(aid){   // zwei Klicks: der erste fragt nach (verfällt nach 4 s)
+      if(k.abbruchSicher !== aid){
+        k.abbruchSicher = aid; zeichneListe()
+        clearTimeout(abbruchUhr); abbruchUhr = setTimeout(() => { k.abbruchSicher = null; zeichneListe() }, 4000)
+        return
+      }
+      clearTimeout(abbruchUhr); k.abbruchSicher = null
+      try{ const r = await tuer('POST', `/admin/ki/auftrag/${encodeURIComponent(aid)}/abbrechen`); toast(r.ok ? 'Auftrag abgebrochen' : (r.msg || 'Nicht abgebrochen')) }
+      catch(e){ toast('Nicht abgebrochen: ' + ((e && e.message) || e)) }
+      await laden(false)
+    }
+
+    /* ── 3 · Protokoll ── */
+    async function waehlen(aid, scrollen){
+      k.gewaehlt = aid; zeichneListe()
+      await detailLaden(aid, true)
+      if(scrollen && window.matchMedia('(max-width:1000px)').matches) el('kia-prot-panel').scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    async function detailLaden(aid, ladeAnzeige){
+      if(ladeAnzeige) el('kia-prot').innerHTML = '<div class="kia-leer">lädt …</div>'
+      try{
+        const d = await tuer('GET', `/admin/ki/auftrag/${encodeURIComponent(aid)}`)
+        if(k.gewaehlt !== aid) return
+        k.detail = d; zeichneProtokoll()
+      }catch(e){ el('kia-prot').innerHTML = `<div class="kia-leer">Nicht geladen: ${kiaEsc(e && e.message)}</div>` }
+    }
+    // Schritte + vom Kopf gestoppte/abgelehnte Aktionen (ergebnis.protokoll bzw. lauf.ablehnungen) zu einer Reihe
+    function reihe(d){
+      const s = (d.schritte || []).map(x => ({ ...x, quelle: 'schritt' }))
+      const prot = ((d.auftrag && d.auftrag.ergebnis && d.auftrag.ergebnis.protokoll) || []).filter(p => /^(gestoppt|abgelehnt|unklar)/.test(String(p.status || '')))
+      const stopps = prot.map(p => ({ quelle: 'kopf', nr: p.nr, aktion: p.aktion, begruendung: p.begruendung, kopfStatus: p.status, foto_link: null }))
+      if(!stopps.length) for(const ab of ((d.lauf && d.lauf.ablehnungen) || [])) stopps.push({ quelle: 'kopf', nr: ab.nr ?? 0, aktion: ab.aktion, begruendung: ab.grund, kopfStatus: 'abgelehnt: ' + (ab.regel || ab.grund || ''), foto_link: null })
+      return [...s, ...stopps].sort((a, b) => ((a.nr || 0) - (b.nr || 0)) || (a.quelle === 'schritt' ? -1 : 1))
+    }
+    function vorherFoto(liste, i){
+      for(let j = i - 1; j >= 0; j--){ if(liste[j].foto_link) return { link: liste[j].foto_link, mass: (liste[j].ergebnis && liste[j].ergebnis.foto) || null } }
+      return null
+    }
+    function zielPunkt(a, mass, puls){
+      if(!hatXY(a) || !mass || !mass.b || !mass.h) return ''
+      return `<span class="kia-ziel${puls ? ' puls' : ''}" style="left:${(a.x / mass.b * 100).toFixed(2)}%;top:${(a.y / mass.h * 100).toFixed(2)}%"></span>`
+    }
+    // Foto-Link nur https (befristeter Link aus dem privaten Bucket) — alles andere wird nicht eingesetzt
+    const fotoOk = u => typeof u === 'string' && /^https:\/\//.test(u)
+    function zeichneProtokoll(){
+      const d = k.detail, a = d.auftrag, erg = a.ergebnis || {}, lauf = d.lauf || {}
+      const liste = reihe(d).map(x => ({ ...x, foto_link: fotoOk(x.foto_link) ? x.foto_link : null }))
+      k.reihe = liste
+      el('kia-prot-sub').textContent = `${STATUS[a.status] || a.status} · ${pcName(a.pc_id, a)}`
+      const kosten = lauf.kosten_usd != null ? lauf.kosten_usd : (erg.kosten && erg.kosten.usd)
+      const meta = [
+        `<span><span class="kia-st ${kiaEsc(a.status)}">${kiaEsc(STATUS[a.status] || a.status)}</span></span>`,
+        `<span>Art <b>${kiaEsc(ART[a.art] || a.art)}</b></span>`,
+        a.kontext && a.kontext.firma ? `<span>Firma <b>${kiaEsc(a.kontext.firma)}</b></span>` : '',
+        a.kontext && a.kontext.konto ? `<span>Konto <b>${kiaEsc(a.kontext.konto)}</b></span>` : '',
+        `<span>Angelegt <b class="num">${kiaEsc(wann(a.erstellt_at))}</b></span>`,
+        `<span>Schritte <b class="num">${kiaEsc(erg.schritte ?? (d.schritte || []).length)}</b></span>`,
+        `<span>Kosten <b class="num">${usd(kosten)}</b>${a.status === 'laeuft' ? ' (live)' : ''}</span>`,
+        erg.modell ? `<span>Modell <b>${kiaEsc(erg.modell)}</b></span>` : '',
+        a.status === 'wartet' && a.wartet_bis ? `<span>Weiter ab <b class="num">${kiaEsc(uhr(a.wartet_bis))}</b></span>` : '',
+      ]
+      const kopf = [`<div class="kia-prot-auftrag">${kiaEsc(a.auftrag)}</div>`, `<div class="kia-meta">${meta.join('')}</div>`]
+      const bericht = erg.bericht || erg.grund
+      if(a.status === 'braucht_finn') kopf.push(`<div class="kia-bericht braucht"><div class="l">Braucht dich — Grund</div>${kiaEsc(bericht || 'ohne Grund')}${erg.helfer_code ? ' · ' + kiaEsc(HELFER_CODE_TEXT[erg.helfer_code] || erg.helfer_code) : ''}</div>`)
+      else if(bericht) kopf.push(`<div class="kia-bericht"><div class="l">Kurzbericht</div>${kiaEsc(bericht)}${a.merkzettel && a.merkzettel.stelle ? `<div class="kia-hint">Merkzettel: ${kiaEsc(a.merkzettel.stelle)}</div>` : ''}</div>`)
+      else if(a.status === 'laeuft' || a.status === 'offen') kopf.push(`<div class="kia-bericht"><div class="l">Kurzbericht</div><span style="color:var(--sub)">${a.status === 'offen' ? 'Wartet, bis die KI dran ist.' : 'Kommt am Ende des Auftrags.'}</span></div>`)
+      let jetzt = ''
+      if(a.status === 'laeuft'){
+        const i = liste.findIndex(x => x.quelle === 'schritt' && (x.status === 'beim_helfer' || x.status === 'wartet_helfer'))
+        if(i >= 0){
+          const s = liste[i], v = vorherFoto(liste, i)
+          jetzt = `<div class="kia-jetzt">
+            ${v ? `<button type="button" class="kia-foto" style="width:100%" data-gross="${i}" data-w="vorher"><img src="${kiaEsc(v.link)}" alt="Bildschirm jetzt">${zielPunkt(s.aktion, v.mass, true)}</button>` : '<div></div>'}
+            <div><div class="l">Jetzt · Schritt ${kiaEsc(s.nr)} · ${kiaEsc(SCHRITT_STATUS[s.status])}</div><div class="was">${kiaEsc(aktionText(s.aktion, s.begruendung))}</div><div class="warum">${kiaEsc(s.begruendung || '')}</div></div>
+          </div>`
+        }
+      }
+      const zeilen = liste.map((s, i) => {
+        if(s.quelle === 'kopf'){
+          const v = vorherFoto(liste, i)
+          return `<div class="kia-sr kopf-stopp">
+            <div class="kia-sr-zeit"><b>${kiaEsc(s.nr)}</b>Kopf</div>
+            <div><div class="kia-sr-was">${kiaEsc(aktionText(s.aktion, s.begruendung))} <span class="kia-st braucht_finn">nicht ausgeführt</span></div>
+              <div class="kia-sr-warum">${kiaEsc(s.begruendung || '')}</div>
+              <div class="kia-sr-erg"><span class="nein">${kiaEsc(s.kopfStatus)}</span></div>
+              ${v && hatXY(s.aktion) ? `<div class="kia-fotos"><button type="button" class="kia-foto" data-gross="${i}" data-w="vorher"><img src="${kiaEsc(v.link)}" alt=""><span class="cap">wollte hier klicken</span>${zielPunkt(s.aktion, v.mass)}</button></div>` : ''}
+            </div></div>`
+        }
+        const r = s.ergebnis || {}
+        const ergT = []
+        if(s.status === 'erledigt' && r.ok !== false) ergT.push('<span class="ja">✓ ausgeführt</span>')
+        else if(s.status === 'erledigt') ergT.push(`<span class="nein">✕ verweigert: ${kiaEsc(HELFER_CODE_TEXT[r.code] || r.fehler || r.code || 'Fehler')}</span>`)
+        else if(s.status === 'verworfen') ergT.push(`<span class="nein">✕ verworfen: ${kiaEsc(r.grund || 'ohne Grund')}</span>`)
+        else ergT.push(`<span>${kiaEsc(SCHRITT_STATUS[s.status] || s.status)}</span>`)
+        if(r.code && s.status === 'erledigt' && r.ok !== false) ergT.push(`<span>Kürzel: ${kiaEsc(r.code)}</span>`)
+        if(r.fenster) ergT.push(`<span>Fenster: ${kiaEsc(r.fenster)}</span>`)
+        if(r.adresse) ergT.push(`<span class="kia-mono">${kiaEsc(r.adresse)}</span>`)
+        const v = hatXY(s.aktion) ? vorherFoto(liste, i) : null
+        const fotos = []
+        if(v) fotos.push(`<button type="button" class="kia-foto" data-gross="${i}" data-w="vorher"><img src="${kiaEsc(v.link)}" alt="" loading="lazy"><span class="cap">vorher · Klick-Stelle</span>${zielPunkt(s.aktion, v.mass, s.status === 'beim_helfer')}</button>`)
+        if(s.foto_link) fotos.push(`<button type="button" class="kia-foto" data-gross="${i}" data-w="nachher"><img src="${kiaEsc(s.foto_link)}" alt="" loading="lazy"><span class="cap">nachher</span></button>`)
+        return `<div class="kia-sr">
+          <div class="kia-sr-zeit"><b>${kiaEsc(s.nr)}</b><span class="num">${kiaEsc(uhr(s.erledigt_at || s.erstellt_at))}</span></div>
+          <div><div class="kia-sr-was">${kiaEsc(aktionText(s.aktion, s.begruendung))}</div>
+            ${s.begruendung ? `<div class="kia-sr-warum">${kiaEsc(s.begruendung)}</div>` : ''}
+            <div class="kia-sr-erg">${ergT.join('')}</div>
+            ${fotos.length ? `<div class="kia-fotos">${fotos.join('')}</div>` : ''}
+          </div></div>`
+      })
+      el('kia-prot').innerHTML = `<div class="kia-prot-kopf">${kopf.join('')}</div>${jetzt}<div>${zeilen.join('') || '<div class="kia-leer">Noch keine Schritte.</div>'}</div>`
+    }
+    el('kia-prot')?.addEventListener('click', ev => { const b = ev.target.closest('[data-gross]'); if(b) grossOeffnen(Number(b.dataset.gross), b.dataset.w) })
+
+    /* ── Großansicht (eigenes Modal kiaGross*) ── */
+    const gross = { i: 0, w: 'nachher' }
+    function grossFotos(i){
+      const s = k.reihe[i]
+      return { s, vorher: hatXY(s.aktion) ? vorherFoto(k.reihe, i) : null, nachher: s.foto_link ? { link: s.foto_link, mass: s.ergebnis && s.ergebnis.foto } : null }
+    }
+    function grossZeichnen(){
+      const { s, vorher, nachher } = grossFotos(gross.i)
+      if(gross.w === 'vorher' && !vorher) gross.w = 'nachher'
+      if(gross.w === 'nachher' && !nachher) gross.w = 'vorher'
+      const f = gross.w === 'vorher' ? vorher : nachher
+      el('kia-gross-titel').textContent = `Schritt ${s.nr}: ${aktionText(s.aktion, s.begruendung)}`
+      el('kia-gross-sub').textContent = s.quelle === 'kopf' ? 'vom Kopf gestoppt — nicht ausgeführt' : `${uhr(s.erledigt_at || s.erstellt_at)} Dubai · ${SCHRITT_STATUS[s.status] || s.status}`
+      el('kia-gross-bild').innerHTML = f ? `<img src="${kiaEsc(f.link)}" alt="Bildschirmfoto">${gross.w === 'vorher' ? zielPunkt(s.aktion, f.mass, s.status === 'beim_helfer') : ''}` : '<div class="kia-leer">Kein Foto zu diesem Schritt.</div>'
+      el('kia-gross-info').textContent = 'KI: ' + (s.begruendung || '—') + (gross.w === 'vorher' && hatXY(s.aktion) ? ` · Punkt ${s.aktion.x} × ${s.aktion.y}` : '')
+      const [bv, bn] = el('kia-gross-seg').querySelectorAll('button')
+      bv.disabled = !vorher; bn.disabled = !nachher
+      bv.classList.toggle('on', gross.w === 'vorher'); bn.classList.toggle('on', gross.w === 'nachher')
+      el('kia-gross-zurueck').disabled = gross.i <= 0; el('kia-gross-weiter').disabled = gross.i >= k.reihe.length - 1
+    }
+    function grossOeffnen(i, w){ gross.i = i; gross.w = w || 'nachher'; grossZeichnen(); el('kia-gross-modal').classList.add('open'); el('kia-gross-x').focus() }
+    function grossZu(){ el('kia-gross-modal').classList.remove('open') }
+    el('kia-gross-x')?.addEventListener('click', grossZu)
+    el('kia-gross-modal')?.addEventListener('click', ev => { if(ev.target === el('kia-gross-modal')) grossZu() })
+    el('kia-gross-seg')?.addEventListener('click', ev => { const b = ev.target.closest('button[data-w]'); if(b && !b.disabled){ gross.w = b.dataset.w; grossZeichnen() } })
+    el('kia-gross-zurueck')?.addEventListener('click', () => { if(gross.i > 0){ gross.i--; grossZeichnen() } })
+    el('kia-gross-weiter')?.addEventListener('click', () => { if(gross.i < k.reihe.length - 1){ gross.i++; grossZeichnen() } })
+    el('kia-gross-modal')?.addEventListener('keydown', ev => {
+      if(ev.key === 'Escape') grossZu()
+      if(ev.key === 'ArrowLeft') el('kia-gross-zurueck').click()
+      if(ev.key === 'ArrowRight') el('kia-gross-weiter').click()
+    })
+
+    /* ── 4 · Wissen ── */
+    function zeichneWissen(){
+      const W = k.wissen || {}, frei = W.freigegeben || [], vor = W.vorschlaege || []
+      const aufgabe = x => ART[x] || x
+      el('kia-vorschlaege').innerHTML = vor.length ? vor.map(v => {
+        const alt = frei.find(f => f.firma === v.firma && f.aufgabe === v.aufgabe)
+        return `<div class="kia-w-paar">
+          <div class="kia-w-kopf"><b>${kiaEsc(v.firma)} · ${kiaEsc(aufgabe(v.aufgabe))}</b><span class="kia-st laeuft">Vorschlag v${kiaEsc(v.version)}</span>
+            ${v.quelle_auftrag ? `<button type="button" class="kia-link" data-quelle="${kiaEsc(v.quelle_auftrag)}" style="font-size:12px">aus Auftrag ansehen</button>` : ''}
+            <span class="kia-rechts"><button type="button" class="kia-btn kia-btn-s kia-btn-g" data-verwerfen="${kiaEsc(v.id)}">Verwerfen</button><button type="button" class="kia-btn kia-btn-s kia-btn-p" data-freigeben="${kiaEsc(v.id)}">Freigeben</button></span></div>
+          <div class="kia-w-spalte"><div class="l">Bisher freigegeben${alt ? ' · v' + kiaEsc(alt.version) : ''}</div><div class="kia-w-text${alt ? '' : ' leer'}">${alt ? kiaEsc(alt.inhalt) : 'Noch kein Weg — die KI sucht sich den Weg selbst.'}</div>
+            ${alt ? `<div class="kia-w-meta">freigegeben ${kiaEsc(wann(alt.freigegeben_at))}</div>` : ''}</div>
+          <div class="kia-w-spalte"><div class="l">Vorschlag der KI</div><div class="kia-w-text">${kiaEsc(v.inhalt)}</div><div class="kia-w-meta">gelernt ${kiaEsc(wann(v.erstellt_at))}</div></div>
+        </div>`
+      }).join('') : '<div class="kia-leer" style="padding:8px 4px;text-align:left">Keine offenen Vorschläge.</div>'
+      el('kia-frei-zahl').textContent = `${frei.length} Wege`
+      el('kia-freigegeben').innerHTML = frei.length ? `<table class="kia-tab"><thead><tr><th>Firma</th><th>Aufgabe</th><th>Weg</th><th class="weg-handy">Freigegeben</th></tr></thead><tbody>${
+        frei.map(f => { const t = String(f.inhalt || ''); return `<tr><td>${kiaEsc(f.firma)}</td><td>${kiaEsc(aufgabe(f.aufgabe))} <span class="kia-art">v${kiaEsc(f.version)}</span></td>
+          <td><details><summary>${kiaEsc(t.split('\n')[0].slice(0, 60))}${t.length > 60 || t.includes('\n') ? ' …' : ''}</summary><div class="kia-w-text">${kiaEsc(t)}</div></details></td>
+          <td class="weg-handy num">${kiaEsc(wann(f.freigegeben_at))}</td></tr>` }).join('')}</tbody></table>` : '<div class="kia-leer">Noch nichts freigegeben.</div>'
+    }
+    el('kia-vorschlaege')?.addEventListener('click', async ev => {
+      const q = ev.target.closest('[data-quelle]')
+      if(q){ filterSetzen('alle'); await waehlen(q.dataset.quelle, false); el('kia-prot-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }); return }
+      const b = ev.target.closest('[data-freigeben],[data-verwerfen]'); if(!b) return
+      const was = b.dataset.freigeben ? 'freigeben' : 'verwerfen', id = b.dataset.freigeben || b.dataset.verwerfen
+      b.disabled = true
+      try{ const r = await tuer('POST', `/admin/ki/wissen/${encodeURIComponent(id)}/${was}`); toast(r.ok ? (was === 'freigeben' ? 'Freigegeben — die KI nutzt ab jetzt diesen Weg' : 'Verworfen') : (r.msg || 'Nicht geändert')) }
+      catch(e){ toast('Nicht geändert: ' + ((e && e.message) || e)) }
+      await laden(false)
+    })
+
+    /* ── 5 · Impulse (Probelauf GET /admin/ki/impulse — legt nichts an) ── */
+    const QUELLE = { review: 'Review', mail: 'Mail', fehlstart: 'Fehlstart', payout: 'Payout' }
+    function zeichneImpulse(){
+      const I = k.impulse || {}, je = I.je_quelle || {}, an = new Set(I.quellen_an || [])
+      const pills = Object.keys(QUELLE).map(q => `<span class="kia-pill">${kiaEsc(QUELLE[q])} <b class="num">${kiaEsc(je[q] ?? 0)}</b>${an.has(q) ? '' : ' <span style="color:var(--sub-2)">(aus)</span>'}</span>`).join('')
+      const neu = (I.neu || []).slice(0, 40).map(z => `<tr><td>${kiaEsc(QUELLE[z.quelle] || z.quelle)}</td><td>${kiaEsc(ART[z.art] || z.art)}${z.status === 'braucht_finn' ? ' <span class="kia-st braucht_finn">nur Vormerkung</span>' : ''}</td>
+        <td>${kiaEsc(z.auftrag)}</td><td class="weg-handy">${kiaEsc(z.pc_id ? pcName(z.pc_id) : 'nur lesen')}</td></tr>`).join('')
+      const weck = (I.wecken || []).length ? `<div class="kia-hint">Würde ${kiaEsc(I.wecken.length)} wartende(n) Auftrag/Aufträge wecken (neue Kontonummer in einer Mail).</div>` : ''
+      const aus = (I.ausgelassen || []).length ? `<details style="margin-top:8px"><summary class="kia-psub" style="cursor:pointer">${kiaEsc(I.ausgelassen.length)} ausgelassen — warum</summary><table class="kia-tab"><tbody>${
+        I.ausgelassen.slice(0, 60).map(x => `<tr><td>${kiaEsc(QUELLE[x.quelle] || x.quelle)}</td><td>${kiaEsc(x.grund)}</td></tr>`).join('')}</tbody></table></details>` : ''
+      el('kia-impulse').innerHTML = `<div class="kia-leiste" style="margin-bottom:10px">${pills}</div>` +
+        (neu ? `<table class="kia-tab"><thead><tr><th>Quelle</th><th>Art</th><th>Auftrag</th><th class="weg-handy">Wo</th></tr></thead><tbody>${neu}</tbody></table>` : '<div class="kia-leer" style="text-align:left;padding:4px">Heute würde nichts angelegt.</div>') + weck + aus
+    }
+    el('kia-impulse-laden')?.addEventListener('click', impulseLaden)
+
+    /* ── Neuer Auftrag (eigenes Modal kiaNeu*) — Ziel: ein PC ODER „nur lesen“ für eine ID ── */
+    let neuModus = 'pc'
+    function neuModusSetzen(m){
+      neuModus = m
+      el('kia-neu-modus').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.modus === m))
+      el('kia-neu-pc-feld').hidden = m !== 'pc'; el('kia-neu-id-feld').hidden = m !== 'lesen'
+      if(m === 'lesen' && el('kia-neu-art').value === 'test') el('kia-neu-art').value = 'frage'
+    }
+    function neuOeffnen(){
+      const e = (k.liste && k.liste.einstellung) || {}, pcs = e.pcs || []
+      const pcSel = el('kia-neu-pc'); pcSel.textContent = ''
+      for(const pc of pcs){ const o = document.createElement('option'); o.value = pc; o.textContent = pcName(pc); pcSel.appendChild(o) }
+      if(!pcs.length){ const o = document.createElement('option'); o.value = ''; o.textContent = 'Kein PC freigegeben'; pcSel.appendChild(o) }
+      const idSel = el('kia-neu-id'); idSel.textContent = ''
+      const leute = ((window._admData && window._admData.people) || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)))
+      for(const p of leute){ const o = document.createElement('option'); o.value = String(p.user_id); o.textContent = String(p.name || p.user_id); idSel.appendChild(o) }
+      if(currentUserId && leute.some(p => String(p.user_id) === String(currentUserId))) idSel.value = String(currentUserId)
+      el('kia-neu-text').value = ''; el('kia-neu-firma').value = ''; el('kia-neu-art').value = 'test'; el('kia-neu-msg').textContent = ''
+      neuModusSetzen(pcs.length ? 'pc' : 'lesen')
+      el('kia-neu-modal').classList.add('open')
+      setTimeout(() => el('kia-neu-text').focus(), 50)
+    }
+    function neuZu(){ el('kia-neu-modal').classList.remove('open') }
+    async function neuSenden(){
+      const text = el('kia-neu-text').value.trim(), firma = el('kia-neu-firma').value.trim(), art = el('kia-neu-art').value
+      const kontext = firma ? { firma } : {}
+      let b
+      if(neuModus === 'lesen'){
+        const uid = el('kia-neu-id').value
+        if(!uid){ el('kia-neu-msg').textContent = 'Bitte eine ID wählen.'; return }
+        b = { nur_lesen: true, user_id: uid, art, auftrag: text, kontext }
+      } else {
+        const pc = el('kia-neu-pc').value
+        if(!pc){ el('kia-neu-msg').textContent = 'Kein freigegebener PC — „Nur lesen“ geht ohne PC.'; return }
+        b = { pc_id: pc, art, auftrag: text, kontext }
+      }
+      if(text.length < 3){ el('kia-neu-msg').textContent = 'Bitte die Aufgabe in Klartext eintragen.'; el('kia-neu-text').focus(); return }
+      el('kia-neu-senden').disabled = true
+      try{
+        const r = await tuer('POST', '/admin/ki/auftrag', b)
+        const [frei, grund] = r.pc_frei || []
+        neuZu()
+        toast(frei ? 'Auftrag angelegt — startet, sobald die KI dran ist' : `Auftrag angelegt — wartet: ${grund || 'PC nicht frei'}`)
+        filterSetzen('alle')
+        k.gewaehlt = (r.auftrag && r.auftrag.id) || null
+        await laden(false)
+      }catch(e){ el('kia-neu-msg').textContent = (e && e.message) || String(e) }
+      finally{ el('kia-neu-senden').disabled = false }
+    }
+    el('kia-neu-oeffnen')?.addEventListener('click', neuOeffnen)
+    el('kia-neu-x')?.addEventListener('click', neuZu)
+    el('kia-neu-abbruch')?.addEventListener('click', neuZu)
+    el('kia-neu-senden')?.addEventListener('click', neuSenden)
+    el('kia-neu-modus')?.addEventListener('click', ev => { const b = ev.target.closest('button[data-modus]'); if(b) neuModusSetzen(b.dataset.modus) })
+    el('kia-neu-modal')?.addEventListener('click', ev => { if(ev.target === el('kia-neu-modal')) neuZu() })
+    el('kia-neu-modal')?.addEventListener('keydown', ev => { if(ev.key === 'Escape') neuZu(); if(ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) neuSenden() })
+
+    /* ── Zonen je PC (eigenes Modal kiaZonen*): Häkchen + Sicherheitsabfrage beim Öffnen weiterer Zonen ── */
+    const zon = { pc: null, sicher: false }
+    function zonenOeffnen(pc){
+      const p = pcEintrag(pc) || {}, backend = new Set((p.zonen && p.zonen.backend) || ['browser_eigen']), lokal = new Set((p.zonen && p.zonen.lokal) || [])
+      zon.pc = pc; zon.sicher = false
+      el('kia-zonen-titel').textContent = 'Zonen · ' + pcName(pc)
+      el('kia-zonen-sub').textContent = 'Was die KI an diesem PC darf. Wirksam ist nur, was hier UND in der Datei am PC freigegeben ist.'
+      const box = el('kia-zonen-liste'); box.textContent = ''
+      for(const [id, name, text, aenderbar] of ZONEN){
+        const z = document.createElement('label'); z.className = 'kia-zonen-zeile'
+        const c = document.createElement('input'); c.type = 'checkbox'; c.dataset.zone = id; c.checked = backend.has(id) || !aenderbar; c.disabled = !aenderbar
+        const t = document.createElement('div')
+        const b = document.createElement('b'); b.textContent = name
+        const s = document.createElement('div'); s.className = 't'; s.textContent = text + (lokal.size ? (lokal.has(id) ? ' · am PC offen' : ' · am PC zu') : '')
+        t.append(b, s); z.append(c, t); box.appendChild(z)
+      }
+      el('kia-zonen-warn').hidden = true; el('kia-zonen-msg').textContent = ''; el('kia-zonen-speichern').textContent = 'Speichern'
+      el('kia-zonen-modal').classList.add('open')
+    }
+    function zonenZu(){ el('kia-zonen-modal').classList.remove('open') }
+    async function zonenSpeichern(){
+      const neu = [...el('kia-zonen-liste').querySelectorAll('input[data-zone]')].filter(c => c.checked && !c.disabled).map(c => c.dataset.zone)
+      const alt = new Set(((pcEintrag(zon.pc) || {}).zonen || {}).backend || [])
+      const dazu = neu.filter(z => !alt.has(z))
+      if(dazu.length && !zon.sicher){   // Sicherheitsabfrage: erst lesen, dann noch einmal bestätigen
+        zon.sicher = true
+        el('kia-zonen-warn').textContent = 'Neu erlaubt: ' + dazu.map(z => zoneName(z)).join(', ') + '. Die KI darf das an diesem PC, sobald die Datei am PC es auch erlaubt. Noch einmal klicken zum Speichern.'
+        el('kia-zonen-warn').hidden = false; el('kia-zonen-speichern').textContent = 'Ja, erlauben'
+        return
+      }
+      el('kia-zonen-speichern').disabled = true
+      try{
+        const r = await tuer('POST', '/admin/ki/zonen', { pc_id: zon.pc, zonen: neu })
+        zonenZu(); toast('Zonen gespeichert: ' + ((r.zonen_backend || []).map(z => zoneName(z)).join(', ') || '—'))
+        await laden(false)
+      }catch(e){ el('kia-zonen-msg').textContent = (e && e.message) || String(e) }
+      finally{ el('kia-zonen-speichern').disabled = false }
+    }
+    el('kia-zonen-x')?.addEventListener('click', zonenZu)
+    el('kia-zonen-abbruch')?.addEventListener('click', zonenZu)
+    el('kia-zonen-speichern')?.addEventListener('click', zonenSpeichern)
+    el('kia-zonen-modal')?.addEventListener('click', ev => { if(ev.target === el('kia-zonen-modal')) zonenZu() })
+    el('kia-zonen-modal')?.addEventListener('keydown', ev => { if(ev.key === 'Escape') zonenZu() })
+    el('kia-zonen-liste')?.addEventListener('change', () => { zon.sicher = false; el('kia-zonen-warn').hidden = true; el('kia-zonen-speichern').textContent = 'Speichern' })
+
+    /* ── Rest: Toast, Öffnen/Schließen, gestreuter Takt nur bei offenem Reiter ── */
+    let toastUhr = null
+    function toast(t){
+      let n = el('kia-toast')
+      if(!n){ n = document.createElement('div'); n.id = 'kia-toast'; n.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:13px;z-index:500;max-width:90vw;display:none'; document.body.appendChild(n) }
+      n.textContent = t; n.style.display = 'block'; clearTimeout(toastUhr); toastUhr = setTimeout(() => { n.style.display = 'none' }, 2600)
+    }
+    const naechsterTakt = () => Date.now() + 20000 + Math.random() * 10000   // 20–30 s gestreut
+    el('kia-laden')?.addEventListener('click', () => laden(true))
+    window._kiaOeffnen = () => { k.offen = true; k.naechster = naechsterTakt(); laden(true) }
+    window._kiaSchliessen = () => { k.offen = false; grossZu(); neuZu(); zonenZu() }
+    setInterval(() => {
+      const pane = el('adm-pane-ki')
+      if(!k.offen || document.hidden || !pane || pane.hidden || !pane.offsetParent || Date.now() < k.naechster) return
+      if(!k.stub && !currentUserId) return
+      k.naechster = naechsterTakt(); laden(false)
+    }, 5000)
+    // Test-Haken (Stub ohne Login): fn(method, pfad, body) → Antwort-Objekt; zeigt den Reiter mit Beispieldaten
+    window._kiaStub = fn => { k.stub = typeof fn === 'function' ? fn : null; if(k.stub){ el('adm-pane-ki').hidden = false; window._kiaOeffnen() } }
+  })()
 
   // Hook in showDashboard: lade Accounts sobald wir wissen wer eingeloggt ist
   /* BOOT LÄDT NICHT DOPPELT (ID1b F2, 09.11.2026, Befund ID-Wechsel): showDashboard läuft beim Boot zweimal für dieselbe ID — Boot-Block
