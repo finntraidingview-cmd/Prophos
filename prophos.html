@@ -9734,7 +9734,11 @@
   .kia-sr:first-child{border-top:0}
   .kia-sr-zeit{font-size:11.5px;color:var(--sub);padding-top:2px} .kia-sr-zeit b{display:block;color:var(--ink-2);font-weight:600;font-size:12px}
   .kia-sr-was{font-size:13.5px;font-weight:600;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere}
-  .kia-sr-warum{font-size:12.5px;color:var(--ink-2);margin-top:3px;overflow-wrap:anywhere} .kia-sr-warum::before{content:"KI: ";color:var(--sub)}
+  .kia-sr-warum{font-size:12.5px;color:var(--ink-2);margin-top:3px;overflow-wrap:anywhere} .kia-sr-warum::before{content:"Atlas: ";color:var(--sub)}
+  /* KC4: Befund von Atlas (KF1: gesehen / Ursache / Art / Sicherheit) im Protokoll */
+  .kia-befund{border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13px;display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 10px}
+  .kia-befund .l{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.05em;grid-column:1/-1;margin-bottom:2px}
+  .kia-befund .k{color:var(--sub);font-size:12px} .kia-befund .v{overflow-wrap:anywhere;color:var(--ink-2)}
   .kia-sr-erg{font-size:12px;color:var(--sub);margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 12px;overflow-wrap:anywhere}
   .kia-sr-erg .nein{color:var(--danger-ink)} .kia-sr-erg .ja{color:var(--good-ink)}
   .kia-sr.kopf-stopp .kia-sr-was{color:var(--warn-ink)}
@@ -11398,12 +11402,12 @@
     <div class="kia-modal-bg" id="kia-neu-modal">
       <div class="kia-modal" role="dialog" aria-labelledby="kia-neu-titel">
         <div class="kia-mkopf">
-          <div><h3 class="kia-mtitel" id="kia-neu-titel">Neuer Auftrag</h3><p class="kia-msub">Die KI arbeitet ihn ab, sobald der PC frei ist — „nur lesen“ braucht keinen PC.</p></div>
+          <div><h3 class="kia-mtitel" id="kia-neu-titel">Neuer Auftrag</h3><p class="kia-msub">Atlas arbeitet ihn ab, sobald der PC frei ist — „nur lesen“ braucht keinen PC.</p></div>
           <button type="button" class="kia-mx" id="kia-neu-x" aria-label="Schließen">✕</button>
         </div>
         <div class="kia-form">
           <div class="kia-feld voll">
-            <label>Wo arbeitet die KI?</label>
+            <label>Wo arbeitet Atlas?</label>
             <div class="kia-seg" id="kia-neu-modus">
               <button type="button" data-modus="pc" class="on">Am PC (Maus &amp; Tastatur)</button>
               <button type="button" data-modus="lesen">Nur lesen (Prophos-Daten, kein PC)</button>
@@ -14211,7 +14215,7 @@
                (KASSE_REITER_HT), Server nur ADMIN_EMAILS -->
           <button class="subtab adm-tab" data-admtab="mail">Mail</button>
           <!-- KI-AGENT (KU2, 02.12.2026): nur Admin „Finn + Pascal“ (KIA_ADMIN_IDS, Server _admin_voll) — versteckt, bis kasseReiterFuer ihn freigibt -->
-          <button class="subtab adm-tab" data-admtab="ki" data-nur-eigene-aus="1" style="display:none">KI-Agent</button>
+          <button class="subtab adm-tab" data-admtab="ki" data-nur-eigene-aus="1" style="display:none">Atlas</button>
           <!-- Konten aus Mail (29.10.2026, Finn: „ein Reiter, der alle neuen Accounts zeigt, die per E-Mail dazugekommen sind … wenn das proof ist,
                müssen wir nie wieder Accounts in Prophos hinzufügen") — Test-Reiter, nur Hermann Technologies wie Mail, Daten GET /admin/konto-mails -->
           <!-- seit 29.10.2026 kein eigener Reiter mehr (Finn: „Es gibt ‚Konten aus Mail' und ‚Mail' — das zusammenfassen"): Umschalter
@@ -15042,7 +15046,7 @@
              Schritten, Mails und Begründungen der KI sind fremde Daten: eingesetzt nur escaped (kiaEsc) bzw. per textContent. -->
         <div id="adm-pane-ki" hidden>
           <div class="kia-kopf">
-            <div class="kia-stand" id="kia-stand">lädt …</div>
+            <div><div style="font-size:18px;font-weight:700;letter-spacing:-.01em">Atlas · KI-Agent</div><div class="kia-stand" id="kia-stand">lädt …</div></div>
             <div class="kia-rechts">
               <button type="button" class="kia-icon" id="kia-laden" title="Neu laden">↻</button>
               <button type="button" class="kia-btn kia-btn-p" id="kia-neu-oeffnen">＋ Neuer Auftrag</button>
@@ -15065,7 +15069,7 @@
             </section>
           </div>
           <section class="kia-panel kia-abschnitt">
-            <div class="kia-pkopf"><span class="kia-ptitel">Wissen</span><span class="kia-psub">Gelernte Wege je Firma × Aufgabe — die KI liest nur Freigegebenes</span></div>
+            <div class="kia-pkopf"><span class="kia-ptitel">Wissen</span><span class="kia-psub">Gelernte Wege je Firma × Aufgabe — Atlas liest nur Freigegebenes</span></div>
             <div id="kia-vorschlaege"></div>
             <div class="kia-pkopf" style="margin-top:14px"><span class="kia-ptitel" style="font-size:13.5px">Freigegeben</span><span class="kia-psub" id="kia-frei-zahl"></span></div>
             <div id="kia-freigegeben"></div>
@@ -91832,7 +91836,7 @@
       programm_unbekannt: 'Programm nicht in der Liste', installer_unbekannt: 'Setup nicht in der Liste / Fingerabdruck passt nicht', befehl_unbekannt: 'Befehl nicht in der Liste' }
     // Zonen (pc-helfer helfer_kern.ZONEN ohne shell_frei — gibt es hier nicht): Klartext, was die Zone der KI erlaubt
     const ZONEN = [
-      ['browser_eigen', 'Eigener KI-Browser', 'Nur im eigenen Chrome-Profil der KI klicken und tippen. Immer an — ohne geht nichts.', false],
+      ['browser_eigen', 'Eigener Atlas-Browser', 'Nur im eigenen Chrome-Profil von Atlas klicken und tippen. Immer an — ohne geht nichts.', false],
       ['browser_normal', 'Normaler Chrome des PCs', 'Auch im normalen Chrome des PCs (mit den Firmen-Logins) klicken — tippen dort nur zusammen mit der Zone „Tippen“; nie im Puls-Chrome. An Handels-PCs erst nach dem Puls-Fenster-Fix.', true],
       ['tippen', 'Tippen außerhalb des Browsers', 'Text in Felder anderer Programme tippen (keine Passwörter).', true],
       ['programme', 'Freigegebene Programme', 'Programme aus der Liste am PC starten und bedienen (z. B. Editor).', true],
@@ -92074,6 +92078,12 @@
       if(a.status === 'braucht_finn') kopf.push(`<div class="kia-bericht braucht"><div class="l">Braucht dich — Grund</div>${kiaEsc(bericht || 'ohne Grund')}${erg.helfer_code ? ' · ' + kiaEsc(HELFER_CODE_TEXT[erg.helfer_code] || erg.helfer_code) : ''}</div>`)
       else if(bericht) kopf.push(`<div class="kia-bericht"><div class="l">Kurzbericht</div>${kiaEsc(bericht)}${a.merkzettel && a.merkzettel.stelle ? `<div class="kia-hint">Merkzettel: ${kiaEsc(a.merkzettel.stelle)}</div>` : ''}</div>`)
       else if(a.status === 'laeuft' || a.status === 'offen') kopf.push(`<div class="kia-bericht"><div class="l">Kurzbericht</div><span style="color:var(--sub)">${a.status === 'offen' ? 'Wartet, bis die KI dran ist.' : 'Kommt am Ende des Auftrags.'}</span></div>`)
+      // KC4 (KF1): Befund von Atlas {gesehen, ursache, art, sicherheit} — fremde Daten, nur escaped
+      const bf = erg.befund && typeof erg.befund === 'object' ? erg.befund : null
+      if(bf && (bf.gesehen || bf.ursache || bf.art || bf.sicherheit != null)){
+        const zeile = (k, v) => v == null || v === '' ? '' : `<span class="k">${k}</span><span class="v">${kiaEsc(typeof v === 'number' ? Math.round(v * 100) + ' %' : v)}</span>`
+        kopf.push(`<div class="kia-befund"><div class="l">Befund von Atlas</div>${zeile('Gesehen', bf.gesehen)}${zeile('Ursache', bf.ursache)}${zeile('Art', bf.art)}${zeile('Sicherheit', bf.sicherheit)}</div>`)
+      }
       let jetzt = ''
       if(a.status === 'laeuft'){
         const i = liste.findIndex(x => x.quelle === 'schritt' && (x.status === 'beim_helfer' || x.status === 'wartet_helfer'))
@@ -92135,7 +92145,7 @@
       el('kia-gross-titel').textContent = `Schritt ${s.nr}: ${aktionText(s.aktion, s.begruendung)}`
       el('kia-gross-sub').textContent = s.quelle === 'kopf' ? 'vom Kopf gestoppt — nicht ausgeführt' : `${uhr(s.erledigt_at || s.erstellt_at)} Dubai · ${SCHRITT_STATUS[s.status] || s.status}`
       el('kia-gross-bild').innerHTML = f ? `<img src="${kiaEsc(f.link)}" alt="Bildschirmfoto">${gross.w === 'vorher' ? zielPunkt(s.aktion, f.mass, s.status === 'beim_helfer') : ''}` : '<div class="kia-leer">Kein Foto zu diesem Schritt.</div>'
-      el('kia-gross-info').textContent = 'KI: ' + (s.begruendung || '—') + (gross.w === 'vorher' && hatXY(s.aktion) ? ` · Punkt ${s.aktion.x} × ${s.aktion.y}` : '')
+      el('kia-gross-info').textContent = 'Atlas: ' + (s.begruendung || '—') + (gross.w === 'vorher' && hatXY(s.aktion) ? ` · Punkt ${s.aktion.x} × ${s.aktion.y}` : '')
       const [bv, bn] = el('kia-gross-seg').querySelectorAll('button')
       bv.disabled = !vorher; bn.disabled = !nachher
       bv.classList.toggle('on', gross.w === 'vorher'); bn.classList.toggle('on', gross.w === 'nachher')
@@ -92164,9 +92174,9 @@
           <div class="kia-w-kopf"><b>${kiaEsc(v.firma)} · ${kiaEsc(aufgabe(v.aufgabe))}</b><span class="kia-st laeuft">Vorschlag v${kiaEsc(v.version)}</span>
             ${v.quelle_auftrag ? `<button type="button" class="kia-link" data-quelle="${kiaEsc(v.quelle_auftrag)}" style="font-size:12px">aus Auftrag ansehen</button>` : ''}
             <span class="kia-rechts"><button type="button" class="kia-btn kia-btn-s kia-btn-g" data-verwerfen="${kiaEsc(v.id)}">Verwerfen</button><button type="button" class="kia-btn kia-btn-s kia-btn-p" data-freigeben="${kiaEsc(v.id)}">Freigeben</button></span></div>
-          <div class="kia-w-spalte"><div class="l">Bisher freigegeben${alt ? ' · v' + kiaEsc(alt.version) : ''}</div><div class="kia-w-text${alt ? '' : ' leer'}">${alt ? kiaEsc(alt.inhalt) : 'Noch kein Weg — die KI sucht sich den Weg selbst.'}</div>
+          <div class="kia-w-spalte"><div class="l">Bisher freigegeben${alt ? ' · v' + kiaEsc(alt.version) : ''}</div><div class="kia-w-text${alt ? '' : ' leer'}">${alt ? kiaEsc(alt.inhalt) : 'Noch kein Weg — Atlas sucht sich den Weg selbst.'}</div>
             ${alt ? `<div class="kia-w-meta">freigegeben ${kiaEsc(wann(alt.freigegeben_at))}</div>` : ''}</div>
-          <div class="kia-w-spalte"><div class="l">Vorschlag der KI</div><div class="kia-w-text">${kiaEsc(v.inhalt)}</div><div class="kia-w-meta">gelernt ${kiaEsc(wann(v.erstellt_at))}</div></div>
+          <div class="kia-w-spalte"><div class="l">Vorschlag von Atlas</div><div class="kia-w-text">${kiaEsc(v.inhalt)}</div><div class="kia-w-meta">gelernt ${kiaEsc(wann(v.erstellt_at))}</div></div>
         </div>`
       }).join('') : '<div class="kia-leer" style="padding:8px 4px;text-align:left">Keine offenen Vorschläge.</div>'
       el('kia-frei-zahl').textContent = `${frei.length} Wege`
@@ -92181,7 +92191,7 @@
       const b = ev.target.closest('[data-freigeben],[data-verwerfen]'); if(!b) return
       const was = b.dataset.freigeben ? 'freigeben' : 'verwerfen', id = b.dataset.freigeben || b.dataset.verwerfen
       b.disabled = true
-      try{ const r = await tuer('POST', `/admin/ki/wissen/${encodeURIComponent(id)}/${was}`); toast(r.ok ? (was === 'freigeben' ? 'Freigegeben — die KI nutzt ab jetzt diesen Weg' : 'Verworfen') : (r.msg || 'Nicht geändert')) }
+      try{ const r = await tuer('POST', `/admin/ki/wissen/${encodeURIComponent(id)}/${was}`); toast(r.ok ? (was === 'freigeben' ? 'Freigegeben — Atlas nutzt ab jetzt diesen Weg' : 'Verworfen') : (r.msg || 'Nicht geändert')) }
       catch(e){ toast('Nicht geändert: ' + ((e && e.message) || e)) }
       await laden(false)
     })
@@ -92243,7 +92253,7 @@
         const r = await tuer('POST', '/admin/ki/auftrag', b)
         const [frei, grund] = r.pc_frei || []
         neuZu()
-        toast(frei ? 'Auftrag angelegt — startet, sobald die KI dran ist' : `Auftrag angelegt — wartet: ${grund || 'PC nicht frei'}`)
+        toast(frei ? 'Auftrag angelegt — startet, sobald Atlas dran ist' : `Auftrag angelegt — wartet: ${grund || 'PC nicht frei'}`)
         filterSetzen('alle')
         k.gewaehlt = (r.auftrag && r.auftrag.id) || null
         await laden(false)
@@ -92265,7 +92275,7 @@
       const handelt = !(p.handel && p.handel.aktiv === false)   // im Zweifel (Feld fehlt / nicht prüfbar) wie „handelt“
       zon.pc = pc; zon.sicher = false
       el('kia-zonen-titel').textContent = 'Zonen · ' + pcName(pc)
-      el('kia-zonen-sub').textContent = 'Was die KI an diesem PC darf. Wirksam ist nur, was hier UND in der Datei am PC freigegeben ist.'
+      el('kia-zonen-sub').textContent = 'Was Atlas an diesem PC darf. Wirksam ist nur, was hier UND in der Datei am PC freigegeben ist.'
       const box = el('kia-zonen-liste'); box.textContent = ''
       for(const [id, name, text, aenderbar] of ZONEN){
         const z = document.createElement('label'); z.className = 'kia-zonen-zeile'
@@ -92289,7 +92299,7 @@
       const dazu = neu.filter(z => !alt.has(z))
       if(dazu.length && !zon.sicher){   // Sicherheitsabfrage: erst lesen, dann noch einmal bestätigen
         zon.sicher = true
-        el('kia-zonen-warn').textContent = 'Neu erlaubt: ' + dazu.map(z => zoneName(z)).join(', ') + '. Die KI darf das an diesem PC, sobald die Datei am PC es auch erlaubt. Noch einmal klicken zum Speichern.'
+        el('kia-zonen-warn').textContent = 'Neu erlaubt: ' + dazu.map(z => zoneName(z)).join(', ') + '. Atlas darf das an diesem PC, sobald die Datei am PC es auch erlaubt. Noch einmal klicken zum Speichern.'
         el('kia-zonen-warn').hidden = false; el('kia-zonen-speichern').textContent = 'Ja, erlauben'
         return
       }
