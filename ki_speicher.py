@@ -603,6 +603,11 @@ _RE_ZIFFERN_GRUPPEN = re.compile(r"\b\d{2,4}(?:[- ]\d{2,4}){1,3}\b")
 _RE_KONTO_IN_MAIL = re.compile(r"(?i)(?:account|konto|login|acc\.?)\s*(?:no\.?|nr\.?|number|id|#)?\s*[:#]?\s*([A-Z]{0,6}\d{5,14})\b")
 _RE_KONTO_KLAMMER = re.compile(r"^\s*[\[(#]\s*([A-Z]{0,6}\d{5,14})\s*[\])]?")
 _GESCHW = "[geschwärzt]"
+# KF2 (Master 02.12.2026, erster echter Atlas-Lauf f3842e56: „Schritt …rder“ statt „m5order“): feste Prophos-Begriffe (Puls-Schritte, Wege) sehen für
+# _RE_NUMMER wie Kennungen aus (Buchstaben+Ziffer+≥ 4 Zeichen). NUR diese bekannten Wörter (klein, genau so) bleiben lesbar — die Stichwort-Regel
+# (Passwort/Code … davor/danach) und die Ziffern-Regeln gelten unverändert; ein Code wird nie zu einem dieser Wörter.
+PROPHOS_BEGRIFFE = frozenset({"m5order", "m5scharf", "m5still", "m5check", "m5term", "m5login", "m5connect", "m5konto", "v2order", "v2term", "v2link",
+                              "v2login", "v2konto", "mt5v2", "tvv2", "tsv2", "mt5", "k4"})
 
 
 def nummer_kurz(x):
@@ -648,14 +653,22 @@ def text_maskieren(t):
     # Prüfer-Stopp KB1b (02.12.2026): eine REINE 5–8-stellige Zahl ist meist ein Code („876543 is your Sumsub ID sign-in code“, „Verify with 551122“) — sie
     # bleibt nur als „…1234“ lesbar, wenn sie als Konto erkennbar ist (Klammer am Anfang, Account/Login/Konto/Nr davor); sonst ganz geschwärzt.
     # Längere Nummern und Buchstaben+Ziffern (External IDs wie LFE…, ftmo…) → „…1234“ wie bisher.
+    s = _RE_MAIL.sub("[Mail]", s)   # Prüfer-Auflage zu KF1 (02.12.2026, Slave 4): E-Mail-Adressen → [Mail] — VOR der Nummern-Regel (gleiche Positionen)
+
     def _nr(m):
         z = m.group(0)
+        if z in PROPHOS_BEGRIFFE:   # KF2: Schritt-/Weg-Namen nicht schwärzen
+            return z
         if z.isdigit() and len(z) <= 8:
-            vor = s[:m.start()]
-            if not (_RE_KONTO_DAVOR.search(vor) or re.fullmatch(r"\s*[\[(#]\s*", vor)):
+            vor, nach = s[:m.start()], s[m.end():]
+            # KF2 (Prüfer-KANN): Konto in Klammern „[21178534]“/„(21178534)“ auch mitten im Text (z. B. nach „[Mail]: “) — Klammer muss schließen;
+            # „#“ nur am Anfang wie bisher
+            # mitten im Text erst ab 7 Ziffern (Einmal-Codes sind meist 6-stellig: „Use (551122) to sign in“ bleibt geschwärzt)
+            klammer = (len(z) >= 7 and re.search(r"[\[(]\s*$", vor) and re.match(r"\s*[\])]", nach)) or re.fullmatch(r"\s*[\[(#]\s*", vor)
+            if not (_RE_KONTO_DAVOR.search(vor) or klammer):
                 return _GESCHW
         return nummer_kurz(z)
-    return _RE_NUMMER.sub(_nr, _RE_MAIL.sub("[Mail]", s))   # Prüfer-Auflage zu KF1 (02.12.2026, Slave 4): E-Mail-Adressen → [Mail]
+    return _RE_NUMMER.sub(_nr, s)
 
 
 _RE_KONTO_DAVOR = re.compile(r"(?i)\b(?:account|konto|login|acc\.?|kontonummer|account\s*(?:no\.?|nr\.?|number|id))\s*(?:no\.?|nr\.?|number|#)?\s*[:#]?\s*$")

@@ -668,6 +668,26 @@ check(len(tq) == 2 and all(q["user_id"] == f"in.({UA})" for q in tq) and tq[1]["
       "prophos_plaene_heute / prophos_review_liste fragen nur die IDs des PCs ab")
 T_ = K.text_maskieren
 check(T_("Passwort: abc123 Login 98765432109") == "Passwort: [geschwärzt] Login …2109", f"text_maskieren ({T_('Passwort: abc123 Login 98765432109')})")
+# KF2 (Master 02.12.2026): Schritt-/Weg-Namen lesbar, Konto in Klammern auch nach „[Mail]: “ — und kein bisheriger Schwärzungs-Fall wird lesbar
+FAELLE_KF2 = [("Schritt m5order: Copier nicht scharf (m5scharf), Weg tvv2/mt5v2, v2order, m5still",
+               "Schritt m5order: Copier nicht scharf (m5scharf), Weg tvv2/mt5v2, v2order, m5still"),
+              ("support@ftmo.com: [21178534] Phase 1 passed", "[Mail]: […8534] Phase 1 passed"),
+              ("[21178534] Phase 1 passed", "[…8534] Phase 1 passed"),
+              ("876543 is your Sumsub ID sign-in code", "[geschwärzt] is your Sumsub ID sign-in code"),
+              ("Verify with 551122", "Verify with [geschwärzt]"),
+              ("Your Google code (G-482913)", "Your Google code [geschwärzt]"),
+              ("G-482913 is your Google verification code", "G-[geschwärzt] is your Google verification code"),
+              ("Your code (876543)", "Your code [geschwärzt]"),
+              ("Use (551122) to sign in", "Use ([geschwärzt]) to sign in"),
+              ("Passwort: m5order", "Passwort: [geschwärzt]"),
+              ("Passwort für Konto lautet Abc12345!", "Passwort für Konto lautet [geschwärzt]"),
+              ("Your password is m5scharf", "Your password is [geschwärzt]"),
+              ("AB12CD is your login code", "[geschwärzt] is your login code"),
+              ("Code 12-34-56", "Code [geschwärzt]"),
+              ("Login 98765432109", "Login …2109"),
+              ("M5ORDER9 und xm5order", "…DER9 und …rder")]
+_kf2 = [(x, T_(x)) for x, soll in FAELLE_KF2 if T_(x) != soll]
+check(not _kf2, f"KF2: Prophos-Begriffe lesbar, Klammer-Konto nach [Mail], alle Code-/Passwort-Fälle bleiben geschwärzt ({_kf2})")
 check(T_("Mail an finn.test@example.com, Konto 98765432109") == "Mail an [Mail], Konto …2109", f"Prüfer-Auflage KF1: E-Mail → [Mail] ({T_('Mail an finn.test@example.com, Konto 98765432109')})")
 for roh_, geheim_ in (("Your password is Xy9abQ", "Xy9abQ"), ("Passwort lautet: Geheim1", "Geheim1"), ("Kennwort - Ab12cd", "Ab12cd"), ("Pass: Hk29abc", "Hk29abc"),
                       ("PW: hunter2x", "hunter2x"), ("verification code is 4829", "4829"), ("Ihr Code 482913", "2913"), ("Konto ftmo1234567", "ftmo1234567")):

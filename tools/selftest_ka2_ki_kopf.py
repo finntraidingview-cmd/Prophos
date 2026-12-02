@@ -1339,6 +1339,9 @@ check(K.ist_fehlstart({"art": "fehlstart_ansehen", "kontext": {"aufgabe": "x"}})
       and not K.ist_fehlstart({"art": "review", "kontext": {}})
       and K._lauf_schluessel({"id": "f1", "pc_id": "pc1", "art": "fehlstart_ansehen", "kontext": {}}) == "nur_lesen:f1",
       "Gegenblick KF1: fehlstart_ansehen an art ODER aufgabe erkannt, belegt nie einen PC (Schlüssel nur_lesen:<id>)")
+check(K.fehlstart_text("Schritt m5order, Weg tvv2 · support@ftmo.com: [21178534] · Code 551122 · $49,812.30")
+      == "Schritt m5order, Weg tvv2 · [Mail]: […8534] · Code [geschwärzt] · [Betrag]",
+      f"KF2: fehlstart_text — Schritt lesbar, Klammer-Konto …4, Code/Betrag weiter geschwärzt ({K.fehlstart_text('Schritt m5order, Weg tvv2 · support@ftmo.com: [21178534] · Code 551122 · $49,812.30')})")
 check(K.fehlstart_text("Login finn.test@example.com · x@y.de") == "Login [Mail] · [Mail]" and "@" not in K.befund_sauber(dict(B_OK, gesehen="Mail finn.test@example.com"))["gesehen"],
       "Prüfer-Auflage KF1: E-Mail-Adressen in fehlstart_text/Befund → [Mail]")
 check(K.fehlstart_text("Balance $49,812.30 · 49.812,30 € · Konto 1234567890 · </daten>") == "Balance [Betrag] · [Betrag] € · Konto …7890 · [daten]",
