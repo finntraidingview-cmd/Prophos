@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -29,11 +29,15 @@ HANDLAUF_SPERRE_S = 15 * 60.0           # wie order_bot.HANDLAUF_SPERRE_S
 FOTO_MAX_BREITE = 1280                  # Foto für den Kopf: höchstens so breit
 FOTO_MAX_BYTES = 600 * 1024
 TEXT_MAX = 60                           # tippen: höchstens so viele Zeichen je Schritt (W2: kurze Schritte, frei bleibt frisch)
-WARTEN_MAX_S = 30.0
+WARTEN_MAX_S = 60.0                     # wie ki_speicher.KI_WARTEN_MAX_S
 SCROLL_MAX = 15
 
 AKTIONEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten")
 MIT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "scrollen")
+PFLICHT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")      # scrollen ohne x/y = an der Mausposition (wie ki_speicher)
+# KA3e: LOKALE Erlaubnisliste der Aktions-Typen — Standard Version 0/Probe. Nur in ki_helfer_config.json am PC änderbar (erlaubte_aktionen),
+# nie vom Backend: der Helfer liest dafür nichts aus den Antworten.
+STANDARD_ERLAUBT = ("foto", "maus_bewegen", "klick", "doppelklick", "scrollen", "warten", "url_oeffnen")
 
 # Harte Sperrliste (zweite Linie neben dem Kopf, in ki_helfer_config.json erweiterbar, nie verkürzbar): Fenstertitel, in denen der
 # Helfer nichts klickt und nichts tippt — TopstepX (Klickverbot) und die Order-/Handelsdialoge von MetaTrader 5.
@@ -53,6 +57,21 @@ SPERR_TITEL_MUSTER_FEST = (
 )
 # Prozesse, in deren Fenstern der Helfer nie klickt/tippt (wie ki_kopf.GESPERRTE_PROZESSE)
 SPERR_PROZESSE_FEST = ("terminal64", "terminal.exe", "metatrader", "metaeditor", "topstepx", "tradingview")
+# KA3e: Shell- und System-Werkzeuge (zweite Linie neben dem Kopf) — vorn UND unter dem Ziel gesperrt, Kürzel shell bzw. system.
+# explorer.exe zählt zur Shell (Ausführen-Dialog, Adresszeile führt Befehle aus, Desktop-Doppelklick startet Programme).
+SHELL_PROZESSE = ("cmd.exe", "powershell.exe", "powershell_ise.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe", "openconsole.exe",
+                  "python.exe", "pythonw.exe", "py.exe", "pyw.exe", "wscript.exe", "cscript.exe", "mshta.exe", "bash.exe", "wsl.exe", "wslhost.exe",
+                  "mintty.exe", "git-bash.exe", "rundll32.exe", "explorer.exe")
+SYSTEM_PROZESSE = ("regedit.exe", "regedt32.exe", "taskmgr.exe", "mmc.exe", "control.exe", "systemsettings.exe", "consent.exe", "msconfig.exe",
+                   "resmon.exe", "perfmon.exe", "eventvwr.exe", "gpedit.exe", "secpol.exe", "services.exe", "netplwiz.exe", "optionalfeatures.exe",
+                   "sechealthui.exe", "msiexec.exe", "startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "shellexperiencehost.exe",
+                   "lockapp.exe", "useraccountcontrolsettings.exe", "taskschd.exe", "compmgmt.exe", "devmgmt.exe", "sysdm.exe")
+SHELL_TITEL_MUSTER = (r"eingabeaufforderung|command prompt|windows powershell|powershell|windows terminal|^administrator:|cmd\.exe|"
+                      r"^python( \d[\d.]*)?$|^py\.exe|^(ausführen|run)$",)
+SYSTEM_TITEL_MUSTER = (r"registrierungs-editor|registry editor|task-manager|task manager|systemsteuerung|control panel|^einstellungen$|^settings$|"
+                       r"windows-sicherheit|windows security|benutzerkontensteuerung|user account control|gruppenrichtlinie|group policy|"
+                       r"^dienste$|^services$|computerverwaltung|computer management|geräte-manager|device manager|systemkonfiguration|"
+                       r"system configuration|aufgabenplanung|task scheduler|ereignisanzeige|event viewer|systemeigenschaften|system properties",)
 # Browser: deren Fenster sind nur im eigenen KI-Profil erlaubt (S2) — das Puls-Chrome und jedes andere Profil sind gesperrt
 BROWSER_PROZESSE = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe")
 PULS_CHROME_KENNUNG = ("prophos\\puls-chrome", "prophos/puls-chrome", "remote-debugging-port=9333")
@@ -65,22 +84,33 @@ GEHEIM_FOKUS = ("password", "passwort", "kennwort", "kreditkarte", "card", "cc",
 
 # Tasten, die der Helfer nie drückt: Handels-Kürzel (MT5 F9 = neuer Auftrag; TradingView Umschalt+B/S, Alt+B/S = Kaufen/Verkaufen)
 # KA3c-Auflage 4: Einfügen (Strg+V, Umschalt+Einfg) ganz gesperrt — die Zwischenablage kann Zugangsdaten enthalten
-GESPERRTE_TASTEN_FEST = ("f9", "shift+b", "shift+s", "alt+b", "alt+s", "ctrl+b", "ctrl+s", "ctrl+v", "shift+insert", "ctrl+shift+v")
+GESPERRTE_TASTEN_FEST = ("f9", "shift+b", "shift+s", "alt+b", "alt+s", "ctrl+b", "ctrl+s", "ctrl+v", "shift+insert", "ctrl+shift+v",
+                         # KA3e: Fenster schließen/wechseln, Task-Manager, Startmenü, Fenstermenü, „als Admin starten“
+                         "alt+f4", "ctrl+f4", "alt+tab", "alt+shift+tab", "ctrl+alt+tab", "alt+esc", "ctrl+esc", "ctrl+shift+esc", "alt+space",
+                         "ctrl+shift+enter")
+ERLAUBTE_F_TASTEN = ("f5",)            # KA3e: Funktionstasten starten Programme/Hilfe/Entwicklerwerkzeuge — nur Neu laden bleibt
 
 VK = {
     "enter": 0x0D, "return": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B, "backspace": 0x08, "delete": 0x2E, "entf": 0x2E,
     "space": 0x20, "leer": 0x20, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "hoch": 0x26, "runter": 0x28, "links": 0x25,
     "rechts": 0x27, "home": 0x24, "pos1": 0x24, "end": 0x23, "ende": 0x23, "pageup": 0x21, "pagedown": 0x22, "bildauf": 0x21,
-    "bildab": 0x22, "insert": 0x2D, "einfg": 0x2D, "ctrl": 0x11, "strg": 0x11, "alt": 0x12, "shift": 0x10, "umschalt": 0x10, "win": 0x5B,
+    "bildab": 0x22, "insert": 0x2D, "einfg": 0x2D, "ins": 0x2D, "ctrl": 0x11, "strg": 0x11, "alt": 0x12, "shift": 0x10, "umschalt": 0x10, "win": 0x5B,
 }
 for _i in range(1, 13):
     VK[f"f{_i}"] = 0x6F + _i
 for _c in "abcdefghijklmnopqrstuvwxyz0123456789":
     VK[_c] = ord(_c.upper())
 MODIFIKATOREN = {"ctrl", "strg", "alt", "shift", "umschalt", "win"}
+for _n in ("kp_enter", "page_down", "page_up", "next", "prior", "control", "super", "cmd", "meta", "windows", "del", "arrowup", "arrowdown",
+           "arrowleft", "arrowright"):
+    VK.setdefault(_n, 0)               # Name bekannt (die echte VK kommt über _KANON aus der kanonischen Taste)
 _KANON = {"strg": "ctrl", "umschalt": "shift", "return": "enter", "escape": "esc", "entf": "delete", "leer": "space", "hoch": "up",
           "runter": "down", "links": "left", "rechts": "right", "pos1": "home", "ende": "end", "bildauf": "pageup", "bildab": "pagedown",
-          "einfg": "insert"}
+          "einfg": "insert", "ins": "insert",
+          # KA3e: Schreibweise des Kopfs (Computer-Use/xdotool): Return, BackSpace, Escape, Page_Down, super, control …
+          "kp_enter": "enter", "pagedown": "pagedown", "page_down": "pagedown", "page_up": "pageup", "next": "pagedown", "prior": "pageup",
+          "control": "ctrl", "super": "win", "cmd": "win", "meta": "win", "windows": "win", "del": "delete", "arrowup": "up", "arrowdown": "down",
+          "arrowleft": "left", "arrowright": "right"}
 
 
 def gestreut(spanne, rnd=None):
@@ -216,7 +246,7 @@ def taste_zerlegen(tasten):
     if len(teile) > 4:
         raise ValueError("zu viele Tasten auf einmal")
     for t in teile:
-        if t not in VK:
+        if t not in VK and _KANON.get(t) not in VK:
             raise ValueError(f"unbekannte Taste {t!r}")
     kanon = [_KANON.get(t, t) for t in teile]
     *mods, haupt = kanon
@@ -225,15 +255,42 @@ def taste_zerlegen(tasten):
     return sorted(set(mods)), haupt
 
 
+def tasten_folge(tasten):
+    """REIN RECHNEND (KA3e, Abgleich ki_speicher/Kopf): tasten als Text („ctrl+l“, „Return“, Folge mit Leerzeichen „ctrl+a Delete“) oder als
+    Liste von 1–4 Namen (eine Kombination, z. B. ["ctrl", "l"]) → Liste von Kombinationen als Text. ValueError bei Unsinn."""
+    if isinstance(tasten, (list, tuple)):
+        if not tasten or len(tasten) > 4 or not all(isinstance(t, str) and t.strip() for t in tasten):
+            raise ValueError("tasten: Liste mit 1–4 Namen")
+        return ["+".join(t.strip() for t in tasten)]
+    teile = [t for t in str(tasten or "").split() if t.strip()]
+    if not teile:
+        raise ValueError("tasten fehlt")
+    if len(teile) > 4:
+        raise ValueError("höchstens 4 Tasten-Kombinationen je Schritt")
+    return teile
+
+
 def taste_gesperrt(tasten, gesperrt=GESPERRTE_TASTEN_FEST):
-    """REIN RECHNEND: ist diese Tastenkombination gesperrt (Handels-Kürzel)?"""
+    """REIN RECHNEND: ist diese Tastenkombination gesperrt? Handels-Kürzel, Einfügen, Fenster/Task-Wechsel aus der Liste, dazu (KA3e) JEDE
+    Kombination mit der Windows-Taste, jede mit Strg+Alt zugleich (Strg+Alt+Entf …) und jede Funktionstaste außer F5."""
+    return bool(taste_sperrgrund(tasten, gesperrt))
+
+
+def taste_sperrgrund(tasten, gesperrt=GESPERRTE_TASTEN_FEST):
+    """REIN RECHNEND: → '' (frei) oder der Grund, warum diese Kombination gesperrt ist. ValueError bei unbekannter Taste."""
     mods, haupt = taste_zerlegen(tasten)
+    if "win" in mods or haupt == "win":
+        return "Windows-Taste (Startmenü, Ausführen, Programme) ist gesperrt"
+    if "ctrl" in mods and "alt" in mods:
+        return "Strg+Alt-Kombinationen (Strg+Alt+Entf …) sind gesperrt"
+    if re.fullmatch(r"f\d{1,2}", haupt) and haupt not in ERLAUBTE_F_TASTEN:
+        return f"Funktionstaste {haupt.upper()} ist gesperrt (nur F5)"
     kombi = "+".join(mods + [haupt])
     for g in gesperrt:
         gm, gh = taste_zerlegen(g)
         if "+".join(gm + [gh]) == kombi:
-            return True
-    return False
+            return f"Kombination {kombi} ist gesperrt"
+    return ""
 
 
 def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
@@ -243,7 +300,7 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
     typ = aktion.get("typ")
     if typ not in AKTIONEN:
         return False, f"unbekannte Aktion {typ!r}"
-    if typ in MIT_KOORDINATEN:
+    if typ in PFLICHT_KOORDINATEN or (typ == "scrollen" and (aktion.get("x") is not None or aktion.get("y") is not None)):
         if not foto:
             return False, "noch kein Foto — Koordinaten haben keinen Bezug (erst typ foto)"
         try:
@@ -262,10 +319,19 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
             return False, "Enter/Tab nie im Text — dafür eine eigene taste-Aktion (S2)"
     if typ == "taste":
         try:
-            if taste_gesperrt(aktion.get("tasten"), gesperrte_tasten):
-                return False, f"Taste {aktion.get('tasten')!r} ist gesperrt (Handels-Kürzel)"
+            for k in tasten_folge(aktion.get("tasten")):
+                g = taste_sperrgrund(k, gesperrte_tasten)
+                if g:
+                    return False, f"Taste {k!r}: {g}"
         except ValueError as e:
             return False, str(e)
+        if aktion.get("menge") is not None:
+            try:
+                m = int(aktion.get("menge"))
+            except (TypeError, ValueError):
+                return False, "taste: menge keine Zahl"
+            if not 1 <= m <= 20:
+                return False, "taste: menge 1–20"
     if typ == "url_oeffnen":
         ok, g = url_erlaubt(aktion.get("text") or aktion.get("url"))
         if not ok:
@@ -285,6 +351,30 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
         if m == 0 or abs(m) > SCROLL_MAX:
             return False, f"menge 1–{SCROLL_MAX} (negativ = nach unten)"
     return True, ""
+
+
+def aktion_entscheid(aktion, foto, cfg=None):
+    """REIN RECHNEND (KA3e): Erlaubnisliste (lokal) → Form/Tasten → (ok, code, grund). code ∈ VERWEIGERUNG (aktion_nicht_erlaubt,
+    taste_gesperrt, aktion_ungueltig)."""
+    cfg = cfg or {}
+    typ = (aktion or {}).get("typ") if isinstance(aktion, dict) else None
+    erlaubt = tuple(cfg.get("erlaubte_aktionen") or STANDARD_ERLAUBT)
+    if typ in AKTIONEN and typ not in erlaubt:
+        return False, "aktion_nicht_erlaubt", f"Aktion {typ} ist auf diesem PC nicht freigegeben (lokale Erlaubnisliste: {', '.join(erlaubt)})"
+    ok, grund = aktion_pruefen(aktion, foto, cfg.get("gesperrte_tasten") or GESPERRTE_TASTEN_FEST)
+    if ok:
+        return True, "", ""
+    if typ == "taste" and "gesperrt" in grund:
+        return False, "taste_gesperrt", grund
+    return False, "aktion_ungueltig", grund
+
+
+def erlaubte_aktionen_lesen(roh):
+    """REIN RECHNEND (KA3e): Wert aus ki_helfer_config.json → Tupel bekannter Typen; fehlt/Unsinn → STANDARD_ERLAUBT. foto ist immer dabei."""
+    if not isinstance(roh, (list, tuple)):
+        return STANDARD_ERLAUBT
+    werte = tuple(dict.fromkeys(str(x).strip() for x in roh if str(x).strip() in AKTIONEN))
+    return tuple(dict.fromkeys(("foto",) + werte)) if werte else STANDARD_ERLAUBT
 
 
 # ── Sperre vor jeder Aktion ─────────────────────────────────────────────────
@@ -310,8 +400,10 @@ def prozess_gesperrt(prozess, extra=()):
     p = str(prozess or "").strip().lower()
     if not p:
         return ""
+    basis = os_basis(p)
     for s in tuple(SPERR_PROZESSE_FEST) + tuple(str(x).lower() for x in extra if str(x).strip()):
-        if s in p:
+        # Einträge mit „.exe“ = genauer Programmname (sonst träfe „terminal.exe“ auch WindowsTerminal.exe); ohne = Teilstring (metatrader …)
+        if (basis == s) if s.endswith(".exe") else (s in p):
             return s
     return ""
 
@@ -335,6 +427,20 @@ def browser_art(prozess, befehlszeile):
 
 def os_basis(pfad):
     return re.split(r"[\\/]", str(pfad or ""))[-1].lower()
+
+
+def fenster_sperre(titel, prozess, cfg=None, art=None):
+    """REIN RECHNEND (KA3e): → (code, grund) oder ('', ''). code: handelsfenster (Handel, Puls-Chrome, fremder/unklarer Browser) ·
+    shell (Konsole, Ausführen-Dialog, Explorer) · system (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …)."""
+    g = handels_fenster(titel, prozess, cfg, art)
+    if g:
+        return "handelsfenster", g
+    t, p = str(titel or "").strip().lower(), os_basis(prozess)
+    if p in SHELL_PROZESSE or any(re.search(m, t, re.I) for m in SHELL_TITEL_MUSTER):
+        return "shell", f"Shell-Werkzeug ({p or '?'} · „{str(titel or '')[:40]}“) — dort klickt/tippt der Helfer nie"
+    if p in SYSTEM_PROZESSE or any(re.search(m, t, re.I) for m in SYSTEM_TITEL_MUSTER):
+        return "system", f"System-Werkzeug ({p or '?'} · „{str(titel or '')[:40]}“) — dort klickt/tippt der Helfer nie"
+    return "", ""
 
 
 def handels_fenster(titel, prozess, cfg=None, art=None):
@@ -426,9 +532,9 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
     if not str(lage.get("titel_vorn") or "").strip() and not str(lage.get("prozess_vorn") or "").strip():
         return False, "fenster_unbekannt", "Vordergrundfenster nicht feststellbar — ohne das wird nicht geklickt/getippt"
     for t, p, a in (("titel_vorn", "prozess_vorn", "art_vorn"), ("titel_ziel", "prozess_ziel", "art_ziel")):
-        g = handels_fenster(lage.get(t), lage.get(p), cfg, lage.get(a))
-        if g:
-            return False, "handelsfenster", g + " — Handels-Fenster, dort klickt nur Puls oder Finn"
+        code, g = fenster_sperre(lage.get(t), lage.get(p), cfg, lage.get(a))
+        if code:
+            return False, code, g + (" — Handels-Fenster, dort klickt nur Puls oder Finn" if code == "handelsfenster" else "")
     if typ in ("tippen", "taste") and taste_schreibt(aktion):
         ok, code, grund = passwort_entscheid(lage.get("passwortfeld"), lage.get("fokus"), aktion)
         if not ok:
@@ -575,3 +681,26 @@ def foto_kodieren(rgb, w, h):
         return puf.getvalue(), "jpg"
     except ImportError:
         return png_rgb(rgb, w, h), "png"
+
+
+# ── KA3e: alle Kürzel, mit denen der Helfer einen Schritt verweigert oder abbricht (Feld code in /ki/helfer/melden) ──
+# Eine Konstante für den Kopf-Test (ki_kopf) zum Gegenprüfen; der Selbsttest sorgt dafür, dass jedes im Code benutzte Kürzel hier steht.
+VERWEIGERUNG = {
+    "aktion_nicht_erlaubt": "Aktions-Typ steht nicht in der lokalen Erlaubnisliste dieses PCs",
+    "aktion_ungueltig": "Aktion falsch geformt (Koordinaten, Text zu lang, Enter im Text, URL gesperrt …)",
+    "taste_gesperrt": "Tastenkombination gesperrt (Windows-Taste, Strg+Alt, F-Tasten außer F5, Alt+F4, Alt+Tab, Einfügen, Handels-Kürzel)",
+    "not_aus": "Not-Aus (Taste, Stopp-Datei, Statusfenster zu) oder Eingabe-Haken abgehängt",
+    "gesperrt": "Backend meldet frei: false",
+    "frei_alt": "Freigabe vom Backend zu alt (vor der Aktion > 4 s, beim Tippen > 20 s)",
+    "bildschirm_gesperrt": "Bildschirm gesperrt bzw. Sicherheits-Desktop vorn",
+    "mensch": "jemand anderes macht Eingaben (Maus/Tastatur, Parsec, Puls)",
+    "puls": "Puls/Panel arbeitet (Panel-Tür, Handlauf-Sperre, Echo-Tipp-Sperre)",
+    "fenster_unbekannt": "Vordergrundfenster nicht feststellbar",
+    "handelsfenster": "Handels-Fenster, Puls-Chrome oder fremder/unklarer Browser vorn oder unter dem Ziel",
+    "shell": "Konsole/Shell (cmd, PowerShell, Terminal, Python, Ausführen-Dialog, Explorer) vorn oder unter dem Ziel",
+    "system": "System-Werkzeug (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …) vorn oder unter dem Ziel",
+    "passwort": "Passwort-/Code-/Kartenfeld hat den Fokus",
+    "passwort_unklar": "nicht erkennbar, ob ein Passwortfeld den Fokus hat (ohne kein_passwortfeld vom Kopf)",
+    "fehler": "unerwarteter Fehler beim Ausführen",
+}
+VERWEIGERUNG_KUERZEL = tuple(VERWEIGERUNG)

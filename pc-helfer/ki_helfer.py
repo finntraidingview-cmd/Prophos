@@ -102,6 +102,8 @@ def cfg_lesen(ordner):
     return {"sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
             "sperr_muster": [str(x) for x in c.get("sperr_muster") or [] if str(x).strip()],
             "sperr_prozesse": [str(x) for x in c.get("sperr_prozesse") or [] if str(x).strip()],
+            # KA3e: Erlaubnisliste der Aktions-Typen NUR aus dieser lokalen Datei (das Backend kann sie nicht aufweiten); Standard Version 0/Probe
+            "erlaubte_aktionen": K.erlaubte_aktionen_lesen(c.get("erlaubte_aktionen")),
             "gesperrte_tasten": list(K.GESPERRTE_TASTEN_FEST) + [str(x) for x in c.get("gesperrte_tasten") or [] if str(x).strip()],
             "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier",
             # Prüfer-Hinweis 6: der PC-Schlüssel geht nur an Railway oder an eine LOKALE Attrappe — nie an eine andere https-Adresse aus der Datei
@@ -206,12 +208,12 @@ class Helfer:
         tv, pv, av = self.io.fenster_vorn()
         if not str(tv or "").strip() and not str(pv or "").strip():
             raise Abbruch("fenster_unbekannt", "Vordergrundfenster nicht feststellbar — nichts geklickt/getippt")
-        g = K.handels_fenster(tv, pv, self.cfg, av)
-        if not g and px is not None:
+        code, g = K.fenster_sperre(tv, pv, self.cfg, av)
+        if not code and px is not None:
             tz, pz, az = self.io.fenster_bei(px, py)
-            g = K.handels_fenster(tz, pz, self.cfg, az)
-        if g:
-            raise Abbruch("handelsfenster", g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
+            code, g = K.fenster_sperre(tz, pz, self.cfg, az)
+        if code:                                                        # handelsfenster | shell | system (KA3e)
+            raise Abbruch(code, g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
         if passwort:
             ok, code, grund = K.passwort_entscheid(self.io.passwortfeld(), self.io.fokus_art(), aktion)
             if not ok:
@@ -276,20 +278,32 @@ class Helfer:
                 self.schlaf(self.rnd.uniform(0.04, 0.16) + (self.rnd.uniform(0.15, 0.4) if self.rnd.random() < 0.06 else 0))
             return
         if typ == "taste":
-            mods, haupt = K.taste_zerlegen(aktion["tasten"])
-            vks = [K.VK[m] for m in mods] + [K.VK[haupt]]
-            gedrueckt = []
-            try:
-                for vk in vks:
-                    self._pruef_waehrend(t0)
-                    self._handels_pruefen(aktion=aktion, passwort=K.taste_schreibt(aktion))   # vor JEDER Taste
-                    self.io.taste_unten_oben(vk, True)
-                    gedrueckt.append(vk)
-                    self.schlaf(self.rnd.uniform(0.03, 0.08))
-            finally:
-                for vk in reversed(gedrueckt):
-                    self.io.taste_unten_oben(vk, False)
-                    self.schlaf(self.rnd.uniform(0.02, 0.06))
+            # KA3e: tasten als Folge („ctrl+a Delete“) oder Liste (eine Kombination), menge = Wiederholungen — jede Kombination und jede
+            # einzelne Taste wieder geprüft (Sperrgrund, Fenster vorn, Puls, Passwort)
+            for _ in range(int(aktion.get("menge") or 1)):
+                for kombi in K.tasten_folge(aktion["tasten"]):
+                    g = K.taste_sperrgrund(kombi, self.cfg.get("gesperrte_tasten") or K.GESPERRTE_TASTEN_FEST)
+                    if g:
+                        raise Abbruch("taste_gesperrt", g)
+                    mods, haupt = K.taste_zerlegen(kombi)
+                    vks = [K.VK[m] for m in mods] + [K.VK[haupt]]
+                    einzeln = dict(aktion, tasten=kombi)
+                    gedrueckt = []
+                    try:
+                        for vk in vks:
+                            self._pruef_waehrend(t0)
+                            self._handels_pruefen(aktion=einzeln, passwort=K.taste_schreibt(einzeln))   # vor JEDER Taste
+                            self.io.taste_unten_oben(vk, True)
+                            gedrueckt.append(vk)
+                            self.schlaf(self.rnd.uniform(0.03, 0.08))
+                    finally:
+                        for vk in reversed(gedrueckt):
+                            self.io.taste_unten_oben(vk, False)
+                            self.schlaf(self.rnd.uniform(0.02, 0.06))
+                    self.schlaf(self.rnd.uniform(0.08, 0.2))
+            return
+        if typ == "scrollen" and aktion.get("x") is None and aktion.get("y") is None:
+            self._scrollen(aktion, t0)                                  # ohne x/y: an der Mausposition (wie ki_speicher)
             return
         px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
         self._ziel = self._bewegen(px, py, t0)
@@ -300,16 +314,19 @@ class Helfer:
         elif typ == "rechtsklick":
             self._klick("rechts", t0)
         elif typ == "scrollen":
-            m = int(aktion.get("menge", -3))
-            for _ in range(abs(m)):
-                self._pruef_waehrend(t0)
-                self._handels_pruefen(*self.io.cursor())                # Mausrad über einer Order-Maske ändert Lots — vor JEDEM Rad-Schritt
-                self.io.rad(1 if m > 0 else -1)
-                self.schlaf(self.rnd.uniform(0.05, 0.14))
+            self._scrollen(aktion, t0)
+
+    def _scrollen(self, aktion, t0):
+        m = int(aktion.get("menge", -3))
+        for _ in range(abs(m)):
+            self._pruef_waehrend(t0)
+            self._handels_pruefen(*self.io.cursor())                    # Mausrad über einer Order-Maske ändert Lots — vor JEDEM Rad-Schritt
+            self.io.rad(1 if m > 0 else -1)
+            self.schlaf(self.rnd.uniform(0.05, 0.14))
 
     # Melden
     def _melden(self, schritt_id, ok, fehler="", code="", mit_foto=True):
-        body = {"schritt_id": schritt_id, "ok": bool(ok), "fehler": str(fehler or "")[:300], "code": code or "",
+        body = {"schritt_id": schritt_id, "pc_id": self.pc_id, "ok": bool(ok), "fehler": str(fehler or "")[:300], "code": code or "",
                 "bildschirm": {"b": (self.bild or {}).get("b"), "h": (self.bild or {}).get("h")}}
         if mit_foto:
             try:
@@ -390,15 +407,15 @@ class Helfer:
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
         sid, aktion = schritt.get("id"), schritt.get("aktion") or {}
         self._status("arbeitet", auftrag=f"{sid} · {aktion.get('typ')}")
-        ok, grund = K.aktion_pruefen(aktion, self.foto, self.cfg.get("gesperrte_tasten") or K.GESPERRTE_TASTEN_FEST)
+        ok, code, grund = K.aktion_entscheid(aktion, self.foto, self.cfg)   # KA3e: lokale Erlaubnisliste, dann Form/Tasten
         if not ok:
-            self.log(f"Schritt {sid} verweigert: {grund}")
-            self._melden_sicher(sid, False, grund, "aktion_ungueltig", True)
+            self.log(f"Schritt {sid} verweigert ({code}): {grund}")
+            self._melden_sicher(sid, False, grund, code, True)
             return K.gestreut(K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
         ok, code, grund = K.sperre_entscheid(self.lage(aktion), aktion, self.uhr(), self.cfg)
         if not ok:
             self.log(f"Schritt {sid} gesperrt ({code}): {grund}")
-            self._melden_sicher(sid, False, grund, code, code in ("handelsfenster", "fenster_unbekannt", "passwort", "frei_alt"))
+            self._melden_sicher(sid, False, grund, code, code in ("handelsfenster", "shell", "system", "fenster_unbekannt", "passwort", "frei_alt"))
             if code == "mensch":
                 self._status("mensch")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
@@ -417,7 +434,7 @@ class Helfer:
                 self.mensch_bis = self.uhr() + K.gestreut(K.MENSCH_PAUSE_S, self.rnd)
                 self._status("mensch")
             self.log(f"Schritt {sid} abgebrochen ({a.code}): {a.grund}")
-            self._melden_sicher(sid, False, a.grund, a.code, a.code in ("handelsfenster", "fenster_unbekannt", "passwort"))
+            self._melden_sicher(sid, False, a.grund, a.code, a.code in ("handelsfenster", "shell", "system", "fenster_unbekannt", "passwort"))
         except Exception as e:
             self._loslassen()
             self.log(f"Schritt {sid} Fehler: {type(e).__name__}: {e}")
@@ -573,7 +590,7 @@ def main(argv=None):
     io = WindowsIO(cfg["mt5_ordner"])
     netz = Netz(a.backend or cfg["backend"], tok)
     h = Helfer(io, netz, pc, cfg, log, HIER)
-    log(f"KI-Helfer {K.VERSION} startet · PC {pc} · DPI {io.dpi} · Bildschirm {io.bildschirm()}")
+    log(f"KI-Helfer {K.VERSION} startet · PC {pc} · DPI {io.dpi} · Bildschirm {io.bildschirm()} · erlaubt: {', '.join(cfg['erlaubte_aktionen'])}")
     faden = threading.Thread(target=h.lauf, name="helfer", daemon=True)
     faden.start()
     if a.ohne_fenster:

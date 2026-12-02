@@ -227,6 +227,51 @@ def t_pruefen():
     check(not nt2.taste("f12", 0) and not nt2.taste("x", 0.2) and not nt2.taste("f12", 0.4) and not nt2.taste("f12", 0.6),
           "andere Taste dazwischen setzt zurück")
     check(not nt2.taste("pause", 10) and not nt2.taste("pause", 11) and not nt2.taste("pause", 13.6), "zu langsam = kein Not-Aus")
+    # ── KA3e: Shell/System, Tasten, Erlaubnisliste, Kürzel ──
+    s_ = lambda t, p: K.fenster_sperre(t, p, {}, "kein_browser")[0]
+    check(s_("Eingabeaufforderung", "cmd.exe") == "shell" and s_("Windows PowerShell", "powershell.exe") == "shell"
+          and s_("Administrator: Windows PowerShell", "WindowsTerminal.exe") == "shell" and s_("Python 3.12", "python.exe") == "shell"
+          and s_("Ausführen", "explorer.exe") == "shell" and s_("Run", "") == "shell" and s_("Dokumente", "explorer.exe") == "shell",
+          "KA3e: cmd, PowerShell, Terminal, Python-Konsole, Ausführen-Dialog, Explorer → shell")
+    check(s_("Registrierungs-Editor", "regedit.exe") == "system" and s_("Task-Manager", "Taskmgr.exe") == "system"
+          and s_("Systemsteuerung", "control.exe") == "system" and s_("Einstellungen", "ApplicationFrameHost.exe") == "system"
+          and s_("Settings", "") == "system" and s_("Benutzerkontensteuerung", "consent.exe") == "system"
+          and s_("Suche", "SearchHost.exe") == "system" and s_("Start", "StartMenuExperienceHost.exe") == "system",
+          "KA3e: Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC, Startmenü/Suche → system")
+    check(s_("Unbenannt - Editor", "notepad.exe") == "" and s_("Rechner", "CalculatorApp.exe") == ""
+          and s_("Einstellungen für Benachrichtigungen – FundedNext", "chrome.exe") == "",
+          "KA3e: Editor/Rechner frei; „Einstellungen …“ als Seitentitel ist kein System-Fenster")
+    check(K.sperre_entscheid(dict(basis, titel_ziel="Task-Manager", prozess_ziel="Taskmgr.exe", art_ziel="kein_browser"), klick, jetzt)[1] == "system"
+          and K.sperre_entscheid(dict(basis, titel_vorn="Eingabeaufforderung", prozess_vorn="cmd.exe", art_vorn="kein_browser"),
+                                 {"typ": "tippen", "text": "dir", "kein_passwortfeld": True}, jetzt)[1] == "shell",
+          "KA3e: Sperre vorn UND unter dem Ziel mit Kürzel shell/system")
+    tg = lambda t: K.taste_gesperrt(t)
+    check(tg("win") and tg("win+r") and tg("super+r") and tg("Super") and tg("cmd+e") and tg("win+d"),
+          "KA3e: jede Kombination mit der Windows-Taste gesperrt (auch super/cmd)")
+    check(tg("alt+f4") and tg("ctrl+alt+delete") and tg("ctrl+alt+entf") and tg("ctrl+shift+esc") and tg("ctrl+esc") and tg("alt+tab")
+          and tg("alt+shift+tab") and tg("alt+esc") and tg("alt+space") and tg("ctrl+shift+enter") and tg("ctrl+alt+t"),
+          "KA3e: Alt+F4, Strg+Alt+Entf, Task-Manager, Startmenü, Alt+Tab-Ketten, Fenstermenü, Als-Admin gesperrt")
+    check(tg("f1") and tg("F12") and tg("f2") and tg("f11") and not tg("f5"), "KA3e: Funktionstasten gesperrt außer F5")
+    check(not tg("Return") and not tg("ctrl+l") and not tg("Page_Down") and not tg("BackSpace") and not tg("Escape") and not tg("ctrl+a"),
+          "KA3e: Schreibweise des Kopfs (Return, Page_Down, BackSpace …) verstanden und frei")
+    check(K.tasten_folge("ctrl+a Delete") == ["ctrl+a", "Delete"] and K.tasten_folge(["ctrl", "l"]) == ["ctrl+l"],
+          "Abgleich ki_speicher: tasten als Folge (Text) oder Liste (eine Kombination)")
+    check(not ok({"typ": "taste", "tasten": "ctrl+a super+r"}) and ok({"typ": "taste", "tasten": ["ctrl", "l"], "menge": 3})
+          and not ok({"typ": "taste", "tasten": "Tab", "menge": 21}), "Abgleich: gesperrte Taste in einer Folge → ganze Aktion verweigert; menge 1–20")
+    check(ok({"typ": "scrollen", "menge": -3}) and ok({"typ": "scrollen", "menge": 2}, None), "Abgleich: scrollen ohne x/y (an der Mausposition) erlaubt")
+    std = {"erlaubte_aktionen": K.STANDARD_ERLAUBT}
+    ae = lambda a: K.aktion_entscheid(a, foto, std)
+    check(set(K.STANDARD_ERLAUBT) == {"foto", "maus_bewegen", "klick", "doppelklick", "scrollen", "warten", "url_oeffnen"},
+          "KA3e: Standard-Erlaubnisliste Version 0 = foto, maus_bewegen, klick, doppelklick, scrollen, warten, url_oeffnen")
+    check(ae({"typ": "tippen", "text": "x"})[1] == "aktion_nicht_erlaubt" and ae({"typ": "taste", "tasten": "enter"})[1] == "aktion_nicht_erlaubt"
+          and ae({"typ": "rechtsklick", "x": 1, "y": 1})[1] == "aktion_nicht_erlaubt" and ae({"typ": "klick", "x": 1, "y": 1})[0],
+          "KA3e: tippen/taste/rechtsklick im Standard verweigert (aktion_nicht_erlaubt), klick erlaubt")
+    alle = {"erlaubte_aktionen": K.AKTIONEN}
+    check(K.aktion_entscheid({"typ": "taste", "tasten": "win+r"}, foto, alle)[1] == "taste_gesperrt"
+          and K.aktion_entscheid({"typ": "klick"}, foto, alle)[1] == "aktion_ungueltig", "KA3e: Kürzel taste_gesperrt / aktion_ungueltig")
+    check(K.erlaubte_aktionen_lesen(["klick", "tippen", "loeschen"]) == ("foto", "klick", "tippen")
+          and K.erlaubte_aktionen_lesen(None) == K.STANDARD_ERLAUBT and K.erlaubte_aktionen_lesen("alles") == K.STANDARD_ERLAUBT
+          and K.erlaubte_aktionen_lesen([]) == K.STANDARD_ERLAUBT, "KA3e: Erlaubnisliste aus der Datei: nur bekannte Typen, foto immer, Unsinn = Standard")
     png = K.png_rgb(bytes([255, 0, 0] * 4), 2, 2)
     check(png[:8] == b"\x89PNG\r\n\x1a\n" and len(zlib.decompress(png[png.index(b"IDAT") + 4:-16])) == 2 * (1 + 6), "PNG ohne Zusatzpakete gültig")
     rgb = K.skalieren_bgra(bytes([10, 20, 30, 0]) * 16, 4, 4, 2, 2)
@@ -316,13 +361,16 @@ class FakeIO:
     def konsolen_titel(self, t): pass
 
 
-def helfer_bauen(att, port, ordner, io=None):
+def helfer_bauen(att, port, ordner, io=None, alle_erlaubt=True):
     uhr = Uhr()
     io = io or FakeIO(uhr)
     io.uhr = uhr
     netz = KH.Netz(f"http://127.0.0.1:{port}", "geheim-test")
     log_zeilen = []
-    h = KH.Helfer(io, netz, "pc-test01", KH.cfg_lesen(ordner), log_zeilen.append, ordner, uhr=uhr, schlaf=uhr.schlaf)
+    cfg = KH.cfg_lesen(ordner)
+    if alle_erlaubt:                       # die Ablauf-Tests prüfen alle Typen; der Standard (Version 0) hat eigene Tests
+        cfg["erlaubte_aktionen"] = K.AKTIONEN
+    h = KH.Helfer(io, netz, "pc-test01", cfg, log_zeilen.append, ordner, uhr=uhr, schlaf=uhr.schlaf)
     return h, io, log_zeilen
 
 
@@ -547,6 +595,57 @@ def t_protokoll():
         b_zeilen = [z for z in log if z.startswith("Browser erkannt")]
         check(len(b_zeilen) == 2 and "browser_fremd" in b_zeilen[1], "Auflage 3b: neues Browser-Fenster → neue Log-Zeile")
         att.stoppen()
+
+        # (KA3e) Standard-Erlaubnisliste: tippen/taste/rechtsklick verweigert, kein Zeichen/Knopf; Backend kann sie nicht aufweiten
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "abc", "kein_passwortfeld": True}},
+                                        {"aktion": {"typ": "taste", "tasten": "Return"}}, {"aktion": {"typ": "rechtsklick", "x": 5, "y": 5}},
+                                        {"aktion": {"typ": "klick", "x": 5, "y": 5}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        h.lauf(max_takte=5)
+        codes = [m["code"] for m in att.meldungen]
+        check(codes == ["", "aktion_nicht_erlaubt", "aktion_nicht_erlaubt", "aktion_nicht_erlaubt", ""]
+              and not any(e[0] in ("zeichen", "taste") for e in io.ereignisse) and [e for e in io.ereignisse if e[0] == "knopf"] == [("knopf", "links", True), ("knopf", "links", False)],
+              f"KA3e: Standard am PC → tippen/taste/rechtsklick verweigert, klick ausgeführt ({codes})")
+        att.stoppen()
+
+        # (KA3e) Shell kommt nach vorn, während die Maus fährt → kein Klick, Kürzel shell; Win+R als Taste → taste_gesperrt
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 300, "y": 300}},
+                                        {"aktion": {"typ": "taste", "tasten": "super+r"}}, {"aktion": {"typ": "taste", "tasten": "ctrl+a alt+F4"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        orig_bei = io.fenster_bei
+        io.fenster_bei = lambda x, y: ("Eingabeaufforderung", "cmd.exe", "kein_browser") if io._schritte else orig_bei(x, y)
+        h.lauf(max_takte=4)
+        codes = [m["code"] for m in att.meldungen]
+        check(codes[1] == "shell" and codes[2] == "taste_gesperrt" and codes[3] == "taste_gesperrt"
+              and not any(e[0] in ("knopf", "taste") for e in io.ereignisse),
+              f"KA3e: Konsole unter dem Ziel → shell, kein Klick; super+r / Folge mit alt+F4 → taste_gesperrt, keine Taste ({codes})")
+        att.stoppen()
+
+        # (Abgleich) Taste als Liste + menge, scrollen ohne x/y, pc_id in melden
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "taste", "tasten": ["ctrl", "l"], "menge": 2}},
+                                        {"aktion": {"typ": "scrollen", "menge": -2}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        h.lauf(max_takte=3)
+        tasten = [e for e in io.ereignisse if e[0] == "taste"]
+        check(att.meldungen[1]["ok"] and tasten == [("taste", 0x11, True), ("taste", 0x4C, True), ("taste", 0x4C, False), ("taste", 0x11, False)] * 2,
+              "Abgleich: tasten [\"ctrl\",\"l\"] mit menge 2 → zweimal Strg+L")
+        check(att.meldungen[2]["ok"] and [e for e in io.ereignisse if e[0] == "rad"] == [("rad", -1), ("rad", -1)]
+              and not [e for e in io.ereignisse if e[0] == "maus"], "Abgleich: scrollen ohne x/y → an der Mausposition, Maus nicht bewegt")
+        check(all(m.get("pc_id") == "pc-test01" for m in att.meldungen), "Abgleich: melden schickt pc_id mit (Backend nimmt sonst den PC des Schlüssels)")
+        att.stoppen()
+
+        # (KA3e) jedes im Code benutzte Kürzel steht in helfer_kern.VERWEIGERUNG
+        import re as _re
+        quelle = "".join(open(os.path.join(HIER, "..", "pc-helfer", f), encoding="utf-8").read() for f in ("helfer_kern.py", "ki_helfer.py"))
+        benutzt = set(_re.findall(r'Abbruch\("([a-z_]+)"', quelle)) | set(_re.findall(r'return False, "([a-z_]+)", ', quelle)) \
+            | set(_re.findall(r'_melden_sicher\(sid, False, [^,]+, "([a-z_]+)"', quelle)) | {"fehler", "shell", "system", "handelsfenster"}
+        fehlt = sorted(benutzt - set(K.VERWEIGERUNG_KUERZEL))
+        check(not fehlt and len(K.VERWEIGERUNG_KUERZEL) == len(set(K.VERWEIGERUNG_KUERZEL)) >= 16,
+              f"KA3e: alle Kürzel in VERWEIGERUNG_KUERZEL ({len(K.VERWEIGERUNG_KUERZEL)}, fehlt: {fehlt})")
+        check(set(K.VERWEIGERUNG_KUERZEL) >= {"shell", "system", "taste_gesperrt", "aktion_nicht_erlaubt"}, "KA3e: neue Kürzel shell, system, taste_gesperrt, aktion_nicht_erlaubt")
 
         # (W3) Haken tot → Helfer stoppt
         att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])

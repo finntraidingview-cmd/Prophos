@@ -1,18 +1,22 @@
 # KI-Helfer Version 0: Test am PC von Finn
 
-Stand 02.12.2026 (KA3, Version 0.4.1).
+Stand 02.12.2026 (KA3, Version 0.5.0).
 
 **Was es ist:** ein kleines Programm auf dem Windows-PC. Es macht Bildschirmfotos und bewegt die echte Maus und Tastatur, aber nur genau den einen Schritt, den Prophos gerade schickt. Es denkt nicht selbst und kennt keine Firmen.
 
 **Was es nicht kann:**
 - Es klickt und tippt nie in Handels-Fenstern: TopstepX, MetaTrader 5 (ganzes Programm), TradingView (auch Chart-Tabs wie „NQ1! 27,238 ▼ …“). Geprüft wird am Fenster vorn und am Fenster unter dem Mauszeiger, nach Titel, Programmname und Browser-Profil.
 - Es drückt keine Handels-Tasten (F9, Umschalt+B/S, Alt+B/S, Strg+B/S).
+- **Keine Windows-Werkzeuge:** Es klickt und tippt nie in Konsolen und im Windows-Explorer. Dazu zählen Eingabeaufforderung, PowerShell, Windows Terminal, Python-Konsole und der Ausführen-Dialog (Kürzel `shell`).
+- Ebenso tabu sind Registrierungs-Editor, Task-Manager, Systemsteuerung, Einstellungen, Benutzerkontensteuerung, Startmenü und Suche (Kürzel `system`).
+- **Keine System-Tasten:** Gesperrt sind die Windows-Taste in jeder Kombination, Strg+Alt+…, Alt+F4, Alt+Tab, Strg+Umschalt+Esc und Strg+Esc, dazu alle Funktionstasten außer F5.
 - Es tippt nicht, wenn ein Passwort-, Code- oder Kartenfeld aktiv ist. **Einfügen (Strg+V, Umschalt+Einfg) ist immer gesperrt**, denn die Zwischenablage kann Zugangsdaten enthalten.
 - **Browser:** Klicken und Tippen geht nur im eigenen KI-Chrome (Profil `%LOCALAPPDATA%\Prophos\ki-chrome`). Das **Puls-Chrome ist ganz gesperrt**, egal welcher Tab vorn ist; erkannt wird es am Profil bzw. am Debug-Port 9333, nicht am Titel. Jedes andere Browser-Fenster und jedes Fenster, das sich nicht sicher zuordnen lässt, ist ebenfalls gesperrt.
 - **Adressen** öffnet er nur im KI-Chrome und nie TradingView, TopstepX, Tradovate, Fusion oder MetaTrader.
 - **Tippen:** höchstens 60 Zeichen je Schritt, kein Enter und kein Tab im Text (dafür gibt es eine eigene Taste).
 - **Passwortfelder:** Kann er nicht erkennen, ob ein Passwortfeld aktiv ist, tippt er nur, wenn der Kopf ausdrücklich „kein Passwortfeld“ angibt.
 - **Prüfung:** vor JEDEM Klick, jeder Taste, jedem Zeichen und jedem Mausrad-Schritt neu.
+- **Erlaubte Aktionen legt nur dieser PC fest:** Standard sind Foto, Maus bewegen, Klick, Doppelklick, Scrollen, Warten und Adresse öffnen. **Tippen, Tasten und Rechtsklick sind aus.** Einschalten geht nur in der Datei `ki_helfer_config.json` am PC (siehe Abschnitt 5); Prophos kann das nicht ändern.
 - Er arbeitet nie, solange Prophos den PC sperrt, das Panel einen Lauf meldet (jeder TradingView-/TopstepX-Lauf von Puls, MT5-Orders, Polar, K3), der Bildschirm gesperrt ist oder jemand anderes Eingaben macht (du, Parsec oder Puls selbst). **Ohne laufendes Panel tut er nichts**, weil er dann nicht weiß, ob Puls arbeitet.
 
 **Test-PC:** „Finn+Pascal“ (**pc-2zc2we**). Dort laufen Puls-Chrome und Echo. Heute gab es 95 Puls-Läufe, der letzte um 07:44 UTC, der PC war um 08:32 UTC zuletzt aktiv. Die Probe also nur machen, wenn in Prophos in der nächsten Stunde **kein Start** auf diesem PC steht.
@@ -63,6 +67,9 @@ Hier laufen Panel und Puls **normal** weiter.
 ### 2c. Erste Klicks (erst wenn die Prophos-Sperre live ist)
 Das geht erst, wenn Slave 1 die Prophos-Türen gebaut hat **und** Prophos den PC frei meldet (kein Trade, kein Start in 45 min).
 - **Erlaubt:** Fotos, Mausbewegung, **Klick nur im KI-Chrome** und **Tippen nur im Editor** (Notepad).
+- Tippen ist im Standard aus. Für den Editor-Test legt Finn im Helfer-Ordner die Datei `ki_helfer_config.json` an, mit diesem Inhalt:
+  `{"erlaubte_aktionen": ["foto", "maus_bewegen", "klick", "doppelklick", "scrollen", "warten", "url_oeffnen", "tippen"]}`
+  Nach dem Test die Datei wieder löschen. Ohne die Datei gilt der Standard.
 - **Kein Tippen im Browser** in dieser Probe. Einfügen (Strg+V) ist ohnehin immer gesperrt.
 - Du sitzt dabei und hast die Hand an **Pause/F12**.
 - Der Helfer läuft dann mit `start-ki-helfer.bat`, nicht mit der Probe-Datei.
@@ -96,7 +103,11 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
 ## 5. Wo man nachsieht
 
 - `C:\mt5-copier\pc-helfer\ki_helfer.log`: jede Zeile mit Uhrzeit. Was getippt wurde, steht nie darin, nur die Zahl der Zeichen. Der Schlüssel steht nie darin.
-- Einstellungen (optional): `ki_helfer_config.json` im Helfer-Ordner. Damit lassen sich weitere gesperrte Fenstertitel und Tasten **hinzufügen**. Die festen Sperren kann man damit nicht abschalten.
+- Einstellungen (optional): `ki_helfer_config.json` im Helfer-Ordner.
+  - Damit lassen sich weitere gesperrte Fenstertitel, Programme und Tasten **hinzufügen**. Die festen Sperren kann man damit nicht abschalten.
+  - `erlaubte_aktionen` legt fest, welche Aktions-Typen der Helfer überhaupt ausführt. Fehlt der Eintrag, gilt der Standard ohne Tippen, Tasten und Rechtsklick.
+  - Welche Aktionen gerade erlaubt sind, steht in der ersten Log-Zeile beim Start.
+- Jede Verweigerung meldet ein Kürzel (z. B. `shell`, `system`, `taste_gesperrt`, `aktion_nicht_erlaubt`, `handelsfenster`, `puls`, `mensch`). Die vollständige Liste steht in `helfer_kern.py` unter `VERWEIGERUNG`.
 
 ## 6. Bekannte Lücken (Stand 0.4.1)
 - **Puls weiß nichts vom Helfer.** Der Helfer prüft vor jedem Eingabe-Ereignis, ob das Panel arbeitet. Startet Puls genau in den Millisekunden zwischen Prüfung und Eingabe, laufen beide kurz gleichzeitig.
