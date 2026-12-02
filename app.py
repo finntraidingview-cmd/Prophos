@@ -57228,6 +57228,39 @@ def fcp_lots_verhaeltnis(lots_n, ziel_klein, ziel_n, faktor=1.0, schritt=FCP_LOT
     return int(round(m)) if s >= 1 else round(m, 4)
 
 
+def fcp_mini_lots(lots, tp, mppl, mini, rnd=None, schritt=FCP_LOT_SCHRITT):
+    """REIN RECHNEND (testbar) — FC1 MINI-TRADES MIT WENIGER LOTS (Finn 02.12.2026, Radar Simon Tihar · The5%ers 200k …0032 · Echo, Funded Planer CFD:
+    SELL 19,12 Lot für einen Consistency-Rest von 50 $ → TP ~2,6 Pkt, im Spread „insta geschlossen", +6,88 $, Fusion −4,38 €: „im Verhältnis dann weniger
+    Lots nehmen … ich mache so Mini-Trades immer im Verhältnis natürlich mit mehr Lots, weil ich will, dass es durchgeht"). EINSTELLUNG je Firma (Modell
+    über Einstellung): regel.mini = {tp_punkte_min: [von, bis], lots_min}. Liegt der TP-Abstand mit den gewürfelten Lots UNTER tp_punkte_min[0] Punkten,
+    gilt der Trade als Mini: Lots = TP-$ ÷ ($/Pkt je Lot × gewürfelte Punkte aus tp_punkte_min), ABgerundet auf den Lot-Schritt, mindestens lots_min,
+    höchstens die gewürfelten Lots. Damit liegt der TP nie im Spread und der Mini-Trade behält mehr Lots als im reinen Verhältnis (Punkte kleiner als beim
+    Normal-Trade). Normale Trades (Abstand ≥ tp_punkte_min[0]) bleiben bitgleich — auch kein Würfelwurf. Ohne Block / ohne Punktwert → (lots, None)."""
+    m = mini if isinstance(mini, dict) else None
+    b = fcp_bereich((m or {}).get("tp_punkte_min"))
+    l0, t, p = _wd_num(lots), _wd_num(tp), _wd_num(mppl)
+    if not m or not b or b[0] <= 0 or not l0 or l0 <= 0 or not t or t <= 0 or not p or p <= 0:
+        return lots, None
+    pkt_vorher = t / (p * l0)
+    if pkt_vorher >= b[0]:
+        return lots, None
+    # Eigener Würfel je Trade (Prüfer FC1, 02.12.2026): der gemeinsame rnd des Planer-Laufs bleibt unberührt — sonst verschöbe ein Mini-Trade die Würfe
+    # (Ziel/SL/Lots/Richtung) aller folgenden Konten. Gestreut über TP/Lots/Punktwert des Trades; rnd None (Anzeige) → Mitte.
+    import random as _fc1_random
+    pkt = fcp_wuerfel(b, _fc1_random.Random(f"fc1|{t:.2f}|{l0:.2f}|{p:.4f}") if rnd is not None else None, 1)
+    if not pkt or pkt <= 0:
+        return lots, None
+    s = float(schritt or FCP_LOT_SCHRITT)
+    n = int(t / (p * pkt) / s + 1e-9) * s
+    lmin = _wd_num(m.get("lots_min"))
+    if lmin and lmin > 0:
+        n = max(n, lmin)
+    n = round(min(max(n, s), l0), 2)
+    if n >= l0:
+        return lots, None
+    return n, {"lots_vorher": l0, "pkt_vorher": round(pkt_vorher, 1), "pkt_ziel": pkt, "pkt": round(t / (p * n), 1), "lots": n}
+
+
 def fcp_tp_modus(regel):
     """Modus der Firma: regel.tp_modus, sonst Standard je Firmen-Schlüssel (The5ers consistency50), sonst None (Deckel-Logik)."""
     return (regel or {}).get("tp_modus") or FCP_TP_MODUS_STANDARD.get((((regel or {}).get("namen") or [""])[0]))
@@ -58100,6 +58133,12 @@ def fcp_konto_rechnen(jg, balance, groesse, zyklus, eins_prozent, mppl, sppl, rn
         else:
             fk = _wd_num(ep.get("lots_faktor"))
             lots = fcp_lots_faktor(lots, fk if fk and fk > 0 else float(P["refund_lots_rueckfall"]))
+    # FC1 (Finn 02.12.2026, Simon …0032: 19,12 Lot für 50 $ Rest): Mini-Trade → weniger Lots nach regel.mini (fcp_mini_lots); Refund und Gewinntag-Trades haben
+    # eigene Lots und bleiben. SL-$ und Hedge-€ bleiben, Hedge-Lots/Punkte folgen unten aus den neuen Lots. Ohne Block bitgleich (kein Würfelwurf).
+    if lots and not ep and tp_art != "gewinntag" and isinstance((regel or {}).get("mini"), dict) and "fcp_mini_lots" in globals():
+        _ml, _mi = fcp_mini_lots(lots, tp, mppl, regel["mini"], rnd)
+        if _mi:
+            lots, basis["mini"] = _ml, _mi
     # MG3 (23.11.2026): Lots nach Marge deckeln (marge_lot = (Marge je Lot, Quelle) aus mg3_marge_fuer) — TP/SL-$ bleiben, Hedge und Punkte folgen
     # unten aus den gedeckelten Lots; ohne Wert unverändert
     if lots and isinstance(marge_lot, (tuple, list)) and marge_lot and marge_lot[0] and "mg3_deckel" in globals():
@@ -58117,6 +58156,13 @@ def fcp_konto_rechnen(jg, balance, groesse, zyklus, eins_prozent, mppl, sppl, rn
     if not mppl:
         return dict(basis, aktion="aus", grund="kein Punktwert der Firma ($/Pkt je Lot in den Firmen-Einstellungen dieser ID)")
     h, grund = gp_hedge(dd, _wd_num(jg.get("hedge_eur")), lots, mppl, sppl or GP_SLAVE_PPL)
+    if grund and basis.get("mini") and not basis.get("marge_deckel") and not basis.get("marge_probe"):   # nie über einen Marge-Deckel zurück
+        # FC1-Prüfer: winziger Rest → Mini-Lots so klein, dass der Fusion-Hedge unter 0,01 Lot fiele (Plan „aus") — dann wie vor FC1 mit den gewürfelten Lots
+        _l0 = basis["mini"]["lots_vorher"]
+        h2, g2 = gp_hedge(dd, _wd_num(jg.get("hedge_eur")), _l0, mppl, sppl or GP_SLAVE_PPL)
+        if not g2:
+            lots, h, grund = _l0, h2, None
+            basis["mini"] = dict(basis["mini"], verworfen=f"Hedge zu den Mini-Lots unter {GP_MIN_LOT} Lot — gewürfelte Lots behalten")
     if grund:
         return dict(basis, aktion="aus", grund=grund)
     q = float(h["slave_risk"]) / float(dd)                 # € Hedge je $ Master
