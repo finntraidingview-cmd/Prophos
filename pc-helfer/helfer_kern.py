@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen

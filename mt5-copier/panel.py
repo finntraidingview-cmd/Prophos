@@ -5168,11 +5168,342 @@ def _tab_stand_holen(pc, spur):
         q["panel"] = spur[:200]
     if TAB_NL.get("ergebnis"):
         q.update(ergebnis=str(TAB_NL["ergebnis"])[:300], ergebnis_at=int(TAB_NL.get("ergebnis_at") or 0))
+    kh = ki_helfer_herz()                       # KE1: nur bei lokal eingeschaltetem Helfer-Autostart (sonst bitgleich)
+    if kh:
+        q["ki_helfer"] = kh
     roh = code_holen(f"/code/tab-stand/{pc}" + ("?" + urlencode(q) if q else ""), timeout=10)
     try:
-        return json.loads(roh.decode("utf-8")) if roh else None
+        st = json.loads(roh.decode("utf-8")) if roh else None
     except Exception:
         return None
+    ki_helfer_backend_merken(st)
+    return st
+
+
+# ══ KE1 KI-HELFER OHNE LOTSE (02.12.2026, Finn: „Das sollte doch auch ohne Lotse alles gehen, da ist ja jetzt die KI.“) ═════════════════════════════════
+# Bisher kam pc-helfer/ von Hand (Lotse/Tailscale) auf den PC und wurde von Hand gestartet. Jetzt holt DIESES Panel die Helfer-Dateien über denselben Weg
+# wie order_bot.py (Railway /code/datei mit Commit-Kennung, ganzer Satz übersetzt fehlerfrei, sonst bleibt der alte), startet ihn und hält ihn am Leben.
+# STANDARD AUS — ohne lokalen Schalter ist jeder PC bitgleich wie vorher (keine Abfrage, keine Datei, kein Prozess, kein Feld am Tab-Stand):
+#   (a) LOKAL: pc-helfer\ki_helfer_config.json {"autostart": true} — nur am PC setzbar (Prophos schreibt diese Datei nie; der Sync fasst nur
+#       KI_HELFER_DATEIEN an, nie config/Befehls-/Setup-Listen/Log)
+#   (b) BACKEND: der PC steht in ki_einstellung.pcs — kommt als „ki_helfer_pc“ mit der Minuten-Abfrage /code/tab-stand (true/false; fehlt/alt = unklar)
+#   (c) KB2: der Vorrang-Kern ist in DIESEM Panel aktiv (KI_VORRANG_AN, TV_ORDER_LOCK ist ein KiVorrangLock, ki_vorrang.json {"vorrang": true})
+#       und order_bot.py auf der Platte hat ihn auch
+#   (d) Sitzung: das Panel läuft in einer Desktop-Sitzung (nicht Sitzung 0 eines Dienstes) — der Helfer erbt den angemeldeten Benutzer
+# Start: pythonw ki_helfer.py --autostart (keine Konsole; das kleine Statusfenster bleibt — schließen = Stopp-Datei = bleibt aus). Genau eine Instanz:
+# der Helfer selbst (Mutex Local\ProphosKiHelfer) + das Panel startet nie, solange der Mutex existiert. Stirbt er: Neustart mit gestreutem, wachsendem
+# Abstand (KI_HELFER_ABSTAND_S × 2^Fehlschläge bis KI_HELFER_ABSTAND_DECKEL_S) und höchstens KI_HELFER_STARTS_JE_H Starts je Stunde — nie in einer Schleife.
+# Stopp: Backend (PC aus der Liste → Datei ki_helfer_ende.txt „stopp“, der Helfer liest sie wie den Not-Aus) und lokal (KI-HELFER-STOP.txt im Ordner oder
+# auf dem Schreibtisch, autostart weg, Not-Aus-Taste — der Helfer legt dann selbst die Stopp-Datei ab). Neue Helfer-Version: nur „neustart“ anfragen —
+# der Helfer endet erst, wenn er zwei Takte hintereinander nichts zu tun hatte (kein Auftrag mitten in einer Schrittfolge). Von Hand gestartete Helfer
+# (ohne --autostart, z. B. Lotse-Proben) fasst das Panel nie an. Kein neuer Port, nichts am Order-Takt.
+KI_HELFER_ORDNER = os.path.join(HERE, "pc-helfer")
+KI_HELFER_DATEIEN = ("helfer_kern.py", "windows_io.py", "schnappschuss.py", "ki_helfer.py")   # ki_helfer.py zuletzt (ohne sie startet nichts)
+KI_HELFER_CONFIG = "ki_helfer_config.json"
+KI_HELFER_STOP = "KI-HELFER-STOP.txt"        # wie pc-helfer/ki_helfer.STOP_DATEI
+KI_HELFER_ENDE = "ki_helfer_ende.txt"        # Panel → Helfer: „stopp“ | „neustart“ (wie pc-helfer/ki_helfer.ENDE_DATEI)
+KI_HELFER_STATUS = "ki_helfer_status.json"   # Helfer → Panel: {version, pid, zustand, at, leer, autostart}
+KI_HELFER_MUTEX = "Local\\ProphosKiHelfer"   # Einzel-Instanz des Helfers (pc-helfer/ki_helfer.einzeln_sicher)
+KI_HELFER_TAKT_S = (45.0, 90.0)
+KI_HELFER_ABSTAND_S = (60.0, 150.0)
+KI_HELFER_ABSTAND_DECKEL_S = 1800.0
+KI_HELFER_STARTS_JE_H = 4
+KI_HELFER_BACKEND_ALT_S = 600.0              # ki_helfer_pc älter als 10 min = unklar (nichts ändern)
+KI_HELFER_STATUS_ALT_S = 300.0               # Status-Datei älter = Helfer-Zustand unbekannt
+KI_HELFER = {"lokal_an": False, "backend": None, "backend_at": 0.0, "starts": [], "fehl_n": 0, "naechster": 0.0, "proc": None, "ende": "",
+             "sync_sha": None, "kaputt_sha": None, "datei_version": None, "zustand": "aus", "grund": "", "start_at": 0.0}
+
+
+def ki_helfer_lokal_an(cfg_roh):
+    """REIN (testbar): (a) — nur ein echtes true unter „autostart“ in ki_helfer_config.json schaltet ein."""
+    return isinstance(cfg_roh, dict) and cfg_roh.get("autostart") is True
+
+
+def ki_helfer_version_aus(daten):
+    """REIN (testbar): VERSION = "x.y.z" aus helfer_kern.py (Bytes/Text) → str | None."""
+    if isinstance(daten, bytes):
+        daten = daten.decode("utf-8", "replace")
+    m = re.search(r'^VERSION = "(\d+\.\d+\.\d+)"', daten or "", re.M)
+    return m.group(1) if m else None
+
+
+def ki_helfer_satz_pruefen(satz):
+    """REIN (testbar): {datei: bytes} → '' wenn der ganze Satz brauchbar ist, sonst Grund. Alle Dateien da, jede übersetzt, Kern mit VERSION,
+    ki_helfer.py mit main() und --autostart (ein älterer Helfer würde die Ende-/Status-Dateien nicht kennen)."""
+    for f in KI_HELFER_DATEIEN:
+        d = satz.get(f)
+        if not isinstance(d, bytes) or len(d) < 200:
+            return f"{f} fehlt/zu klein"
+        try:
+            compile(d, f, "exec")
+        except (SyntaxError, ValueError) as e:
+            return f"{f} übersetzt nicht ({type(e).__name__})"
+    if not ki_helfer_version_aus(satz["helfer_kern.py"]):
+        return "helfer_kern.py ohne VERSION"
+    if b"def main(" not in satz["ki_helfer.py"] or b"--autostart" not in satz["ki_helfer.py"]:
+        return "ki_helfer.py ohne main()/--autostart"
+    return ""
+
+
+def ki_helfer_abstand(fehl_n, rnd=None):
+    """REIN (testbar): Wartezeit vor dem nächsten Start nach fehl_n Fehlschlägen — gestreut, verdoppelt je Fehlschlag, gedeckelt."""
+    r = rnd or random
+    return min(KI_HELFER_ABSTAND_DECKEL_S, r.uniform(*KI_HELFER_ABSTAND_S) * (2 ** min(max(int(fehl_n or 0), 0), 6)))
+
+
+def ki_helfer_entscheiden(lokal_an, backend, backend_alter_s, kb2_ok, sitzung_ok, stopp, laeuft, status, datei_version, jetzt, naechster, starts):
+    """REIN RECHNEND (testbar): → (aktion, grund); aktion ∈ nichts | starten | stoppen | neustart.
+    laeuft: Mutex des Helfers existiert (irgendein Helfer). status: Status-Datei des Helfers (dict, frisch) oder None.
+    Nur Helfer mit status.autostart (vom Panel gestartet) werden gestoppt/neu gestartet; von Hand gestartete nie."""
+    eigen = bool(laeuft and isinstance(status, dict) and status.get("autostart") is True)
+    if not lokal_an:
+        return ("stoppen", "lokal aus (autostart fehlt)") if eigen else ("nichts", "lokal aus")
+    if stopp:
+        return "nichts", "Stopp-Datei liegt (lokal) — bleibt aus"
+    unklar = backend is None or backend_alter_s is None or backend_alter_s > KI_HELFER_BACKEND_ALT_S
+    if not unklar and backend is False:
+        return ("stoppen", "Backend: PC nicht in ki_einstellung.pcs") if eigen else ("nichts", "Backend: PC nicht freigegeben")
+    if not kb2_ok:
+        return ("stoppen", "KB2-Vorrang nicht aktiv") if eigen else ("nichts", "KB2-Vorrang nicht aktiv — kein Autostart")
+    if not sitzung_ok:
+        return ("stoppen", "keine Desktop-Sitzung") if eigen else ("nichts", "keine Desktop-Sitzung — kein Autostart")
+    if laeuft:
+        if eigen and datei_version and status.get("version") and status.get("version") != datei_version:
+            return "neustart", f"neue Version {status.get('version')} → {datei_version} (endet erst im Leerlauf)"
+        return "nichts", "läuft" if eigen else "läuft (von Hand gestartet — Panel fasst ihn nicht an)"
+    if unklar:
+        return "nichts", "Backend unklar — kein Start"
+    if not datei_version:
+        return "nichts", "Helfer-Dateien fehlen/unbrauchbar"
+    if jetzt < naechster:
+        return "nichts", f"Abstand nach Ende/Fehlschlag (noch {int(naechster - jetzt)} s)"
+    if len([s for s in starts or () if jetzt - s < 3600]) >= KI_HELFER_STARTS_JE_H:
+        return "nichts", f"schon {KI_HELFER_STARTS_JE_H} Starts in der letzten Stunde — wartet"
+    return "starten", ""
+
+
+def ki_helfer_stopp_da(ordner=None, heim=None):
+    """Stopp-Datei im Helfer-Ordner oder auf dem Schreibtisch (dieselben Orte wie der Helfer selbst prüft)."""
+    heim = heim or os.path.expanduser("~")
+    for o in (ordner or KI_HELFER_ORDNER, os.path.join(heim, "Desktop"), os.path.join(heim, "OneDrive", "Desktop"),
+              os.path.join(heim, "OneDrive", "Schreibtisch")):
+        if os.path.exists(os.path.join(o, KI_HELFER_STOP)):
+            return True
+    return False
+
+
+def ki_helfer_kb2_ok(bot_pfad=None):
+    """(c): Vorrang-Kern in diesem Panel aktiv (KB2d: ki_vorrang.json {"vorrang": true}) UND im order_bot.py auf der Platte (eigener Prozess)."""
+    if not KI_VORRANG_AN or not isinstance(TV_ORDER_LOCK, KiVorrangLock) or not ki_vorrang_aktiv():
+        return False
+    try:
+        with open(bot_pfad or os.path.join(HERE, "order_bot.py"), "rb") as f:
+            q = f.read()
+        return b"def ki_vorrang_beginnen(" in q and b"\nKI_VORRANG_AN = True" in q
+    except OSError:
+        return False
+
+
+def _ki_helfer_sitzung_ok():
+    """(d): nicht Sitzung 0 (Dienst) — dort gäbe es keinen Bildschirm und keinen angemeldeten Benutzer."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes as wt
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        s = wt.DWORD(0)
+        return bool(k.ProcessIdToSessionId(k.GetCurrentProcessId(), ctypes.byref(s))) and s.value != 0
+    except Exception:
+        return False
+
+
+def _ki_helfer_laeuft():
+    """Mutex des Helfers existiert = irgendein Helfer läuft (auch ein von Hand gestarteter). Fehler → True (im Zweifel nicht zweimal starten)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes as wt
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenMutexW.argtypes, k.OpenMutexW.restype = [wt.DWORD, wt.BOOL, wt.LPCWSTR], wt.HANDLE
+        h = k.OpenMutexW(0x00100000, False, KI_HELFER_MUTEX)        # SYNCHRONIZE
+        if h:
+            k.CloseHandle(h)
+            return True
+        return ctypes.get_last_error() != 2                           # ERROR_FILE_NOT_FOUND = keiner da; alles andere = unklar → läuft
+    except Exception:
+        return True
+
+
+def _ki_helfer_json(pfad):
+    try:
+        with open(pfad, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def ki_helfer_status_lesen(jetzt=None, ordner=None, max_alter_s=KI_HELFER_STATUS_ALT_S):
+    """Status-Datei des Helfers → dict (nur jünger als max_alter_s, sonst None; max_alter_s=None = jedes Alter). Für die Entscheidungen des Wächters
+    jedes Alter: ein Helfer in einem langen Schritt schreibt minutenlang nicht — er bliebe sonst „fremd“ und wäre über das Backend nicht stoppbar."""
+    d = _ki_helfer_json(os.path.join(ordner or KI_HELFER_ORDNER, KI_HELFER_STATUS))
+    if d and max_alter_s is None:
+        return d
+    try:
+        if d and (jetzt or time.time()) - float(d.get("at") or 0) <= max_alter_s:
+            return d
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def ki_helfer_sync(sha=None, holen=None, ordner=None):
+    """(1) Helfer-Dateien aus genau dem Stand sha holen — wie ensure_bot_source: ganzer Satz oder nichts, kaputter Stand wird nicht wiederholt.
+    Schreibt NUR KI_HELFER_DATEIEN (tmp + os.replace, nur bei anderem Inhalt). → Version der Dateien auf der Platte (str) oder None."""
+    ordner = ordner or KI_HELFER_ORDNER
+    holen = holen or repo_datei
+    if sha and sha in (KI_HELFER.get("sync_sha"), KI_HELFER.get("kaputt_sha")):
+        return KI_HELFER.get("datei_version") if sha == KI_HELFER.get("sync_sha") else ki_helfer_platte_version(ordner)
+    try:
+        satz = {f: holen(f"pc-helfer/{f}", sha) for f in KI_HELFER_DATEIEN}
+    except Exception as e:
+        print(f"[ki-helfer] Download fehlgeschlagen ({type(e).__name__}) — Dateien bleiben", flush=True)
+        return ki_helfer_platte_version(ordner)
+    grund = ki_helfer_satz_pruefen(satz)
+    if grund:
+        if sha and KI_HELFER.get("kaputt_sha") != sha:
+            print(f"[ki-helfer] Stand {str(sha)[:7]} unbrauchbar ({grund}) — alte Dateien bleiben", flush=True)
+        KI_HELFER["kaputt_sha"] = sha
+        return ki_helfer_platte_version(ordner)
+    neu = []
+    for f in KI_HELFER_DATEIEN:
+        ziel = os.path.join(ordner, f)
+        try:
+            with open(ziel, "rb") as fh:
+                if fh.read() == satz[f]:
+                    continue
+        except OSError:
+            pass
+        with open(ziel + ".tmp", "wb") as fh:
+            fh.write(satz[f])
+        os.replace(ziel + ".tmp", ziel)
+        neu.append(f)
+    ver = ki_helfer_version_aus(satz["helfer_kern.py"])
+    KI_HELFER.update(sync_sha=sha, datei_version=ver)
+    if neu:
+        print(f"[ki-helfer] Dateien aktualisiert ({', '.join(neu)}; Helfer {ver}, Stand {str(sha or 'main')[:7]})", flush=True)
+    return ver
+
+
+def ki_helfer_platte_version(ordner=None):
+    """Version der Helfer-Dateien auf der Platte — nur wenn alle KI_HELFER_DATEIEN da sind und ki_helfer.py --autostart kennt."""
+    ordner = ordner or KI_HELFER_ORDNER
+    try:
+        satz = {}
+        for f in KI_HELFER_DATEIEN:
+            with open(os.path.join(ordner, f), "rb") as fh:
+                satz[f] = fh.read()
+    except OSError:
+        return None
+    return None if ki_helfer_satz_pruefen(satz) else ki_helfer_version_aus(satz["helfer_kern.py"])
+
+
+def _ki_helfer_ende_schreiben(was, ordner=None):
+    try:
+        with open(os.path.join(ordner or KI_HELFER_ORDNER, KI_HELFER_ENDE), "w", encoding="utf-8") as f:
+            f.write(was + "\n")
+        KI_HELFER["ende"] = was
+    except OSError as e:
+        print(f"[ki-helfer] {KI_HELFER_ENDE} nicht schreibbar ({e})", flush=True)
+
+
+def _ki_helfer_starten():
+    """pythonw ki_helfer.py --autostart im Helfer-Ordner, ohne Konsole, losgelöst vom Panel (überlebt ein Panel-Update)."""
+    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    exe = pyw if os.path.exists(pyw) else sys.executable
+    try:
+        os.remove(os.path.join(KI_HELFER_ORDNER, KI_HELFER_ENDE))
+    except OSError:
+        pass
+    fl = 0x00000008 | 0x00000200 | 0x08000000        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+    return subprocess.Popen([exe, os.path.join(KI_HELFER_ORDNER, "ki_helfer.py"), "--autostart"], cwd=KI_HELFER_ORDNER, creationflags=fl,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+
+
+def ki_helfer_herz():
+    """(4) Feld für /code/tab-stand: „version|zustand|grund“ — nur bei lokal an (sonst None = bitgleich: kein Feld)."""
+    if not KI_HELFER.get("lokal_an"):
+        return None
+    st = ki_helfer_status_lesen() or {}
+    return "|".join((str(st.get("version") or "-")[:12], str(st.get("zustand") or KI_HELFER.get("zustand") or "-")[:60],
+                     str(KI_HELFER.get("grund") or "")[:100]))
+
+
+def ki_helfer_backend_merken(stand, jetzt=None):
+    """Aus einer /code/tab-stand-Antwort ki_helfer_pc übernehmen (nur echte bool; fehlt → nichts ändern)."""
+    if isinstance(stand, dict) and isinstance(stand.get("ki_helfer_pc"), bool):
+        KI_HELFER.update(backend=stand["ki_helfer_pc"], backend_at=jetzt or time.time())
+
+
+def ki_helfer_takt(jetzt=None):
+    """Ein Durchgang des Wächters (auf Windows alle 45–90 s). Ohne lokalen Schalter: eine Datei lesen, sonst nichts."""
+    jetzt = jetzt or time.time()
+    lokal = ki_helfer_lokal_an(_ki_helfer_json(os.path.join(KI_HELFER_ORDNER, KI_HELFER_CONFIG)))
+    KI_HELFER["lokal_an"] = lokal
+    status = ki_helfer_status_lesen(jetzt, max_alter_s=None)           # nur zusammen mit dem Mutex (läuft) ausgewertet
+    laeuft = _ki_helfer_laeuft()
+    p = KI_HELFER.get("proc")
+    if p is not None and p.poll() is not None:                       # unser Prozess ist zu Ende: geplant (ende) oder Fehlschlag
+        geplant = KI_HELFER.get("ende") in ("stopp", "neustart") or ki_helfer_stopp_da()
+        lang = jetzt - float(KI_HELFER.get("start_at") or jetzt) > 3600
+        KI_HELFER["fehl_n"] = 0 if (geplant or lang) else KI_HELFER["fehl_n"] + 1
+        KI_HELFER["naechster"] = jetzt if KI_HELFER.get("ende") == "neustart" else jetzt + ki_helfer_abstand(KI_HELFER["fehl_n"])
+        print(f"[ki-helfer] Helfer beendet (Code {p.returncode}, {'geplant' if geplant else 'unerwartet, Fehlschlag ' + str(KI_HELFER['fehl_n'])})", flush=True)
+        KI_HELFER.update(proc=None, ende="")
+    if not lokal and not (laeuft and (status or {}).get("autostart") is True):
+        KI_HELFER.update(zustand="aus", grund="lokal aus")
+        return "nichts", "lokal aus"
+    if lokal and jetzt - float(KI_HELFER.get("backend_at") or 0) > KI_HELFER_BACKEND_ALT_S / 2:
+        pc = pc_id_lesen()
+        if pc:
+            ki_helfer_backend_merken(_tab_stand_holen(pc, ""), jetzt)
+    ver = KI_HELFER.get("datei_version")
+    if lokal and KI_HELFER.get("backend") is True:
+        ver = ki_helfer_sync(repo_sha())
+    elif lokal:
+        ver = ki_helfer_platte_version()
+    KI_HELFER["datei_version"] = ver
+    alter = jetzt - KI_HELFER["backend_at"] if KI_HELFER.get("backend_at") else None
+    aktion, grund = ki_helfer_entscheiden(lokal, KI_HELFER.get("backend"), alter, ki_helfer_kb2_ok(), _ki_helfer_sitzung_ok(), ki_helfer_stopp_da(),
+                                          laeuft, status, ver, jetzt, KI_HELFER.get("naechster", 0.0), KI_HELFER.get("starts"))
+    if grund != KI_HELFER.get("grund"):
+        print(f"[ki-helfer] {aktion}: {grund or 'Start'}", flush=True)
+    KI_HELFER.update(grund=grund, zustand=(status or {}).get("zustand") or ("läuft" if laeuft else "aus"))
+    if aktion == "starten":
+        try:
+            KI_HELFER.update(proc=_ki_helfer_starten(), start_at=jetzt, ende="")
+            KI_HELFER["starts"] = [s for s in KI_HELFER["starts"] if jetzt - s < 3600] + [jetzt]
+        except Exception as e:
+            KI_HELFER["fehl_n"] += 1
+            KI_HELFER["naechster"] = jetzt + ki_helfer_abstand(KI_HELFER["fehl_n"])
+            print(f"[ki-helfer] Start fehlgeschlagen ({type(e).__name__}: {e})", flush=True)
+    elif aktion in ("stoppen", "neustart") and KI_HELFER.get("ende") != ("stopp" if aktion == "stoppen" else "neustart"):
+        _ki_helfer_ende_schreiben("stopp" if aktion == "stoppen" else "neustart")
+    return aktion, grund
+
+
+def _ki_helfer_waechter():
+    if os.name != "nt":
+        return
+    time.sleep(random.uniform(60, 120))                              # Panel erst hochkommen lassen
+    while True:
+        try:
+            ki_helfer_takt()
+        except Exception as e:
+            print(f"[ki-helfer] Wächter: {type(e).__name__}: {e}", flush=True)
+        time.sleep(random.uniform(*KI_HELFER_TAKT_S))
 
 
 def _tab_neulade_waechter():
@@ -10735,6 +11066,7 @@ def main():
     threading.Thread(target=_build_angleich_waechter, daemon=True).start()   # MU1 (10.11.2026): MT5-Build ohne UAC angleichen
     # Tab selbst neu laden (16.10.2026) — Details bei _tab_neulade_waechter
     threading.Thread(target=_tab_neulade_waechter, daemon=True).start()
+    threading.Thread(target=_ki_helfer_waechter, daemon=True).start()   # KE1 (02.12.2026): Helfer-Sync + Autostart, Standard aus
     threading.Thread(target=_tages_neustart_waechter, daemon=True).start()   # DR1 (05.11.2026): täglicher Neustart je PC, Standard aus
     threading.Thread(target=_scharf_wache, daemon=True).start()   # Schließ-Wache (02.11.2026, s. SCHLIESSEN AUF DEM PC)
     threading.Thread(target=_ea_frost_waechter, daemon=True).start()   # F2 (30.10.2026): EA-Selbstheilung ohne Knopf

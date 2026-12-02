@@ -50,7 +50,8 @@ check('!= "prophos-agent":   # der Lotse-Agent schickt keine Spur' in APP, "der 
 
 # Panel
 urls = []
-ns = {"TAB_NL": {"ergebnis": "", "ergebnis_at": 0.0}, "json": json, "code_holen": lambda u, timeout=0: (urls.append(u), b'{"ok": true}')[1]}
+ns = {"TAB_NL": {"ergebnis": "", "ergebnis_at": 0.0}, "json": json, "code_holen": lambda u, timeout=0: (urls.append(u), b'{"ok": true}')[1],
+      "ki_helfer_herz": lambda: None, "ki_helfer_backend_merken": lambda st: None}   # KE1: ohne Helfer-Autostart (Standard aus)
 py_fn("mt5-copier/panel.py", "_tab_stand_holen", ns)
 ns["_tab_stand_holen"]("pc-a", "")
 check(urls[-1] == "/code/tab-stand/pc-a", "ohne Spur und Ergebnis bleibt der Aufruf wie vorher")

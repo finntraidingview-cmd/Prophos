@@ -27,6 +27,11 @@ import helfer_kern as K  # noqa: E402
 
 BACKEND = "https://web-production-bec81.up.railway.app"
 STOP_DATEI = "KI-HELFER-STOP.txt"
+# KE1 (02.12.2026): Panel-Autostart. Panel → Helfer: ENDE_DATEI „stopp“ (sofort, wie Not-Aus) | „neustart“ (erst nach zwei leeren Takten);
+# Helfer → Panel: STATUS_DATEI {version, pid, zustand, at, leer, autostart}. Beide nur im Helfer-Ordner, ohne Zugangsdaten.
+ENDE_DATEI = "ki_helfer_ende.txt"
+STATUS_DATEI = "ki_helfer_status.json"
+STATUS_TAKT_S = 5.0
 LOG_DATEI = "ki_helfer.log"
 LOG_MAX = 2 * 1024 * 1024
 
@@ -342,6 +347,34 @@ class Helfer:
         self._puls_bis = 0.0
         self._browser_stand = None
         self.schritte = 0
+        self.autostart = False      # KE1: vom Panel gestartet (--autostart) — nur solche Helfer stoppt/erneuert das Panel
+        self._leer_n = 0            # KE1: Takte hintereinander ohne Schritt (Neustart nur im Leerlauf)
+        self._status_at = 0.0
+
+    def _ende_lesen(self):
+        """KE1: Wunsch des Panels aus ENDE_DATEI → 'stopp' | 'neustart' | ''."""
+        try:
+            with open(os.path.join(self.ordner, ENDE_DATEI), "r", encoding="utf-8") as f:
+                w = f.read().strip().lower()
+            return w if w in ("stopp", "neustart") else ""
+        except OSError:
+            return ""
+
+    def status_schreiben(self, jetzt=None):
+        """KE1: Zustand für das Panel (Herzschlag /admin/ki/status, Neustart nur im Leerlauf). Höchstens alle STATUS_TAKT_S; Fehler egal."""
+        jetzt = jetzt or self.uhr()
+        if jetzt - self._status_at < STATUS_TAKT_S:
+            return
+        self._status_at = jetzt
+        d = {"version": K.VERSION, "pid": os.getpid(), "zustand": str(self.status)[:80], "at": time.time(), "leer": self._leer_n >= 2,
+             "autostart": self.autostart is True}
+        try:
+            ziel = os.path.join(self.ordner, STATUS_DATEI)
+            with open(ziel + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(ziel + ".tmp", ziel)
+        except OSError:
+            pass
 
     # Zustand
     def _status(self, zustand, auftrag=None, grund=None):
@@ -357,6 +390,8 @@ class Helfer:
     def not_aus(self):
         if self.io.not_aus():
             return "Not-Aus-Taste"
+        if self._ende_lesen() == "stopp":
+            return "Panel: Stopp (Backend oder lokal ausgeschaltet)"
         try:
             if self.io.wache_tot():
                 return "Eingabe-Haken von Windows abgehängt — Mensch-Erkennung und Not-Aus-Taste fehlen, Helfer stoppt (neu starten)"
@@ -841,7 +876,22 @@ class Helfer:
             self.stop_grund = g
             self._loslassen()
             self._status("aus", grund=g)
+            if g == "Not-Aus-Taste":                                    # KE1: Not-Aus hält auch den Autostart aus (bis ein Mensch die Datei löscht)
+                try:
+                    with open(os.path.join(self.ordner, STOP_DATEI), "w", encoding="utf-8") as f:
+                        f.write("Not-Aus-Taste\n")
+                except OSError:
+                    pass
+            self._status_at = 0.0
+            self.status_schreiben()
             return None
+        if self._leer_n >= 2 and self._ende_lesen() == "neustart":     # KE1: neue Version — nur im Leerlauf, nie mitten in einer Schrittfolge
+            self.stop_grund = "Panel: neue Version — Neustart im Leerlauf"
+            self._status("aus", grund=self.stop_grund)
+            self._status_at = 0.0
+            self.status_schreiben()
+            return None
+        self.status_schreiben()
         self.bild = self.io.bildschirm()
         try:
             antwort = self.netz.post("/ki/helfer/abholen", {"pc_id": self.pc_id, "helfer_version": K.VERSION,
@@ -854,6 +904,7 @@ class Helfer:
         self._frei_merken(antwort)
         self._browser_loggen()
         schritt = (antwort or {}).get("schritt")
+        self._leer_n = 0 if schritt else self._leer_n + 1
         if not self.frei:
             self._status("gesperrt", grund=self.frei_grund)
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
@@ -1045,6 +1096,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Prophos KI-Helfer (Version 0)")
     ap.add_argument("--backend", help="nur für die lokale Attrappe, z. B. http://127.0.0.1:8799")
     ap.add_argument("--ohne-fenster", action="store_true")
+    ap.add_argument("--autostart", action="store_true", help="vom Panel gestartet (KE1) — nur solche Helfer stoppt/erneuert das Panel")
     a = ap.parse_args(argv)
     log = Log(HIER)
     cfg = cfg_lesen(HIER)
@@ -1054,10 +1106,14 @@ def main(argv=None):
     if einzeln_sicher() is None:
         log("Es läuft schon ein KI-Helfer auf diesem PC — dieser endet.")
         return 3
-    try:
-        os.remove(os.path.join(HIER, STOP_DATEI))                       # alter Stopp vom letzten Mal
-    except OSError:
-        pass
+    if a.autostart and os.path.exists(os.path.join(HIER, STOP_DATEI)):
+        log("Autostart, aber Stopp-Datei liegt — bleibt aus (Datei löschen = wieder an).")   # KE1: lokaler Stopp hält den Autostart aus
+        return 5
+    for f in ((STOP_DATEI,) if not a.autostart else ()) + (ENDE_DATEI,):  # alter Stopp vom letzten Mal (von Hand) / alter Panel-Wunsch
+        try:
+            os.remove(os.path.join(HIER, f))
+        except OSError:
+            pass
     try:
         pc, tok = zugang_lesen(cfg["mt5_ordner"])
     except ValueError as e:
@@ -1066,6 +1122,7 @@ def main(argv=None):
     io = WindowsIO(cfg["mt5_ordner"])
     netz = Netz(a.backend or cfg["backend"], tok)
     h = Helfer(io, netz, pc, cfg, log, HIER)
+    h.autostart = bool(a.autostart)
     log(f"KI-Helfer {K.VERSION} startet · PC {pc} · DPI {io.dpi} · Bildschirm {io.bildschirm()} · erlaubt: {', '.join(cfg['erlaubte_aktionen'])} · Browser: {', '.join(cfg['erlaubte_browser'])}"
         + (f" ({cfg['browser_hinweis']})" if cfg.get("browser_hinweis") else ""))
     faden = threading.Thread(target=h.lauf, name="helfer", daemon=True)

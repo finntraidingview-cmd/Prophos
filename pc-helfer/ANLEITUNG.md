@@ -99,6 +99,33 @@ Ohne Aufsicht darf der Helfer erst laufen, wenn der gegenseitige Ausschluss mit 
 
 Es gibt noch **keinen Autostart**. Nach einem Neustart des PCs läuft der Helfer nicht, bis du ihn wieder startest.
 
+## 3b. Ohne Lotse: das Panel holt, startet und hält den Helfer (KE1, ab Helfer 0.9.2)
+
+Standard ist **aus**. Ohne die Schritte unten verhält sich der PC genau wie vorher.
+
+**Einschalten.** Alle drei Bedingungen müssen gelten:
+1. **Am PC:** Im Ordner `C:\mt5-copier\pc-helfer` die Datei `ki_helfer_config.json` anlegen (oder ergänzen) mit `"autostart": true`.
+   - Beispiel: `{"autostart": true}`
+   - Prophos schreibt diese Datei nie.
+2. **In Prophos:** Der PC steht in der KI-Einstellung unter `pcs`.
+3. **Panel:** Das Panel hat den KB2-Vorrang. Ohne KB2 startet nichts.
+
+**Was dann passiert.** Das Panel holt die vier Code-Dateien `helfer_kern.py`, `windows_io.py`, `schnappschuss.py` und `ki_helfer.py` über denselben Weg wie `order_bot.py`.
+- Es übernimmt nur einen ganzen, fehlerfreien Satz.
+- `ki_helfer_config.json` (mit Befehls- und Setup-Liste) und das Log fasst es nie an.
+- Dann startet es den Helfer ohne Konsole. Oben rechts erscheint das kleine Statusfenster.
+- Es läuft immer höchstens ein Helfer.
+- Stirbt er, kommt er mit wachsendem, gestreutem Abstand wieder, höchstens 4-mal je Stunde.
+- Gibt es eine neue Helfer-Version, endet der alte erst, wenn er zwei Takte hintereinander nichts zu tun hatte. Danach startet der neue.
+
+**Ausschalten.** Jeder dieser Wege genügt:
+- **Lokal:** Statusfenster schließen, Pause/F12 dreimal drücken oder `KI-HELFER-STOP.txt` in den Ordner bzw. auf den Schreibtisch legen.
+  - Der Helfer bleibt aus, bis jemand die Datei löscht.
+  - Alternativ `"autostart": true` aus der Datei nehmen.
+- **Prophos:** PC aus `pcs` nehmen. Der Helfer endet nach wenigen Minuten (meist 1–3, höchstens etwa 7).
+
+**Von Hand gestartete Helfer** (z. B. Proben mit `start-ki-helfer.bat`) fasst das Panel nie an.
+
 ## 4. Sofort stoppen (Not-Aus)
 
 Jeder dieser Wege stoppt den Helfer sofort und lässt eine gedrückte Maustaste los:

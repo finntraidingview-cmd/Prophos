@@ -23735,7 +23735,7 @@ def _pc_feed_besitzer(pc):
 # rueckbau-pc.ps1, diagnose.ps1, agent/<datei>, foto/<datei> (je eine Ebene). NIE mac/ (Mac-Seite), acl.hujson (Tailnet-Regeln), ANLEITUNG.md,
 # foto/mac/ — die gehören nicht auf PCs. Geprüft: keine Geheimnisse in diesen Dateien (Tailscale-Key fragt setup-pc.ps1 per Read-Host ab).
 _CODE_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}"
-CODE_PFAD_MUSTER = re.compile(r"^(app\.py|prophos\.html|sw\.js|requirements\.txt|(?:mt5-copier|tv-reader)/" + _CODE_NAME
+CODE_PFAD_MUSTER = re.compile(r"^(app\.py|prophos\.html|sw\.js|requirements\.txt|(?:mt5-copier|tv-reader|pc-helfer)/" + _CODE_NAME
                               + r"|pc-fernzugriff/(?:setup-pc\.ps1|rueckbau-pc\.ps1|diagnose\.ps1|(?:agent|foto)/" + _CODE_NAME + r"))$")
 _CODE_WURZEL = os.path.dirname(os.path.abspath(__file__))
 
@@ -23810,6 +23810,33 @@ KI_NACH_ENDE_S = 300                # Trade eben beendet (ended_at) → End-Lesu
 KI_FREI_CACHE_S = 4.0               # Sperre je PC so lange gemerkt (Helfer fragt alle paar Sekunden; die Sperre bleibt trotzdem bei jedem Ruf aktuell genug)
 _ki_frei_cache = {}                 # pc_id → (bis, (frei, grund, frei_bis))
 _ki_helfer = {}                     # pc_id → {version, bildschirm, at, uid} — nur Anzeige (GET /admin/ki/auftraege)
+_ki_helfer_panel = {}               # KE1: pc_id → {version, zustand, grund, at} — Herzschlag des Panel-Autostarts (/code/tab-stand ?ki_helfer=), nur Anzeige
+_ki_pcs_cache = {"bis": 0.0, "pcs": None}
+KI_PCS_CACHE_S = 60.0
+
+
+def ki_helfer_pc_feld(pc, laden=None, jetzt=None):
+    """KE1 (Feld ki_helfer_pc am Tab-Stand): steht der PC in ki_einstellung.pcs? → True/False; nicht lesbar → None (das Panel ändert dann nichts).
+    60 s Zwischenspeicher (das Panel fragt je Minute)."""
+    jetzt = jetzt or time.time()
+    if _ki_pcs_cache["pcs"] is None or jetzt >= _ki_pcs_cache["bis"]:
+        try:
+            if ki_speicher is None:
+                raise RuntimeError("ki_speicher fehlt")
+            pcs = ki_speicher.einstellung_norm((laden or _ki_einstellung_roh)())["pcs"]
+            _ki_pcs_cache.update(pcs=list(pcs), bis=jetzt + KI_PCS_CACHE_S)
+        except Exception:
+            _ki_pcs_cache.update(pcs=None, bis=0.0)
+            return None
+    return pc in _ki_pcs_cache["pcs"]
+
+
+def ki_helfer_herz_lesen(roh, jetzt=None):
+    """REIN (testbar): ?ki_helfer=version|zustand|grund → {version, zustand, grund, at} oder None."""
+    if not isinstance(roh, str) or not roh.strip():
+        return None
+    teile = (roh.strip()[:240].split("|") + ["", "", ""])[:3]
+    return {"version": teile[0][:12] or None, "zustand": teile[1][:60], "grund": teile[2][:100], "at": jetzt or time.time()}
 
 
 def _ki_einstellung_roh():
@@ -24452,6 +24479,7 @@ def admin_ki_status():
                 zl = None
             name = (namen.get(pc) or {}).get("name")
             out.append({"pc_id": pc, "pc_name": f"PC von {name}" if name else pc, "helfer": {"at": h.get("at"), "version": h.get("version"), "bildschirm": h.get("bildschirm")} if h else None,
+                        "helfer_panel": _ki_helfer_panel.get(pc),   # KE1: Autostart-Herzschlag {version, zustand, grund, at} | null
                         "frei": bool(frei), "grund": grund, "frei_bis": bis, "letzter_code": code,
                         # KC2 (Oberfläche): Zonen lokal (letzte Helfer-Meldung) · Backend (Admin je PC) · wirksam (Schnitt — nur das nutzt der Kopf)
                         "zonen": {"lokal": zl, "backend": ki_speicher.zonen_backend(einst, pc),
@@ -27986,7 +28014,11 @@ def code_tab_stand(pc):
         tn = pc_neustart_sicht((_puls_heim_regel() or {}).get("pc_neustart"), pc, jetzt, _pc_neustart_laden(uids, sig, jetzt, pc))
     except Exception as e:
         tn = {"an": False, "grund": f"nicht lesbar ({type(e).__name__})"}
+    kh = ki_helfer_herz_lesen(request.args.get("ki_helfer"))   # KE1: Herzschlag des Helfer-Autostarts (nur Panels mit lokalem Schalter schicken ihn)
+    if kh:
+        _ki_helfer_panel[pc] = kh
     return jsonify({"ok": True, "origin": origin, "tab_build": r0.get("tab_build"), "tab_gleich": r0.get("tab_gleich"),
+                    "ki_helfer_pc": ki_helfer_pc_feld(pc),   # KE1: Panel startet den Helfer nur bei true (und lokalem Schalter + KB2)
                     "tab_bw": r0.get("tab_bw"), "tab_at": r0.get("updated_at"), "riegel": riegel, "echo_logins": echo_logins,
                     "tages_neustart": tn, "offen_n": offen_n,
                     "next_start_um": tab_stand_next_starts(plaene, jetzt),   # F-B (11.11.2026): Panel prüft den Tab 2–3 min vor jedem Start
