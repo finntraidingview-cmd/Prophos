@@ -65859,7 +65859,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2419'
+  const OS_TAB_BUILD = '2026-09-22.2420'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92079,10 +92079,11 @@
       else if(bericht) kopf.push(`<div class="kia-bericht"><div class="l">Kurzbericht</div>${kiaEsc(bericht)}${a.merkzettel && a.merkzettel.stelle ? `<div class="kia-hint">Merkzettel: ${kiaEsc(a.merkzettel.stelle)}</div>` : ''}</div>`)
       else if(a.status === 'laeuft' || a.status === 'offen') kopf.push(`<div class="kia-bericht"><div class="l">Kurzbericht</div><span style="color:var(--sub)">${a.status === 'offen' ? 'Wartet, bis die KI dran ist.' : 'Kommt am Ende des Auftrags.'}</span></div>`)
       // KC4 (KF1): Befund von Atlas {gesehen, ursache, art, sicherheit} — fremde Daten, nur escaped
+      const BEFUND_ART = { code: 'Fehler im Code', einstellung: 'Einstellung', handgriff: 'Handgriff am PC', firma: 'Seite der Firma', unklar: 'unklar' }
       const bf = erg.befund && typeof erg.befund === 'object' ? erg.befund : null
-      if(bf && (bf.gesehen || bf.ursache || bf.art || bf.sicherheit != null)){
+      if(bf && (bf.gesehen || bf.ursache || bf.vorschlag || bf.art || bf.sicherheit != null)){
         const zeile = (k, v) => v == null || v === '' ? '' : `<span class="k">${k}</span><span class="v">${kiaEsc(typeof v === 'number' ? Math.round(v * 100) + ' %' : v)}</span>`
-        kopf.push(`<div class="kia-befund"><div class="l">Befund von Atlas</div>${zeile('Gesehen', bf.gesehen)}${zeile('Ursache', bf.ursache)}${zeile('Art', bf.art)}${zeile('Sicherheit', bf.sicherheit)}</div>`)
+        kopf.push(`<div class="kia-befund"><div class="l">Befund von Atlas</div>${zeile('Gesehen', bf.gesehen)}${zeile('Ursache', bf.ursache)}${zeile('Vorschlag', bf.vorschlag)}${zeile('Art', BEFUND_ART[bf.art] || bf.art)}${zeile('Sicherheit', bf.sicherheit)}</div>`)
       }
       let jetzt = ''
       if(a.status === 'laeuft'){
