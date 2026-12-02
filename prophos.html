@@ -3793,7 +3793,9 @@
   #af-view .af-z.is-warten > .type-badge,#af-view .af-z.is-arch > .type-badge{opacity:.55}
   /* AK1 „Zu kündigen“ je ID (02.12.2026): geblowte Challenges von Abo-Firmen bleiben auch ohne den Archiv-Schalter stehen, bis „✓ gekündigt“ —
      Zwischenzeile im Raster, Timer in der Balance-Spalte, Knopf in der Status-Spalte */
-  #af-view .af-ak1-kopf{padding:9px 0 3px;border-top:1px solid var(--border-soft);font-size:10.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--warn-ink, #b45309)}
+  /* AK2 (02.12.2026): Kopf wie im Radar — „Abo kündigen · n“ normal geschrieben, Zähler rechts */
+  #af-view .af-ak1-kopf{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:10px 0 2px;border-top:1px solid var(--border-soft);font-size:14px;font-weight:650;color:var(--ink)}
+  #af-view .af-z.is-kuend .ak1-t{flex-wrap:wrap;row-gap:2px}
   #af-view .af-z.is-kuend .af-z-bal{font-weight:400}
   #af-view .af-z.is-kuend .ak1-t{justify-content:flex-end;gap:6px} #af-view .af-z.is-kuend .ak1-t b{min-width:0;font-size:12.5px}
   #af-view .af-ak1-marke{display:inline-block;margin-left:8px;padding:1px 6px;border-radius:4px;background:var(--warn-bg, #FFFBEB);color:var(--warn-ink, #b45309);font-size:10px;font-weight:700;letter-spacing:.03em;white-space:nowrap}
@@ -6572,11 +6574,21 @@
      bleiben in „Erledigt“ stehen, bis „✓ gekündigt“ — amber wie Rest von Hand (von Hand noch etwas zu tun). Eigenes Raster: Konto · Kauf/Frist · Timer · Knopf. */
   #dashboard-view .wdl-tab-sek-kuendigen{--wdl-sek:#B45309}
   #dashboard-view .wdl-tab-ak1 .wdl-z{grid-template-columns:minmax(130px,1fr) 80px minmax(150px,250px) max-content;grid-template-areas:"wer kauf timer mi";column-gap:12px;cursor:default}
-  /* AK2 (02.12.2026): Spalten „Gekauft“ (Datum) · „Vor“ (N Tagen, Farbe = Frist), darunter eine kleine Erklärzeile */
-  #dashboard-view .wdl-tab-ak1 .wdl-ak1-erkl{padding:2px 12px 6px;font-size:11.5px;color:var(--sub);line-height:1.35}
-  #af-view .af-ak1-erkl{padding:0 0 6px;font-size:11.5px;color:var(--sub);line-height:1.35}
-  .ak1-t .ak1-noch{font-size:11px;color:var(--sub);white-space:nowrap}
-  .ak1-t.is-knapp .ak1-noch{color:var(--warn-ink, #b45309)}
+  /* AK2 (02.12.2026, Finn: „voll schlecht beschriftet … cleaner“): Titel „Abo kündigen · n“ mit Zählern rechts, EIN Satz in Lesegröße, Spaltenköpfe
+     „Konto · Gekauft am · Kündigen bis“ im selben Raster wie die Zeilen; „Kündigen bis“ rot + „überfällig“ bzw. amber + „bald“ */
+  #dashboard-view .wdl-tab-ak1 .wdl-ak1-titel{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:10px 12px 2px}
+  #dashboard-view .wdl-tab-ak1 .wdl-ak1-titel b{font-size:14px;font-weight:650;color:var(--ink)}
+  .wdl-ak1-zaehler,.af-ak1-zaehler{font-size:12px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums}
+  #dashboard-view .wdl-tab-ak1 .wdl-ak1-erkl{padding:2px 12px 8px;font-size:13px;color:var(--ink-2, var(--sub));line-height:1.45}
+  #dashboard-view .wdl-tab-ak1 .wdl-z-kopf{font-size:12px;font-weight:600;color:var(--sub)}
+  #dashboard-view .wdl-tab-ak1 .wdl-z-kopf .wdl-z-wer{color:var(--sub)}
+  #dashboard-view .wdl-tab-ak1 .wdl-z:not(.wdl-z-kopf){min-height:46px}
+  #af-view .af-ak1-erkl{padding:0 0 8px;font-size:13px;color:var(--ink-2, var(--sub));line-height:1.45}
+  .ak1-t .ak1-marke{display:inline-block;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+  .ak1-t.is-rot .ak1-marke{background:color-mix(in srgb, var(--danger) 12%, transparent);color:var(--danger-ink, #b91c1c)}
+  .ak1-t.is-knapp .ak1-marke{background:var(--warn-bg, #FFFBEB);color:var(--warn-ink, #b45309)}
+  .ak1-t .ak1-lbl{font-size:11px;color:var(--sub);white-space:nowrap}
+  .ak1-t .ak1-kauf{color:var(--ink);white-space:nowrap;margin-right:4px}
   #dashboard-view .wdl-tab-ak1 .wdl-z-kopf .wdl-z-mi{min-width:92px}   /* Kopf ohne Knopf: Spalte so breit wie „✓ gekündigt“, sonst stünden Kopf und Zeilen versetzt */
   #dashboard-view .wdl-tab-ak1 .wdl-ak1-kauf{grid-area:kauf;color:var(--sub)}
   #dashboard-view .wdl-tab-ak1 .wdl-ak1-timer{grid-area:timer;min-width:0}
@@ -6584,16 +6596,16 @@
   #dashboard-view .wdl-tab-ak1 .wdl-z.is-ak1-rot{box-shadow:inset 3px 0 0 var(--danger-ink, #b91c1c)}
   /* Timer (Radar + Accounts): Zahl + schmaler Balken über die Frist, ≤ 5 Tage amber, abgelaufen rot mit „seit n T“ */
   .ak1-t{display:flex;align-items:center;gap:10px;min-width:0;font-variant-numeric:tabular-nums}
-  .ak1-t b{min-width:92px;font-weight:600;color:var(--ink);white-space:nowrap}
+  .ak1-t b{min-width:0;font-weight:600;color:var(--ink);white-space:nowrap}
   .ak1-t i{flex:1;height:5px;border-radius:3px;background:var(--border-soft);overflow:hidden;display:block}
   .ak1-t i u{display:block;height:100%;background:var(--sub-2);border-radius:3px}
   .ak1-t.is-knapp b{color:var(--warn-ink, #b45309)} .ak1-t.is-knapp i u{background:#d97706}
   .ak1-t.is-rot b{color:var(--danger-ink, #b91c1c)}
   .ak1-t .ak1-seit{display:inline-block;padding:1px 6px;border-radius:4px;background:color-mix(in srgb, var(--danger) 12%, transparent);color:var(--danger-ink, #b91c1c);font-size:10px;font-weight:700;letter-spacing:.03em;white-space:nowrap}
   @media (max-width: 767px){
-    /* AK2: am Handy Kaufdatum und „vor N Tagen“ in der zweiten Zeile nebeneinander; Kopf ohne Spaltennamen */
-    #dashboard-view .wdl-tab-ak1 .wdl-z{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"wer wer mi" "kauf timer timer";row-gap:5px;padding:10px 12px}
-    #dashboard-view .wdl-tab-ak1 .wdl-z-kopf .wdl-ak1-kauf,#dashboard-view .wdl-tab-ak1 .wdl-z-kopf .wdl-ak1-timer{display:none}
+    /* AK2: am Handy „Gekauft am“ und „Kündigen bis“ in der zweiten Zeile nebeneinander; der Kopf zeigt die Spaltennamen im selben Raster darüber */
+    #dashboard-view .wdl-tab-ak1 .wdl-z{grid-template-columns:76px minmax(0,1fr) auto;grid-template-areas:"wer wer mi" "kauf timer timer";row-gap:5px;padding:10px 12px}
+    #dashboard-view .wdl-tab-ak1 .wdl-z-kopf{row-gap:2px;padding-top:6px;padding-bottom:6px}
   }
   /* ÜBERGRUPPEN DEUTLICH (Finn 12.10.2026 am Radar .1458: „sieht alles so ein bisschen gleich aus — man erkennt nicht, wo es läuft,
      wo es wartet"): die 3-px-Oberkante ging neben den Modell-Rändern unter. Jetzt je Abschnitt ein 5-px-Band links in der Akzentfarbe,
@@ -21028,9 +21040,14 @@
         for(const r of g.warten.sort(nach)) k.appendChild(afZeile(r, 'warten'))
       // AK1 „Zu kündigen“ (Finn 01.12.2026, Demo freigegeben 02.12.): geblowte Challenges von Abo-Firmen über dem Archiv, dringendstes oben
       if(g.kuend.length){
-        const kauf = r => String(((window._ak1 && window._ak1.fall(r.id)) || {}).kauf || '')   // AK2: ältester Kauf oben
-        const h = document.createElement('div'); h.className = 'af-ak1-kopf'; h.textContent = `Zu kündigen · ${g.kuend.length}`; k.appendChild(h)
-        const ek = document.createElement('div'); ek.className = 'af-ak1-erkl'; ek.textContent = (window._ak1 && window._ak1.erkl) || ''; k.appendChild(ek)
+        const kauf = r => String(((window._ak1 && window._ak1.fall(r.id)) || {}).frist_am || '')   // AK2: nach „Kündigen bis“, ältestes oben
+        // AK2: derselbe Aufbau wie im Radar — Titel „Abo kündigen · n“ + Zähler, darunter der Satz
+        const A = window._ak1 || {}, fl = g.kuend.map(r => A.fall ? A.fall(r.id) : null).filter(Boolean)
+        const h = document.createElement('div'); h.className = 'af-ak1-kopf'
+        const ht = document.createElement('span'); ht.textContent = `${A.titel || 'Abo kündigen'} · ${g.kuend.length}`; h.appendChild(ht)
+        const hz = document.createElement('span'); hz.className = 'af-ak1-zaehler'; hz.textContent = A.zaehler ? A.zaehler(fl) : ''; h.appendChild(hz)
+        k.appendChild(h)
+        const ek = document.createElement('div'); ek.className = 'af-ak1-erkl'; ek.textContent = A.erkl || ''; k.appendChild(ek)
         for(const r of g.kuend.sort((a, b) => kauf(a).localeCompare(kauf(b)) || nach(a, b))) k.appendChild(afZeile(r, 'kuend'))
       }
       for(const r of g.arch.sort(nach)) k.appendChild(afZeile(r, 'arch'))
@@ -21090,7 +21107,7 @@
         const f = window._ak1.fall(r.id)
         const m = document.createElement('span'); m.className = 'af-ak1-marke'; m.textContent = 'geblowt · Abo läuft'; d.querySelector('.af-z-name').appendChild(m)
         balZ.classList.remove('is-leer'); balZ.innerHTML = window._ak1.timerHtml(f, false)
-        balZ.title = `Kauf ${String(f.kauf || '').split('-').reverse().join('.')} — rot ab ${Number(f.frist_t) || 25} Tagen seit Kauf`
+        balZ.title = `Kündigen bis = Kauf + ${Number(f.frist_t) || 25} Tage · rot = Datum vorbei`
         const b = document.createElement('button'); b.type = 'button'; b.className = 'af-ak1-knopf'; b.textContent = '✓ gekündigt'
         b.title = `Abo bei ${afFirmaVon(r)} gekündigt — das Konto verschwindet endgültig`
         b.addEventListener('click', ev => {
@@ -45746,19 +45763,21 @@
    * und „✓ gekündigt“. Folgt dem Personen-Filter des Radars. Keine Trade-Zeilen: kein Chart-Klick, kein Sammel-Knopf. */
   function ak1RadarZeilen(){
     const A = window._ak1; if(!A) return []
-    // AK2: ältester Kauf oben (= dringendstes oben wie bisher), bei gleichem Tag nach Person
+    // AK2: nach „Kündigen bis“, ältestes oben, bei gleichem Tag nach Person
     return A.faelle().filter(f => !wdl.person || String(f.user_id) === wdl.person)
-      .sort((a, b) => String(a.kauf || '').localeCompare(String(b.kauf || '')) || String(a.person || '').localeCompare(String(b.person || ''), 'de'))
+      .sort((a, b) => String(a.frist_am || '').localeCompare(String(b.frist_am || '')) || String(a.person || '').localeCompare(String(b.person || ''), 'de'))
   }
   function ak1RadarHtml(){
     const zz = ak1RadarZeilen(); if(!zz.length) return ''
     const A = window._ak1
-    const zeile = f => `<div class="wdl-z wdl-z-ak1${Number(f.rest_tage) <= 0 ? ' is-ak1-rot' : ''}" style="--wdl-id:${idFarbe(f.user_id)}">`
+    const zeile = f => `<div class="wdl-z wdl-z-ak1${Number(f.rest_tage) < 0 ? ' is-ak1-rot' : ''}" style="--wdl-id:${idFarbe(f.user_id)}">`
       + `<span class="wdl-z-wer" title="${escapeHtml(String(f.konto || ''))}"><span class="wdl-z-punkt"></span><b>${escapeHtml(String(f.person || '?'))}</b><small>${escapeHtml(A.konto(f))}</small></span>`
       + `<span class="wdl-ak1-kauf" title="Kaufdatum">${A.datum(f.kauf)}</span><span class="wdl-ak1-timer">${A.timerHtml(f, true)}</span>`
       + `<span class="wdl-z-mi"><button type="button" class="btn btn-ghost el-knopf" data-wdl-abo-gekuendigt="${escapeHtml(String(f.konto_id))}" title="Abo bei ${escapeHtml(String(f.firma || ''))} gekündigt — das Konto verschwindet endgültig">✓ gekündigt</button></span></div>`
-    return `<div class="wdl-tab wdl-tab-ak1 wdl-tab-sek-kuendigen"><div class="wdl-z wdl-z-kopf"><span class="wdl-z-wer">Zu kündigen · ${zz.length}</span><span class="wdl-ak1-kauf">Gekauft</span><span class="wdl-ak1-timer">Vor</span><span class="wdl-z-mi"></span></div>`
-      + `<div class="wdl-ak1-erkl">${escapeHtml(A.erkl || '')}</div>${zz.map(zeile).join('')}</div>`
+    // Titel „Abo kündigen · n“ + Zähler rechts, darunter EIN Satz in Lesegröße, dann Spaltenköpfe genau über den Werten (gleiches Raster wie die Zeilen)
+    return `<div class="wdl-tab wdl-tab-ak1 wdl-tab-sek-kuendigen"><div class="wdl-ak1-titel"><b>${escapeHtml(A.titel || 'Abo kündigen')} · ${zz.length}</b><span class="wdl-ak1-zaehler">${A.zaehler ? A.zaehler(zz) : ''}</span></div>`
+      + `<div class="wdl-ak1-erkl">${escapeHtml(A.erkl || '')}</div>`
+      + `<div class="wdl-z wdl-z-kopf"><span class="wdl-z-wer">Konto</span><span class="wdl-ak1-kauf">Gekauft am</span><span class="wdl-ak1-timer">Kündigen bis</span><span class="wdl-z-mi"></span></div>${zz.map(zeile).join('')}</div>`
   }
   // VM1: EINE ruhige Zeile unten in „Erledigt“ — „Überprüfen · ohne Lesung seit über 24 h“ mit je Konto Grund; Klick öffnet das Popup (von Hand nachtragen)
   function wdlOhneLesungHtml(arr){
@@ -65160,7 +65179,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2410'
+  const OS_TAB_BUILD = '2026-09-22.2411'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -75759,23 +75778,30 @@
   const ak1Neu = () => { try{ document.dispatchEvent(new CustomEvent('ak1-faelle')) }catch(_){} }
   const ak1Faelle = () => (_fk1.faelle || []).filter(f => f && f.konto_id && f.frist_am && isFinite(Number(f.rest_tage)))
   const ak1Fall = kid => ak1Faelle().find(f => String(f.konto_id) === String(kid)) || null
-  /* AK2 (Finn 02.12.2026 am Radar „Zu kündigen · 45“: „Dieses ‚seit‘ oder ‚kündigen bis‘ verstehe ich nicht ganz. Ich möchte hier das Kaufdatum sehen und
-   * dann, seit wie vielen Tagen die gekauft wurden.“): je Zeile Kaufdatum + „vor N Tagen“ (Tage seit Kauf = Frist − rest_tage, Dubai-Tag wie das Backend).
-   * Die Frist bleibt nur als Farbe: bis zur Frist ruhig, ≤ 5 Tage davor amber, mit kleinem Zusatz „noch N T“; ab der Frist (25 Tage) rot ohne Zusatz. */
-  // REIN RECHNEND: Zeile → { text „58 Tagen“, alter, zusatz „noch N T“ | '', ton '' | 'knapp' | 'rot' }
+  /* AK2 (Finn 02.12.2026 am Radar „Zu kündigen · 45“: „Eine Spalte soll das Datum sein, an dem sie gekauft wurden. Dann soll eine Spalte das Datum sein,
+   * an dem sie gekündigt werden. Was heißt dieses ‚seit‘ hier? Das verstehe ich nicht.“): je Zeile genau zwei Daten — „Gekauft am“ und „Kündigen bis“
+   * (= frist_am, Kauf + 25 Tage) — ohne „seit“, „abgelaufen“ oder Tage-Zähler. Die Frist steckt nur in der Farbe von „Kündigen bis“: vorbei rot,
+   * heute bis in 5 Tagen amber, sonst normal. */
+  // Zusatz (Finn 02.12.2026: „voll schlecht beschriftet … mach's cleaner“): Datum mit Jahr, wenn nicht das laufende Jahr (Dubai); rot zusätzlich „überfällig“, gelb „bald“
+  const ak1Datum = iso => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); if(!m) return '?'
+    let jahr = ''; try{ jahr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }).slice(0, 4) }catch(_){ jahr = String(new Date().getFullYear()) }
+    return m[1] === jahr ? `${m[3]}.${m[2]}.` : `${m[3]}.${m[2]}.${m[1]}`
+  }
+  // REIN RECHNEND: Zeile → { text „TT.MM.“ (Kündigen bis), ton '' | 'knapp' | 'rot', marke '' | 'bald' | 'überfällig' }; rot = Datum vorbei (rest_tage < 0)
   function ak1Timer(f){
-    const rest = Math.round(Number(f && f.rest_tage)), frist = Number(f && f.frist_t) > 0 ? Number(f.frist_t) : 25
-    if(!f || !isFinite(rest)) return { text: '?', alter: null, zusatz: '', ton: '' }
-    const alter = Math.max(0, frist - rest)
-    return { text: `${alter} ${alter === 1 ? 'Tag' : 'Tagen'}`, alter, zusatz: rest > 0 ? `noch ${rest} T` : '', ton: rest <= 0 ? 'rot' : rest <= 5 ? 'knapp' : '' }
+    const rest = Math.round(Number(f && f.rest_tage))
+    if(!f || !isFinite(rest)) return { text: '?', ton: '', marke: '' }
+    const ton = rest < 0 ? 'rot' : rest <= 5 ? 'knapp' : ''
+    return { text: ak1Datum(f.frist_am), ton, marke: ton === 'rot' ? 'überfällig' : ton === 'knapp' ? 'bald' : '' }
   }
-  const ak1Datum = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? `${m[3]}.${m[2]}.` : '?' }
-  // radar = true: nur „N Tagen“ (Spalte „Vor“, Kaufdatum steht in der Spalte davor); false (Accounts): „gekauft TT.MM. · vor N Tagen“ in einer Zelle
+  // radar = true: nur „Kündigen bis“ + Etikett (Kaufdatum steht in der Spalte davor); false (Accounts): beide Daten beschriftet in einer Zelle
   function ak1TimerHtml(f, radar){
-    const t = ak1Timer(f)
-    const kern = radar ? `<b>${t.text}</b>` : `<b>gekauft ${ak1Datum(f && f.kauf)} · vor ${t.text}</b>`
-    return `<span class="ak1-t${t.ton ? ' is-' + t.ton : ''}">${kern}${t.zusatz ? `<span class="ak1-noch">${t.zusatz}</span>` : ''}</span>`
+    const t = ak1Timer(f), b = `<b>${t.text}</b>${t.marke ? `<span class="ak1-marke">${t.marke}</span>` : ''}`
+    return `<span class="ak1-t${t.ton ? ' is-' + t.ton : ''}">${radar ? b : `<span class="ak1-lbl">gekauft am</span><span class="ak1-kauf">${ak1Datum(f && f.kauf)}</span><span class="ak1-lbl">kündigen bis</span>${b}`}</span>`
   }
+  // Zähler für den Titel: „32 überfällig · 13 offen“
+  const ak1Zaehler = liste => { const ue = (liste || []).filter(f => Number(f && f.rest_tage) < 0).length; return `${ue} überfällig · ${(liste || []).length - ue} offen` }
   // Konto kurz wie im Radar: „Topstep 50k …7731" (Größe aus dem Namen „<Größe> <External ID> → <Phase>")
   const ak1Konto = f => { const gr = (/^\s*(\d+(?:[.,]\d+)?\s?k)\b/i.exec(String((f && f.konto) || '')) || [])[1]; return `${(f && f.firma) || '?'}${gr ? ' ' + gr.replace(/\s/g, '') : ''}${f && f.ende4 ? ' …' + f.ende4 : ''}` }
   // ✓ gekündigt → dieselbe Marke wie FK1 (POST, eigene ID oder Admin-Gate am Server); Erfolg: Zeile überall weg. Wirft bei Fehler (Aufrufer setzt den Knopf zurück).
@@ -75788,8 +75814,9 @@
     try{ if(typeof tplSpaeter === 'function') tplSpaeter() }catch(_){}
     ak1Neu()
   }
-  window._ak1 = { faelle: ak1Faelle, fall: ak1Fall, timer: ak1Timer, timerHtml: ak1TimerHtml, konto: ak1Konto, datum: ak1Datum, gekuendigt: ak1Gekuendigt, laden: fk1Laden,
-                  erkl: 'Geblowte Challenges mit laufendem Abo (Topstep, FTMO Futures). Rot = älter als 25 Tage seit Kauf — das Abo hat sich vermutlich schon verlängert.' }
+  window._ak1 = { faelle: ak1Faelle, fall: ak1Fall, timer: ak1Timer, timerHtml: ak1TimerHtml, konto: ak1Konto, datum: ak1Datum, zaehler: ak1Zaehler, gekuendigt: ak1Gekuendigt, laden: fk1Laden,
+                  titel: 'Abo kündigen',
+                  erkl: 'Diese Konten sind geblowt, das Abo läuft aber weiter und kostet jeden Monat. Bei der Firma kündigen, dann hier „✓ gekündigt“ drücken.' }
   /* COUNTDOWN „NACHPLANEN" + „JETZT NEU BERECHNEN" (Finn 09.10.2026 ~01:55 Dubai: „dass hier ein Countdown ist, wann die nächste Botlesung kommt …
    * dass ich auf ‚Jetzt neu berechnen' drücken kann, dann tut er das gleich neu rein"). Zeitpunkt vom Backend (GET /admin/auto-plan info.
    * nachplan_naechster/_art: im Fenster alle 5 min, sonst der erste Takt im nächsten Fenster ab 00:00 dt); Text jede Sekunde neu
