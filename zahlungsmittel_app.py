@@ -691,6 +691,49 @@ def _wallet_txs(z, limit=400):
                                       "order": "ts.desc", "limit": str(limit)}) or []
 
 
+ZM2_SEIT = "2026-12-01"   # ZM2-B: ab hier soll jeder Kauf ein Zahlungsmittel tragen (Finn 02.12.2026)
+ZM2_DECKEL = 500
+
+
+def kauf_ohne_zeile(r, namen):
+    """REIN (Selbsttest, ZM2-B): transactions-Zeile → Eintrag der Liste „Käufe ohne Zahlungsmittel“. art reset, wenn Notiz oder Kontoname „reset“ nennt."""
+    t = (str(r.get("notes") or "") + " " + str(r.get("account_name") or "")).lower()
+    return {"tx_id": str(r.get("id")), "user_id": str(r.get("user_id")), "name": (namen or {}).get(str(r.get("user_id"))) or str(r.get("user_id") or "")[:8],
+            "firma": r.get("account_firm") or "", "konto": r.get("account_name") or "", "betrag": K._num(r.get("amount")),
+            "waehrung": str(r.get("currency") or "EUR").upper(), "am": str(r.get("occurred_at") or "")[:10], "art": "reset" if "reset" in t else "kauf"}
+
+
+def kauf_ids_pruefen(roh):
+    """REIN (Selbsttest, ZM2-B): tx_ids → (Liste eindeutiger uuids, None) | (None, Fehler). 1–ZM2_DECKEL Stück, alle gültig."""
+    if not isinstance(roh, list) or not roh:
+        return None, "tx_ids fehlt"
+    ids = []
+    for x in roh:
+        u = K._uuid(x)
+        if not u:
+            return None, "tx_ids: ungültige ID"
+        if u not in ids:
+            ids.append(u)
+    if len(ids) > ZM2_DECKEL:
+        return None, f"höchstens {ZM2_DECKEL} Buchungen je Aufruf"
+    return ids, None
+
+
+def kauf_zuordnen_pruefen(rows, ids, uid, zid, ueberschreiben):
+    """REIN (Selbsttest, ZM2-B): alles-oder-nichts-Prüfung vor dem Zuordnen → (None, None) | (HTTP-Code, Grund)."""
+    je = {str(r.get("id")): r for r in rows or ()}
+    if any(i not in je for i in ids):
+        return 404, "Buchung nicht gefunden"
+    if any(je[i].get("kind") != "account_purchase" for i in ids):
+        return 400, "nur Kauf-Buchungen (Konto-Kauf/Reset) — nichts geändert"
+    if any(str(je[i].get("user_id")) != str(uid) for i in ids):
+        return 403, "Buchung einer anderen ID — nichts geändert"
+    schon = [i for i in ids if je[i].get("zahlungsmittel_id") and str(je[i]["zahlungsmittel_id"]) != str(zid)]
+    if schon and not ueberschreiben:
+        return 409, f"{len(schon)} Buchung(en) haben schon ein Zahlungsmittel — mit „überschreiben“ ersetzen; nichts geändert"
+    return None, None
+
+
 def _fehler(wo, e):
     print(f"[zm] ⚠️ {wo}: {type(e).__name__}", flush=True)   # nur der Typ — PostgREST-Fehler können Zeilenwerte tragen
     return jsonify({"ok": False, "error": f"Speichern/Lesen fehlgeschlagen ({type(e).__name__})"}), 502
@@ -1407,6 +1450,82 @@ def registrieren(app, ns, bank_app):
                                                         "waehrung": z.get("waehrung"), "standard": bool(z.get("standard")),
                                                         "payout_eingang": bool(z.get("payout_eingang"))} for z in rows],   # ZM1: Vorbelegung beim „erhalten“
                         "firmen_std": fstd})
+
+    @app.route("/admin/zahlungsmittel/kaeufe-ohne", methods=["GET", "OPTIONS"])
+    def admin_zahlungsmittel_kaeufe_ohne():
+        """ZM2-B (Finn 02.12.2026: jeder Kauf trägt ein Zahlungsmittel, fehlende lassen sich in einem Klick zuordnen): Käufe ohne Zahlungsmittel der IDs EINER
+        Gruppe (?gruppe=, sonst HT bzw. die des Verwalters — Gate/Gruppenwahl genau wie GET /admin/zahlungsmittel ohne user_id) ab ?seit= (Standard ZM2_SEIT).
+        Kauf = kind account_purchase — dieselbe Art, die der Trigger transactions_zahlungsmittel_setzen als Kauf vorbelegt (Resets sind ebenfalls
+        account_purchase). → {ok, kaeufe: [{tx_id, user_id, name, firma, konto, betrag, waehrung, am, art}], mehr}; neueste zuerst, höchstens ZM2_DECKEL."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        seit = str(request.args.get("seit") or ZM2_SEIT).strip()[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", seit):
+            return jsonify({"ok": False, "error": "seit: JJJJ-MM-TT"}), 400
+        try:
+            gruppen = B._gruppen(erlaubt)
+            gid = B._gruppe_waehlen(gruppen, K._uuid(request.args.get("gruppe")))
+            if not gid:
+                return jsonify({"ok": False, "error": "Keine Gruppe freigegeben"}), 403
+            uids = B._mitglieder(gid)
+            rows = A["_sb_all"]("transactions", {"select": "id,user_id,amount,currency,occurred_at,account_name,account_firm,notes",
+                                                 "kind": "eq.account_purchase", "zahlungsmittel_id": "is.null", "user_id": K._in(uids),
+                                                 "occurred_at": f"gte.{seit}", "order": "occurred_at.desc,id.desc"}) if uids else []
+            namen = B._namen()
+        except Exception as e:
+            return _fehler("kaeufe-ohne", e)
+        rows = rows or []
+        return jsonify({"ok": True, "gruppe": gid, "seit": seit, "mehr": len(rows) > ZM2_DECKEL,
+                        "kaeufe": [kauf_ohne_zeile(r, namen) for r in rows[:ZM2_DECKEL]]})
+
+    @app.route("/admin/zahlungsmittel/kauf", methods=["PATCH", "OPTIONS"])
+    def admin_zahlungsmittel_kauf():
+        """ZM2-B: PATCH {tx_ids: [...], zahlungsmittel_id, ueberschreiben?} → transactions.zahlungsmittel_id dieser Kauf-Buchungen. Alles-oder-nichts: jede
+        Buchung muss existieren, ein Kauf sein (account_purchase) und derselben ID gehören wie das Zahlungsmittel; das Zahlungsmittel aktiv und in einer
+        erlaubten Gruppe (_zm_erlaubt, wie die übrigen Schreibwege); schon zugeordnete (anderes Zahlungsmittel) nur mit ueberschreiben: true — sonst wird die
+        ganze Anfrage abgelehnt, nichts teilweise. Geändert wird NUR zahlungsmittel_id (Trigger: transactions_zahlungsmittel_setzen prüft nur aktiv + gleiche
+        ID, set_updated_at setzt updated_at, set_kapitel reagiert nur auf account_id — Betrag/Datum/Stand/Kapital/Kapitel bleiben). → {ok, gesetzt}."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        ids, fehler = kauf_ids_pruefen(body.get("tx_ids"))
+        if fehler:
+            return jsonify({"ok": False, "error": fehler}), 400
+        zid = K._uuid(body.get("zahlungsmittel_id"))
+        ueber = body.get("ueberschreiben") is True
+        try:
+            z = _zm_erlaubt(zid, erlaubt) if zid else None
+            if not z:
+                return jsonify({"ok": False, "error": "Zahlungsmittel nicht gefunden"}), 404
+            if z.get("aktiv") is False:
+                return jsonify({"ok": False, "error": "Zahlungsmittel ist archiviert — erst wieder aktivieren"}), 409
+            uid = str(z["user_id"])
+            rows = []
+            for i in range(0, len(ids), 80):
+                rows += K._sb("GET", "transactions", {"select": "id,user_id,kind,zahlungsmittel_id", "id": K._in(ids[i:i + 80])}) or []
+            code, grund = kauf_zuordnen_pruefen(rows, ids, uid, zid, ueber)
+            if code:
+                return jsonify({"ok": False, "error": grund}), code
+            for i in range(0, len(ids), 80):
+                filt = {"id": K._in(ids[i:i + 80]), "kind": "eq.account_purchase", "user_id": f"eq.{uid}"}
+                if not ueber:   # zwischen Prüfen und Schreiben zugeordnet → nicht überschreiben
+                    filt["or"] = f"(zahlungsmittel_id.is.null,zahlungsmittel_id.eq.{zid})"
+                A["sb_update"]("transactions", filt, {"zahlungsmittel_id": zid})
+            nach = []
+            for i in range(0, len(ids), 80):
+                nach += K._sb("GET", "transactions", {"select": "id", "id": K._in(ids[i:i + 80]), "zahlungsmittel_id": f"eq.{zid}"}) or []
+        except Exception as e:
+            return _fehler("kauf", e)
+        n = len(nach)
+        if n != len(ids):
+            return jsonify({"ok": False, "gesetzt": n, "error": f"nur {n} von {len(ids)} zugeordnet — inzwischen geändert, bitte neu laden"}), 409
+        return jsonify({"ok": True, "gesetzt": n})
 
     @app.route("/admin/zahlungsmittel/eintrag", methods=["POST", "PATCH", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_eintrag():
