@@ -101,6 +101,10 @@ def helfer_meldung(lage, ok=True, code="", fehler=""):
                                     "erlaubte_domains": lage.get("erlaubte_domains", ("tradeify.co",))}):
             b["browser_erlaubt"] = False
     b["fenster_titel"] = b["fenster"]
+    # KB3 (Helfer 0.7.0): offene Zonen, Programm-Namen und -Prozesse in jeder Meldung
+    b["zonen"] = list(lage.get("zonen", ["browser_eigen"]))
+    b["programme"] = list(lage.get("programme", []))
+    b["programm_prozesse"] = list(lage.get("programm_prozesse", []))
     return b
 
 
@@ -113,6 +117,8 @@ def helfer_schritt(aktion, lage):
         return KS._antwort("fehler", fehler=f"Aktion ungültig: {g_}")
     code, fehler = "", ""
     body0 = helfer_meldung(lage)
+    if aktion["typ"] in ("programm_starten", "datei"):   # KB3: Ausführung/Ordner-Prüfung testet selftest_ka3; hier nur die Form über den echten Speicher
+        return KS._antwort("ok", "s", 1, dict(body0, text="ok"), lage.get("foto", FOTO))
     if aktion["typ"] != "foto":   # Helfer 0.5.0: lokale Erlaubnisliste + Form/Tasten → Kürzel aus VERWEIGERUNG
         ok_, c_, g_ = HK.aktion_entscheid(a_, {"b": 1280, "h": 800}, HK_CFG)
         if not ok_:
@@ -801,6 +807,55 @@ check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "kl
 st, sp = regel_ab_start(dict(FR, erlaubte_domains=()), [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")] * 3)
 check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], "S2 Kopf: leere Domain-Liste am PC → kein Klick")
 check("Prophos selbst" in K.SYSTEM_PROMPT, "Prompt nennt die harte Prophos-Sperre")
+
+# ── KB3 Zone 1 (Kopf): Werkzeuge nur bei offener Zone, Editor-Fenster nur mit Zone programme, Sperren gewinnen ──
+check(K.zonen_aktionen({"zonen": ["browser_eigen"]}) == set() and K.zonen_aktionen({}) == set() and K.zonen_aktionen({"zonen": "tippen"}) == set()
+      and K.zonen_aktionen({"zonen": ["tippen", "programme", "dateien", "shell"]}) == {"tippen", "taste", "programm_starten", "datei"},
+      "KB3: Zonen → Aktions-Typen (unbekannte/ungebaute fallen heraus)")
+_alt = os.environ.pop("KI_KOPF_AKTIONEN")
+m = Modell([zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+sp = Speicher(lagen=[{}] * 5)
+laufen(auftrag(), sp, m)
+namen0 = [w.get("name") for w in m.anfragen[0]["tools"]]
+te0 = m.anfragen[0]["tools"][0]["configs"]
+check("programm_starten" not in namen0 and "datei" not in namen0 and te0.get("type") == {"enabled": False},
+      "KB3: Standard (nur browser_eigen gemeldet) → keine neuen Werkzeuge, Tippen bleibt aus")
+Z1 = {"zonen": ["browser_eigen", "tippen", "programme", "dateien"], "programme": ["editor"], "programm_prozesse": ["notepad.exe"]}
+m = Modell([zug(tu("programm_starten", {"name": "editor"}, toolset=False), text="Ich öffne den Editor, um die Notiz anzulegen."),
+            zug(tu("datei", {"op": "auflisten", "quelle": "C:\\Prophos-Setup"}, toolset=False), text="Ich sehe nach, was im Setup-Ordner liegt."),
+            zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+sp = Speicher(lagen=[Z1] * 5)
+sp.start = Z1
+laufen(auftrag(), sp, m)
+namen1 = [w.get("name") for w in m.anfragen[0]["tools"]]
+te1 = m.anfragen[0]["tools"][0]["configs"]
+check("programm_starten" in namen1 and "datei" in namen1 and "type" not in te1 and "key" not in te1,
+      "KB3: Helfer meldet tippen/programme/dateien → Werkzeuge programm_starten, datei, type, key angeboten")
+check([x[1] for x in sp.schritte[1:3]] == [{"typ": "programm_starten", "name": "editor"}, {"typ": "datei", "op": "auflisten", "quelle": "C:\\Prophos-Setup"}],
+      "KB3: programm_starten/datei gehen über den echten Speicher an den Helfer")
+m = Modell([zug(tu("programm_starten", {"name": "editor"}, toolset=False), text="Ich öffne den Editor.")] * 4)
+sp = Speicher(lagen=[{}] * 5)
+st = laufen(auftrag(), sp, m)
+check(not [x for x in sp.schritte if x[1]["typ"] == "programm_starten"], "KB3: Werkzeug ohne offene Zone aufgerufen → nie an den Helfer")
+os.environ["KI_KOPF_AKTIONEN"] = _alt
+PZ = K.pruefe_zonen_aktion
+check(PZ({"typ": "programm_starten", "name": "editor"}, Z1, "Ich öffne den Editor")[0] is None
+      and PZ({"typ": "programm_starten", "name": "cmd"}, Z1, "Ich öffne die Konsole")[0] == "abgelehnt"
+      and PZ({"typ": "programm_starten", "name": "editor"}, Z1, "")[0] == "abgelehnt", "KB3: Programm nur aus der Liste, Begründung Pflicht")
+for a_ in ({"typ": "programm_starten", "name": "editor", "datei": "C:\\Windows\\System32\\drivers\\etc\\hosts"},
+           {"typ": "datei", "op": "kopieren", "quelle": "C:\\Users\\fp\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data", "ziel": "D:\\x\\a"},
+           {"typ": "datei", "op": "kopieren", "quelle": "D:\\x\\a.txt", "ziel": "C:\\mt5-copier\\order_bot.py"},
+           {"typ": "datei", "op": "kopieren", "quelle": "D:\\x\\code_token.txt", "ziel": "D:\\y\\a.txt"},
+           {"typ": "datei", "op": "entpacken", "quelle": "D:\\x\\setup.exe", "ziel": "D:\\y"}):
+    check(PZ(a_, Z1, "Ich kopiere die Datei für die Einrichtung")[0] == "braucht_finn", f"KB3: {a_['typ']} {str(a_.get('datei') or a_.get('quelle'))[-24:]} → braucht_finn")
+check(PZ({"typ": "datei", "op": "auflisten", "quelle": "D:\\x"}, Z1, "Ich bezahle die Rechnung")[0] == "braucht_finn", "KB3: Kauf/Zahlung im Satz → braucht_finn")
+ED_ = dict(VOLL, fenster="Unbenannt - Editor", fenster_ziel="Unbenannt - Editor", prozess="notepad.exe", prozess_ziel="notepad.exe", adresse="", agent_fenster=None)
+check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, ED_, "Klick ins Textfeld", E)[0] == "braucht_finn"
+      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(ED_, **Z1), "Klick ins Textfeld", E)[0] is None,
+      "KB3: Editor-Fenster nur mit Zone programme (und Prozess in der Liste)")
+for f_, p_ in (("Eingabeaufforderung", "cmd.exe"), ("Downloads", "explorer.exe"), ("MetaTrader 5", "terminal64.exe"), ("Prophos – Editor", "notepad.exe")):
+    l_ = dict(ED_, **dict(Z1, programm_prozesse=["notepad.exe", p_.lower()]), fenster=f_, fenster_ziel=f_, prozess=p_.lower(), prozess_ziel=p_.lower())
+    check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, l_, "Klick", E)[0] == "braucht_finn", f"KB3: {p_} „{f_}“ bleibt gesperrt, auch in der Programm-Liste")
 
 
 class W:

@@ -559,6 +559,15 @@ def ki_chrome_einstellungen_setzen():
     os.replace(pfad + ".neu", pfad)
 
 
+def programm_starten(befehl):
+    """KB3 Zone programme: argv aus helfer_kern.programm_befehl (Programm aus der lokalen Liste + höchstens eine erlaubte Datei). Ohne Shell
+    (shell=False), keine freie Befehlszeile, eigenes Fenster."""
+    import subprocess
+    if not isinstance(befehl, list) or not befehl or not str(befehl[0]).lower().endswith(".exe"):
+        raise RuntimeError("programm_starten: nur eine .exe aus der lokalen Liste")
+    subprocess.Popen([str(x) for x in befehl], close_fds=True, shell=False)
+
+
 def url_oeffnen(url, ziel="ki_browser", profil=""):
     """S3: NIE os.startfile (könnte im Puls-Chrome landen). Standard: eigenes Chrome-Profil %LOCALAPPDATA%\\Prophos\\ki-chrome, neues Fenster,
     ohne Debug-Port. KA5: ziel browser_fremd (nur per lokaler Einstellung) = normales Chrome-Profil des Benutzers, neuer Tab — Befehl aus

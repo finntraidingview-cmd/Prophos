@@ -130,15 +130,21 @@ def _cfg_roh(ordner):
 
 
 def _cfg_aus(c):
-    """Werte aus der Datei (ohne KA5-Fertigbau)."""
-    return {"sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
+    """Werte aus der Datei (ohne KA5-Fertigbau). KB3: zonen erweitern erlaubte_aktionen/erlaubte_browser (nur lokal, kaputt = eng)."""
+    zonen = K.zonen_lesen(c.get("zonen"))
+    akt, br_roh = K.zonen_anwenden(zonen, K.erlaubte_aktionen_lesen(c.get("erlaubte_aktionen")), c.get("erlaubte_browser"))
+    return {"zonen": zonen,
+            # KB3 programme: nur Programme aus dieser lokalen Liste (Standard: Editor); dateien: nur unter diesen Wurzel-Ordnern
+            "programme": K.programme_lesen(c.get("programme")) if "programme" in zonen else {},
+            "datei_wurzeln": K.datei_wurzeln_lesen(c.get("datei_wurzeln")) if ("dateien" in zonen or "programme" in zonen) else (),
+            "sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
             "sperr_muster": [str(x) for x in c.get("sperr_muster") or [] if str(x).strip()],
             "sperr_prozesse": [str(x) for x in c.get("sperr_prozesse") or [] if str(x).strip()],
             # KA3e: Erlaubnisliste der Aktions-Typen NUR aus dieser lokalen Datei (das Backend kann sie nicht aufweiten); Standard Version 0/Probe
-            "erlaubte_aktionen": K.erlaubte_aktionen_lesen(c.get("erlaubte_aktionen")),
+            "erlaubte_aktionen": akt,
             # KA5: Browser-Freigabe NUR aus dieser lokalen Datei (Standard nur KI-Chrome; "browser_fremd" = normales Chrome des Benutzers, nur mit
             # chrome_profil, nie Puls-/Reader-Profil) — unten in cfg_lesen fertig gebaut
-            "erlaubte_browser": K.erlaubte_browser_lesen(c.get("erlaubte_browser")), "_erlaubte_browser_roh": c.get("erlaubte_browser"),
+            "erlaubte_browser": K.erlaubte_browser_lesen(br_roh), "_erlaubte_browser_roh": br_roh,
             "_chrome_profil_roh": c.get("chrome_profil"),
             # Prüfer-Stopp 2fd022e2 S2: Erlaubnisliste der Domains im normalen Chrome (Standard leer = nichts); Prophos/lokal/Handel fallen heraus
             "erlaubte_domains": K.erlaubte_domains_lesen(c.get("erlaubte_domains")),
@@ -146,6 +152,51 @@ def _cfg_aus(c):
             "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier",
             # Prüfer-Hinweis 6: der PC-Schlüssel geht nur an Railway oder an eine LOKALE Attrappe — nie an eine andere https-Adresse aus der Datei
             "backend": c.get("backend") if str(c.get("backend") or "").startswith(("http://127.0.0.1", "http://localhost")) else BACKEND}
+
+
+def datei_ausfuehren(aktion, wurzeln):
+    """KB3 Zone dateien: Datei-Aktion ausführen (nach helfer_kern.datei_pruefen; Zip-Slip und Code-Endungen geprüft) → kurzer Ergebnistext.
+    kopieren nur einzelne Dateien (keine Ordner, nie überschreiben), entpacken nur .zip ohne ausführbare Einträge, ordner_anlegen, auflisten."""
+    import shutil
+    import zipfile
+    ok, g = K.datei_pruefen(aktion, wurzeln)
+    if not ok:
+        raise Abbruch("aktion_ungueltig", g)
+    op, q, z = str(aktion.get("op")).strip().lower(), str(aktion.get("quelle") or "").strip().strip('"'), str(aktion.get("ziel") or "").strip().strip('"')
+    if op == "auflisten":
+        if not os.path.isdir(q):
+            raise Abbruch("aktion_ungueltig", "datei auflisten: kein Ordner")
+        namen = sorted(os.listdir(q))[:200]
+        return "\n".join(n + ("/" if os.path.isdir(os.path.join(q, n)) else "") for n in namen) or "(leer)"
+    if op == "ordner_anlegen":
+        os.makedirs(z, exist_ok=True)
+        return f"Ordner da: {os.path.basename(z)}"
+    if op == "kopieren":
+        if not os.path.isfile(q):
+            raise Abbruch("aktion_ungueltig", "datei kopieren: Quelle ist keine Datei (Ordner werden nicht kopiert)")
+        ziel = os.path.join(z, os.path.basename(q)) if os.path.isdir(z) else z
+        ok, g = K.pfad_erlaubt(ziel, wurzeln)
+        if not ok or K.DATEI_CODE_ENDUNG.search(ziel):
+            raise Abbruch("aktion_ungueltig", "datei kopieren: Ziel " + (g or "ausführbar"))
+        if os.path.exists(ziel):
+            raise Abbruch("aktion_ungueltig", "datei kopieren: Ziel gibt es schon (nie überschreiben)")
+        shutil.copyfile(q, ziel)
+        return f"kopiert: {os.path.basename(q)}"
+    if op == "entpacken":
+        with zipfile.ZipFile(q) as zf:
+            namen = zf.namelist()
+            ok, g = K.zip_mitglieder_ok(namen, z, wurzeln)
+            if not ok:
+                raise Abbruch("aktion_ungueltig", "datei entpacken: " + g)
+            if len(namen) > 2000 or sum(i.file_size for i in zf.infolist()) > 500 * 1024 * 1024:
+                raise Abbruch("aktion_ungueltig", "datei entpacken: zu groß (> 2000 Einträge / 500 MB)")
+            os.makedirs(z, exist_ok=True)
+            for n in namen:
+                if os.path.exists(os.path.join(z, *[t for t in n.replace("\\", "/").split("/") if t])) and not n.endswith("/"):
+                    raise Abbruch("aktion_ungueltig", f"datei entpacken: {n[:60]} gibt es schon (nie überschreiben)")
+            zf.extractall(z)
+        return f"entpackt: {len(namen)} Einträge"
+    raise Abbruch("aktion_ungueltig", "datei: unbekannte op")
 
 
 # ── Helfer ──────────────────────────────────────────────────────────────────
@@ -302,7 +353,7 @@ class Helfer:
 
     def ausfuehren(self, aktion):
         typ, t0 = aktion["typ"], self.uhr()
-        self._ziel = None
+        self._ziel, self._text = None, ""
         if typ == "foto":
             return
         if typ == "warten":
@@ -322,6 +373,22 @@ class Helfer:
                     and not (self.cfg.get("puls_im_eigenen_chrome") is True or self._puls_eigen()):   # KA5c: Default nur mit Puls im eigenen Chrome
                 raise Abbruch("handelsfenster", "Profil default nur, wenn das Puls-Chrome im eigenen Datenordner läuft — Adresse nicht geöffnet")
             self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")), K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("chrome_profil") or "")
+            return
+        if typ == "programm_starten":   # KB3 programme: nur aus der lokalen Liste, feste Befehlszeile (Programm + höchstens eine erlaubte Datei)
+            if "programme" not in (self.cfg.get("zonen") or ()):
+                raise Abbruch("aktion_nicht_erlaubt", "Zone programme ist auf diesem PC nicht offen")
+            try:
+                befehl = K.programm_befehl(aktion.get("name"), aktion.get("datei"), self.cfg.get("programme"), self.cfg.get("datei_wurzeln"))
+            except ValueError as e:
+                raise Abbruch("aktion_ungueltig", str(e))
+            self._handels_pruefen()
+            self.io.programm_starten(befehl)
+            self._text = f"gestartet: {aktion.get('name')}"
+            return
+        if typ == "datei":   # KB3 dateien: nur unter datei_wurzeln, nie ausführbaren Code schreiben
+            if "dateien" not in (self.cfg.get("zonen") or ()):
+                raise Abbruch("aktion_nicht_erlaubt", "Zone dateien ist auf diesem PC nicht offen")
+            self._text = datei_ausfuehren(aktion, self.cfg.get("datei_wurzeln"))
             return
         if typ == "tippen":
             for i, c in enumerate(aktion["text"]):
@@ -383,7 +450,12 @@ class Helfer:
     # Melden
     def _melden(self, schritt_id, ok, fehler="", code="", mit_foto=True):
         body = {"schritt_id": schritt_id, "pc_id": self.pc_id, "ok": bool(ok), "fehler": str(fehler or "")[:300], "code": code or "",
-                "bildschirm": {"b": (self.bild or {}).get("b"), "h": (self.bild or {}).get("h")}}
+                "bildschirm": {"b": (self.bild or {}).get("b"), "h": (self.bild or {}).get("h")},
+                # KB3: offene Zonen (lokal) + Namen der Programme — der Kopf bietet neue Werkzeuge nur an, wenn die Zone hier offen ist
+                "zonen": list(self.cfg.get("zonen") or K.STANDARD_ZONEN), "programme": sorted((self.cfg.get("programme") or {}).keys()),
+                "programm_prozesse": sorted({K.os_basis(p) for p in (self.cfg.get("programme") or {}).values()})}
+        if ok and getattr(self, "_text", ""):
+            body["text"] = str(self._text)[:3000]   # KB3: Ergebnis von datei auflisten/programm_starten
         if mit_foto:
             try:
                 self.schlaf(K.gestreut(K.NACH_AKTION_S, self.rnd))
@@ -602,6 +674,7 @@ class WindowsIO:
     def zeichen(self, c): self.W.zeichen(c)
     def rad(self, m): self.W.rad(m)
     def url_oeffnen(self, u, ziel="ki_browser", profil=""): self.W.url_oeffnen(u, ziel, profil)
+    def programm_starten(self, befehl): self.W.programm_starten(befehl)
     def kennung_vorn(self): return self.W.kennung_vorn()
     def kennung_bei(self, x, y): return self.W.kennung_bei(x, y)
     def mensch_at(self): return self.wache.mensch_at

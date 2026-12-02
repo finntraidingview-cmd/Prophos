@@ -18,7 +18,8 @@ from datetime import datetime, timedelta, timezone
 KI_STATUS = ("offen", "laeuft", "wartet", "braucht_finn", "fertig", "fehler", "abgebrochen")
 KI_STATUS_ENDE = ("fertig", "fehler", "abgebrochen")
 KI_SCHRITT_STATUS = ("wartet_helfer", "beim_helfer", "erledigt", "verworfen")
-AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten")
+AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
+                "programm_starten", "datei")   # KB3 Zone 1 (Helfer 0.7.0): der Helfer prüft Zone, Programm-Liste und Ordner selbst
 AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
 # KB1 (02.12.2026, Finn: „keine 20 oder 30 Minuten Puffer … 1 Minute davor, 1 Minute danach“): kurze Fenster um jeden Vorgang statt 45 min Vorlauf.
 # vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 30 s, Obergrenze 1 h.
@@ -143,6 +144,25 @@ def aktion_pruefen(a):
         if m == 0 or abs(m) > 15:
             return None, "scrollen: menge ±1–15"
         out["menge"] = m
+    if typ == "programm_starten":   # KB3: nur ein Name aus der lokalen Liste des PCs, optional eine Datei (prüft der Helfer)
+        n = str(a.get("name") or "").strip().lower()
+        if not n or len(n) > 30:
+            return None, "programm_starten: name (1–30 Zeichen)"
+        out["name"] = n
+        if a.get("datei"):
+            if not isinstance(a.get("datei"), str) or len(a["datei"]) > 400:
+                return None, "programm_starten: datei (Pfad ≤ 400 Zeichen)"
+            out["datei"] = a["datei"]
+    if typ == "datei":   # KB3: op + Pfade (der Helfer prüft Ordner, Zip-Inhalt, Code-Endungen)
+        op = str(a.get("op") or "").strip().lower()
+        if op not in ("kopieren", "entpacken", "ordner_anlegen", "auflisten"):
+            return None, "datei: op kopieren|entpacken|ordner_anlegen|auflisten"
+        out["op"] = op
+        for f in ("quelle", "ziel"):
+            if a.get(f) is not None:
+                if not isinstance(a.get(f), str) or len(a[f]) > 400:
+                    return None, f"datei: {f} (Pfad ≤ 400 Zeichen)"
+                out[f] = a[f]
     if typ == "warten":
         try:
             s = float(a.get("sekunden"))
@@ -248,7 +268,7 @@ def ki_auftrag_status(auftrag_id, status, ergebnis=None, merkzettel=None, wartet
 
 
 LAGE_FELDER = ("fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "text", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse",
-               "browser_erlaubt")   # KA5 (Helfer 0.6.0): normales Chrome lokal freigegeben — der Kopf greift dort nur damit ein   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
+               "browser_erlaubt", "zonen", "programme", "programm_prozesse")   # KB3: offene Zonen des Helfers (lokal) für die Werkzeug-Wahl des Kopfs   # KA5 (Helfer 0.6.0): normales Chrome lokal freigegeben — der Kopf greift dort nur damit ein   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
 
 
 def _antwort(status, sid=None, nr=None, erg=None, foto=None, fehler=""):

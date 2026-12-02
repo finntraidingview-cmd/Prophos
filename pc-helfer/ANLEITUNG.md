@@ -124,6 +124,17 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
     Immer gesperrt bleiben: das Puls-Chrome, Tabs mit TradingView, Tradovate, TopstepX und anderen Handels-Seiten, ein Tab mit unlesbarer Adresse, MT5, Konsolen und Systemfenster.
     Tippen bleibt aus, solange `erlaubte_aktionen` es nicht erlaubt. Prophos kann diese Einstellung nicht aus der Ferne ändern, nur die Datei am PC.
   - Welche Browser erlaubt sind, steht ebenfalls in der ersten Log-Zeile.
+  - `zonen` (ab 0.7.0) schaltet ganze Bereiche frei, **nur hier in der Datei am PC**. Prophos kann das nicht aus der Ferne. Fehlt der Eintrag oder ist die Datei kaputt, gilt der enge Standard.
+    Beispiel: `{"zonen": {"tippen": true, "programme": true, "dateien": true}, "datei_wurzeln": ["C:\\Prophos-Setup"]}`
+    - `tippen`: Text und Tasten in erlaubten Fenstern (z. B. im Editor). Passwort-, Code- und Kartenfelder bleiben immer zu.
+    - `programme`: Programme aus einer festen Liste starten. Ohne eigene Liste nur der Editor. Eigene Liste: `"programme": {"name": "C:\\Pfad\\programm.exe"}`.
+      Nie möglich: Konsolen, PowerShell, Explorer, Browser, MT5, Installer, Systemwerkzeuge.
+    - `dateien`: Dateien kopieren, `.zip` entpacken, Ordner anlegen, Ordner auflisten — nur in den Ordnern aus `datei_wurzeln`.
+      Nie: Windows-, Programm- und System-Ordner, AppData, Chrome-Profile, der Helfer-Ordner und Schlüssel-Dateien. Programme und Skripte werden nie kopiert oder entpackt.
+      Vorhandene Dateien werden nie überschrieben.
+    - `browser_normal`: wie `erlaubte_browser: ["browser_fremd"]` (siehe oben, mit `chrome_profil` und `erlaubte_domains`).
+    - Immer gesperrt, egal welche Zone: Handels-Fenster (Puls-Chrome, TradingView, Tradovate, TopstepX, MT5), Prophos selbst, Zahlungen, Passwörter.
+    - Die Zonen `shell`, `system` und `installer` kommen mit späteren Versionen.
 - Jede Verweigerung meldet ein Kürzel (z. B. `shell`, `system`, `taste_gesperrt`, `aktion_nicht_erlaubt`, `handelsfenster`, `puls`, `mensch`). Die vollständige Liste steht in `helfer_kern.py` unter `VERWEIGERUNG`.
 
 ## 6. Bekannte Lücken (Stand 0.4.1)

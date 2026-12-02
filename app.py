@@ -24189,6 +24189,10 @@ def ki_helfer_melden():
            # KA5 (Finn 02.12.2026 „Zum Testen einfach alles freigeben“): Helfer meldet browser_erlaubt = normales Chrome LOKAL freigegeben — nur echtes True
            # zählt (sonst bleibt es beim Kopf gesperrt)
            "browser_erlaubt": b.get("browser_erlaubt") is True,
+           # KB3 (Helfer 0.7.0): offene Zonen des PCs (nur lokal am PC gesetzt) + Namen der freigegebenen Programme — der Kopf bietet Werkzeuge danach an
+           "zonen": [str(z)[:20] for z in b.get("zonen") or [] if isinstance(z, str)][:12] if isinstance(b.get("zonen"), list) else None,
+           "programme": [str(z)[:30] for z in b.get("programme") or [] if isinstance(z, str)][:30] if isinstance(b.get("programme"), list) else None,
+           "programm_prozesse": [str(z)[:60] for z in b.get("programm_prozesse") or [] if isinstance(z, str)][:30] if isinstance(b.get("programm_prozesse"), list) else None,
            "bildschirm": _zahlen(b.get("bildschirm")),
            # KA3: Grund-Kürzel bei Abbruch/Verweigerung des Helfers (Mensch am PC, Sperrliste, Not-Aus …) und Maße des gelieferten Fotos (für den Kopf)
            "code": (str(b.get("code"))[:40] if b.get("code") else None), "foto": _zahlen(b.get("foto")), "foto_typ": str(b.get("foto_typ") or "jpg")[:3] if pfad else None}

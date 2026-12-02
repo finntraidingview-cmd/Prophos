@@ -308,7 +308,7 @@ class FakeIO:
     def __init__(self, uhr):
         self.uhr = uhr
         self.pos = (100, 100)
-        self.ereignisse, self.url_ziele, self.url_profile = [], [], []
+        self.ereignisse, self.url_ziele, self.url_profile, self.programme = [], [], [], []
         self.vorn = "Google Chrome"
         self.ziel = "Google Chrome"
         self.prozess = "chrome.exe"
@@ -373,6 +373,7 @@ class FakeIO:
         self.ereignisse.append(("url", u))
         self.url_ziele.append(ziel)
         self.url_profile.append(profil)
+    def programm_starten(self, befehl): self.programme.append(list(befehl))
     def kennung_vorn(self): return 1, ""
     def kennung_bei(self, x, y): return 1, ""
     def mensch_at(self): return self._mensch_at
@@ -991,6 +992,127 @@ def t_ka5c_default():
     finally:
         shutil.rmtree(ordner, ignore_errors=True)
         shutil.rmtree(mt5, ignore_errors=True)
+def t_kb3_zone1():
+    """KB3 Zone 1 (tippen, programme, dateien): Standard zu · offen nur per lokaler Datei · Sperren gewinnen immer."""
+    import ntpath
+    import zipfile
+    # Zonen lesen
+    check(K.zonen_lesen(None) == K.STANDARD_ZONEN and K.zonen_lesen("alles") == K.STANDARD_ZONEN and K.zonen_lesen([]) == K.STANDARD_ZONEN,
+          "KB3: zonen fehlt/kaputt → Standard eng (nur browser_eigen)")
+    check(K.zonen_lesen({"tippen": True, "programme": "ja", "dateien": 1, "shell": True, "system": True, "installer": True, "quatsch": True})
+          == ("browser_eigen", "tippen"), "KB3: nur echtes true zählt; shell/system/installer (noch nicht gebaut) und Unsinn fallen heraus")
+    check(K.zonen_lesen(["programme", "dateien", "tippen"]) == ("browser_eigen", "programme", "dateien", "tippen"), "KB3: zonen als Liste")
+    akt, br = K.zonen_anwenden(("browser_eigen",), ("foto", "klick", "programm_starten", "datei"), None)
+    check("programm_starten" not in akt and "datei" not in akt and br is None, "KB3: programm_starten/datei gibt es nur über ihre Zone, nicht über erlaubte_aktionen")
+    akt, br = K.zonen_anwenden(("browser_eigen", "tippen", "programme", "dateien", "browser_normal"), K.STANDARD_ERLAUBT, None)
+    check({"tippen", "taste", "programm_starten", "datei"} <= set(akt) and br == ["browser_fremd"], "KB3: offene Zonen erweitern Aktionen/Browser")
+    # Programme
+    pr = K.programme_lesen({"Notizen": r"C:\Tools\np++.exe", "shell": r"C:\Windows\System32\cmd.exe", "ps": r"C:\x\pwsh.exe", "bat": r"C:\x\a.bat",
+                            "lnk": r"C:\x\a.lnk", "mt5": r"C:\MT5\terminal64.exe", "explorer": r"C:\Windows\explorer.exe", "chrome": r"C:\c\chrome.exe",
+                            "msi": r"C:\Windows\System32\msiexec.exe", "Böse Name": r"C:\x\a.exe", "inj": 'C:\\x\\a.exe" /c calc'})
+    check(pr == {"editor": K.PROGRAMME_STANDARD["editor"], "notizen": r"C:\Tools\np++.exe"},
+          f"KB3 programme: nur .exe ohne Shell/System/Browser/Handel/Explorer/Installer; Standard Editor ({sorted(pr)})")
+    W_ = K.datei_wurzeln_lesen([r"C:\Prophos-Setup", r"C:\Windows\Temp", "C:\\", r"C:\Users\fp\AppData\Local\x", r"C:\Program Files\x", r"C:\mt5-copier\pc-helfer",
+                                r"C:\Users\fp\.ssh", "relativ\\x", r"\\server\share", r"C:\ProgramData\y", r"D:\Downloads"], ntpath)
+    check(W_ == (r"c:\prophos-setup", r"d:\downloads"), f"KB3 dateien: Wurzeln ohne Laufwerk/Windows/Programme/AppData/.ssh/Helfer/UNC/relativ ({W_})")
+    for pf, soll in ((r"C:\Prophos-Setup\a.txt", True), (r"c:\prophos-setup\sub\b.zip", True), (r"C:\Prophos-Setup\..\Windows\x", False),
+                     (r"C:\Prophos-SetupX\a", False), (r"C:\Prophos-Setup\a.txt:geheim", False), (r"\\server\x", False), ("a.txt", False),
+                     (r"C:\Prophos-Setup\pc-helfer\ki_helfer_config.json", False), (r"C:\Prophos-Setup\code_token.txt", False)):
+        check(K.pfad_erlaubt(pf, W_, ntpath)[0] is soll, f"KB3 dateien: {pf} → {'frei' if soll else 'gesperrt'}")
+    for a_, soll in (({"op": "kopieren", "quelle": r"D:\Downloads\a.pdf", "ziel": r"C:\Prophos-Setup\a.pdf"}, True),
+                     ({"op": "kopieren", "quelle": r"D:\Downloads\a.exe", "ziel": r"C:\Prophos-Setup\a.exe"}, False),
+                     ({"op": "kopieren", "quelle": r"D:\Downloads\a.txt", "ziel": r"C:\Prophos-Setup\start.bat"}, False),
+                     ({"op": "kopieren", "quelle": r"C:\Windows\win.ini", "ziel": r"C:\Prophos-Setup\w.ini"}, False),
+                     ({"op": "entpacken", "quelle": r"D:\Downloads\p.zip", "ziel": r"C:\Prophos-Setup\p"}, True),
+                     ({"op": "entpacken", "quelle": r"D:\Downloads\p.rar", "ziel": r"C:\Prophos-Setup\p"}, False),
+                     ({"op": "loeschen", "quelle": r"D:\Downloads\p.zip"}, False), ({"op": "auflisten", "quelle": r"D:\Downloads"}, True)):
+        check(K.datei_pruefen(a_, W_, ntpath)[0] is soll, f"KB3 dateien: {a_['op']} {str(a_.get('quelle'))[-12:]} → {'frei' if soll else 'gesperrt'}")
+    for namen, soll in ((["a/b.txt", "c.pdf"], True), (["../x.txt"], False), (["/abs.txt"], False), (["C:/w.txt"], False), (["ok/../../x"], False),
+                        (["tool/setup.exe"], False), (["s/run.ps1"], False)):
+        check(K.zip_mitglieder_ok(namen, r"C:\Prophos-Setup\p", W_, ntpath)[0] is soll, f"KB3 entpacken: {namen} → {'frei' if soll else 'gesperrt'}")
+    try:
+        K.programm_befehl("editor", r"C:\Windows\win.ini", pr, W_, ntpath)
+        ok_ = False
+    except ValueError:
+        ok_ = True
+    check(ok_ and K.programm_befehl("editor", r"C:\Prophos-Setup\a.txt", pr, W_, ntpath) == [pr["editor"], r"C:\Prophos-Setup\a.txt"]
+          and K.programm_befehl("editor", None, pr, W_, ntpath) == [pr["editor"]], "KB3 programme: Datei-Argument nur aus freigegebenem Ordner")
+    # Ablauf mit echtem Helfer (lokale Datei), Dateien in echten Temp-Ordnern
+    ordner = tempfile.mkdtemp(prefix="kb3-")
+    wurzel = tempfile.mkdtemp(prefix="kb3w-")
+    try:
+        with open(os.path.join(wurzel, "a.txt"), "w") as f:
+            f.write("x")
+        with open(os.path.join(wurzel, "b.bat"), "w") as f:
+            f.write("x")
+        with zipfile.ZipFile(os.path.join(wurzel, "gut.zip"), "w") as zf:
+            zf.writestr("ordner/info.txt", "x")
+        with zipfile.ZipFile(os.path.join(wurzel, "slip.zip"), "w") as zf:
+            zf.writestr("../../raus.txt", "x")
+        with zipfile.ZipFile(os.path.join(wurzel, "prog.zip"), "w") as zf:
+            zf.writestr("setup.exe", "x")
+        schritte = [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "programm_starten", "name": "editor"}},
+                    {"aktion": {"typ": "datei", "op": "ordner_anlegen", "ziel": os.path.join(wurzel, "neu")}},
+                    {"aktion": {"typ": "datei", "op": "kopieren", "quelle": os.path.join(wurzel, "a.txt"), "ziel": os.path.join(wurzel, "neu")}},
+                    {"aktion": {"typ": "datei", "op": "kopieren", "quelle": os.path.join(wurzel, "a.txt"), "ziel": os.path.join(wurzel, "neu")}},
+                    {"aktion": {"typ": "datei", "op": "kopieren", "quelle": os.path.join(wurzel, "b.bat"), "ziel": os.path.join(wurzel, "neu")}},
+                    {"aktion": {"typ": "datei", "op": "entpacken", "quelle": os.path.join(wurzel, "gut.zip"), "ziel": os.path.join(wurzel, "gut")}},
+                    {"aktion": {"typ": "datei", "op": "entpacken", "quelle": os.path.join(wurzel, "slip.zip"), "ziel": os.path.join(wurzel, "s")}},
+                    {"aktion": {"typ": "datei", "op": "entpacken", "quelle": os.path.join(wurzel, "prog.zip"), "ziel": os.path.join(wurzel, "p")}},
+                    {"aktion": {"typ": "datei", "op": "auflisten", "quelle": os.path.join(wurzel, "neu")}},
+                    {"aktion": {"typ": "datei", "op": "auflisten", "quelle": ordner}},
+                    {"aktion": {"typ": "programm_starten", "name": "cmd"}}]
+        # (a) Standard (keine Datei) → alles Neue verweigert, Backend kann nicht aufweiten
+        att = Attrappe("geheim-test", [dict(s) for s in schritte[:3]])
+        alt_antwort = att._antwort
+        att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, zonen=["programme", "dateien", "tippen"],
+                                               cfg={"zonen": {"programme": True}}, datei_wurzeln=[wurzel])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        h.lauf(max_takte=3)
+        codes = [m["code"] for m in att.meldungen]
+        check(codes == ["", "aktion_nicht_erlaubt", "aktion_nicht_erlaubt"] and io.programme == [] and not os.path.exists(os.path.join(wurzel, "neu"))
+              and h.cfg["zonen"] == K.STANDARD_ZONEN and att.meldungen[0].get("zonen") == ["browser_eigen"],
+              f"KB3: Standard — programm_starten/datei verweigert, Backend kann Zonen nicht aufweiten ({codes})")
+        att.stoppen()
+        # (b) lokale Datei öffnet programme + dateien (Wurzel = Temp-Ordner)
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"programme": True, "dateien": True}, "datei_wurzeln": [wurzel]}, f)
+        att = Attrappe("geheim-test", [dict(s) for s in schritte])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+        h.lauf(max_takte=len(schritte))
+        codes = [m["code"] for m in att.meldungen]
+        soll = ["", "", "", "", "aktion_ungueltig", "aktion_ungueltig", "", "aktion_ungueltig", "aktion_ungueltig", "", "aktion_ungueltig", "aktion_ungueltig"]
+        check(codes == soll, f"KB3: Zone programme+dateien — Abfolge der Antworten ({codes})")
+        check(io.programme == [[K.PROGRAMME_STANDARD["editor"]]], "KB3: Editor gestartet (feste Befehlszeile), cmd nicht")
+        check(os.path.isfile(os.path.join(wurzel, "neu", "a.txt")) and not os.path.exists(os.path.join(wurzel, "neu", "b.bat"))
+              and os.path.isfile(os.path.join(wurzel, "gut", "ordner", "info.txt")) and not os.path.exists(os.path.join(os.path.dirname(wurzel), "raus.txt"))
+              and not os.path.exists(os.path.join(wurzel, "p", "setup.exe")),
+              "KB3: kopiert/entpackt nur Erlaubtes — nie überschreiben, kein .bat, kein Zip-Slip, kein .exe aus dem Zip")
+        check(att.meldungen[9].get("text") == "a.txt" and att.meldungen[0].get("zonen") == ["browser_eigen", "programme", "dateien"]
+              and att.meldungen[0].get("programme") == ["editor"] and att.meldungen[0].get("programm_prozesse") == ["notepad.exe"],
+              "KB3: Meldung trägt offene Zonen, Programm-Namen, Ergebnis von auflisten")
+        att.stoppen()
+        # (c) Zone tippen: Sperren gewinnen — Puls-Chrome, Explorer, Passwortfeld
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": ["tippen"]}, f)
+        for was, art_, vorn, prozess, pw, code_soll in (("Puls-Chrome", "puls_chrome", "Google Chrome", "chrome.exe", False, "handelsfenster"),
+                                                       ("Explorer", "kein_browser", "Downloads", "explorer.exe", False, "shell"),
+                                                       ("Passwortfeld", "kein_browser", "Unbenannt - Editor", "notepad.exe", True, "passwort"),
+                                                       ("Editor", "kein_browser", "Unbenannt - Editor", "notepad.exe", False, "")):
+            att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "hallo"}}])
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+            io.art, io.vorn, io.ziel, io.prozess, io.pw = art_, vorn, vorn, prozess, pw
+            h.lauf(max_takte=2)
+            zeichen = [e for e in io.ereignisse if e[0] == "zeichen"]
+            check(att.meldungen[1]["code"] == code_soll and (bool(zeichen) == (code_soll == "")),
+                  f"KB3 Zone tippen: {was} → {code_soll or 'getippt'} ({att.meldungen[1]['code']})")
+            att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+        shutil.rmtree(wurzel, ignore_errors=True)
 
 
 if __name__ == "__main__":
@@ -1001,6 +1123,7 @@ if __name__ == "__main__":
     t_ka5_browser()
     t_pruefer_ka5()
     t_ka5c_default()
+    t_kb3_zone1()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

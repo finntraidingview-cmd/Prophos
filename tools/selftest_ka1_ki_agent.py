@@ -341,10 +341,18 @@ for wert, soll in ((True, True), ("true", False), (None, False)):
     r10 = C.post("/ki/helfer/melden", json={"schritt_id": d10["schritt"]["id"], "ok": True, "foto_b64": base64.b64encode(PNG).decode(), "foto_typ": "png",
                                             "fenster": "Tradeify — Chrome", "prozess": "chrome.exe", "fenster_ziel": "Tradeify — Chrome", "prozess_ziel": "chrome.exe",
                                             "fenster_art": "browser_fremd", "ziel_art": "browser_fremd", "agent_fenster": False, "browser_erlaubt": wert,
-                                            "adresse": "app.tradeify.co/dashboard", "fokus": "", "foto": {"b": 1280, "h": 720}}, headers=H)
+                                            "adresse": "app.tradeify.co/dashboard", "fokus": "", "foto": {"b": 1280, "h": 720},
+                                            "zonen": ["browser_eigen", "programme"], "programme": ["editor"], "programm_prozesse": ["notepad.exe"]}, headers=H)
     t10.join(5)
     check(r10.status_code == 200 and erg10.get("browser_erlaubt") is soll and erg10.get("fenster_art") == "browser_fremd" and erg10.get("agent_fenster") is False
           and erg10.get("adresse") == "app.tradeify.co/dashboard", f"KA5: browser_erlaubt {wert!r} → beim Kopf {soll} (Route + ki_speicher)")
+    check(erg10.get("zonen") == ["browser_eigen", "programme"] and erg10.get("programme") == ["editor"] and erg10.get("programm_prozesse") == ["notepad.exe"],
+          "KB3: offene Zonen/Programme des Helfers kommen über Route + ki_speicher beim Kopf an")
+# KB3: neue Aktionen programm_starten/datei — Form im Speicher
+check(K.aktion_pruefen({"typ": "programm_starten", "name": "Editor", "datei": "C:\\x\\a.txt"})[0] == {"typ": "programm_starten", "name": "editor", "datei": "C:\\x\\a.txt"}
+      and K.aktion_pruefen({"typ": "datei", "op": "kopieren", "quelle": "a", "ziel": "b"})[0] == {"typ": "datei", "op": "kopieren", "quelle": "a", "ziel": "b"}
+      and K.aktion_pruefen({"typ": "datei", "op": "loeschen"})[0] is None and K.aktion_pruefen({"typ": "programm_starten", "name": ""})[0] is None,
+      "KB3: ki_speicher.aktion_pruefen kennt programm_starten/datei (op-Liste, Längen)")
 # Ungültige Aktion legt keinen Schritt an
 n0 = len(DB["ki_schritte"])
 check(K.ki_schritt_anlegen(au["id"], {"typ": "format c:"})["ok"] is False and len(DB["ki_schritte"]) == n0, "ungültige Aktion → kein Schritt")

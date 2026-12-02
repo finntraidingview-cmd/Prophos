@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.6.2"
+VERSION = "0.7.0"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -32,7 +32,8 @@ TEXT_MAX = 60                           # tippen: höchstens so viele Zeichen je
 WARTEN_MAX_S = 60.0                     # wie ki_speicher.KI_WARTEN_MAX_S
 SCROLL_MAX = 15
 
-AKTIONEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten")
+AKTIONEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
+            "programm_starten", "datei")   # KB3 Zone 1: Programme aus einer lokalen Liste starten, Datei-Aktionen in freigegebenen Ordnern
 MIT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "scrollen")
 PFLICHT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")      # scrollen ohne x/y = an der Mausposition (wie ki_speicher)
 # KA3e: LOKALE Erlaubnisliste der Aktions-Typen — Standard Version 0/Probe. Nur in ki_helfer_config.json am PC änderbar (erlaubte_aktionen),
@@ -356,6 +357,10 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
             return False, "menge keine Zahl"
         if m == 0 or abs(m) > SCROLL_MAX:
             return False, f"menge 1–{SCROLL_MAX} (negativ = nach unten)"
+    if typ == "programm_starten" and not re.fullmatch(r"[a-z0-9_-]{1,30}", str(aktion.get("name") or "").strip().lower()):
+        return False, "programm_starten: name (aus der lokalen Programm-Liste)"
+    if typ == "datei" and str(aktion.get("op") or "").strip().lower() not in DATEI_OPS:
+        return False, "datei: op ∈ " + "|".join(DATEI_OPS)
     return True, ""
 
 
@@ -626,6 +631,184 @@ def url_befehl(exe, url, ziel, ki_profil, chrome_profil=""):
 def url_ziel(erlaubte):
     """REIN RECHNEND (KA5): wohin öffnet url_oeffnen? Mit freigegebenem normalen Chrome dorthin (die Firmen sind dort angemeldet), sonst KI-Chrome."""
     return "browser_fremd" if "browser_fremd" in tuple(erlaubte or ()) else "ki_browser"
+
+
+# ── KB3 Zonen (Finn 02.12.2026: „Der AI-Agent soll alles bedienen können, soll den Editor öffnen können … alles“; Linie des Masters: Zone für Zone,
+# je Zone LOKAL am PC schaltbar, das Backend kann nichts aufweiten). Dauerhaft zu bleiben Handels-Fenster, Puls-Chrome, Prophos (hart), Geld, Passwörter.
+ZONEN = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "shell_frei", "system", "installer")
+ZONEN_GEBAUT = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien")     # die übrigen folgen je eigenem Commit (Prüfer zonenweise)
+STANDARD_ZONEN = ("browser_eigen",)
+ZONE_AKTIONEN = {"tippen": ("tippen", "taste"), "programme": ("programm_starten",), "dateien": ("datei",)}
+
+
+def zonen_lesen(roh):
+    """REIN RECHNEND (KB3): „zonen“ aus ki_helfer_config.json ({"tippen": true, …} oder Liste) → Tupel offener Zonen. Kaputt/fehlt → Standard eng
+    (nur browser_eigen). Unbekannte und noch nicht gebaute Zonen fallen still heraus. browser_eigen ist immer dabei (das KI-Chrome hat keine Logins)."""
+    if isinstance(roh, dict):
+        werte = [k for k, v in roh.items() if v is True]
+    elif isinstance(roh, (list, tuple)):
+        werte = list(roh)
+    else:
+        return STANDARD_ZONEN
+    offen = [str(z).strip().lower() for z in werte if str(z).strip().lower() in ZONEN_GEBAUT]
+    return tuple(dict.fromkeys(STANDARD_ZONEN + tuple(offen)))
+
+
+def zonen_anwenden(zonen, erlaubte_aktionen, erlaubte_browser_roh):
+    """REIN RECHNEND (KB3): offene Zonen → (erlaubte_aktionen, erlaubte_browser_roh). Zonen erweitern nur; was die alten Schlüssel
+    (erlaubte_aktionen/erlaubte_browser) schon erlauben, bleibt. programm_starten/datei gibt es NUR über ihre Zone (nicht über erlaubte_aktionen).
+    browser_normal braucht weiter chrome_profil + erlaubte_domains (KA5)."""
+    nur_zone = {a: z for z, akts in ZONE_AKTIONEN.items() for a in akts if z in ("programme", "dateien")}
+    akt = [a for a in (erlaubte_aktionen or STANDARD_ERLAUBT) if a not in nur_zone]
+    for z in zonen or ():
+        akt += [a for a in ZONE_AKTIONEN.get(z, ()) if a not in akt]
+    br = list(erlaubte_browser_roh) if isinstance(erlaubte_browser_roh, (list, tuple)) else []
+    if "browser_normal" in (zonen or ()) and "browser_fremd" not in br:
+        br.append("browser_fremd")
+    return tuple(akt), (br or None)
+
+
+# Zone programme: nur Programme aus einer LOKALEN Liste {name: Pfad zur .exe} (keine freie Befehlszeile). Standard: der Editor.
+PROGRAMME_STANDARD = {"editor": r"C:\Windows\System32\notepad.exe"}
+PROGRAMM_NIE = ("explorer.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe", "wt.exe", "windowsterminal.exe", "conhost.exe",
+                "python.exe", "pythonw.exe", "py.exe", "pyw.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "bash.exe",
+                "wsl.exe", "mintty.exe", "git-bash.exe", "regedit.exe", "taskmgr.exe", "mmc.exe", "control.exe", "msiexec.exe", "schtasks.exe",
+                "reg.exe", "sc.exe", "net.exe", "netsh.exe", "shutdown.exe", "chrome.exe", "msedge.exe", "firefox.exe", "terminal64.exe",
+                "metaeditor64.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "winget.exe", "node.exe", "code.exe")
+
+
+def programme_lesen(roh):
+    """REIN RECHNEND (KB3 programme): lokale Liste → {name: exe}. Nur .exe (keine .bat/.cmd/.ps1/.vbs/.lnk), nie Shells/System/Browser/Handel
+    (PROGRAMM_NIE, SHELL_/SYSTEM_PROZESSE, Sperr-Prozesse); Namen 1–30 Zeichen a–z0–9_-. Kaputt → nur der Standard."""
+    aus = dict(PROGRAMME_STANDARD)
+    if not isinstance(roh, dict):
+        return aus
+    for n, pfad in roh.items():
+        n_ = str(n or "").strip().lower()
+        p_ = str(pfad or "").strip().strip('"')
+        b_ = os_basis(p_)
+        if not re.fullmatch(r"[a-z0-9_-]{1,30}", n_) or not b_.endswith(".exe") or any(c in p_ for c in '"<>|*?\n\r'):
+            continue
+        if b_ in PROGRAMM_NIE or b_ in SHELL_PROZESSE or b_ in SYSTEM_PROZESSE or prozess_gesperrt(p_, ()):
+            continue
+        aus[n_] = p_
+    return aus
+
+
+def programm_befehl(name, datei, programme, wurzeln, pm=None):
+    """REIN RECHNEND (KB3): programm_starten → argv. name muss in der lokalen Liste stehen; optional EINE Datei als Argument, nur aus einem
+    freigegebenen Ordner (pfad_erlaubt) — sonst ValueError. Keine weiteren Argumente (keine freie Befehlszeile)."""
+    n_ = str(name or "").strip().lower()
+    exe = (programme or {}).get(n_)
+    if not exe:
+        raise ValueError(f"Programm {n_[:30]!r} steht nicht in der lokalen Programm-Liste")
+    if datei in (None, ""):
+        return [exe]
+    ok, g = pfad_erlaubt(datei, wurzeln, pm)
+    if not ok:
+        raise ValueError(g)
+    return [exe, str(datei)]
+
+
+# Zone dateien: Datei-Aktionen NUR in lokal freigegebenen Wurzel-Ordnern (datei_wurzeln), nie Windows-/System-/Profil-Geheimnisordner
+DATEI_NIE = (r"c:\windows", r"c:\program files", r"c:\program files (x86)", r"c:\programdata", r"c:\$recycle.bin", r"c:\system volume information",
+             r"c:\recovery", r"c:\boot")
+DATEI_NIE_TEILE = (r"\appdata", r"\.ssh", r"\.aws", r"\.git", r"\ntuser", r"\microsoft\credentials", r"\microsoft\protect",
+                   r"\google\chrome\user data", r"\prophos\puls-chrome", r"\prophos\ki-chrome", r"\code_token", r"\pc_id.json",
+                   r"\ki_helfer_config.json", r"\pc-helfer")
+DATEI_OPS = ("kopieren", "entpacken", "ordner_anlegen", "auflisten")
+# Zone dateien schreibt nie ausführbaren Code (sonst Umweg um programme/shell/installer: Bot-Skripte überschreiben, Autostart, DLL) — kopieren/entpacken
+# solcher Dateien kommt erst mit der Zone installer (eigene Prüfung)
+DATEI_CODE_ENDUNG = re.compile(r"\.(exe|dll|sys|com|scr|msi|msp|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|hta|py|pyw|pyc|lnk|url|reg|jar|"
+                               r"cpl|inf|ocx|appx|msix|appref-ms)$", re.I)
+
+
+def _pm(pm):
+    import os.path as _osp
+    return pm or _osp
+
+
+def pfad_norm(pfad, pm=None):
+    """REIN: Pfad → normalisiert, Kleinschreibung (Windows), absolut; '' wenn unbrauchbar (leer, UNC, Datenstrom „:“, Steuerzeichen)."""
+    p = str(pfad or "").strip().strip('"')
+    pm = _pm(pm)
+    if not p or any(ord(c) < 32 for c in p) or p.startswith(("\\", "//")):
+        return ""
+    if pm.__name__.startswith("nt") and ":" in p[2:]:
+        return ""
+    if not pm.isabs(p):
+        return ""
+    return pm.normcase(pm.normpath(p))
+
+
+def datei_wurzeln_lesen(roh, pm=None):
+    """REIN RECHNEND (KB3 dateien): lokale Liste erlaubter Wurzel-Ordner → Tupel normalisierter Pfade. Laufwerks-Wurzel, Windows-/Programm-/
+    System-Ordner, AppData, Chrome-Profile, Helfer-/Bot-Schlüssel fallen still heraus. Kaputt/fehlt → leer (= Zone ohne Ordner tut nichts)."""
+    if not isinstance(roh, (list, tuple)):
+        return ()
+    aus = []
+    for r in roh:
+        n = pfad_norm(r, pm)
+        if not n or re.fullmatch(r"[a-z]:\\?|/", n) or _pfad_verboten(n):
+            continue
+        aus.append(n)
+    return tuple(dict.fromkeys(aus))
+
+
+def _pfad_verboten(n):
+    n2 = n.replace("/", "\\")
+    return any(n2 == v or n2.startswith(v + "\\") for v in DATEI_NIE) or any(t in n2 + "\\" or n2.endswith(t) for t in DATEI_NIE_TEILE)
+
+
+def pfad_erlaubt(pfad, wurzeln, pm=None):
+    """REIN RECHNEND (KB3 dateien): liegt der Pfad (nach Normalisierung, „..“ aufgelöst) unter einer freigegebenen Wurzel und nicht in einem
+    gesperrten Ordner? → (ok, grund)."""
+    pm = _pm(pm)
+    n = pfad_norm(pfad, pm)
+    if not n:
+        return False, "Pfad unbrauchbar (leer, relativ, Netzwerk, Datenstrom)"
+    if _pfad_verboten(n):
+        return False, "Pfad in einem gesperrten Ordner (Windows/Programme/System/Profil-Geheimnisse/Helfer)"
+    for w in wurzeln or ():
+        if n == w or n.startswith(w.rstrip("\\/") + pm.sep):
+            return True, ""
+    return False, "Pfad liegt in keinem freigegebenen Ordner (datei_wurzeln)"
+
+
+def datei_pruefen(aktion, wurzeln, pm=None):
+    """REIN RECHNEND (KB3 dateien): Datei-Aktion {op, quelle, ziel} → (ok, grund). kopieren: quelle+ziel; entpacken: quelle .zip + ziel-Ordner;
+    ordner_anlegen: ziel; auflisten: quelle (Ordner). Alles nur unter datei_wurzeln."""
+    a = aktion or {}
+    op = str(a.get("op") or "").strip().lower()
+    if op not in DATEI_OPS:
+        return False, "datei: op ∈ " + "|".join(DATEI_OPS)
+    pfade = {"kopieren": ("quelle", "ziel"), "entpacken": ("quelle", "ziel"), "ordner_anlegen": ("ziel",), "auflisten": ("quelle",)}[op]
+    for f in pfade:
+        ok, g = pfad_erlaubt(a.get(f), wurzeln, pm)
+        if not ok:
+            return False, f"datei {op}: {f} — {g}"
+    if op == "entpacken" and not str(a.get("quelle") or "").lower().endswith(".zip"):
+        return False, "datei entpacken: nur .zip"
+    if op == "kopieren" and (DATEI_CODE_ENDUNG.search(str(a.get("ziel") or "")) or DATEI_CODE_ENDUNG.search(str(a.get("quelle") or ""))):
+        return False, "datei kopieren: ausführbare Dateien/Skripte nie (Zone installer)"
+    return True, ""
+
+
+def zip_mitglieder_ok(namen, ziel, wurzeln, pm=None):
+    """REIN RECHNEND (KB3): Zip-Slip-Schutz — jeder Eintrag landet unter ziel und in einem freigegebenen Ordner; keine absoluten Pfade/„..“-Ausbrüche.
+    → (ok, grund)."""
+    pm = _pm(pm)
+    for n in namen or ():
+        s = str(n).replace("\\", "/")
+        if s.startswith("/") or re.match(r"^[a-zA-Z]:", s) or ".." in s.split("/"):
+            return False, f"Zip-Eintrag {s[:60]!r} zeigt aus dem Ziel heraus"
+        if DATEI_CODE_ENDUNG.search(s):
+            return False, f"Zip-Eintrag {s[:60]!r} ist ausführbar/ein Skript — entpacken erst mit der Zone installer"
+        voll = pm.join(str(ziel), *[t for t in s.split("/") if t])
+        ok, g = pfad_erlaubt(voll, wurzeln, pm)
+        if not ok:
+            return False, f"Zip-Eintrag {s[:60]!r}: {g}"
+    return True, ""
 
 
 def erlaubte_aktionen_lesen(roh):
