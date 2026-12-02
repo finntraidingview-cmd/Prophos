@@ -23788,6 +23788,418 @@ def code_pfad_fuer(pfad, mini):
     return MINI_BACKEND_TAUSCH.get(pfad, pfad)
 
 
+# ══ KA1 PC-AGENT VERSION 0 — PROPHOS-TEIL (02.12.2026, Finn: „Ich lasse es gleich bauen … echte Mausklicks und Prophos–Kopf–Helfer … Learning by Doing … nimm
+# dir die Ruhe … im ersten PC bei Finn als Test installieren.“). PROPHOS gibt Auftrag + Freigabe (ki_auftraege/ki_schritte/ki_wissen, Schalter ki_einstellung —
+# sql/2026-12-02_ka1_ki_agent.sql), der KOPF (ki_kopf.py, Claude über die API, eigener Thread auf Railway) entscheidet jeden Schritt über ki_speicher.py, der HELFER
+# (pc-helfer/, je Windows-PC) holt Schritte über POST /ki/helfer/abholen, bewegt die echte Maus/Tastatur und meldet über POST /ki/helfer/melden (Foto → privater Bucket
+# ki-fotos). Anmeldung des Helfers = derselbe PC-Schlüssel wie Code-Sync/Reader (X-Code-Token → _code_zugang, (uid, pc)); die pc_id im Körper muss die des Schlüssels sein.
+# SPERRE ki_pc_frei bei JEDEM Abholen und Melden (Rechnung ki_speicher.pc_frei_rechnen): läuft auf dem PC ein Plan, ist ein Hedge offen, ist ein Plan geclaimt, steht ein
+# Start in den nächsten start_vorlauf_min Minuten an oder ist ein Puls-/Balance-/Lese-Auftrag offen — dann frei:false, offene Schritte verworfen, Auftrag → wartet.
+# Schalter Standard AUS; ohne PC in ki_einstellung.pcs passiert nirgends etwas. Version 0: nur Test-Aufträge von Hand (Admin-Türen), keine Geld-Freigabe, keine
+# Passwörter, keine automatischen Aufträge.
+try:
+    import ki_speicher
+except Exception as _e_ki:      # Datei fehlt (alter Stand/PC-Backend): Prophos läuft unverändert, die KI-Türen antworten 503
+    ki_speicher = None
+    print(f"[ki] ℹ️ ki_speicher nicht geladen ({type(_e_ki).__name__}) — PC-Agent aus", flush=True)
+KI_BUCKET = "ki-fotos"
+KI_FOTO_MAX = 6 * 1024 * 1024       # Base64-Text eines Fotos höchstens 6 MB (ein JPG des Bildschirms liegt bei 0,2–1 MB)
+KI_SIGNAL_NACHLAUF_S = 90          # eben beendeter Puls-Auftrag (fertig/fehler) hält den PC so lange (Master KA1: 60–90 s)
+KI_NACH_ENDE_S = 300                # Trade eben beendet (ended_at) → End-Lesung des Tabs kann laufen, so lange nicht frei
+KI_FREI_CACHE_S = 4.0               # Sperre je PC so lange gemerkt (Helfer fragt alle paar Sekunden; die Sperre bleibt trotzdem bei jedem Ruf aktuell genug)
+_ki_frei_cache = {}                 # pc_id → (bis, (frei, grund, frei_bis))
+_ki_helfer = {}                     # pc_id → {version, bildschirm, at, uid} — nur Anzeige (GET /admin/ki/auftraege)
+
+
+def _ki_einstellung_roh():
+    rows = sb_select("ki_einstellung", {"select": "wert", "id": "eq.1"}) or []
+    return rows[0].get("wert") if rows else {}
+
+
+def _ki_ids_des_pcs(pc_id, uid):
+    """IDs, deren Tabs auf diesem PC laufen: jüngste 20 mt5_live-Zeilen des PCs (wie Tab-Stand/DR1) + die ID des Helfer-Schlüssels (Prüfer KA1: ein PC kann mehrere
+    IDs tragen — jede zählt für die Sperre)."""
+    rows = sb_select("mt5_live", {"select": "user_id:status->>user_id", "pc_name": f"eq.{pc_id}", "order": "updated_at.desc", "limit": "20"}) or []
+    ids = {str(r.get("user_id")) for r in rows if r.get("user_id")}
+    if uid:
+        ids.add(str(uid))
+    return sorted(i for i in ids if re.fullmatch(r"[0-9a-fA-F-]{36}", i))
+
+
+def ki_pc_unruhe(pc_id, uid, vorlauf_min, jetzt):
+    """Warum der PC gerade nicht angefasst werden darf ('' = ruhig). DIESELBE Ruhe-Regel wie der tägliche PC-Neustart (DR1: _pc_neustart_laden +
+    pc_neustart_unruhe — alle IDs des PCs, Trade open, Überprüfen-Plan mit Hedge offen/öffnet/schließt/unklar, Claim < 15 min, Start bis vorlauf_min voraus
+    bzw. bis 60 min überfällig, Polar-Lauf, laufendes Signal des PCs) und dazu: wartende/laufende order_signale der IDs (Balance-/Lese-/Puls-Aufträge,
+    jünger als KI_SIGNAL_FRISCH_MIN) und offene Fehlstart-Doktor-Aufträge des PCs. Keine ID bekannt → Fehler (der Aufrufer sperrt)."""
+    ids = _ki_ids_des_pcs(pc_id, uid)
+    if not ids:
+        raise ValueError("keine ID an diesem PC bekannt")
+    u = "in.(" + ",".join(ids) + ")"
+    # Puls-Aufträge (order_signale — Start, Close, Auto-Close, Justage, Balance-/End-Lesung, Rundgang, Neuladen/Selbstheiler, Konto-weg-Prüfung …): jeder
+    # LAUFENDE des PCs oder seiner IDs zählt immer (im Zweifel nicht frei), jeder WARTENDE der IDs, solange er jünger als KI_SIGNAL_FRISCH_MIN ist.
+    sig = list(sb_select("order_signale", {"select": "id", "status": "eq.laeuft", "pc": f"eq.{pc_id}", "limit": "5"}) or [])
+    sig += sb_select("order_signale", {"select": "id", "status": "eq.laeuft", "user_id": u, "limit": "5"}) or []
+    seit = (jetzt - timedelta(minutes=ki_speicher.KI_SIGNAL_FRISCH_MIN)).isoformat()
+    sig += sb_select("order_signale", {"select": "id", "status": "eq.wartet", "user_id": u, "created_at": f"gte.{seit}", "limit": "5"}) or []
+    plaene, polar, sig = _pc_neustart_laden(ids, sig, jetzt, pc_id)(vorlauf_min)
+    grund = pc_neustart_unruhe(plaene, sig, polar, jetzt, vorlauf_min, pc_id)
+    if grund:
+        return grund
+    # Nachlauf (Master KA1): ein eben beendeter Puls-Auftrag — Puls räumt danach noch auf (Fenster, Heimweg ins Big-Trade-Konto)
+    nach = (jetzt - timedelta(seconds=KI_SIGNAL_NACHLAUF_S)).isoformat()
+    if sb_select("order_signale", {"select": "id", "status": "in.(fertig,fehler)", "pc": f"eq.{pc_id}", "updated_at": f"gte.{nach}", "limit": "1"}) \
+            or sb_select("order_signale", {"select": "id", "status": "in.(fertig,fehler)", "user_id": u, "updated_at": f"gte.{nach}", "limit": "1"}):
+        return f"Puls-Auftrag eben beendet (Nachlauf {KI_SIGNAL_NACHLAUF_S} s)"
+    # Trade eben beendet: die End-/Balance-Lesung startet der PC-Tab danach SELBST (ohne order_signale) — so lange nicht frei
+    if sb_select("trade_plans", {"select": "id", "user_id": u, "ended_at": f"gte.{(jetzt - timedelta(seconds=KI_NACH_ENDE_S)).isoformat()}", "limit": "1"}):
+        return f"Trade eben beendet — End-Lesung kann laufen ({KI_NACH_ENDE_S // 60} min)"
+    if sb_select("fehlstart_doktor", {"select": "id", "pc": f"eq.{pc_id}", "status": "in.(wartet_mac,laeuft)", "limit": "1"}):
+        return "Fehlstart-Doktor arbeitet an diesem PC"
+    return ""
+
+
+def ki_pc_frei(pc_id, uid=None):
+    """Die SPERRE (KA1): (frei, grund, frei_bis). uid = ID des Helfer-Schlüssels (zusätzlich zu den IDs aus mt5_live). Lesefehler, keine bekannte ID oder
+    fehlendes Modul → unfrei (fail-closed). Kurz gemerkt je (PC, ID) (KI_FREI_CACHE_S), damit die Helfer-Abfragen Supabase nicht fluten."""
+    if ki_speicher is None:
+        return False, "ki_speicher fehlt", None
+    pc = str(pc_id or "").strip()
+    jetzt_s = time.time()
+    schl = (pc, str(uid or ""))
+    c = _ki_frei_cache.get(schl)
+    if c and c[0] > jetzt_s:
+        return c[1]
+    jetzt = datetime.now(timezone.utc)
+    try:
+        einst = ki_speicher.einstellung_norm(_ki_einstellung_roh())
+    except Exception as e:
+        return False, f"Schalter nicht lesbar ({type(e).__name__}) — kein Schritt", None
+    unruhe = ""
+    if einst["an"] and pc in einst["pcs"]:
+        try:
+            unruhe = ki_pc_unruhe(pc, uid, int(einst["start_vorlauf_min"]), jetzt)
+        except Exception as e:
+            print(f"[ki] {pc}: Ruhe nicht prüfbar ({type(e).__name__}: {str(e)[:80]}) — gesperrt", flush=True)
+            unruhe = None
+    erg = ki_speicher.pc_frei_rechnen(einst, pc, unruhe)
+    _ki_frei_cache[schl] = (jetzt_s + KI_FREI_CACHE_S, erg)
+    return erg
+
+
+def _ki_verwerfen(pc_id, grund):
+    """PC unfrei: offene Schritte der laufenden Aufträge dieses PCs verwerfen, die Aufträge auf wartet (frühestens in KI_WARTET_ERNEUT_S wieder)."""
+    try:
+        laufend = sb_select("ki_auftraege", {"select": "id", "pc_id": f"eq.{pc_id}", "status": "eq.laeuft"}) or []
+        for a in laufend:
+            sb_update("ki_schritte", {"auftrag_id": f"eq.{a['id']}", "status": "in.(wartet_helfer,beim_helfer)"},
+                      {"status": "verworfen", "erledigt_at": datetime.now(timezone.utc).isoformat(), "ergebnis": {"ok": False, "grund": f"PC nicht frei: {grund}"[:300]}})
+            ki_speicher.ki_auftrag_status(a["id"], "wartet")
+        if laufend:
+            print(f"[ki] {pc_id}: PC nicht frei ({grund}) — {len(laufend)} Auftrag/Aufträge wartet", flush=True)
+    except Exception as e:
+        print(f"[ki] ⚠️ verwerfen {pc_id}: {type(e).__name__}", flush=True)
+
+
+def _ki_storage(methode, pfad, **kw):
+    return _SB_SESSION.request(methode, f"{SUPABASE_URL}/storage/v1/object/{pfad}", timeout=kw.pop("timeout", 20),
+                               headers=dict({"apikey": SUPABASE_SERVICE_KEY, "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}"}, **kw.pop("headers", {})), **kw)
+
+
+def _ki_foto_hochladen(pfad, roh, mime="image/jpeg"):
+    r = _ki_storage("POST", f"{KI_BUCKET}/{pfad}", data=roh, headers={"Content-Type": mime, "x-upsert": "true"})
+    if r.status_code >= 300:
+        raise RuntimeError(f"Storage HTTP {r.status_code}")
+    return pfad
+
+
+def _ki_foto_holen(pfad):
+    r = _ki_storage("GET", f"{KI_BUCKET}/{pfad}")
+    return r.content if r.status_code == 200 else None
+
+
+def _ki_foto_link(pfad, sek=600):
+    try:
+        r = _ki_storage("POST", f"sign/{KI_BUCKET}/{pfad}", json={"expiresIn": int(sek)}, timeout=10)
+        d = r.json() if r.status_code == 200 else {}
+        teil = d.get("signedURL") or d.get("signedUrl")
+        return f"{SUPABASE_URL}/storage/v1{teil}" if teil else None
+    except Exception:
+        return None
+
+
+def _ki_helfer_zugang(pc_id):
+    """(uid, pc) des Helfer-Schlüssels, wenn er zu pc_id passt — sonst (None, Fehler-Antwort)."""
+    if ki_speicher is None or not SUPABASE_SERVICE_KEY:
+        return None, (jsonify({"frei": False, "grund": "PC-Agent auf dem Server nicht eingerichtet"}), 503)
+    wer = _code_zugang()
+    if not wer:
+        return None, (jsonify({"frei": False, "grund": "kein gültiger PC-Schlüssel (X-Code-Token)"}), 403)
+    if str(wer[1]) != str(pc_id or "").strip():
+        return None, (jsonify({"frei": False, "grund": "pc_id passt nicht zum PC-Schlüssel"}), 403)
+    return wer, None
+
+
+def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt bleibt ohne app ausführbar (Selbsttest-Lader wie selftest_pc_backend)
+    """POST {pc_id, helfer_version, bildschirm:{b,h}} → {frei, grund, frei_bis, schritt: {id, aktion} | null}. Sperre bei JEDEM Ruf; unfrei → offene Schritte
+    verworfen, Auftrag wartet."""
+    if request.content_length is None or request.content_length > 4096:
+        return jsonify({"frei": False, "grund": "Körper fehlt/zu groß"}), 413
+    b = request.get_json(silent=True) or {}
+    pc = str(b.get("pc_id") or "").strip()
+    wer, err = _ki_helfer_zugang(pc)
+    if err:
+        return err
+    bs = b.get("bildschirm") if isinstance(b.get("bildschirm"), dict) else {}
+    _ki_helfer[pc] = {"version": str(b.get("helfer_version") or "")[:24], "bildschirm": {k: bs.get(k) for k in ("b", "h") if isinstance(bs.get(k), int)},
+                      "at": datetime.now(timezone.utc).isoformat(), "uid": str(wer[0])}
+    frei, grund, bis = ki_pc_frei(pc, wer[0])
+    if not frei:
+        _ki_verwerfen(pc, grund)
+        return jsonify({"frei": False, "grund": grund, "frei_bis": bis, "schritt": None})
+    try:
+        laufend = sb_select("ki_auftraege", {"select": "id", "pc_id": f"eq.{pc}", "status": "eq.laeuft", "order": "erstellt_at.asc", "limit": "5"}) or []
+        jetzt = datetime.now(timezone.utc)
+        for a in laufend:
+            s = (sb_select("ki_schritte", {"select": "id,aktion,erstellt_at", "auftrag_id": f"eq.{a['id']}", "status": "eq.wartet_helfer", "order": "nr.asc", "limit": "1"}) or [None])[0]
+            if not s:
+                continue
+            t0 = _ap_ts(s.get("erstellt_at"))
+            if t0 is None or (jetzt - t0).total_seconds() > ki_speicher.KI_SCHRITT_ALT_S:
+                # Prüfer KA1: alter Schritt (Kopf neu gestartet/abgerissen) — nie mehr ausliefern, der Bildschirm hat sich längst geändert
+                sb_update("ki_schritte", {"id": f"eq.{s['id']}", "status": "eq.wartet_helfer"},
+                          {"status": "verworfen", "erledigt_at": jetzt.isoformat(), "ergebnis": {"ok": False, "grund": "zu alt — nicht ausgeliefert"}})
+                continue
+            if sb_update("ki_schritte", {"id": f"eq.{s['id']}", "status": "eq.wartet_helfer"}, {"status": "beim_helfer"}):
+                return jsonify({"frei": True, "grund": "", "frei_bis": bis, "schritt": {"id": s["id"], "aktion": s.get("aktion")}})
+    except Exception as e:
+        return jsonify({"frei": False, "grund": f"Schritt nicht lesbar ({type(e).__name__})", "frei_bis": None, "schritt": None}), 502
+    return jsonify({"frei": True, "grund": "", "frei_bis": bis, "schritt": None})
+
+
+def ki_helfer_melden():
+    """POST {schritt_id, ok, fehler, foto_b64 (jpg), fenster_titel, bildschirm} (pc_id im Körper wie beim Abholen) → {frei, grund}. Das Ergebnis wird immer
+    gespeichert (der Schritt ist schon passiert); danach Sperre — unfrei → frei:false, weitere offene Schritte verworfen, Auftrag wartet."""
+    if request.content_length is None:
+        return jsonify({"frei": False, "grund": "Content-Length fehlt"}), 411
+    if request.content_length > KI_FOTO_MAX + 64 * 1024:
+        return jsonify({"frei": False, "grund": "zu groß"}), 413
+    b = request.get_json(silent=True) or {}
+    pc = str(b.get("pc_id") or "").strip()
+    wer, err = _ki_helfer_zugang(pc)
+    if err:
+        return err
+    sid = str(b.get("schritt_id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", sid):
+        return jsonify({"frei": False, "grund": "schritt_id ungültig"}), 400
+    try:
+        s = (sb_select("ki_schritte", {"select": "id,nr,status,auftrag_id", "id": f"eq.{sid}"}) or [None])[0]
+        au = (sb_select("ki_auftraege", {"select": "id,pc_id", "id": f"eq.{s['auftrag_id']}"}) or [None])[0] if s else None
+    except Exception as e:
+        return jsonify({"frei": False, "grund": f"nicht lesbar ({type(e).__name__})"}), 502
+    if not s or not au or str(au.get("pc_id")) != pc:
+        return jsonify({"frei": False, "grund": "Schritt gehört nicht zu diesem PC"}), 404
+    pfad, foto_fehler = None, ""
+    roh_b64 = b.get("foto_b64")
+    if roh_b64:
+        try:
+            typ = str(b.get("foto_typ") or "jpg").lower()   # KA3: 'jpg' (Pillow) oder 'png'
+            if typ not in ki_speicher.FOTO_TYPEN:
+                raise ValueError("foto_typ")
+            kopf, mime = ki_speicher.FOTO_TYPEN[typ]
+            roh = base64.b64decode(str(roh_b64), validate=True)
+            if not roh.startswith(kopf):
+                raise ValueError(f"kein {typ.upper()}")
+            pfad = _ki_foto_hochladen(ki_speicher.foto_pfad(pc, au["id"], s["nr"], datetime.now(timezone.utc), typ), roh, mime)
+        except Exception as e:
+            foto_fehler = f"Foto nicht gespeichert ({type(e).__name__})"
+    _zahlen = lambda d: {k: d.get(k) for k in ("b", "h") if isinstance(d.get(k), int)} if isinstance(d, dict) else None   # noqa: E731
+    _t = lambda k, n: (str(b.get(k))[:n] if b.get(k) not in (None, "") else None)   # noqa: E731
+    erg = {"ok": b.get("ok") is True and not foto_fehler, "fehler": (str(b.get("fehler") or "") + (" · " if b.get("fehler") and foto_fehler else "") + foto_fehler)[:500] or None,
+           # KA2/KA3: Lage nach dem Schritt — fenster (Titel des Vordergrundfensters; fenster_titel als alter Name), prozess, fenster_ziel (Fenster unter dem
+           # Ziel-Punkt), fokus (Art des fokussierten Felds), text (sichtbarer Text, gekürzt) — der Kopf prüft daran seine festen Regeln (fehlt fenster: Stopp)
+           "fenster": _t("fenster", 200) or _t("fenster_titel", 200), "fenster_titel": _t("fenster", 200) or _t("fenster_titel", 200),
+           "prozess": _t("prozess", 120), "fenster_ziel": _t("fenster_ziel", 200), "fokus": _t("fokus", 60), "text": _t("text", 4000),
+           # KA3 (02.12.2026): Prozess des Fensters unter dem Ziel-Punkt — der Kopf vergleicht ihn mit prozess (Klick ins richtige Programm?)
+           "prozess_ziel": _t("prozess_ziel", 120),
+           "bildschirm": _zahlen(b.get("bildschirm")),
+           # KA3: Grund-Kürzel bei Abbruch/Verweigerung des Helfers (Mensch am PC, Sperrliste, Not-Aus …) und Maße des gelieferten Fotos (für den Kopf)
+           "code": (str(b.get("code"))[:40] if b.get("code") else None), "foto": _zahlen(b.get("foto")), "foto_typ": str(b.get("foto_typ") or "jpg")[:3] if pfad else None}
+    try:
+        neu = sb_update("ki_schritte", {"id": f"eq.{sid}", "status": "eq.beim_helfer"},
+                        {"status": "erledigt", "erledigt_at": datetime.now(timezone.utc).isoformat(), "ergebnis": erg, "foto_pfad": pfad})
+    except Exception as e:
+        return jsonify({"frei": False, "grund": f"nicht gespeichert ({type(e).__name__})"}), 502
+    frei, grund, bis = ki_pc_frei(pc, wer[0])
+    if not frei:
+        _ki_verwerfen(pc, grund)
+    return jsonify({"frei": bool(frei), "grund": grund if not frei else ("" if neu else "Schritt war nicht mehr beim Helfer (verworfen) — Ergebnis nicht übernommen"),
+                    "frei_bis": bis})
+
+
+def _ki_admin():
+    """Admin-Türen KA1: nur die volle Admin-ID („Finn + Pascal“, _admin_voll) — Fehler-Antwort oder None."""
+    if ki_speicher is None:
+        return jsonify({"ok": False, "msg": "ki_speicher fehlt auf dem Server"}), 503
+    _uid, err = _admin_voll()
+    return err
+
+
+def admin_ki_auftrag_neu():
+    """POST {pc_id, art, auftrag (Klartext), kontext?, account_id?, user_id?} → {ok, auftrag}. Test-Auftrag von Hand (Version 0)."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    b = request.get_json(silent=True) or {}
+    pc, art, text = str(b.get("pc_id") or "").strip(), str(b.get("art") or "").strip(), str(b.get("auftrag") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", pc) or not re.fullmatch(r"[a-z0-9_]{2,40}", art) or not 3 <= len(text) <= 4000:
+        return jsonify({"ok": False, "msg": "pc_id (pc-xxxxxx), art (klein, z. B. test) und auftrag (Klartext) nötig"}), 400
+    uid = str(b.get("user_id") or "").strip() or _pc_feed_besitzer(pc)
+    zeile = {"pc_id": pc, "art": art, "auftrag": text, "status": "offen", "kontext": b.get("kontext") if isinstance(b.get("kontext"), dict) else {},
+             "user_id": uid if uid and re.fullmatch(r"[0-9a-fA-F-]{36}", uid) else None}
+    aid = str(b.get("account_id") or "").strip()
+    if aid:
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", aid):
+            return jsonify({"ok": False, "msg": "account_id ungültig"}), 400
+        zeile["account_id"] = aid
+    try:
+        neu = sb_insert("ki_auftraege", zeile)
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht angelegt ({type(e).__name__}) — SQL sql/2026-12-02_ka1_ki_agent.sql eingespielt?"}), 502
+    return jsonify({"ok": True, "auftrag": neu, "pc_frei": list(ki_pc_frei(pc, zeile["user_id"]))})
+
+
+def admin_ki_auftraege():
+    """GET → {ok, auftraege (neueste 100), einstellung, helfer (letzte Abfrage je PC)}."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    try:
+        rows = sb_select("ki_auftraege", {"select": "*", "order": "erstellt_at.desc", "limit": "100"}) or []
+        einst = ki_speicher.einstellung_norm(_ki_einstellung_roh())
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
+    return jsonify({"ok": True, "auftraege": rows, "einstellung": einst, "helfer": dict(_ki_helfer)})
+
+
+def admin_ki_auftrag(aid):
+    """GET → {ok, auftrag, schritte (mit befristetem foto_link, 10 min)}."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", str(aid)):
+        return jsonify({"ok": False, "msg": "id ungültig"}), 400
+    try:
+        au = (sb_select("ki_auftraege", {"select": "*", "id": f"eq.{aid}"}) or [None])[0]
+        schritte = sb_select("ki_schritte", {"select": "*", "auftrag_id": f"eq.{aid}", "order": "nr.asc", "limit": "500"}) or []
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
+    if not au:
+        return jsonify({"ok": False, "msg": "Auftrag nicht gefunden"}), 404
+    for s in schritte:
+        s["foto_link"] = _ki_foto_link(s["foto_pfad"]) if s.get("foto_pfad") else None
+    return jsonify({"ok": True, "auftrag": au, "schritte": schritte})
+
+
+def admin_ki_auftrag_abbrechen(aid):
+    """POST → {ok}: Auftrag abgebrochen (Endstatus bleibt Endstatus), offene Schritte verworfen."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", str(aid)):
+        return jsonify({"ok": False, "msg": "id ungültig"}), 400
+    try:
+        z = ki_speicher.ki_auftrag_status(aid, "abgebrochen", ergebnis={"grund": "von Hand abgebrochen (Admin)"})
+        sb_update("ki_schritte", {"auftrag_id": f"eq.{aid}", "status": "in.(wartet_helfer,beim_helfer)"},
+                  {"status": "verworfen", "erledigt_at": datetime.now(timezone.utc).isoformat(), "ergebnis": {"ok": False, "grund": "Auftrag abgebrochen"}})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht geändert ({type(e).__name__})"}), 502
+    return jsonify({"ok": bool(z), "msg": "" if z else "Auftrag schon beendet oder nicht gefunden"})
+
+
+def admin_ki_wissen():
+    """GET → {ok, vorschlaege, freigegeben, kosten_heute} (Prüfung KA2, 02.12.2026: der Kopf schreibt gelerntes Wissen nur als Vorschlag; „Finn + Pascal“
+    gibt frei oder verwirft — erst Freigegebenes liest der Kopf)."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    try:
+        sel = "id,firma,aufgabe,inhalt,version,status,quelle_auftrag,erstellt_at,freigegeben_von,freigegeben_at"
+        vor = sb_select("ki_wissen", {"select": sel, "status": "eq.vorschlag", "order": "erstellt_at.desc", "limit": "200"}) or []
+        frei = sb_select("ki_wissen", {"select": sel, "status": "eq.freigegeben", "order": "firma.asc,aufgabe.asc", "limit": "500"}) or []
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
+    return jsonify({"ok": True, "vorschlaege": vor, "freigegeben": frei, "kosten_heute": ki_speicher.ki_kosten_heute()})
+
+
+def admin_ki_wissen_entscheiden(wid, was):
+    """POST /admin/ki/wissen/<id>/freigeben|verwerfen → {ok, wissen}. Nur Vorschläge; freigeben ersetzt den bisher freigegebenen Eintrag (der wird verworfen)."""
+    if request.method == "OPTIONS":
+        return "", 200
+    if ki_speicher is None:
+        return jsonify({"ok": False, "msg": "ki_speicher fehlt auf dem Server"}), 503
+    uid, err = _admin_voll()
+    if err:
+        return err
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", str(wid)):
+        return jsonify({"ok": False, "msg": "id ungültig"}), 400
+    try:
+        fn = ki_speicher.ki_wissen_freigeben if was == "freigeben" else ki_speicher.ki_wissen_verwerfen
+        z = fn(wid, uid)
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht geändert ({type(e).__name__})"}), 502
+    return jsonify({"ok": bool(z), "wissen": z, "msg": "" if z else "kein offener Vorschlag mit dieser id"})
+
+
+def admin_ki_wissen_freigeben(wid):
+    return admin_ki_wissen_entscheiden(wid, "freigeben")
+
+
+def admin_ki_wissen_verwerfen(wid):
+    return admin_ki_wissen_entscheiden(wid, "verwerfen")
+
+
+KI_KOPF_TAKT_S = (15.0, 30.0)   # gestreut (Jitter-Regel)
+_ki_kopf = {"started": False, "fehler": "", "letztes": None}
+
+
+def _ki_kopf_loop():
+    """Eigener Thread (KA1): ki_kopf.kopf_takt() nur bei ki_einstellung.an und gesetztem ANTHROPIC_API_KEY. Ein Kopf-Schritt wartet auf den Helfer (bis
+    ki_speicher.KI_SCHRITT_ZEITLIMIT_S) — darum nicht in ap_loop (der Planer stünde so lange). Fehlt ki_kopf.py oder der Schlüssel → nichts, Prophos unverändert.
+    Beim Start: ki_aufraeumen (Prüfer KA1 — ein Neustart mitten im Schritt ließe den Auftrag für immer auf laeuft)."""
+    aufgeraeumt = False
+    while True:
+        if not aufgeraeumt and ki_speicher is not None and ki_speicher.ki_einstellung()["an"]:   # vor dem Einspielen der SQL / Schalter aus: kein Lesen
+            try:
+                n = ki_speicher.ki_aufraeumen()
+                aufgeraeumt = True
+                if n:
+                    print(f"[ki] Kopf-Start: {n} laufende(r) Auftrag/Aufträge → wartet", flush=True)
+            except Exception as e:
+                print(f"[ki] ⚠️ Aufräumen beim Start: {type(e).__name__} — nächster Takt", flush=True)
+        time.sleep(random.uniform(*KI_KOPF_TAKT_S))
+        try:
+            if ki_speicher is None or not (os.environ.get("ANTHROPIC_API_KEY") or "").strip() or not ki_speicher.ki_einstellung()["an"]:
+                continue
+            import ki_kopf
+            _ki_kopf["letztes"] = ki_kopf.kopf_takt()
+            _ki_kopf["fehler"] = ""
+        except ImportError as e:
+            _ki_kopf["fehler"] = f"ki_kopf nicht geladen ({type(e).__name__})"
+        except Exception as e:
+            _ki_kopf["fehler"] = f"{type(e).__name__}: {e}"
+            print(f"[ki] ⚠️ Kopf: {_ki_kopf['fehler'][:200]}", flush=True)
+
+
 @app.route("/code/backend-wahl", methods=["GET"])
 def code_backend_wahl():
     """Welches lokale Backend dieser PC starten soll: {"backend": "mini" | "alt"}. Nur Railway (sonst 404), Header X-Code-Token."""
@@ -59432,6 +59844,9 @@ def start_auto_planer():
     if not _fb["started"]:                    # Fusion-Blindgänger-Wache (FW1, 10.11.2026) — eigener 10-s-Takt, nur Railway
         _fb["started"] = True
         threading.Thread(target=fb_loop, daemon=True).start()
+    if not _ki_kopf["started"]:               # KA1 PC-Agent-Kopf (02.12.2026) — eigener Thread, tut nur bei ki_einstellung.an + ANTHROPIC_API_KEY etwas
+        _ki_kopf["started"] = True
+        threading.Thread(target=_ki_kopf_loop, daemon=True).start()
 
 
 def _ap_eingriff(aktion):
@@ -60340,6 +60755,34 @@ start_dauerbuchungen()   # Dauerbuchungen in den Finanzen (14.10.2026)
 start_kompass()
 
 # Auto-Planer (05.10.2026) — nur Railway, siehe AUTO-PLANER oben
+
+def _ki_rpc(name, body):
+    """KA1 (Prüfer 02.12.2026): SQL-Funktion per PostgREST (Service-Key) — z. B. ki_wissen_freigeben in einer Transaktion. Fehler → Ausnahme."""
+    r = _sb_anfrage("POST", f"{SUPABASE_URL}/rest/v1/rpc/{name}", json=body, headers=_sb_headers(), timeout=(5, 15))
+    if getattr(r, "status_code", 0) != 200:
+        raise RuntimeError(f"rpc {name} HTTP {getattr(r, 'status_code', '?')} (SQL eingespielt?)")
+    return r.json()
+
+
+def _ki_registrieren():
+    """KA1: Türen des PC-Agenten und die Speicher-Verdrahtung (ki_speicher.einrichten) — hier unten, damit der KA1-Abschnitt oben ohne app ausführbar
+    bleibt (Selbsttest-Lader schneiden ihn mit aus). Fehlt ki_speicher, gibt es die Türen trotzdem: sie antworten 503."""
+    for regel, fn, methoden in (("/ki/helfer/abholen", ki_helfer_abholen, ["POST"]), ("/ki/helfer/melden", ki_helfer_melden, ["POST"]),
+                                ("/admin/ki/auftrag", admin_ki_auftrag_neu, ["POST", "OPTIONS"]), ("/admin/ki/auftraege", admin_ki_auftraege, ["GET", "OPTIONS"]),
+                                ("/admin/ki/auftrag/<aid>", admin_ki_auftrag, ["GET", "OPTIONS"]),
+                                ("/admin/ki/auftrag/<aid>/abbrechen", admin_ki_auftrag_abbrechen, ["POST", "OPTIONS"]),
+                                # Prüfung KA2 (02.12.2026): Wissen-Vorschläge freigeben/verwerfen, nur Admin
+                                ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
+                                ("/admin/ki/wissen/<wid>/freigeben", admin_ki_wissen_freigeben, ["POST", "OPTIONS"]),
+                                ("/admin/ki/wissen/<wid>/verwerfen", admin_ki_wissen_verwerfen, ["POST", "OPTIONS"])):
+        app.add_url_rule(regel, fn.__name__, fn, methods=methoden)
+    if ki_speicher is not None:
+        ki_speicher.einrichten(select=lambda t, p: sb_select(t, p), insert=lambda t, b: sb_insert(t, b), update=lambda t, p, b: sb_update(t, p, b),
+                               storage_hochladen=lambda pfad, roh, mime="image/jpeg": _ki_foto_hochladen(pfad, roh, mime),
+                               storage_holen=lambda pfad: _ki_foto_holen(pfad), rpc=_ki_rpc, pc_frei=lambda pc: ki_pc_frei(pc), einstellung=lambda: _ki_einstellung_roh())
+
+
+_ki_registrieren()
 start_auto_planer()
 
 
