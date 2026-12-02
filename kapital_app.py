@@ -682,8 +682,31 @@ def _gk_sheet_faellig(q):
 
 
 def _takt_gruppen():
-    """Gruppen mit Verwalter (heute Emin) — Hermann Technologies erst, wenn Finn es will."""
-    return [str(g["id"]) for g in (_sb("GET", "id_gruppen", {"select": "id", "verwalter_user_id": "not.is.null"}) or [])]
+    """HT seit 02.12.2026 im Takt (Finn: Kapital-Reiter = die eine Quelle). KT1: Bis dahin nur Gruppen mit Verwalter (Emin) — HT bekam einen
+    Tageswert nur, wenn jemand den Reiter mit der Gruppe HT öffnete (zuletzt 29.11., Lücken 20.–24., 27./28., 30.11.–02.12.).
+    → [{"id", "verwalter"}] ALLER Gruppen; verwalter = verwalter_user_id gesetzt (steuert nur den Sheet-Abgleich, s. takt_lauf)."""
+    return [{"id": str(g["id"]), "verwalter": bool(g.get("verwalter_user_id"))}
+            for g in (_sb("GET", "id_gruppen", {"select": "id,verwalter_user_id"}) or [])]
+
+
+def takt_lauf(gruppen, quelle_lesen, sheet_faellig, sheet_abgleichen, rechnen):
+    """REIN STEUERND (testbar, KT2 02.12.2026): ein Takt über alle Gruppen. Je Gruppe ein eigenes try — ein Fehler bei einer Gruppe (z. B. HT)
+    hält die anderen (Emin) nicht auf. Der Sheet-Abgleich (Emins Geschäftskonto-Sheet) läuft wie bisher NUR für Gruppen mit Verwalter; für HT
+    ist der Takt reines Rechnen + Tageswert (kapital_fuer(schreiben=True) — keine Mail, kein Push). → [Fehlertexte „<gid8>: Typ: Text“]."""
+    fehler = []
+    for gr in gruppen or ():
+        gid = str((gr or {}).get("id") or "")
+        if not gid:
+            continue
+        try:
+            if gr.get("verwalter"):
+                q = quelle_lesen(gid)
+                if sheet_faellig(q):
+                    sheet_abgleichen(gid, q)           # erst das Sheet, dann rechnen — der Tageswert enthält den frischen Stand
+            rechnen(gid)
+        except Exception as e:
+            fehler.append(f"{gid[:8]}: {type(e).__name__}: {e}")
+    return fehler
 
 
 def _takt_schleife():
@@ -691,13 +714,12 @@ def _takt_schleife():
     while True:
         _takt["laeuft"] = True
         try:
-            for gid in _takt_gruppen():
-                q = gk_quelle_lesen(gid)
-                if _gk_sheet_faellig(q):
-                    gk_sheet_abgleichen(gid, q)        # erst das Sheet, dann rechnen — der Tageswert enthält den frischen Stand
-                kapital_fuer(gid, schreiben=True)
-            _takt["fehler"] = ""
-        except Exception as e:
+            f = takt_lauf(_takt_gruppen(), gk_quelle_lesen, _gk_sheet_faellig, gk_sheet_abgleichen,
+                          lambda gid: kapital_fuer(gid, schreiben=True))
+            _takt["fehler"] = " · ".join(f)
+            if f:
+                print(f"[kapital] ⚠️ Takt: {_takt['fehler']}", flush=True)
+        except Exception as e:                         # KT2: nur noch das Lesen der Gruppenliste selbst
             _takt["fehler"] = f"{type(e).__name__}: {e}"
             print(f"[kapital] ⚠️ Takt: {_takt['fehler']}", flush=True)
         _takt["at"] = time.time()
