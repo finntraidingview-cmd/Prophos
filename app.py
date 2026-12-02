@@ -24094,6 +24094,50 @@ def _ki_helfer_zugang(pc_id):
     return wer, None
 
 
+# KB1c (02.12.2026, Helfer-Zone „system“ = Neustart/Herunterfahren, Slave 4 kb3-zonen): der Helfer öffnet sie NUR, wenn abholen UND melden
+# neustart_erlaubt: true senden — fehlt das Feld, bleibt sie zu. Strenger als ki_pc_frei: zusätzlich DIESELBE Ruhe-Regel wie der tägliche PC-Neustart (DR1:
+# _pc_neustart_laden + pc_neustart_unruhe — kein Plan open, kein Überprüfen-Plan mit Hedge offen/öffnet/schließt/unklar, kein Claim < 15 min, kein Start der
+# IDs in den nächsten neustart_vorlauf_min, Polar, laufendes Signal), dazu auch unbestätigte Auto-Pläne im Vorlauf (ki_sperre_rechnen zählt sie auch) und
+# jeder offene Auftrag an den PC; und nur für einen LAUFENDEN Auftrag dieses PCs, dem die Admin-Tür neustart_erlaubt gesetzt hat (kontext.neustart_erlaubt).
+def ki_neustart_pruefen(pc_id, uid, frei, jetzt=None):
+    """→ (erlaubt, grund). Jeder Fehler → (False, Grund) — fail-closed."""
+    if not frei:
+        return False, "PC nicht frei"
+    jetzt = jetzt or datetime.now(timezone.utc)
+    try:
+        lauf = sb_select("ki_auftraege", {"select": "id,art,kontext", "pc_id": f"eq.{pc_id}", "status": "eq.laeuft", "limit": "2"}) or []
+        if not lauf:
+            return False, "kein laufender Auftrag an diesem PC"
+        if not any(isinstance(a.get("kontext"), dict) and a["kontext"].get("neustart_erlaubt") is True for a in lauf):
+            return False, "Auftrag verlangt keinen Neustart (Admin-Feld neustart_erlaubt fehlt)"
+        n = int(ki_speicher.einstellung_norm(_ki_einstellung_roh())["neustart_vorlauf_min"])
+        ids = _ki_ids_des_pcs(pc_id, uid)
+        if not ids:
+            return False, "keine ID an diesem PC bekannt"
+        u = "in.(" + ",".join(ids) + ")"
+        sig = list(sb_select("order_signale", {"select": "id", "status": "in.(laeuft,wartet)", "pc": f"eq.{pc_id}", "limit": "5"}) or [])
+        sig += sb_select("order_signale", {"select": "id", "status": "in.(laeuft,wartet)", "user_id": u, "limit": "5"}) or []
+        plaene, polar, sig = _pc_neustart_laden(ids, sig, jetzt, pc_id)(n)
+        grund = pc_neustart_unruhe(plaene, sig, polar, jetzt, n, pc_id)
+        if not grund:
+            for p in plaene:   # strenger als DR1: auch unbestätigte Auto-Pläne im Vorlauf
+                su = _ap_ts(p.get("start_um"))
+                if str(p.get("status") or "") == "planned" and not p.get("start_um_gestartet_at") and su is not None \
+                        and -3600 <= (su - jetzt).total_seconds() <= n * 60:
+                    grund = f"Start in {max(0, int((su - jetzt).total_seconds() // 60))} min (auch unbestätigt)"
+                    break
+        if grund:
+            return False, f"{grund} — Neustart-Vorlauf {n} min"
+        return True, f"nichts läuft, kein Start in {n} min"
+    except Exception as e:
+        return False, f"nicht prüfbar ({type(e).__name__})"
+
+
+def _ki_neustart_feld(pc_id, uid, frei):
+    erlaubt, grund = ki_neustart_pruefen(pc_id, uid, frei)
+    return {"neustart_erlaubt": bool(erlaubt), "neustart_grund": grund}
+
+
 def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt bleibt ohne app ausführbar (Selbsttest-Lader wie selftest_pc_backend)
     """POST {pc_id, helfer_version, bildschirm:{b,h}} → {frei, grund, frei_bis, schritt: {id, aktion} | null}. Sperre bei JEDEM Ruf; unfrei → offene Schritte
     verworfen, Auftrag wartet."""
@@ -24113,7 +24157,9 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
         return jsonify({"frei": False, "grund": grund, "frei_bis": bis, "schritt": None})
     rest = ki_speicher.fenster_rest_s(bis)
     if rest is not None and rest < KI_ABHOL_REST_S:   # Prüfer KB1: kurz vor dem nächsten Vorgang keinen Schritt mehr ausliefern (er bleibt liegen)
-        return jsonify({"frei": True, "grund": f"Fenster schließt in {int(rest)} s — kein neuer Schritt", "frei_bis": bis, "schritt": None})
+        return jsonify({"frei": True, "grund": f"Fenster schließt in {int(rest)} s — kein neuer Schritt", "frei_bis": bis, "schritt": None,
+                        "neustart_erlaubt": False, "neustart_grund": "Fenster schließt gleich"})
+    nf = _ki_neustart_feld(pc, wer[0], frei)
     try:
         laufend = sb_select("ki_auftraege", {"select": "id", "pc_id": f"eq.{pc}", "status": "eq.laeuft", "order": "erstellt_at.asc", "limit": "5"}) or []
         jetzt = datetime.now(timezone.utc)
@@ -24128,10 +24174,10 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
                           {"status": "verworfen", "erledigt_at": jetzt.isoformat(), "ergebnis": {"ok": False, "grund": "zu alt — nicht ausgeliefert"}})
                 continue
             if sb_update("ki_schritte", {"id": f"eq.{s['id']}", "status": "eq.wartet_helfer"}, {"status": "beim_helfer"}):
-                return jsonify({"frei": True, "grund": "", "frei_bis": bis, "schritt": {"id": s["id"], "aktion": s.get("aktion")}})
+                return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": {"id": s["id"], "aktion": s.get("aktion")}}, **nf))
     except Exception as e:
         return jsonify({"frei": False, "grund": f"Schritt nicht lesbar ({type(e).__name__})", "frei_bis": None, "schritt": None}), 502
-    return jsonify({"frei": True, "grund": "", "frei_bis": bis, "schritt": None})
+    return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": None}, **nf))
 
 
 def ki_helfer_melden():
@@ -24207,8 +24253,8 @@ def ki_helfer_melden():
     frei, grund, bis = ki_pc_frei(pc, wer[0])
     if not frei:
         _ki_verwerfen(pc, grund)
-    return jsonify({"frei": bool(frei), "grund": grund if not frei else ("" if neu else "Schritt war nicht mehr beim Helfer (verworfen) — Ergebnis nicht übernommen"),
-                    "frei_bis": bis})
+    return jsonify(dict({"frei": bool(frei), "grund": grund if not frei else ("" if neu else "Schritt war nicht mehr beim Helfer (verworfen) — Ergebnis nicht übernommen"),
+                         "frei_bis": bis}, **_ki_neustart_feld(pc, wer[0], frei)))
 
 
 def _ki_admin():
@@ -24277,7 +24323,11 @@ def admin_ki_auftrag_neu():
     if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", pc) or not re.fullmatch(r"[a-z0-9_]{2,40}", art) or not 3 <= len(text) <= 4000:
         return jsonify({"ok": False, "msg": "pc_id (pc-xxxxxx), art (klein, z. B. test) und auftrag (Klartext) nötig"}), 400
     uid = str(b.get("user_id") or "").strip() or _pc_feed_besitzer(pc)
-    zeile = {"pc_id": pc, "art": art, "auftrag": text, "status": "offen", "kontext": b.get("kontext") if isinstance(b.get("kontext"), dict) else {},
+    kontext = dict(b.get("kontext")) if isinstance(b.get("kontext"), dict) else {}
+    kontext.pop("neustart_erlaubt", None)   # KB1c: nur über das ausdrückliche Feld unten, nie still über den Kontext
+    if b.get("neustart_erlaubt") is True:
+        kontext["neustart_erlaubt"] = True
+    zeile = {"pc_id": pc, "art": art, "auftrag": text, "status": "offen", "kontext": kontext,
              "user_id": uid if uid and re.fullmatch(r"[0-9a-fA-F-]{36}", uid) else None}
     aid = str(b.get("account_id") or "").strip()
     if aid:

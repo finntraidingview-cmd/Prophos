@@ -23,7 +23,8 @@ AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "
 AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
 # KB1 (02.12.2026, Finn: „keine 20 oder 30 Minuten Puffer … 1 Minute davor, 1 Minute danach“): kurze Fenster um jeden Vorgang statt 45 min Vorlauf.
 # vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 30 s, Obergrenze 1 h.
-KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_sek": 60, "nach_ende_sek": 120, "tagesdeckel_usd": 10.0}
+KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_sek": 60, "nach_ende_sek": 120, "tagesdeckel_usd": 10.0,
+                           "neustart_vorlauf_min": 30}   # KB1c: Neustart nur ohne Start in den nächsten 30 min (5–240)
 KI_SEK_GRENZEN = (30, 3600)
 KI_SCHRITT_FENSTER_S = 20       # KB1: ein Schritt beginnt nur, wenn das freie Fenster noch mindestens so lange offen ist (warten: + sekunden)
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
@@ -88,7 +89,12 @@ def einstellung_norm(roh):
         d = d if 0 <= d <= 1000 else KI_EINSTELLUNG_STANDARD["tagesdeckel_usd"]
     except (TypeError, ValueError):
         d = KI_EINSTELLUNG_STANDARD["tagesdeckel_usd"]
-    return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d}, **sek)
+    try:
+        nv = int(float(r.get("neustart_vorlauf_min")))
+        nv = min(240, max(5, nv))
+    except (TypeError, ValueError, OverflowError):
+        nv = KI_EINSTELLUNG_STANDARD["neustart_vorlauf_min"]
+    return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d, "neustart_vorlauf_min": nv}, **sek)
 
 
 def aktion_pruefen(a):

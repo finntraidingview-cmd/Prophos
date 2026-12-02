@@ -744,5 +744,63 @@ check(C.get("/admin/ki/status").status_code == 403, "Status-Tür nur Admin")
 ADMIN["ja"] = True
 AL["status"] = "fertig"
 
+# ══ KB1c: neustart_erlaubt (Helfer-Zone „system“) — strenger als frei, DR1-Ruhe-Regel, nur für Aufträge mit Admin-Feld ══
+check(K.einstellung_norm({})["neustart_vorlauf_min"] == 30 and K.einstellung_norm({"neustart_vorlauf_min": 1})["neustart_vorlauf_min"] == 5
+      and K.einstellung_norm({"neustart_vorlauf_min": "x"})["neustart_vorlauf_min"] == 30, "KB1c: neustart_vorlauf_min Standard 30, 5–240")
+for a_ in DB["ki_auftraege"]:
+    if a_.get("pc_id") == "pc-finn01" and a_.get("status") in ("laeuft", "wartet", "offen"):
+        a_["status"] = "fertig"
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+PLAENE.clear(); SIGNALE.clear()
+MT5LIVE[:] = [{"user_id": UA}]
+NZ = lambda frei=True: app.ki_neustart_pruefen("pc-finn01", UA, frei)   # noqa: E731
+check(NZ(False) == (False, "PC nicht frei"), "KB1c: PC nicht frei → kein Neustart")
+check(NZ()[0] is False and "kein laufender Auftrag" in NZ()[1], "KB1c: ohne laufenden Auftrag → kein Neustart")
+AN_ = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UA, "status": "laeuft", "art": "neustart", "auftrag": "PC neu starten", "kontext": {}}
+DB["ki_auftraege"].append(AN_)
+check(NZ()[0] is False and "neustart_erlaubt fehlt" in NZ()[1], "KB1c: laufender Auftrag OHNE Admin-Feld → kein Neustart")
+AN_["kontext"] = {"neustart_erlaubt": True}
+check(NZ()[0] is True, f"KB1c: Admin-Feld gesetzt, nichts läuft → Neustart erlaubt ({NZ()[1]})")
+jn = datetime.now(timezone.utc)
+for name_, plaene_, sig_, soll_ in (
+        ("Trade läuft (open)", [{"status": "open"}], [], False),
+        ("Überprüfen-Plan mit offenem Hedge", [{"status": "review", "hedge_status": "offen"}], [], False),
+        ("bestätigter Start in 20 min", [{"status": "planned", "start_um": (jn + timedelta(minutes=20)).isoformat()}], [], False),
+        ("unbestätigter Auto-Plan in 20 min (strenger als DR1)", [{"status": "planned", "auto_plan": True, "start_um": (jn + timedelta(minutes=20)).isoformat()}], [], False),
+        ("Start geclaimt vor 2 min", [{"status": "planned", "start_um": (jn - timedelta(minutes=2)).isoformat(), "start_um_gestartet_at": (jn - timedelta(minutes=2)).isoformat()}], [], False),
+        ("Start in 40 min", [{"status": "planned", "start_um": (jn + timedelta(minutes=40)).isoformat()}], [], True),
+        ("wartender Auftrag an den PC", [], [{"status": "wartet", "pc": "pc-finn01", "created_at": (jn - timedelta(hours=2)).isoformat()}], False),
+        ("laufender Auftrag einer ID des PCs", [], [{"status": "laeuft"}], False)):
+    PLAENE[:] = plaene_
+    SIGNALE[:] = sig_
+    e_, g_ = NZ()
+    check(e_ is soll_, f"KB1c: {name_} → {'erlaubt' if soll_ else 'nicht erlaubt'} ({g_})")
+PLAENE[:] = [{"status": "planned", "start_um": (jn + timedelta(minutes=40)).isoformat()}]
+SIGNALE.clear()
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "neustart_vorlauf_min": 60}
+check(NZ()[0] is False, "KB1c: neustart_vorlauf_min 60 → Start in 40 min sperrt")
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+PLAENE.clear()
+_sel = app.sb_select
+app.sb_select = lambda t, q: (_ for _ in ()).throw(RuntimeError("weg")) if t == "trade_plans" else _sel(t, q)
+check(NZ()[0] is False and "nicht prüfbar" in NZ()[1], "KB1c: Lesefehler → kein Neustart (fail-closed)")
+app.sb_select = _sel
+st_, d_ = abholen()
+check(d_.get("neustart_erlaubt") is True and d_.get("neustart_grund"), f"KB1c: abholen liefert neustart_erlaubt + Grund ({d_.get('neustart_grund')})")
+AN_["kontext"] = {}
+st_, d_ = abholen()
+check(d_.get("neustart_erlaubt") is False, "KB1c: abholen ohne Admin-Feld → neustart_erlaubt false")
+AN_["status"] = "fertig"
+r_ = C.post("/admin/ki/auftrag", json={"pc_id": "pc-finn01", "art": "neustart", "auftrag": "PC neu starten", "kontext": {"neustart_erlaubt": True}}).get_json()
+check(r_["ok"] and "neustart_erlaubt" not in (r_["auftrag"].get("kontext") or {}), "KB1c: Admin-Tür nimmt das Feld nicht still aus dem Kontext")
+r_ = C.post("/admin/ki/auftrag", json={"pc_id": "pc-finn01", "art": "neustart", "auftrag": "PC neu starten", "neustart_erlaubt": True}).get_json()
+check(r_["ok"] and r_["auftrag"]["kontext"].get("neustart_erlaubt") is True, "KB1c: Admin-Tür setzt neustart_erlaubt nur über das ausdrückliche Feld")
+for a_ in DB["ki_auftraege"]:
+    if a_.get("art") == "neustart":
+        a_["status"] = "fertig"
+src_ = open(os.path.join(os.path.dirname(HIER), "app" + ".py"), encoding="utf-8").read()
+mk_ = src_[src_.index("def ki_helfer_melden("):src_.index("def _ki_admin(")]
+check("_ki_neustart_feld(pc, wer[0], frei)" in mk_, "KB1c: melden liefert neustart_erlaubt ebenso")
+
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)
