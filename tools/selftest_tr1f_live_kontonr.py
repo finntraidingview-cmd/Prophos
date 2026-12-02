@@ -112,7 +112,7 @@ check(bool(ob._cdp_tradovate_verbinden.__doc__), "_cdp_tradovate_verbinden: Docs
 
 # ── 4 augen.js ──
 js = open(os.path.join(WURZEL, "mt5-copier", "augen.js"), encoding="utf-8").read()
-check("var VERSION = '0.9.0'" in js and "RX_KONTONR_LIVE" in js and "LIVE ? t.match(RX_KONTONR_LIVE)" in js, "augen.js 0.9.0 mit Live-Regel nur unter LIVE")
+check("var VERSION = '0.9.1'" in js and "RX_KONTONR_LIVE" in js and "LIVE ? t.match(RX_KONTONR_LIVE)" in js, "augen.js 0.9.0 mit Live-Regel nur unter LIVE")
 check("LIVE = opts.live === true" in js and "LIVE = aktion.live === true" in js, "augen.js: LIVE nur aus stand/konto_scroll mit live:true")
 check("var RX_KONTONR = /[A-Z]{2,}[A-Z0-9_-]*?\\d{5,}/, RX_KONTONR4 = /[A-Z]{10,}\\d{4}(?!\\d)/;" in js
       and "var RX_KONTO = /[A-Z]{3,}[A-Z0-9]*\\d{5,}|[A-Z]{10,}\\d{4}(?!\\d)/;" in js, "augen.js: alte Regeln bitgleich")

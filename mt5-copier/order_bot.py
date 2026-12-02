@@ -27974,11 +27974,58 @@ def cdp_einheit(f_):
     return "$" if e.upper() == "USD" else e
 
 
-def cdp_watchlist_ziel(watchlist, symbol):
-    """REIN RECHNEND (testbar): Watchlist-Zeile mit derselben Wurzel wie das Plan-Symbol (MNQZ6 → MNQZ2026, nie NQ für MNQ). -> dict|None"""
+def tv_symbol_monat(s):
+    """REIN RECHNEND (FM1): Kontraktmonat eines Futures-Symbols → (Monatsbuchstabe, letzte Jahresziffer) oder None.
+    'NQZ6' / 'NQZ26' / 'NQZ2026' / 'CME_MINI:NQZ2026' → ('Z', 6); Dauerkontrakt 'NQ1!' und Wurzel 'NQ' → None."""
+    s = str(s or "").strip().upper().split()[0] if str(s or "").strip() else ""
+    s = re.sub(r"[^A-Z0-9!]", "", s.split(":")[-1])
+    w = tv_symbol_root(s)
+    rest = s[len(w):] if w and s.startswith(w) else ""
+    m = re.fullmatch(r"([" + _MONATE + r"])(\d{1,4})", rest)
+    if not m:
+        return None
+    j = int(m.group(2))
+    if len(m.group(2)) in (2, 4):   # Gegenblick FM1: ausgeschriebenes Jahr muss nah am heutigen liegen (NQZ2016 ist eine Leiche, nicht NQZ6)
+        jahr = (2000 + j) if len(m.group(2)) == 2 else j
+        heute = time.gmtime().tm_year
+        if not (heute - 1 <= jahr <= heute + 3):
+            return None
+    return m.group(1), j % 10
+
+
+def cdp_watchlist_wahl(watchlist, symbol):
+    """REIN RECHNEND (FM1, Muster „Symbol NQ nicht einstellbar … Watchlist-Treffer 0“, pc-onkrbk 62× seit 26.11.2026): Watchlist-Zeile mit derselben
+    Wurzel wie das Plan-Symbol (MNQZ6 → MNQZ2026, nie NQ für MNQ) → (zeile|None, trefferzahl). Genau eine Zeile → sie (wie bisher). MEHRERE Zeilen
+    derselben Wurzel (z. B. NQ1! und NQZ2026) → die mit dem Kontraktmonat des Plans, sonst der Dauerkontrakt (…1!) — nur wenn das eindeutig ist."""
     ziel = tv_symbol_root(symbol)
     kand = [w for w in (watchlist or []) if isinstance(w, dict) and cdp_rect(w) and tv_symbol_root(str(w.get("symbol") or "")) == ziel]
-    return kand[0] if len(kand) == 1 else None
+    if len(kand) <= 1:
+        return (kand[0] if kand else None), len(kand)
+    monat = tv_symbol_monat(symbol)
+    passend = [w for w in kand if monat and tv_symbol_monat(w.get("symbol")) == monat]
+    if len(passend) == 1:
+        return passend[0], len(kand)
+    dauer = [w for w in kand if str(w.get("symbol") or "").strip().upper().endswith("1!")]
+    if len(dauer) == 1:
+        return dauer[0], len(kand)
+    return None, len(kand)
+
+
+def cdp_watchlist_ziel(watchlist, symbol):
+    """REIN RECHNEND (testbar): Watchlist-Zeile für das Plan-Symbol (siehe cdp_watchlist_wahl). -> dict|None"""
+    return cdp_watchlist_wahl(watchlist, symbol)[0]
+
+
+def cdp_watchlist_gelesen(symbolsuche):
+    """REIN RECHNEND (FM1): was augen.js in der Watchlist gelesen hat, kurz für die Meldung — Symbole der Zeilen (Quelle attr/text), sonst die rohen
+    Texte (watchlist_gelesen, ≤ 12) → 'MNQ1!, NQ1! (attr)' bzw. '–'."""
+    ss = symbolsuche if isinstance(symbolsuche, dict) else {}
+    zeilen = [w for w in (ss.get("watchlist") or []) if isinstance(w, dict)]
+    if zeilen:
+        q = {str(w.get("quelle") or "text") for w in zeilen}
+        return ", ".join(str(w.get("symbol") or "?")[:16] for w in zeilen[:12]) + f" ({'/'.join(sorted(q))})"
+    roh = [str(x)[:16] for x in (ss.get("watchlist_gelesen") or []) if str(x).strip()][:12]
+    return ("roh: " + ", ".join(roh)) if roh else "–"
 
 
 def cdp_ticket_typ_market(typen):
@@ -28443,10 +28490,14 @@ def _cdp_ticket_fuellen(s, st, plan, symbol, opts, trail, _neu=False):
         if ist == ziel:
             trail.append(f"Symbol steht: {knopf().get('symbol') or ticket().get('symbol')}")
             break
-        wl = cdp_watchlist_ziel(((ticket().get("symbolsuche") or {}).get("watchlist")), symbol)
+        _ss = ticket().get("symbolsuche") or {}
+        wl, _wl_n = cdp_watchlist_wahl(_ss.get("watchlist"), symbol)
         if not wl or _v:
+            # FM1: echte Trefferzahl der Wurzel + was gelesen wurde (vorher hieß „2 Zeilen, keine eindeutig“ auch „Treffer 0“)
             return (False, "asset", f"Symbol {ziel} nicht einstellbar (Ticket zeigt '{ist or '-'}', Watchlist-Treffer "
-                    f"{'1' if wl else '0'}).", "asset", st, None)
+                    f"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)}).", "asset", st, None)
+        if _wl_n > 1:
+            trail.append(f"Watchlist: {_wl_n} Zeilen {ziel} — gewählt {wl.get('symbol')} (Monat des Plans/Dauerkontrakt)")
         s.klick(cdp_rect(wl), f"Watchlist {wl.get('symbol')}")
         # Bis ~6 s auf das neue Symbol warten (Live-Befund Moritz 01.10.2026: EIN Blick nach 1,2 s sah '-', kurz danach stand MNQZ6 im Ticket)
         _seite_nach = False

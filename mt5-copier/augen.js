@@ -23,7 +23,7 @@
  */
 var PROPHOS_AUGEN = (function () {
   'use strict';
-  var VERSION = '0.9.0';   // 0.9.0 (30.11.2026, TR1f, 19:35 Orbit-Start Tradeify Elite Live „Nach dem Login zeigt TradingView kein Konto (40 s)“, obwohl der Umschalter '1234502 -25.88 USD' zeigte): Tradovate-LIVE-Kontonummern bestehen nur aus Ziffern (1234502). Mit stand({live:true}) bzw. konto_scroll({…, live:true}) — NUR wenn der Bot einen Live-Lauf fährt (TR1c) — zählt auch eine freistehende Ziffernfolge von 6–9 Stellen als Kontonummer (Umschalter, Listenzeilen, kontonr). Ohne live bleibt alles bitgleich, Kurse/Kontrakte gelten nie als Konto.   // 0.8.9 (23.11.2026, PS1): konto_scroll({aktion:'zeige', nr}) holt eine gerenderte Konto-Zeile mittig in den Listen-Container (nur dessen scrollTop, nie Klick), Zeilen tragen im_bild — der Bot wählt so ein Ziel aus einer abgeschnittenen/virtualisierten Liste. 0.8.8 (30.10.2026, Simon pc-pmqd8g: Userscript lief im Puls-Chrome im NORMALEN Modus — Abzeichen „● Reader · 1 Pos", Tab-Kennung „t…" statt „puls-…", der reader-server nahm keinen Stand, Fusion schloss nie übers Script): augen.js läuft NUR per CDP im Puls-Chrome und setzt dort auf tradingview.com die Marke localStorage prophos_puls_chrome = '1'; das Userscript (≥ 0.10.4) schaltet damit den Puls-Chrome-Modus ein, solange der Tampermonkey-Schalter nicht ausdrücklich aus steht. 0.8.7 (28.10.2026, Finn: „alles aus Zufall"): konto_scroll-Schritt 55–90 % der Sichthöhe statt fest 80 %. 0.8.6 (27.10.2026, pc-2zc2we Finn + Pascal, FundedNext-Futures-Login: „kein Konto-Umschalter im Broker-Panel erkannt" bei jedem Lauf): der Umschalter zeigte 'FNFTFAFINNSAMUELHE…  155,365.92 USD' — die Kürzung schnitt ALLE Ziffern ab, RX_KONTO fand nichts, s. RX_KENNUNG_GEKUERZT an kontoSchalter. 0.8.5 (26.10.2026, Routine „Puls-Fehler", UNKLAR-Fälle auf 2 PCs mit kleinem Fenster): toasts.log liest das Meldungsprotokoll (role=log) je Textknoten (texte) statt als geklebten textContent-Block — „Buy 1at 29,289.50" fand RX_D_EN nie; meldungen aus dem Protokoll kommen jetzt an, wenn der Stapel unter dem Fensterrand liegt und „Show more" nicht im Bild ist
+  var VERSION = '0.9.1';   // 0.9.1 (02.12.2026, FM1 „Symbol NQ nicht einstellbar … Watchlist-Treffer 0“, pc-onkrbk 62× seit 26.11., Atlas-Foto Fehlstart 2136: Watchlist rechts sehr schmal): Watchlist-Zeilen zuerst über die stabilen Attribute data-symbol-short/-full (quelle 'attr'); ohne Attribute wie bisher über den Text, aber der Weg nach oben zur Zeile endet, bevor er einen Container mit ZWEI Symbolen erreicht (schmale Zeilen < 150 px kletterten bis in die Liste — gleicher Container → zweite Zeile verworfen); dazu watchlist_gelesen (rohe Texte, ≤ 12) für die Meldung. Breite Watchlists bitgleich.   // 0.9.0 (30.11.2026, TR1f, 19:35 Orbit-Start Tradeify Elite Live „Nach dem Login zeigt TradingView kein Konto (40 s)“, obwohl der Umschalter '1234502 -25.88 USD' zeigte): Tradovate-LIVE-Kontonummern bestehen nur aus Ziffern (1234502). Mit stand({live:true}) bzw. konto_scroll({…, live:true}) — NUR wenn der Bot einen Live-Lauf fährt (TR1c) — zählt auch eine freistehende Ziffernfolge von 6–9 Stellen als Kontonummer (Umschalter, Listenzeilen, kontonr). Ohne live bleibt alles bitgleich, Kurse/Kontrakte gelten nie als Konto.   // 0.8.9 (23.11.2026, PS1): konto_scroll({aktion:'zeige', nr}) holt eine gerenderte Konto-Zeile mittig in den Listen-Container (nur dessen scrollTop, nie Klick), Zeilen tragen im_bild — der Bot wählt so ein Ziel aus einer abgeschnittenen/virtualisierten Liste. 0.8.8 (30.10.2026, Simon pc-pmqd8g: Userscript lief im Puls-Chrome im NORMALEN Modus — Abzeichen „● Reader · 1 Pos", Tab-Kennung „t…" statt „puls-…", der reader-server nahm keinen Stand, Fusion schloss nie übers Script): augen.js läuft NUR per CDP im Puls-Chrome und setzt dort auf tradingview.com die Marke localStorage prophos_puls_chrome = '1'; das Userscript (≥ 0.10.4) schaltet damit den Puls-Chrome-Modus ein, solange der Tampermonkey-Schalter nicht ausdrücklich aus steht. 0.8.7 (28.10.2026, Finn: „alles aus Zufall"): konto_scroll-Schritt 55–90 % der Sichthöhe statt fest 80 %. 0.8.6 (27.10.2026, pc-2zc2we Finn + Pascal, FundedNext-Futures-Login: „kein Konto-Umschalter im Broker-Panel erkannt" bei jedem Lauf): der Umschalter zeigte 'FNFTFAFINNSAMUELHE…  155,365.92 USD' — die Kürzung schnitt ALLE Ziffern ab, RX_KONTO fand nichts, s. RX_KENNUNG_GEKUERZT an kontoSchalter. 0.8.5 (26.10.2026, Routine „Puls-Fehler", UNKLAR-Fälle auf 2 PCs mit kleinem Fenster): toasts.log liest das Meldungsprotokoll (role=log) je Textknoten (texte) statt als geklebten textContent-Block — „Buy 1at 29,289.50" fand RX_D_EN nie; meldungen aus dem Protokoll kommen jetzt an, wenn der Stapel unter dem Fensterrand liegt und „Show more" nicht im Bild ist
     // 0.8.4 (19.10.2026, Finn: „Balance nach dem Orbit-Trade wird nicht mehr erkannt"): die Kopfzeile des Account Managers trägt seit dem TradingView-Update kein „Account Balance" mehr — die Balance steht im Umschalter neben der Kennung und kommt als Paar 'USD': '159,011.40' an; konto_summary.balance fällt auf das Währungs-Label zurück (der Bot ergänzt zusätzlich aus dem Umschalter-Text)
     // 0.8.3 (19.10.2026, Finn: TradingView-Update, Konto-Umschalter zeigt jetzt „KENNUNG  153,462.72 USD" in eigenen spans, Puls-Fehlstarts auf 4 PCs „der hat nur APEX6687940000016100" / „aktiv APEX670837000000698,115.70USD"): txtK — Konto-Texte aus den Textknoten MIT Leerzeichen zusammensetzen (textContent klebte Kennung und Balance aneinander, der Bot las die Balance-Ziffern als Teil der Kontonummer); aktiv-Abgleich der Listenzeilen nur noch über die Kontonummer; listeVoll erlaubt Zeilen bis 6 Ebenen unter dem Listen-Container (neues Dropdown „ACCOUNTS" verschachtelt tiefer: „Zeile liegt 5 Ebenen unter dem Vorfahren" → kein Login-Beleg); gekürzte Kennung „FTDFYSLX1507984146…" (title/aria-label mit voller Nummer wird bevorzugt)
     // 0.8.2 (13.10.2026, Routine „Puls-Fehler", „Go ad-free. Everywhere" 34× in 24 h auf 3 PCs): xIn findet das X eines Vollbild-Dialogs an seiner Karte und auch ein namenloses X (nur Symbol) — s. Kommentar an xIn
@@ -814,20 +814,47 @@ var PROPHOS_AUGEN = (function () {
     }
     var leg = suche([{ q: 'aria:Change symbol', sel: 'button[aria-label]', text: /change symbol|symbol (ä|ae)ndern/i }]);
     // Watchlist rechts (Aufnahme 00:52: Finn wechselte NQ↔MNQ per Klick in [data-name=symbol-list-wrap] / [data-name=tree], Zeile ~80×27)
-    var watch = [];
+    var watch = [], wlGelesen = [];
+    var RX_WL_SYM = /^[A-Z][A-Z0-9]{0,5}([FGHJKMNQUVXZ]\d{2,4}|\d!)$/;
     var wl = document.querySelector('[data-name="symbol-list-wrap"]') || document.querySelector('[data-name="tree"]');
     if (wl && sichtbar(wl)) {
       var gs = [];
-      alle('*', wl).forEach(function (e) {
-        if (watch.length >= 30 || e.children.length || !sichtbar(e)) return;
-        var t = txt(e); if (!/^[A-Z][A-Z0-9]{0,5}([FGHJKMNQUVXZ]\d{2,4}|\d!)$/.test(t)) return;
-        var z = e, i = 0;
-        while (z.parentElement && z.parentElement !== wl && i < 5) { var rr = z.getBoundingClientRect(); if (rr.width >= 150 && rr.height >= 18 && rr.height <= 44) break; z = z.parentElement; i++; }
-        if (gs.indexOf(z) >= 0) return; gs.push(z);
-        watch.push({ symbol: t, rect: rect(z), text_rect: rect(e) });
+      // 0.9.1 (FM1): stabile Attribute zuerst — der sichtbare Text kann bei schmaler Spalte gekürzt sein; äußerstes Element mit Attribut = Zeile
+      alle('[data-symbol-short],[data-symbol-full]', wl).forEach(function (e) {
+        if (watch.length >= 30 || !sichtbar(e)) return;
+        var vor = e.parentElement && e.parentElement.closest ? e.parentElement.closest('[data-symbol-short],[data-symbol-full]') : null;
+        if (vor && wl.contains(vor)) return;
+        var voll = String(e.getAttribute('data-symbol-full') || ''), kz = String(e.getAttribute('data-symbol-short') || '');
+        var s = (kz || voll.split(':').pop() || '').toUpperCase().replace(/\s+/g, '');
+        if (!RX_WL_SYM.test(s)) return;
+        var ra = e.getBoundingClientRect(); if (ra.height < 18 || ra.height > 44 || ra.width < 20) return;   // nur eine ZEILE (Gegenblick: kein Gruppen-Behälter)
+        gs.push(e);
+        watch.push({ symbol: s, rect: rect(e), text_rect: rect(e), quelle: 'attr', voll: voll.slice(0, 40) });
+      });
+      if (!watch.length) {
+        var zwei = function (el) {   // zwei VERSCHIEDENE Symbole (Gegenblick: dasselbe Symbol zweimal in einer Zeile zählt einmal)
+          var m = txt(el).match(/[A-Z][A-Z0-9]{0,5}(?:[FGHJKMNQUVXZ]\d{2,4}|\d!)/g) || [], u = [];
+          m.forEach(function (x) { if (u.indexOf(x) < 0) u.push(x); }); return u.length >= 2;
+        };
+        alle('*', wl).forEach(function (e) {
+          if (watch.length >= 30 || e.children.length || !sichtbar(e)) return;
+          var t = txt(e); if (!RX_WL_SYM.test(t)) return;
+          var z = e, i = 0;
+          while (z.parentElement && z.parentElement !== wl && i < 5) {
+            var rr = z.getBoundingClientRect(); if (rr.width >= 150 && rr.height >= 18 && rr.height <= 44) break;
+            if (zwei(z.parentElement)) break;   // 0.9.1: nie in einen Container mit zwei Symbolen klettern (schmale Zeilen)
+            z = z.parentElement; i++;
+          }
+          if (gs.indexOf(z) >= 0) return; gs.push(z);
+          watch.push({ symbol: t, rect: rect(z), text_rect: rect(e), quelle: 'text' });
+        });
+      }
+      alle('*', wl).forEach(function (e) {   // 0.9.1: rohe Texte für die Meldung (was stand da?) — nur kurze, großgeschriebene Blätter
+        if (wlGelesen.length >= 12 || e.children.length || !sichtbar(e)) return;
+        var t = txt(e); if (t && t.length <= 16 && /^[A-Z][A-Z0-9!.:_\u2026-]*$/.test(t)) wlGelesen.push(t);
       });
     }
-    return { knopf: k.el ? kurz(k.el, { quelle: k.quelle }) : null, legende: leg.el ? kurz(leg.el) : null, watchlist: watch, dialog: dlg && sichtbar(dlg) ? { rect: rect(dlg), x: xIn(dlg) } : null,
+    return { knopf: k.el ? kurz(k.el, { quelle: k.quelle }) : null, legende: leg.el ? kurz(leg.el) : null, watchlist: watch, watchlist_gelesen: wlGelesen, dialog: dlg && sichtbar(dlg) ? { rect: rect(dlg), x: xIn(dlg) } : null,
              feld: f.el ? kurz(f.el, { quelle: f.quelle }) : null, treffer: treffer, notiz: k.notiz.concat(f.notiz) };
   }
 

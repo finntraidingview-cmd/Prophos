@@ -4557,6 +4557,39 @@ def test_puls_augen_cdp():
         "tvkonto: CDP-Weiche vor dem alten Pfad, sonst unverändert")
     chk(ob.cdp_watchlist_ziel([{"symbol": "NQZ2026", "rect": [1, 1, 9, 9]}, {"symbol": "MNQZ2026", "rect": [1, 20, 9, 9]}], "MNQZ6")["symbol"] == "MNQZ2026"
         and ob.cdp_watchlist_ziel([{"symbol": "NQZ2026", "rect": [1, 1, 9, 9]}], "MNQZ6") is None, "Watchlist: MNQ nie NQ")
+    # FM1 (02.12.2026, Muster „Symbol NQ nicht einstellbar … Watchlist-Treffer 0“, pc-onkrbk 62× seit 26.11.; Atlas-Foto 2136: Watchlist sehr schmal)
+    _W = lambda *s: [{"symbol": x, "rect": [2380, 250 + 28 * i, 80, 26]} for i, x in enumerate(s)]
+    _alt = lambda wl, sym: ([w for w in wl if ob.cdp_rect(w) and ob.tv_symbol_root(str(w.get("symbol") or "")) == ob.tv_symbol_root(sym)] or [None])[0] \
+        if len([w for w in wl if ob.cdp_rect(w) and ob.tv_symbol_root(str(w.get("symbol") or "")) == ob.tv_symbol_root(sym)]) == 1 else None
+    _bitgleich = [(_W("NQZ2026", "MNQZ2026"), "NQZ6"), (_W("NQZ2026", "MNQZ2026"), "MNQZ6"), (_W("MNQ1!"), "MNQZ6"), (_W("MNQ1!"), "NQZ6"), ([], "NQZ6"),
+                  (_W("NQ1!"), "NQ"), (_W("ESZ2026", "NQZ2026"), "NQZ6")]
+    chk(all(ob.cdp_watchlist_ziel(wl, s) == _alt(wl, s) for wl, s in _bitgleich),
+        "FM1: genau eine oder keine Zeile der Wurzel → bitgleich wie vorher (Referenz pc-l5o8bv: NQZ2026/MNQZ2026)")
+    chk(ob.cdp_watchlist_wahl(_W("NQ1!", "NQZ2026", "MNQ1!"), "NQZ6") == (_W("NQ1!", "NQZ2026", "MNQ1!")[1], 2)
+        and ob.cdp_watchlist_wahl(_W("NQ1!", "NQH2027", "MNQ1!"), "NQZ6") == (_W("NQ1!", "NQH2027", "MNQ1!")[0], 2)
+        and ob.cdp_watchlist_wahl(_W("NQH2027", "NQM2027"), "NQZ6") == (None, 2)
+        and ob.cdp_watchlist_wahl(_W("NQ1!", "NQ1!"), "NQZ6") == (None, 2)
+        and ob.cdp_watchlist_wahl(_W("NQ1!", "NQZ2016"), "NQZ6")[0]["symbol"] == "NQ1!" and ob.tv_symbol_monat("NQZ2016") is None
+        and ob.cdp_watchlist_wahl(_W("NQZ2026", "MNQZ2026", "MNQ1!"), "MNQZ6")[0]["symbol"] == "MNQZ2026",
+        "FM1: doppelte Zeile → Monat des Plans, sonst Dauerkontrakt, sonst (uneindeutig) keine; MNQ nie NQ")
+    chk(ob.cdp_watchlist_wahl(_W("MNQ1!"), "NQZ6") == (None, 0) and ob.tv_symbol_monat("CME_MINI:NQZ2026") == ("Z", 6)
+        and ob.tv_symbol_monat("NQZ6") == ("Z", 6) and ob.tv_symbol_monat("NQ1!") is None and ob.tv_symbol_monat("NQ") is None,
+        "FM1: fehlende Zeile → Treffer 0; Kontraktmonat aus NQZ6/NQZ2026, Dauerkontrakt ohne Monat")
+    chk(ob.cdp_watchlist_gelesen({"watchlist": [{"symbol": "MNQ1!", "rect": [1, 1, 9, 9], "quelle": "attr"}]}) == "MNQ1! (attr)"
+        and ob.cdp_watchlist_gelesen({"watchlist": [], "watchlist_gelesen": ["MI…", "NI…"]}) == "roh: MI…, NI…"
+        and ob.cdp_watchlist_gelesen(None) == "–", "FM1: Meldung nennt, was in der Watchlist gelesen wurde")
+    _q_asset = _i3.getsource(ob)
+    chk("wl, _wl_n = cdp_watchlist_wahl(_ss.get(\"watchlist\"), symbol)" in _q_asset and "Watchlist-Treffer \"\n                    f\"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)})." in _q_asset
+        and _q_asset.count("cdp_watchlist_wahl(") == 3 and _q_asset.count("s.klick(cdp_rect(wl)") == 1,
+        "FM1: Asset-Schritt meldet echte Trefferzahl + gelesene Zeilen; kein neuer Klickweg (Wahl nur an dieser Stelle)")
+    _js_fm1 = open(os.path.join(os.path.dirname(os.path.abspath(ob.__file__)), "augen.js"), encoding="utf-8").read()
+    _blk = _js_fm1[_js_fm1.index("function symbolsuche()"):_js_fm1.index("feld: f.el ? kurz(f.el")]
+    chk("alle('[data-symbol-short],[data-symbol-full]', wl)" in _blk and "quelle: 'attr'" in _blk and "quelle: 'text'" in _blk
+        and "if (!watch.length) {" in _blk and "if (zwei(z.parentElement)) break;" in _blk
+        and "if (rr.width >= 150 && rr.height >= 18 && rr.height <= 44) break;" in _blk and "watchlist_gelesen: wlGelesen" in _blk
+        and "if (ra.height < 18 || ra.height > 44 || ra.width < 20) return;" in _blk and "return u.length >= 2;" in _blk
+        and ".click(" not in _blk and "dispatchEvent" not in _blk and "var VERSION = '0.9.1'" in _js_fm1,
+        "FM1 augen.js 0.9.1: Attribute zuerst, Text-Rückfall mit Kletter-Stopp vor zwei Symbolen, alte Zeilen-Regel bitgleich, rohe Texte, nie Klick")
     chk(ob.cdp_ticket_typ_market([{"id": "Market", "aria-selected": "true", "rect": [1, 1, 5, 5]}])[1]
         and not ob.cdp_ticket_typ_market([{"id": "Market", "aria-selected": "false", "rect": [1, 1, 5, 5]}])[1], "Market-Reiter aktiv erkannt")
     chk(ob.cdp_zahl("1,050.00") == 1050.0 and ob.cdp_zahl(4) == 4.0 and ob.cdp_zahl(True) is None, "cdp_zahl")
@@ -6000,7 +6033,7 @@ def test_cdp_konto_regression_865():
     js = open(_os.path.join(_os.path.dirname(_os.path.abspath(ob.__file__)), "augen.js"), encoding="utf-8").read()
     chk("function kontoSchalter()" in js and "r.top >= lr.top - 4" in js and "var s = kontoSchalter();" in js
         and "(eintraege.length === 1 && !!s.el && !eintraege[0].aktiv)" in js and "panel_lage: lage" in js
-        and "VERSION = '0.9.0'" in js and "localStorage.setItem('prophos_puls_chrome', '1')" in js and "function txtK(el)" in js and "nimm(/^(usd|eur|gbp|chf|aud|cad|jpy)$/i)" in js and "entdoppeln(txtK(s.el))" in js,
+        and "VERSION = '0.9.1'" in js and "localStorage.setItem('prophos_puls_chrome', '1')" in js and "function txtK(el)" in js and "nimm(/^(usd|eur|gbp|chf|aud|cad|jpy)$/i)" in js and "entdoppeln(txtK(s.el))" in js,
         "augen.js 0.7.4+: Umschalter unter der Broker-Leiste (beide Lagen), panel_lage, Liste nur mit Umschalter; 0.8.3 txtK (spans mit Leerzeichen)")
     # augen.js 0.8.5 (26.10.2026, Routine Puls-Fehler, UNKLAR auf 2 PCs mit kleinem Fenster): Meldungsprotokoll (role=log) je Textknoten,
     # meldungenAus läuft über l.texte — Browser-Probe: node tools/selftest_augen_meldungsprotokoll.js
@@ -7570,7 +7603,7 @@ def test_ps1_liste_scrollen_waehlen():
     js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "augen.js"), encoding="utf-8").read()
     ks = js.split("function kontoScroll(aktion)")[1].split("function mausMitschrift")[0]
     chk("aktion === 'zeige'" in ks and "im_bild: imBild(" in ks and ".click(" not in ks and "scrollIntoView" not in ks and "treffer.length !== 1" in ks
-        and "var VERSION = '0.9.0'" in js, "augen.js 0.8.9: 'zeige' nur scrollTop des Containers, nur genau ein Treffer, nie Klick/scrollIntoView, im_bild je Zeile")
+        and "var VERSION = '0.9.1'" in js, "augen.js 0.8.9: 'zeige' nur scrollTop des Containers, nur genau ein Treffer, nie Klick/scrollIntoView, im_bild je Zeile")
     if ok:
         print("✓ PS1 Konto-Liste: Ziel außer Sicht → gescrollt + gewählt; fehlt → Fehlstart mit Grund; doppelt/nicht greifbar → nie geklickt")
     return ok
