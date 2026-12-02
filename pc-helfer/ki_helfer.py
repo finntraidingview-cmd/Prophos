@@ -490,9 +490,9 @@ class Helfer:
             if not self._ruhe_frisch():
                 raise Abbruch("gesperrt", "Backend meldet keine Ruhe (neustart_erlaubt fehlt) — kein Neustart/Herunterfahren")
             self._handels_pruefen()   # W3: Handels-Fenster/Puls/Panel unmittelbar vor dem Auslösen
-            if self._neustart_stoerung():
-                raise Abbruch("puls", "Panel/Puls arbeitet oder Mensch am PC — kein Neustart/Herunterfahren")
-            self._befehl_t0 = self.io.mensch_at() or 0
+            if self._neustart_stoerung(self.uhr() - K.NEUSTART_MENSCH_FENSTER_S):   # Mensch in den letzten 60 s / Puls / Panel / Not-Aus
+                raise Abbruch("puls", "Panel/Puls arbeitet oder Mensch am PC (letzte 60 s) — kein Neustart/Herunterfahren")
+            self._befehl_t0 = self.uhr()
             self.io.system_befehl(K.system_befehl(typ))
             self._neustart_wache(typ)
             self._text = f"{typ}: ausgelöst (Windows führt ihn nach 60 s aus)"
@@ -643,11 +643,14 @@ class Helfer:
         """W1: ein langer Befehl braucht genug Rest im freien Fenster (frei_bis vom Backend) — sonst nicht starten."""
         from datetime import datetime, timezone
         rest = K.rest_sekunden(getattr(self, "frei_bis", None), datetime.now(timezone.utc))
-        if rest is not None and rest < float(sekunden) + 30:
+        if rest is None:   # Prüfer-KANN zu fced2bfc: ohne gemeldetes Fensterende nicht starten (fail-closed)
+            raise Abbruch("gesperrt", f"{name}: Prophos meldet kein Ende des freien Fensters (frei_bis fehlt) — nicht gestartet")
+        if rest < float(sekunden) + 30:
             raise Abbruch("gesperrt", f"{name}: freies Fenster reicht nicht ({int(rest)} s Rest < {int(sekunden)} s Laufzeit) — später")
 
-    def _neustart_stoerung(self):
-        """W3: Not-Aus, Mensch am PC, Puls oder Panel (/api/beschaeftigt über puls_laeuft) → True. Fehler beim Prüfen = Störung."""
+    def _neustart_stoerung(self, seit):
+        """W3: Not-Aus, Mensch am PC SEIT dem Zeitpunkt seit, Puls oder Panel (/api/beschaeftigt über puls_laeuft) → True. Fehler beim Prüfen = Störung.
+        Prüfer-Hinweis zu fced2bfc: vorher wurde mit einem alten Startwert verglichen — jede frühere Berührung des PCs hätte jeden Neustart verhindert."""
         if self.not_aus():
             return True
         try:
@@ -655,13 +658,13 @@ class Helfer:
                 return True
         except Exception:
             return True
-        return (self.io.mensch_at() or 0) > getattr(self, "_befehl_t0", 0)
+        return (self.io.mensch_at() or 0) > seit
 
     def _neustart_wache(self, typ):
         """W3: im Vorlauf jede Sekunde prüfen; bei Störung sofort shutdown /a und abbrechen. Letzte Prüfung bei 50 s."""
         t0 = self.uhr()
         while self.uhr() - t0 < K.NEUSTART_LETZTE_PRUEFUNG_S:
-            if self._neustart_stoerung():
+            if self._neustart_stoerung(self._befehl_t0):   # jede Eingabe NACH dem Auslösen
                 try:
                     self.io.system_befehl(list(K.SHUTDOWN_ABBRUCH))
                 finally:

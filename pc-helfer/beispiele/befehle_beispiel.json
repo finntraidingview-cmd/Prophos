@@ -1,0 +1,7 @@
+{
+  "_hinweis": "Ausschnitt für ki_helfer_config.json (Zone shell). Die .bat liegt am PC unter C:\\Prophos-KI\\befehle\\ — außerhalb der Datei-Wurzeln und von C:\\mt5-copier. Ein benannter Befehl darf nichts Dauerhaftes starten.",
+  "zonen": {"shell": true},
+  "befehle": {
+    "copier_version": {"programm": "C:\\Prophos-KI\\befehle\\copier_version.bat", "sekunden": 30}
+  }
+}

@@ -393,7 +393,8 @@ def helfer_bauen(att, port, ordner, io=None, alle_erlaubt=True, zonen_backend=tu
     """zonen_backend: was das Backend für diesen PC freigibt (Prüfer-Empfehlung a) — Standard in den Ablauf-Tests: alle; None = Feld fehlt."""
     if zonen_backend is not None:
         alt_a = att._antwort
-        att._antwort = lambda pfad, body: (dict({"zonen_backend": list(zonen_backend)}, **(alt_a(pfad, body) or {}))
+        _bis = (__import__("datetime").datetime.now(__import__("datetime").timezone.utc) + __import__("datetime").timedelta(hours=2)).isoformat()
+        att._antwort = lambda pfad, body: (dict({"zonen_backend": list(zonen_backend), "frei_bis": _bis}, **(alt_a(pfad, body) or {}))
                                            if pfad == "/ki/helfer/abholen" else alt_a(pfad, body))
     uhr = Uhr()
     io = io or FakeIO(uhr)
@@ -1549,6 +1550,42 @@ def t_zonen_backend():
         shutil.rmtree(ordner, ignore_errors=True)
 
 
+def t_z2_nachtrag():
+    """Prüfer zu fced2bfc: (1) Neustart nur ohne Mensch in den letzten 60 s (nicht „je berührt“) · (3) ohne frei_bis kein Befehl · Beispiel-Befehl gültig."""
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="z2n-"))
+    try:
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"shell": True, "system": True}, "befehle": {"x": {"programm": r"C:\Prophos-KI\befehle\copier_version.bat", "sekunden": 30}}}, f)
+
+        def lauf(schritte, extra, vor=None):
+            att = Attrappe("geheim-test", schritte)
+            alt_antwort = att._antwort
+            att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, **extra)
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+            if vor:
+                vor(io)
+            h.lauf(max_takte=len(schritte))
+            att.stoppen()
+            return [m["code"] for m in att.meldungen], io
+        n_ = [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "pc_neustart"}}]
+        codes, io = lauf(n_, {"neustart_erlaubt": True}, lambda io: setattr(io, "_mensch_at", io.uhr() - 600))
+        check(codes[1] == "" and len(io.system) == 1, f"(1) Mensch vor 10 min am PC → Neustart trotzdem möglich ({codes})")
+        codes, io = lauf(n_, {"neustart_erlaubt": True}, lambda io: setattr(io, "_mensch_at", io.uhr() - 10))
+        check(codes[1] in ("puls", "mensch") and io.system == [], f"(1) Mensch vor 10 s am PC → kein Neustart ({codes})")
+        b_ = [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "befehl_ausfuehren", "name": "x"}}]
+        codes, io = lauf(b_, {"frei_bis": None})
+        check(codes[1] == "gesperrt" and io.befehle == [], f"(3) frei_bis fehlt → Befehl nicht gestartet ({codes})")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+    pdir = os.path.join(HIER, "..", "pc-helfer", "beispiele")
+    bsp = json.load(open(os.path.join(pdir, "befehle_beispiel.json"), encoding="utf-8"))
+    B = K.befehle_lesen(bsp["befehle"], (r"c:\prophos-setup",))
+    bat = open(os.path.join(pdir, "copier_version.bat"), encoding="utf-8").read().lower()
+    check(list(B) == ["copier_version"] and B["copier_version"]["sekunden"] == 30 and not any(w in bat for w in ("start ", "del ", "copy ", "move ", "python", "curl", "http")),
+          "Beispiel copier_version: gültiger Eintrag, Skript nur lesend (ver, type, dir)")
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
@@ -1565,6 +1602,7 @@ if __name__ == "__main__":
     t_kb3_zone2_haerte()
     t_z2_pruefer()
     t_zonen_backend()
+    t_z2_nachtrag()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

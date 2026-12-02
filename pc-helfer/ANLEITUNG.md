@@ -155,10 +155,14 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
       Nur `.exe`, `.bat`, `.cmd`, `.ps1` mit vollem Pfad; feste Argumente ohne Sonderzeichen. Nie Konsole/PowerShell direkt, nie Format/Registry/Dienste/Rechte.
       Nie Download-Werkzeuge (msiexec, curl, wget, winget …) und keine Adressen oder kodierten Befehle in den Argumenten. Ein Befehl startet nur, wenn das freie
       Fenster von Prophos noch lang genug ist; beim Abbruch endet auch alles, was das Skript gestartet hat. Die Ausgabe wird vor dem Melden geschwärzt.
+      **Ein benannter Befehl darf nichts Dauerhaftes starten:** am Ende (und bei Abbruch) beendet der Helfer alle Programme, die das Skript gestartet hat.
+      Panel, Copier oder Puls also nie als benannten Befehl starten — dafür braucht es einen eigenen Weg. Meldet Prophos kein Fensterende, startet kein Befehl.
+      Fertiges Beispiel (nur lesend): `pc-helfer\beispiele\copier_version.bat` nach `C:\Prophos-KI\befehle\` kopieren und den Eintrag aus
+      `pc-helfer\beispiele\befehle_beispiel.json` in die Einstellung übernehmen.
     - `shell_frei` (freie Konsole) gibt es **noch nicht**: das wäre Vollzugriff (die KI könnte z. B. diese Datei umschreiben). Kommt nur nach Finns Entscheidung.
     - Benannte Befehle brechen ab bei Not-Aus, wenn Puls/Panel zu arbeiten beginnt oder ein Mensch an Maus/Tastatur geht. Skript und Arbeitsordner dürfen
       nicht in einem Ordner aus `datei_wurzeln` liegen (dort kann die KI Dateien ablegen).
-    - `system`: Neustart und Herunterfahren (mit 60 Sekunden Vorlauf, am PC abbrechbar mit `shutdown /a`). Der Helfer bricht selbst ab (`shutdown /a`), sobald im Vorlauf jemand an Maus/Tastatur geht, Puls/Panel arbeitet oder Not-Aus kommt. Ebenfalls **nur**, wenn Prophos den PC als ruhig meldet (Prophos meldet das noch nicht — bis dahin bleibt es zu).
+    - `system`: Neustart und Herunterfahren (mit 60 Sekunden Vorlauf, am PC abbrechbar mit `shutdown /a`). Nicht, wenn in der letzten Minute jemand am PC war. Der Helfer bricht selbst ab (`shutdown /a`), sobald im Vorlauf jemand an Maus/Tastatur geht, Puls/Panel arbeitet oder Not-Aus kommt. Ebenfalls **nur**, wenn Prophos den PC als ruhig meldet (Prophos meldet das noch nicht — bis dahin bleibt es zu).
     - Die Zone `installer` kommt mit einer späteren Version.
 - Jede Verweigerung meldet ein Kürzel (z. B. `shell`, `system`, `taste_gesperrt`, `aktion_nicht_erlaubt`, `handelsfenster`, `puls`, `mensch`). Die vollständige Liste steht in `helfer_kern.py` unter `VERWEIGERUNG`.
 

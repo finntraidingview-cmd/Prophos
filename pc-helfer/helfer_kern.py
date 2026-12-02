@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -1014,6 +1014,7 @@ def ausgabe_schwaerzen(text, max_zeichen=2000):
 SHUTDOWN_ABBRUCH = [SHUTDOWN_EXE, "/a"]
 NEUSTART_VORLAUF_S = 60
 NEUSTART_LETZTE_PRUEFUNG_S = 50   # spätestens hier die letzte Prüfung (Windows löst bei 60 s aus)
+NEUSTART_MENSCH_FENSTER_S = 60    # vor dem Auslösen: keine Eingabe eines Menschen in den letzten 60 s
 
 
 def ruhe_zone_offen(zone, zonen, neustart_erlaubt):
