@@ -49,6 +49,7 @@ IDS_AUS = frozenset(K.KAPITAL_OHNE_CHIP)
 KONTO_MARKE = "zahlungsmittel"     # bank_konten.angelegt_von eines hier angelegten Kontos
 _GRUPPE_DA = {"ja": None}          # FI10: Spalte konto_gruppe vorhanden?
 _ART_DA = {"ja": None}             # Spalte art vorhanden? (einmal geprüft, nur positiv gemerkt)
+_PE_DA = {"ja": None}              # ZM1: Spalte payout_eingang vorhanden? (sql/2026-12-02_zm1_payout_eingang.sql; nur positiv gemerkt)
 
 
 def _txt(v, n):
@@ -150,8 +151,30 @@ def _gruppe_da():
     return True
 
 
+def _pe_da():
+    """ZM1 (Finn 02.12.2026): gibt es zahlungsmittel.payout_eingang? Nur ein Ja wird gemerkt (nach dem Einspielen ohne Neustart erkannt)."""
+    if _PE_DA["ja"]:
+        return True
+    try:
+        K._sb("GET", "zahlungsmittel", {"select": "payout_eingang", "limit": "1"})
+        _PE_DA["ja"] = True
+    except Exception:
+        return False
+    return True
+
+
 def _felder_sel():
-    return FELDER + (",art" if _art_da() else "") + (",konto_gruppe" if _gruppe_da() else "")
+    return FELDER + (",art" if _art_da() else "") + (",konto_gruppe" if _gruppe_da() else "") + (",payout_eingang" if _pe_da() else "")
+
+
+def _payout_eingang_setzen(uid, zid):
+    """ZM1: Payout-Eingang der ID auf zid — Reihenfolge wie _standard_setzen: erst alle anderen derselben ID false, dann dieses true (nur aktiv). Der Teil-Index
+    zahlungsmittel_ein_payout_eingang hält „höchstens einer je ID“ auch bei zwei gleichzeitigen Aufrufen (der zweite scheitert, nie zwei)."""
+    jetzt = datetime.now(timezone.utc).isoformat()
+    K._sb("PATCH", "zahlungsmittel", {"user_id": f"eq.{uid}", "payout_eingang": "eq.true", "id": f"neq.{zid}"},
+          body={"payout_eingang": False, "updated_at": jetzt}, prefer="return=minimal")
+    return K._sb("PATCH", "zahlungsmittel", {"id": f"eq.{zid}", "aktiv": "eq.true"}, body={"payout_eingang": True, "updated_at": jetzt},
+                 prefer="return=representation") or []
 
 
 def kaeufe_rechnen(zeilen, stichtag=None):
@@ -1379,7 +1402,8 @@ def registrieren(app, ns, bank_app):
         ids = {str(z["id"]) for z in rows}
         fstd = {firma_norm(r.get("firma")): str(r.get("zahlungsmittel_id")) for r in _firmen_std({ziel}) if str(r.get("zahlungsmittel_id")) in ids}
         return jsonify({"ok": True, "zahlungsmittel": [{"id": str(z["id"]), "name": z.get("name") or "", "art": art_von(z),
-                                                        "waehrung": z.get("waehrung"), "standard": bool(z.get("standard"))} for z in rows],
+                                                        "waehrung": z.get("waehrung"), "standard": bool(z.get("standard")),
+                                                        "payout_eingang": bool(z.get("payout_eingang"))} for z in rows],   # ZM1: Vorbelegung beim „erhalten“
                         "firmen_std": fstd})
 
     @app.route("/admin/zahlungsmittel/eintrag", methods=["POST", "PATCH", "DELETE", "OPTIONS"])
@@ -1472,7 +1496,8 @@ def registrieren(app, ns, bank_app):
                             pass
                 if ist_belegt:
                     A["sb_update"]("zahlungsmittel", {"id": f"eq.{zid}"},
-                                   {"aktiv": False, "standard": False, "updated_at": datetime.now(timezone.utc).isoformat()})
+                                   dict({"aktiv": False, "standard": False, "updated_at": datetime.now(timezone.utc).isoformat()},
+                                        **({"payout_eingang": False} if _pe_da() else {})))   # ZM1: archiviert ist nie Payout-Eingang
                 else:
                     # FI3: ein hier angelegtes, leeres Bankkonto geht mit (keine Buchung — sonst wäre es belegt —, Auszüge zuerst wie bank_app)
                     bk = b.get(str(z.get("bank_konto_id") or "")) or {}
@@ -1493,12 +1518,27 @@ def registrieren(app, ns, bank_app):
                 f["aktiv"] = bool(body.get("aktiv"))
                 if not f["aktiv"]:
                     f["standard"] = False
+                    if _pe_da():
+                        f["payout_eingang"] = False   # ZM1: archiviert ist nie Payout-Eingang
+            # ZM1 (Finn 02.12.2026): {id, payout_eingang: true|false} — true setzt es hier und nimmt es allen anderen derselben ID, false nimmt es weg
+            pe = body.get("payout_eingang") if "payout_eingang" in body else None
+            if "payout_eingang" in body:
+                if not isinstance(pe, bool):
+                    return jsonify({"ok": False, "error": "payout_eingang: true oder false"}), 400
+                if not _pe_da():
+                    return jsonify({"ok": False, "error": "Payout-Eingang noch nicht verfügbar (SQL 2026-12-02_zm1_payout_eingang.sql fehlt)"}), 409
+                if pe and f.get("aktiv") is False:
+                    return jsonify({"ok": False, "error": "Payout-Eingang und Archivieren gehen nicht zusammen"}), 400
+                if pe and z.get("aktiv") is False and not f.get("aktiv"):
+                    return jsonify({"ok": False, "error": "Archiviertes Zahlungsmittel erst wieder aktivieren"}), 400
+                if pe is False and f.get("aktiv") is not False:
+                    f["payout_eingang"] = False
             if body.get("standard") is True:
                 if f.get("aktiv") is False:            # Review FI2: Standard + Archivieren in einem Aufruf ließe die ID ohne Standard
                     return jsonify({"ok": False, "error": "Standard und Archivieren gehen nicht zusammen"}), 400
                 if z.get("aktiv") is False and not f.get("aktiv"):
                     return jsonify({"ok": False, "error": "Archiviertes Zahlungsmittel erst wieder aktivieren"}), 400
-            elif not f:
+            elif not f and pe is not True:
                 return jsonify({"ok": False, "error": "nichts zu ändern"}), 400
             if "waehrung" in f and art_von(z) == "konto":
                 # FI3: Konto-Währung = Währung des Bankkontos (Saldo rechnet dort) — nur EUR/USD, und beide gleich halten
@@ -1521,6 +1561,10 @@ def registrieren(app, ns, bank_app):
                     _standard_setzen(uid, nachf)
             elif f.get("aktiv") is True and not any(x.get("standard") for x in _liste_der_id(uid)):
                 _standard_setzen(uid, zid)                                             # einziges aktives wieder da → Standard
-            return jsonify({"ok": True, "neuer_standard": nachf})
+            if pe is True:
+                if not _payout_eingang_setzen(uid, zid):
+                    return jsonify({"ok": False, "error": "Payout-Eingang nicht gesetzt (Zahlungsmittel archiviert?)"}), 409
+            neu = (K._sb("GET", "zahlungsmittel", {"select": _felder_sel(), "id": f"eq.{zid}"}) or [None])[0]   # ZM1: frischer Stand für die Antwort
+            return jsonify({"ok": True, "neuer_standard": nachf, "zahlungsmittel": neu})
         except Exception as e:
             return _fehler("eintrag " + request.method, e)
