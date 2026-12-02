@@ -227,6 +227,40 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     return None, None
 
 
+# ── Antwort-Kürzel des Helfers (KA3, pc-helfer/helfer_kern.sperre_entscheid, Master 02.12.2026) ──
+# Mensch am PC / PC nicht frei / Puls arbeitet / Prophos sperrt / Bildschirm gesperrt → Auftrag wartet; Sperrliste / Passwortfeld → braucht_finn;
+# Not-Aus → abgebrochen; 'fehler' und Unbekanntes → Fehler an das Modell (es kann neu ansetzen)
+HELFER_CODE = {"mensch": "wartet", "puls": "wartet", "gesperrt": "wartet", "frei_alt": "wartet", "bildschirm_gesperrt": "wartet", "pc_nicht_frei": "wartet",
+               "sperrliste": "braucht_finn", "passwort": "braucht_finn", "not_aus": "abgebrochen"}
+HELFER_CODE_TEXT = {"mensch": "Mensch am PC", "puls": "Puls/Echo arbeitet", "gesperrt": "Prophos sperrt den PC", "frei_alt": "Freigabe veraltet",
+                    "bildschirm_gesperrt": "Bildschirm gesperrt", "pc_nicht_frei": "PC nicht frei", "sperrliste": "Fenster auf der Sperrliste des Helfers",
+                    "passwort": "Passwortfeld hat den Fokus", "not_aus": "Not-Aus am PC gedrückt"}
+
+
+def helfer_reaktion(r):
+    """REIN (Selbsttest): Schritt-Antwort → (status, grund) für den Auftrag oder (None, None), wenn der Lauf weitergeht."""
+    r = r or {}
+    code = str(r.get("code") or "").strip().lower()
+    if r.get("status") == "pc_nicht_frei" and not code:
+        code = "pc_nicht_frei"
+    st = HELFER_CODE.get(code)
+    if not st:
+        return None, None
+    return st, f"Helfer: {HELFER_CODE_TEXT.get(code, code)}" + (f" — {str(r.get('text') or r.get('fehler') or '')[:150]}" if (r.get("text") or r.get("fehler")) else "")
+
+
+def _foto_bytes(f):
+    """Foto aus dem Speicher: Bytes oder base64-Text (je nach ki_speicher) → Bytes | None."""
+    if not f:
+        return None
+    if isinstance(f, (bytes, bytearray)):
+        return bytes(f)
+    try:
+        return base64.b64decode(str(f), validate=False)
+    except (ValueError, TypeError):
+        return None
+
+
 # ── Fotos ──
 def bild_masse(b):
     """REIN: (breite, hoehe, media_type) aus PNG/JPEG-Bytes, ohne PIL. Unbekannt → (None, None, None)."""
@@ -309,8 +343,11 @@ def werkzeug_zu_aktion(name, eingabe, faktor):
         a["tasten"] = str(e.get("text") or "")
         if e.get("repeat"):
             a["menge"] = int(e["repeat"])
-    elif typ == "scrollen":
-        a["richtung"], a["menge"] = e.get("scroll_direction") or "down", int(e.get("scroll_amount") or 3)
+    elif typ == "scrollen":   # KA3-Helfer: menge ±1–15, negativ = nach unten; seitlich gibt es nicht
+        richtung, n = str(e.get("scroll_direction") or "down"), max(1, min(15, int(e.get("scroll_amount") or 3)))
+        if richtung not in ("up", "down"):
+            return None, "Seitlich scrollen kann der Helfer nicht"
+        a["menge"] = n if richtung == "up" else -n
     elif typ == "warten":
         a["sekunden"] = min(30.0, float(e.get("duration") or 1))
     return a, None
@@ -412,8 +449,11 @@ class _Lauf:
     def _schritt(self, aktion, begruendung):
         r = self.sp.ki_schritt_anlegen(self.a["id"], aktion, begruendung) or {}
         self.schritte += 1
-        self.lage = {"fenster": r.get("fenster"), "prozess": r.get("prozess"), "fenster_ziel": r.get("fenster_ziel"), "fokus": r.get("fokus"), "text": r.get("text")}
-        self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": str(begruendung or "")[:300], "status": r.get("status")})
+        self.lage = {"fenster": r.get("fenster") or r.get("fenster_titel"), "prozess": r.get("prozess"), "fenster_ziel": r.get("fenster_ziel"), "fokus": r.get("fokus"), "text": r.get("text")}
+        self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": str(begruendung or "")[:300], "status": r.get("status"),
+                               **({"code": r.get("code")} if r.get("code") else {})})
+        f = r.get("foto")   # KA3: foto kann {b,h} (Maße) sein, die Bytes dann in foto_b64; jpg und png gehen beide (bild_masse liest beides)
+        r["foto"] = _foto_bytes(r.get("foto_b64") if (isinstance(f, dict) or not f) else f)
         return r
 
     def _bild_block(self, foto):
@@ -433,10 +473,18 @@ class _Lauf:
             return f"höchstens {KI_KOPF_MAX_BILD_BYTES // 1_000_000} MB Fotos je Auftrag"
         return ""
 
-    def _pc_weg(self, r):
+    def _helfer_stopp(self, r):
+        st, grund = helfer_reaktion(r)
+        if not st:
+            return None
+        if st == "wartet":
+            return self._pc_weg(r, grund)
+        return self._ende(st, grund, extra={"regel": grund, "helfer_code": r.get("code")})
+
+    def _pc_weg(self, r, grund=None):
         mz = {"letzter_schritt": self.schritte, "stand": "PC war nicht frei", "auftrag": self.a.get("auftrag"),
               "erledigt": [{"aktion": p.get("aktion"), "begruendung": p.get("begruendung")} for p in self.protokoll[-10:] if p.get("status") == "ok"]}
-        return self._ende("wartet", "PC war nicht frei (Puls arbeitet) — später weiter", merkzettel=mz,
+        return self._ende("wartet", (grund or "PC war nicht frei (Puls arbeitet)") + " — später weiter", merkzettel=mz,
                           wartet_bis=(_jetzt() + timedelta(minutes=KI_KOPF_WARTEN_MIN)).isoformat())
 
     def laufen(self):
@@ -449,8 +497,9 @@ class _Lauf:
         erlaubt = erlaubte_domains(self.kontext)   # nie aus Wissen/Modelltext (Gegenblick KA2: dauerhafte Prompt-Injection)
         # erstes Foto
         r = self._schritt({"typ": "foto"}, "Ausgangslage ansehen")
-        if r.get("status") == "pc_nicht_frei":
-            return self._pc_weg(r)
+        stopp = self._helfer_stopp(r)
+        if stopp:
+            return stopp
         if r.get("status") != "ok" or not r.get("foto"):
             return self._ende("fehler", f"Erstes Foto fehlt ({r.get('status') or 'keine Antwort'})")
         merk = self.a.get("merkzettel")
@@ -503,8 +552,10 @@ class _Lauf:
                     abgeschlossen = (name, eingabe)
                     ergebnisse.append({**basis, "content": "OK"})
                     continue
-                if not ist_set and name == "url_oeffnen":
-                    aktion, fehler = {"typ": "url_oeffnen", "text": str(eingabe.get("url") or "")}, None
+                if not ist_set and name == "url_oeffnen":   # KA3-Helfer öffnet nur https://
+                    u = str(eingabe.get("url") or "").strip()
+                    u = u if "://" in u else "https://" + u
+                    aktion, fehler = ({"typ": "url_oeffnen", "text": u}, None) if u.lower().startswith("https://") else (None, "Nur https://-Adressen")
                 elif ist_set:
                     aktion, fehler = werkzeug_zu_aktion(name, eingabe, self.faktor)
                 else:
@@ -530,8 +581,9 @@ class _Lauf:
                 r = self._schritt(aktion, begruendung)
                 if aktion["typ"] not in ("foto", "warten", "maus_bewegen"):
                     eingriff = True
-                if r.get("status") == "pc_nicht_frei":
-                    return self._pc_weg(r)
+                stopp = self._helfer_stopp(r)
+                if stopp:
+                    return stopp
                 if r.get("status") != "ok":
                     ergebnisse.append({**basis, "is_error": True, "content": f"Aktion nicht ausgeführt ({r.get('status') or 'keine Antwort'}): {str(r.get('text') or '')[:200]}"})
                     fehlgeschlagen = True

@@ -313,9 +313,37 @@ for th in list(K._LAEUFT.values()):
 check(K._modell_client.__code__.co_names.count("print") == 0 and "ANTHROPIC_API_KEY" in K._modell_client.__code__.co_consts, "Schlüssel nur aus ANTHROPIC_API_KEY, nie geloggt")
 
 # reine Bausteine
-check(K.werkzeug_zu_aktion("scroll", {"scroll_direction": "down", "scroll_amount": 5, "coordinate": [10, 20]}, 0.5)[0] == {"typ": "scrollen", "x": 20, "y": 40, "richtung": "down", "menge": 5}
+check(K.werkzeug_zu_aktion("scroll", {"scroll_direction": "down", "scroll_amount": 5, "coordinate": [10, 20]}, 0.5)[0] == {"typ": "scrollen", "x": 20, "y": 40, "menge": -5}
+      and K.werkzeug_zu_aktion("scroll", {"scroll_direction": "up", "scroll_amount": 40}, 1)[0]["menge"] == 15
+      and K.werkzeug_zu_aktion("scroll", {"scroll_direction": "left", "scroll_amount": 2}, 1)[1]
       and K.werkzeug_zu_aktion("left_click_drag", {}, 1)[1] and K.werkzeug_zu_aktion("left_click", {"coordinate": [1, 1], "text": "ctrl"}, 1)[1],
-      "Abbildung Werkzeug → aktion (Skalierung, nicht unterstützte Mitglieder/Zusatztasten → Fehler)")
+      "Abbildung Werkzeug → aktion (Skalierung, scrollen menge ±1–15 wie der KA3-Helfer, seitlich/Zusatztasten → Fehler)")
+# KA3-Schnittstelle: Kürzel des Helfers → Auftragsstatus
+for code, soll in (("mensch", "wartet"), ("puls", "wartet"), ("pc_nicht_frei", "wartet"), ("gesperrt", "wartet"), ("sperrliste", "braucht_finn"),
+                   ("passwort", "braucht_finn"), ("not_aus", "abgebrochen")):
+    sp = Speicher()
+    sp.ki_schritt_anlegen = (lambda alt, c: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" else {"status": "fehler", "code": c, "fehler": "vom Helfer"}))(sp.ki_schritt_anlegen, code)
+    st = laufen(auftrag(), sp, Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")]))
+    check(st == soll and (sp.status["a1"]["wartet_bis"] if soll == "wartet" else True), f"Helfer-Code {code} → {soll}")
+sp = Speicher()
+sp.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" else {"status": "fehler", "code": "fehler", "fehler": "Klick ging daneben"}))(sp.ki_schritt_anlegen)
+m = Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("abbrechen", {"grund": "x"}, toolset=False))])
+st = laufen(auftrag(), sp, m)
+check(st == "abgebrochen" and m.anfragen[1]["messages"][-1]["content"][0].get("is_error"), "Helfer-Code fehler → Fehler ans Modell, Lauf geht weiter")
+import base64 as _b64
+sp = Speicher()
+sp.ki_schritt_anlegen = lambda aid, ak, b: (sp.schritte.append((aid, ak, b)) or {"status": "ok", "foto": {"b": 1280, "h": 800}, "foto_b64": _b64.b64encode(FOTO).decode(),
+                                                                                  "foto_typ": "png", "fenster_titel": "Tradeify — Dashboard"})
+m = Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("abbrechen", {"grund": "x"}, toolset=False))])
+st = laufen(auftrag(), sp, m)
+check(st == "abgebrochen" and len(sp.schritte) == 2 and any(c.get("type") == "image" for c in m.anfragen[1]["messages"][-1]["content"][0]["content"]),
+      "KA3-Antwort: foto {b,h} + foto_b64 + fenster_titel werden verstanden (Klick lief, Foto ans Modell)")
+check(K.helfer_reaktion({"status": "ok"}) == (None, None), "ohne Kürzel läuft der Auftrag weiter")
+sp = Speicher()
+m = Modell([zug(tu("url_oeffnen", {"url": "app.tradeify.co/accounts"}, toolset=False), text="Accounts öffnen"),
+            zug(tu("url_oeffnen", {"url": "http://app.tradeify.co/x"}, toolset=False), text="nochmal"), zug(tu("abbrechen", {"grund": "x"}, toolset=False))])
+laufen(auftrag(), sp, m)
+check(sp.schritte[1][1]["text"] == "https://app.tradeify.co/accounts" and len(sp.schritte) == 2, "url_oeffnen: ohne Schema → https://, http:// abgelehnt (Helfer nimmt nur https)")
 check(K.bild_masse(png(1366, 768))[:2] == (1366, 768), "Bildmaße aus PNG ohne PIL")
 check(K.url_erlaubt("https://app.tradeify.co/x", {"tradeify.co"}) and not K.url_erlaubt("https://tradeify.co.evil.com", {"tradeify.co"}), "URL-Erlaubnis nur echte (Unter-)Domain")
 class W:
