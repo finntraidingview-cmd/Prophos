@@ -4481,7 +4481,7 @@
   :is(#ap-ids-root.ap-guestly,#apg-fcfd,#adm-pane-wd.ap-guestly) .apg-charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   :is(#ap-ids-root.ap-guestly,#apg-fcfd,#adm-pane-wd.ap-guestly) .apg-charts .apg-karte{margin-bottom:18px}
   /* Challenges (CHALLENGE-CHART-NEU 30.10.2026): großer 14-Tage-Chart („Am nächsten am Pass" entfernt 05.11.2026, Finn: „kann komplett weg") */
-  #ap-ids-root.ap-guestly .apg-cv .apg-chart{height:140px;margin-top:12px;padding-top:0;border-top:0}
+  #ap-ids-root.ap-guestly .apg-cv .apg-chart{height:170px;margin-top:12px;padding-top:0;border-top:0}   /* CV1: Verlauf über Tage braucht etwas mehr Höhe */
   #ap-ids-root.ap-guestly .apg-cv-kz{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
   #ap-ids-root.ap-guestly .apg-cv-k{background:var(--g-kpi);border-radius:12px;padding:12px 14px;min-width:0}
   #ap-ids-root.ap-guestly .apg-cv-k small{display:block;color:var(--g-sub);font-size:12.5px}
@@ -4492,6 +4492,14 @@
   /* Handy: Zahl links, Kleines rechts — sonst schieben drei hohe Kacheln den Chart aus dem Bild */
   @media (max-width:560px){ #ap-ids-root.ap-guestly .apg-cv-kz{grid-template-columns:minmax(0,1fr);gap:8px} #ap-ids-root.ap-guestly .apg-cv-k{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;padding:9px 12px;align-items:start}
     #ap-ids-root.ap-guestly .apg-cv-k small{grid-column:1;grid-row:1} #ap-ids-root.ap-guestly .apg-cv-k b{grid-column:1;grid-row:2 / span 3;font-size:20px;white-space:nowrap} #ap-ids-root.ap-guestly .apg-cv-k span{grid-column:2;text-align:right;margin-top:0;font-size:11.5px} #ap-ids-root.ap-guestly .apg-cv-k span.hinweis{margin-top:0} }
+  /* CV1 (02.12.2026): Umschalter „14 Tage | Alle“ + vierte Karte */
+  #ap-ids-root.ap-guestly .apg-cv-kopfr{display:flex;align-items:center;gap:8px;flex:none}
+  #ap-ids-root.ap-guestly .apg-cv-um{display:inline-flex;background:var(--g-kpi);border-radius:9px;padding:2px}
+  #ap-ids-root.ap-guestly .apg-cv-um button{border:0;background:none;font:inherit;font-size:12px;color:var(--g-sub);padding:3px 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
+  #ap-ids-root.ap-guestly .apg-cv-um button.is-on{background:var(--g-karte);color:var(--g-text);font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.08)}
+  #ap-ids-root.ap-guestly .apg-cv-kz.vier{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media (max-width:860px){ #ap-ids-root.ap-guestly .apg-cv-kz.vier{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  @media (max-width:560px){ #ap-ids-root.ap-guestly .apg-cv-kz.vier{grid-template-columns:minmax(0,1fr)} #ap-ids-root.ap-guestly .apg-cv .apg-karte-kopf{flex-wrap:wrap;row-gap:8px} #ap-ids-root.ap-guestly .apg-cv .apg-karte-kopf > div:first-child{flex:1 1 100%;order:2} }
   #ap-ids-root.ap-guestly .apg-cv-keiner{margin-top:12px;font-size:12.5px;color:var(--g-sub)}
   /* P&L von heute (Challenge, 30.10.2026): Kennzahlen rechts im Kartenkopf, Chart volle Breite */
   :is(#ap-ids-root.ap-guestly,#adm-pane-wd.ap-guestly) .apg-pl .apg-karte-kopf{align-items:center}
@@ -65476,7 +65484,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2414'
+  const OS_TAB_BUILD = '2026-09-22.2415'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -98118,7 +98126,13 @@
    * gewonnen, geblowt als verloren). Folgt ID (apSichtUid) und CFD/Futures (apArtPasst). („Am nächsten am Pass" entfernt 05.11.2026, Finn: „kann komplett
    * weg".) Nur Anzeige, eigene Abfrage höchstens alle 2 min. */
   const _apgCv = { d: null, at: 0, q: '', laeuft: false, nr: 0, fehler: '' }
-  const apgCvQuery = () => '?sicht=admin&tage=14' + (typeof window._admGruppeQ === 'function' ? window._admGruppeQ('&') : '')
+  /* CV1 (Finn 02.12.2026: „Stell mir mal bitte einen Graphen, wo dieses heute / 7 Tage / 14 Tage auf All Time ist, mit einem einfachen Graphen, wie er sich
+   * entwickelt.“): Umschalter „14 Tage | Alle“ (lokal gemerkt). „Alle“ lädt das Maximum der Route (app.py AP_VERLAUF_TAGE_MAX = 120) und baut die Tage ab
+   * dem frühesten Dubai-Tag 07.10.2026 (AP_VERLAUF_AB) — dieselbe Rechnung je Tag, kein zweiter Rechenweg. */
+  const APG_CV_AB = '2026-10-07', APG_CV_MAX = 120, APG_CV_KEY = 'prophos_cv1_spanne'
+  let apgCvSpanne = '14'
+  try{ if(localStorage.getItem(APG_CV_KEY) === 'alle') apgCvSpanne = 'alle' }catch(_){}
+  const apgCvQuery = () => '?sicht=admin&tage=' + (apgCvSpanne === 'alle' ? APG_CV_MAX : 14) + (typeof window._admGruppeQ === 'function' ? window._admGruppeQ('&') : '')
   async function apgCvLaden(){
     const q = apgCvQuery()
     // auch nach einem Fehler höchstens alle 2 min (sonst Schleife Laden → Fehler → apIdsRender → Laden, Gegenprüfung 30.10.2026)
@@ -98133,7 +98147,8 @@
     const d = _apgCv.d && _apgCv.q === apgCvQuery() ? _apgCv.d : null
     const heute = (d && d.heute) || new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)
     const tagNr = t => Math.round(Date.parse(t + 'T00:00:00Z') / 864e5), ausNr = n => new Date(n * 864e5).toISOString().slice(0, 10), bis = tagNr(heute)
-    const tage = []; for(let n = bis - 13; n <= bis; n++) tage.push({ tag: ausNr(n), best: 0, blow: 0, n: 0, offen: 0, gehedgt: 0, ohne: 0, usd: 0, fh: 0, schritte: [] })
+    const von = apgCvSpanne === 'alle' ? Math.max(tagNr(APG_CV_AB), bis - (APG_CV_MAX - 1)) : bis - 13   // CV1: „Alle“ ab 07.10.2026
+    const tage = []; for(let n = von; n <= bis; n++) tage.push({ tag: ausNr(n), best: 0, blow: 0, n: 0, offen: 0, gehedgt: 0, ohne: 0, usd: 0, fh: 0, schritte: [] })
     const jeTag = new Map(tage.map(t => [t.tag, t]))
     for(const z of (d && d.zeilen) || []){
       const t = z && jeTag.get(z.tag); if(!t) continue
@@ -98152,7 +98167,12 @@
       if(z.art === 'bestanden') t.best++
       if(z.art === 'geblowt') t.blow++
     }
-    return { geladen: !!d, fehler: !d && _apgCv.fehler ? _apgCv.fehler : '', tage }
+    return { geladen: !!d, fehler: !d && _apgCv.fehler ? _apgCv.fehler : '', tage, spanne: apgCvSpanne }
+  }
+  // CV1 REIN RECHNEND (Test-Haken): Tage → Reihe für den Graphen { tag, wert (Tag, €), summe (aufgelaufen, €), n, best, blow } — Summe = laufende Summe der Tageswerte
+  function apgCvReihe(tage){
+    let s = 0
+    return (tage || []).map(t => { s += t.fh; return { tag: t.tag, wert: apgCvCent(t.fh), summe: apgCvCent(s), n: t.n, best: t.best, blow: t.blow } })
   }
   /* NUR EINE LINIE (Finn 30.10.2026, Auftrag C2: „Ich will einfach nur eine einzige Linie. Es ist so viel advanced. Heute, 7 Tage und 14 Tage sind gut. Aber ich will nur eine kleine Linie im
    * Verlauf von heute"): Kacheln wie bisher, darunter Fusion hypothetisch kumuliert für heute (Dubai), je beendetem Trade ein Schritt. Rechenwerte unverändert aus apgCvDaten (t.fh, t.usd). */
@@ -98169,7 +98189,8 @@
     return punkte
   }
   function apgCvKacheln(c){
-    return `<div class="apg-cv-kz">${[['Heute', 1], ['7 Tage', 7], ['14 Tage', 14]].map(([name, n]) => {
+    const karten = [['Heute', 1], ['7 Tage', 7], ['14 Tage', 14]].concat(c.spanne === 'alle' ? [['Alle (seit 07.10.)', c.tage.length]] : [])   // CV1: vierte Karte
+    return `<div class="apg-cv-kz${karten.length === 4 ? ' vier' : ''}">${karten.map(([name, n]) => {
       const x = c.tage.slice(-n).reduce((a, t) => ({ fh: a.fh + t.fh, usd: a.usd + t.usd, n: a.n + t.n, best: a.best + t.best, blow: a.blow + t.blow, ohne: a.ohne + t.offen + t.ohne, hedge: a.hedge + t.gehedgt }),
         { fh: 0, usd: 0, n: 0, best: 0, blow: 0, ohne: 0, hedge: 0 })
       const hinweis = [x.ohne ? `${x.ohne} ohne Hypo-Wert` : '', x.hedge ? `${x.hedge} mit Hedge` : ''].filter(Boolean).join(' · ')
@@ -98177,27 +98198,39 @@
         <span>Master ${apgUsd(x.usd)}</span><span>${x.n}&nbsp;beendet · ${x.best}&nbsp;bestanden · ${x.blow}&nbsp;geblowt</span>${hinweis ? `<span class="hinweis" title="ohne Hypo-Wert: zählt nicht in der Fusion-Zahl. Mit Hedge: echter Hedge, zählt nicht in der Fusion-Zahl, aber beim Master.">${hinweis}</span>` : ''}</div>` }).join('')}</div>`
   }
   function apgCvHtml(c){
-    const leer = !c.geladen ? (c.fehler ? '⚠ Verlauf nicht ladbar: ' + escapeHtml(c.fehler.slice(0, 120)) : 'lädt …') : c.tage[c.tage.length - 1].n ? '' : 'heute noch kein Trade'
-    return `<div class="apg-karte apg-cv"><div class="apg-karte-kopf"><div><div class="apg-titel">Challenges</div><div class="apg-sub">Fusion hypothetisch in € · Futures · beendete Trades der Sicht · Linie: heute (Dubai)</div></div>
-        <span class="apg-i" title="Quelle: dieselbe Rechnung wie „Heute beendet“ (app.py ap_hb_zeile). Fusion hypothetisch € = Master-P&amp;L $ × Kontowert-Satz, geblowt = −Kontowert, nur Trades ohne Hedge; Trades mit Hedge zählen dort nicht. Master $ = alle beendeten Trades. Heute zählt mit in den 7 und 14 Tagen. Folgt ID und CFD/Futures.">i</span></div>
+    const leer = !c.geladen ? (c.fehler ? '⚠ Verlauf nicht ladbar: ' + escapeHtml(c.fehler.slice(0, 120)) : 'lädt …') : c.tage.some(t => t.n) ? '' : (c.spanne === 'alle' ? 'noch kein beendeter Trade' : 'in 14 Tagen kein beendeter Trade')
+    return `<div class="apg-karte apg-cv"><div class="apg-karte-kopf"><div><div class="apg-titel">Challenges</div><div class="apg-sub">Rechnerische Kontowert-Bilanz in € · geblowt = −Kaufwert, Gewinn = Wertzuwachs · kein Geldfluss · ohne Trades mit echtem Hedge</div></div>
+        <span class="apg-cv-kopfr"><span class="apg-cv-um" role="group" aria-label="Zeitraum">${[['14', '14 Tage'], ['alle', 'Alle']].map(([v, t]) => `<button type="button" class="${c.spanne === v ? 'is-on' : ''}" data-apg-cv-spanne="${v}">${t}</button>`).join('')}</span>
+        <span class="apg-i" title="Das ist kein Geld, das geflossen ist: Jedes Konto hat einen rechnerischen Wert (Kaufpreis bzw. anteiliger Wert bis zum Pass) — ein geblowtes Konto zählt mit −Kaufwert, ein Gewinn mit dem Wertzuwachs. Trades mit echtem Fusion-Hedge zählen hier nicht; die Linie zeigt, wie sich diese Bilanz Tag für Tag aufsummiert.">i</span></span></div>
         ${c.geladen ? apgCvKacheln(c) : ''}
-        ${leer ? `<div class="apg-cv-keiner">${leer}</div>` : '<div class="apg-chart"><canvas id="apg-c-cv" role="img" aria-label="Fusion hypothetisch in Euro, kumuliert über den heutigen Tag"></canvas></div>'}</div>`
+        ${leer ? `<div class="apg-cv-keiner">${leer}</div>` : '<div class="apg-chart"><canvas id="apg-c-cv" role="img" aria-label="Rechnerische Kontowert-Bilanz in Euro, aufgelaufen je Tag"></canvas></div>'}</div>`
   }
   function apgCvMalen(root, c, ablage){
+    // CV1: Umschalter „14 Tage | Alle“ — eigene Verdrahtung je Zeichnen (die Kachel wird neu aufgebaut), Auswahl lokal gemerkt
+    root.querySelectorAll('[data-apg-cv-spanne]').forEach(b => b.addEventListener('click', ev => {
+      ev.stopPropagation(); const v = b.dataset.apgCvSpanne === 'alle' ? 'alle' : '14'; if(v === apgCvSpanne) return
+      apgCvSpanne = v; try{ localStorage.setItem(APG_CV_KEY, v) }catch(_){}
+      try{ apIdsRender() }catch(e){ console.warn('[cv1] Umschalten', e) } }))
     const cv = root.querySelector('#apg-c-cv'); if(!cv || !c || typeof window.Chart !== 'function') return
     const css = getComputedStyle(root), tok = n => (css.getPropertyValue(n) || '').trim()
     // Farben bei jedem Zeichnen frisch: der Theme-Knopf ruft nur chart.update('none')
     const sub = () => tok('--g-sub') || '#667085', rand = () => tok('--g-rand') || '#eceef3', linie = () => tok('--g-a4') || '#16c8c6'
-    const uhr = h => { const m = Math.floor(h * 60 + 1e-9); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }   // abrunden: 14:59:40 bleibt 14:59
-    const punkte = apgCvHeutePunkte(c.tage[c.tage.length - 1], Date.now())
-    ablage.push(new Chart(cv.getContext('2d'), { type: 'line',
-      data: { datasets: [{ label: 'Summe', data: punkte, stepped: 'before', borderColor: linie, backgroundColor: linie, borderWidth: 2, pointRadius: 0, pointHoverRadius: 3, pointHitRadius: 12 }] },
-      options: { animation: false, responsive: true, maintainAspectRatio: false, interaction: { mode: 'nearest', axis: 'x', intersect: false },
+    const gut = () => tok('--g-gut') || '#12b76a', rot = () => tok('--g-rot') || '#f04438'
+    // CV1 (Finn 02.12.2026: „… mit einem einfachen Graphen, wie er sich entwickelt“): Linie = aufgelaufene Summe über die gewählte Zeit, dünne Balken = Tageswert
+    const reihe = apgCvReihe(c.tage)
+    const tagTxt = t => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t); return m ? `${m[3]}.${m[2]}.` : t }
+    const alpha = (f, a) => { const x = f(); return /^#[0-9a-f]{6}$/i.test(x) ? x + Math.round(a * 255).toString(16).padStart(2, '0') : x }
+    ablage.push(new Chart(cv.getContext('2d'), {
+      data: { labels: reihe.map(r => tagTxt(r.tag)), datasets: [
+        { type: 'line', label: 'Summe', data: reihe.map(r => r.summe), borderColor: linie, backgroundColor: linie, borderWidth: 2, pointRadius: 0, pointHoverRadius: 3, pointHitRadius: 10, tension: 0, order: 1 },
+        { type: 'bar', label: 'Tag', data: reihe.map(r => r.wert), backgroundColor: x => (reihe[x.dataIndex] || {}).wert < 0 ? alpha(rot, .35) : alpha(gut, .35), borderWidth: 0, barPercentage: .7, categoryPercentage: .9, order: 2 } ] },
+      options: { animation: false, responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { display: false }, tooltip: { backgroundColor: '#101828', titleColor: '#fff', bodyColor: '#e4e7ec', padding: 8, cornerRadius: 8, displayColors: false,
-          callbacks: { title: x => x.length ? uhr(x[0].parsed.x) : '', label: x => `Summe ${apgEur(x.parsed.y)}` } } },
-        scales: { x: { type: 'linear', min: 0, max: Math.max(1, Math.ceil(punkte[punkte.length - 1].x)), grid: { display: false }, border: { display: false }, ticks: { color: sub, font: { size: 10 }, maxRotation: 0, stepSize: 3, callback: v => uhr(v) } },
-          // Flach auf 0 (heute nur Trades mit Hedge oder ohne Hypo-Wert): feste Spanne, sonst zeigt die Achse „+1 €“ bei einer Summe von 0 (Gegenprüfung)
-          y: { beginAtZero: true, ...(punkte.every(p => !p.y) ? { min: -100, max: 100 } : {}), border: { display: false }, grid: { drawTicks: false, color: g => g.tick && g.tick.value === 0 ? rand() : 'transparent' }, ticks: { color: sub, font: { size: 10 }, maxTicksLimit: 3, precision: 0, callback: v => apgEur(v) } } } } }))
+          callbacks: { title: x => x.length ? String((reihe[x[0].dataIndex] || {}).tag || '').split('-').reverse().join('.') : '',
+            label: x => x.dataset.type === 'bar' ? `Tag ${apgEur(x.parsed.y)}` : `Summe ${apgEur(x.parsed.y)}`,
+            footer: x => { const r = x.length ? reihe[x[0].dataIndex] : null; return r ? `${r.n} beendet · ${r.best} bestanden · ${r.blow} geblowt` : '' } } } },
+        scales: { x: { grid: { display: false }, border: { display: false }, ticks: { color: sub, font: { size: 10 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
+          y: { beginAtZero: true, ...(reihe.every(r => !r.summe && !r.wert) ? { min: -100, max: 100 } : {}), border: { display: false }, grid: { drawTicks: false, color: g => g.tick && g.tick.value === 0 ? rand() : 'transparent' }, ticks: { color: sub, font: { size: 10 }, maxTicksLimit: 4, precision: 0, callback: v => apgEur(v) } } } } }))
   }
   // Weg je Plan (route + Hedge) als kurzer Chip in der Konto-Zelle — nur Anzeige
   const apgWeg = z => { const r = String((z && z.route) || '').toLowerCase()
