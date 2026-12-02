@@ -661,17 +661,46 @@ def _baum_beenden(p, job):
         pass
 
 
-def befehl_ausfuehren(argv, ordner, sekunden, stopp):
+def system_schnappschuss():
+    """Prüfer-KANN zu 50b8fa0b: Vorher/Nachher-Stand eines Setups — eigenes, nur LESENDES Modul (dieses Modul bleibt ohne Registry-Zugriff)."""
+    import schnappschuss
+    return schnappschuss.lesen()
+
+
+def _uac_offen():
+    """Gegenblick Zone 3 Wichtig 2: läuft gerade eine UAC-Abfrage (consent.exe)? Über tasklist mit vollem Pfad; Fehler → False."""
+    import subprocess
+    try:
+        r = subprocess.run([K.SYSTEM32 + r"\tasklist.exe", "/FI", "IMAGENAME eq consent.exe", "/NH"], capture_output=True, text=True, timeout=10,
+                           creationflags=0x08000000)
+        return "consent.exe" in (r.stdout or "").lower()
+    except Exception:
+        return False
+
+
+def befehl_ausfuehren(argv, ordner, sekunden, stopp, uac_pruefen=False):
     """KB3 Zone shell: benannten Befehl ausführen (argv aus helfer_kern.befehl_argv, shell=False, ohne Fenster), Ausgabe einsammeln, bei Not-Aus
     oder Zeitlimit beenden. → (Rückgabecode | None bei Abbruch, Ausgabe)."""
     import subprocess
     import tempfile
     with tempfile.TemporaryFile() as aus:
-        p = subprocess.Popen([str(x) for x in argv], cwd=ordner or None, stdout=aus, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             shell=False, creationflags=0x08000000)   # CREATE_NO_WINDOW
+        try:
+            p = subprocess.Popen([str(x) for x in argv], cwd=ordner or None, stdout=aus, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 shell=False, creationflags=0x08000000)   # CREATE_NO_WINDOW
+        except OSError as e:
+            if getattr(e, "winerror", None) == 740:   # ERROR_ELEVATION_REQUIRED: Setup will Admin-Rechte (UAC) — von außen nicht bestätigbar
+                return -740, "Administratorrechte nötig (UAC)"
+            raise
         job = _job_fuer(p)   # Prüfer-Stopp b32c0172 S2: Kindprozesse mitbeenden (Job-Objekt KILL_ON_JOB_CLOSE, sonst taskkill /T)
         ende = time.time() + float(sekunden)
+        t_uac = time.time() + 5
         while p.poll() is None:
+            if uac_pruefen and time.time() >= t_uac:   # Setup, das sich selbst mit Admin-Rechten neu startet: wartet still auf die UAC-Abfrage
+                t_uac = time.time() + 5
+                if _uac_offen():
+                    _baum_beenden(p, job)
+                    aus.seek(0)
+                    return -740, "UAC-Abfrage offen (Setup startet sich mit Administratorrechten neu) — nur ein Mensch am PC"
             if stopp() or time.time() > ende:
                 _baum_beenden(p, job)
                 aus.seek(0)

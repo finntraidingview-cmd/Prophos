@@ -1,0 +1,13 @@
+{
+  "_hinweis": "Dashboards lesen: zusätzlich das normale Chrome mit den Firmen-Logins, nur auf den Seiten aus erlaubte_domains, kein Tippen. chrome_profil = Chrome-Profil mit den Logins (Ordnername wie Default oder Profile 2, oder der Anzeigename). Weitere Firmen-Domains selbst ergänzen.",
+  "zonen": {
+    "browser_eigen": true,
+    "browser_normal": true
+  },
+  "chrome_profil": "Default",
+  "erlaubte_domains": [
+    "tradeify.co",
+    "fundednext.com"
+  ],
+  "_achtung": "Bis zum KB2b-Fix NICHT an Handels-PCs verwenden: browser_normal mit „Default“ widerspricht der KA5c-Betriebsregel (Default nur, wenn das Puls-Chrome sicher im eigenen Datenordner läuft). Nur an PCs ohne Puls/Reader im Standard-Chrome."
+}

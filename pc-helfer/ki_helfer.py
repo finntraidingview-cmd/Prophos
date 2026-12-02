@@ -147,6 +147,7 @@ def _cfg_aus(c):
             "programme": K.programme_lesen(c.get("programme")) if "programme" in zonen else {},
             # KB3 shell: nur benannte Befehle aus dieser lokalen Liste (keine freie Befehlszeile)
             "befehle": K.befehle_lesen(c.get("befehle"), K.datei_wurzeln_lesen(c.get("datei_wurzeln"))) if "shell" in zonen else {},
+            "installer": K.installer_lesen(c.get("installer"), K.datei_wurzeln_lesen(c.get("datei_wurzeln"))) if "installer" in zonen else {},   # KB3 Zone 3
             "datei_wurzeln": K.datei_wurzeln_lesen(c.get("datei_wurzeln"), None, (c.get("mt5_ordner") or r"C:\mt5-copier",))
             if ("dateien" in zonen or "programme" in zonen) else (),
             "sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
@@ -189,6 +190,43 @@ def _echt_pruefen(pfad, wurzeln, nie, muss_da_sein=False):
     if muss_da_sein and not os.path.exists(echt):
         raise Abbruch("aktion_ungueltig", "Pfad gibt es nicht")
     return echt
+
+
+def installer_kopieren(pfad):
+    """Gegenblick Zone 3 Stopp 1: Setup in einen frischen, nur dem Helfer gehörenden Ordner kopieren (%LOCALAPPDATA%\\Prophos\\ki-installer\\<zufall>).
+    → Pfad der Kopie oder '' (Datei fehlt/Link)."""
+    import secrets
+    import shutil
+    try:
+        if os.path.islink(pfad) or not os.path.isfile(pfad):
+            return ""
+        basis = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Prophos", "ki-installer", secrets.token_hex(8))
+        os.makedirs(basis, exist_ok=False)
+        ziel = os.path.join(basis, os.path.basename(pfad))
+        with open(pfad, "rb") as fq, open(ziel, "xb") as fz:
+            shutil.copyfileobj(fq, fz)
+        return ziel
+    except OSError:
+        return ""
+
+
+def installer_aufraeumen(kopie):
+    import shutil
+    if kopie:
+        shutil.rmtree(os.path.dirname(kopie), ignore_errors=True)
+
+
+def installer_fingerabdruck(pfad):
+    """KB3 installer: SHA-256 der ECHTEN Datei (realpath) — '' wenn nicht lesbar."""
+    import hashlib
+    try:
+        h = hashlib.sha256()
+        with open(os.path.realpath(pfad), "rb") as f:
+            for teil in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(teil)
+        return h.hexdigest()
+    except OSError:
+        return ""
 
 
 def _naechster_echt(pfad, wurzeln, nie):
@@ -484,11 +522,52 @@ class Helfer:
             if rc is None:
                 raise Abbruch("not_aus" if self.not_aus() else "fehler", f"Befehl {aktion.get('name')} abgebrochen (Not-Aus/Zeitlimit {sek} s)")
             return
+        if typ == "installer_starten":   # KB3 installer: lokale Liste, fester Fingerabdruck, nur mit Backend-Ruhe
+            if "installer" not in (self.cfg.get("zonen") or ()):
+                raise Abbruch("aktion_nicht_erlaubt", "Zone installer ist auf diesem PC nicht offen")
+            if not self._ruhe_frisch():
+                raise Abbruch("keine_ruhe", "Prophos meldet keine Ruhe (neustart_erlaubt fehlt) — kein Setup")
+            try:
+                argv, datei_i, sha, sek = K.installer_argv(aktion.get("name"), self.cfg.get("installer"))
+            except ValueError as e:
+                raise Abbruch("aktion_ungueltig", str(e))
+            self._rest_pruefen(sek, aktion.get("name"))
+            # Gegenblick Zone 3 Stopp 1 + Wichtig 1: Setup in einen EIGENEN, frischen Ordner kopieren, die KOPIE hashen und die KOPIE starten — keine
+            # Nachbar-Dateien (DLL-Hijacking), kein Tausch zwischen Prüfung und Start
+            kopie = installer_kopieren(datei_i)
+            try:
+                if not kopie or installer_fingerabdruck(kopie) != sha:
+                    raise Abbruch("aktion_ungueltig", f"Installer {aktion.get('name')}: Fingerabdruck stimmt nicht (Datei fehlt oder wurde ausgetauscht) — nicht gestartet")
+                argv = [kopie if x == datei_i else x for x in argv]
+                log_pfad = os.path.join(os.path.dirname(kopie), "msi.log")
+                ist_msi = datei_i.lower().endswith(".msi")
+                if ist_msi:
+                    argv = argv + ["/l*v", log_pfad]
+                self._handels_pruefen()
+                vor_s = self._schnappschuss()   # Prüfer-KANN: was ändert das Setup an Run-Schlüsseln, Autostart, Diensten?
+                rc, aus = self.io.befehl_ausfuehren(argv, os.path.dirname(kopie), sek, self._installer_stopp, uac_pruefen=True)
+                aenderungen = K.schnappschuss_diff(vor_s, self._schnappschuss())
+                code, txt = K.installer_rc_code(rc, ist_msi)
+                log_rest = ""
+                if ist_msi and os.path.exists(log_pfad):
+                    with open(log_pfad, "r", encoding="utf-16", errors="replace") as f_log:
+                        log_rest = f_log.read()[-3000:]
+                self._text = (f"Installer {aktion.get('name')}: {txt} (Rückgabe {rc})\nÄnderungen:\n{K.ausgabe_schwaerzen(aenderungen, 1200)}\n"
+                              f"{K.ausgabe_schwaerzen(str(aus or '') + log_rest, 1500)}")
+                if code:
+                    raise Abbruch("not_aus" if (rc is None and self.not_aus()) else code, f"Installer {aktion.get('name')}: {txt}")
+            finally:
+                installer_aufraeumen(kopie)
+            try:   # Gegenblick Wichtig 4: hat das Setup ein Handels-Programm geöffnet? → melden statt still weiterarbeiten
+                self._handels_pruefen()
+            except Abbruch as e:
+                raise Abbruch("handelsfenster", f"Nach dem Setup ist ein gesperrtes Fenster offen: {e}")
+            return
         if typ in ("pc_neustart", "pc_herunterfahren"):   # KB3 system: nur mit lokaler Zone UND frischer Backend-Ruhe
             if "system" not in (self.cfg.get("zonen") or ()):
                 raise Abbruch("aktion_nicht_erlaubt", "Zone system ist auf diesem PC nicht offen")
             if not self._ruhe_frisch():
-                raise Abbruch("gesperrt", "Backend meldet keine Ruhe (neustart_erlaubt fehlt) — kein Neustart/Herunterfahren")
+                raise Abbruch("keine_ruhe", "Prophos meldet keine Ruhe (neustart_erlaubt fehlt) — kein Neustart/Herunterfahren")
             self._handels_pruefen()   # W3: Handels-Fenster/Puls/Panel unmittelbar vor dem Auslösen
             if self._neustart_stoerung(self.uhr() - K.NEUSTART_MENSCH_FENSTER_S):   # Mensch in den letzten 60 s / Puls / Panel / Not-Aus
                 raise Abbruch("puls", "Panel/Puls arbeitet oder Mensch am PC (letzte 60 s) — kein Neustart/Herunterfahren")
@@ -569,6 +648,7 @@ class Helfer:
                 "zonen": list(self.cfg_lokal.get("zonen") or K.STANDARD_ZONEN), "zonen_wirksam": list(self.cfg.get("zonen") or K.STANDARD_ZONEN),
                 "programme": sorted((self.cfg.get("programme") or {}).keys()),
                 "befehle": sorted((self.cfg.get("befehle") or {}).keys()), "neustart_erlaubt": getattr(self, "neustart_erlaubt", False) is True,
+                "installer": sorted((self.cfg.get("installer") or {}).keys()),
                 "programm_prozesse": sorted({K.os_basis(p) for p in (self.cfg.get("programme") or {}).values()})}
         if ok and getattr(self, "_text", ""):
             body["ergebnis_text"] = str(self._text)[:3000]   # KB3: Ergebnis von datei auflisten/programm_starten (eigenes Feld, nicht „text“ = Bildschirm)
@@ -671,6 +751,21 @@ class Helfer:
                     raise Abbruch("not_aus" if self.not_aus() else "puls", f"{typ} abgebrochen (shutdown /a): Mensch/Puls/Panel/Not-Aus im Vorlauf")
             self.schlaf(1.0)
 
+    def _schnappschuss(self):
+        try:
+            return self.io.system_schnappschuss()
+        except Exception:
+            return {}
+
+    def _installer_stopp(self):
+        """Gegenblick Zone 3 Wichtig 2: beim Setup zählt ein Mensch NICHT als Abbruch (Finn bestätigt evtl. am PC) — nur Not-Aus und Puls/Panel."""
+        if self.not_aus():
+            return True
+        try:
+            return bool(self.io.puls_laeuft()[0])
+        except Exception:
+            return True
+
     def _cfg_jetzt(self):
         """KB3: Einstellung zum Zeitpunkt der Prüfung (shell_frei ist nicht gebaut — Vollzugriff braucht Finns Entscheidung)."""
         return self.cfg
@@ -759,7 +854,7 @@ class Helfer:
                 self._status("mensch")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
         try:
-            if aktion.get("typ") in ("foto", "warten", "befehl_ausfuehren", "datei"):   # keine Eingaben → ohne Eingabe-Sperre (Gegenblick Wichtig 4)
+            if aktion.get("typ") in ("foto", "warten", "befehl_ausfuehren", "datei", "installer_starten"):   # keine Eingaben → ohne Eingabe-Sperre (Gegenblick Wichtig 4)
                 self.ausfuehren(aktion)
             else:
                 with self.io.eingabe_sperre():
@@ -853,8 +948,9 @@ class WindowsIO:
     def rad(self, m): self.W.rad(m)
     def url_oeffnen(self, u, ziel="ki_browser", profil=""): self.W.url_oeffnen(u, ziel, profil)
     def programm_starten(self, befehl): self.W.programm_starten(befehl)
-    def befehl_ausfuehren(self, argv, ordner, sekunden, stopp): return self.W.befehl_ausfuehren(argv, ordner, sekunden, stopp)
+    def befehl_ausfuehren(self, argv, ordner, sekunden, stopp, uac_pruefen=False): return self.W.befehl_ausfuehren(argv, ordner, sekunden, stopp, uac_pruefen)
     def system_befehl(self, argv): self.W.system_befehl(argv)
+    def system_schnappschuss(self): return self.W.system_schnappschuss()
     def kennung_vorn(self): return self.W.kennung_vorn()
     def kennung_bei(self, x, y): return self.W.kennung_bei(x, y)
     def mensch_at(self): return self.wache.mensch_at

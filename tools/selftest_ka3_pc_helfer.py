@@ -374,14 +374,19 @@ class FakeIO:
         self.url_ziele.append(ziel)
         self.url_profile.append(profil)
     def programm_starten(self, befehl): self.programme.append(list(befehl))
-    def befehl_ausfuehren(self, argv, ordner, sekunden, stopp):
+    def befehl_ausfuehren(self, argv, ordner, sekunden, stopp, uac_pruefen=False):
         self.befehle.append(list(argv))
         if getattr(self, "puls_waehrend_befehl", False):   # Puls startet, während der Befehl läuft
             self.puls = True
+        if getattr(self, "mensch_waehrend_befehl", False):   # jemand greift während des Befehls/Setups zur Maus
+            self._mensch_at = self.uhr() + 1
         if stopp():
             return (None, "abgebrochen")
         return (getattr(self, "befehl_rc", 0), getattr(self, "befehl_aus", "fertig"))
     def system_befehl(self, argv): self.system.append(list(argv))
+    def system_schnappschuss(self):
+        folge = getattr(self, "schnapp_folge", None)
+        return folge.pop(0) if folge else {"run": [], "autostart": [], "dienste": []}
     def kennung_vorn(self): return 1, ""
     def kennung_bei(self, x, y): return 1, ""
     def mensch_at(self): return self._mensch_at
@@ -1015,7 +1020,7 @@ def t_kb3_zone1():
     check(K.zonen_lesen(None) == K.STANDARD_ZONEN and K.zonen_lesen("alles") == K.STANDARD_ZONEN and K.zonen_lesen([]) == K.STANDARD_ZONEN,
           "KB3: zonen fehlt/kaputt → Standard eng (nur browser_eigen)")
     check(K.zonen_lesen({"tippen": True, "programme": "ja", "dateien": 1, "shell": True, "system": True, "installer": True, "quatsch": True})
-          == ("browser_eigen", "tippen", "shell", "system"), "KB3: nur echtes true zählt; installer (noch nicht gebaut) und Unsinn fallen heraus")
+          == ("browser_eigen", "tippen", "shell", "system", "installer"), "KB3: nur echtes true zählt; Unsinn fällt heraus")
     check(K.zonen_lesen(["programme", "dateien", "tippen"]) == ("browser_eigen", "programme", "dateien", "tippen"), "KB3: zonen als Liste")
     akt, br = K.zonen_anwenden(("browser_eigen",), ("foto", "klick", "programm_starten", "datei"), None)
     check("programm_starten" not in akt and "datei" not in akt and br is None, "KB3: programm_starten/datei gibt es nur über ihre Zone, nicht über erlaubte_aktionen")
@@ -1304,7 +1309,7 @@ def t_kb3_zone2():
         h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
         h.lauf(max_takte=4)
         codes = [m["code"] for m in att.meldungen]
-        check(codes == ["", "", "aktion_ungueltig", "gesperrt"] and io.befehle == [[K.CMD_EXE, "/d", "/c", r"C:\Prophos-Setup\einrichten.bat"]] and io.system == []
+        check(codes == ["", "", "aktion_ungueltig", "keine_ruhe"] and io.befehle == [[K.CMD_EXE, "/d", "/c", r"C:\Prophos-Setup\einrichten.bat"]] and io.system == []
               and "Rückgabe 0" in (att.meldungen[1].get("ergebnis_text") or "") and att.meldungen[0].get("befehle") == ["prophos_einrichten"]
               and att.meldungen[0].get("neustart_erlaubt") is False,
               f"KB3 Zone 2: benannter Befehl läuft (Ausgabe als ergebnis_text), unbekannter nicht, Neustart ohne Backend-Ruhe gesperrt ({codes})")
@@ -1385,7 +1390,7 @@ def t_kb3_zone2_haerte():
         port = att.starten()
         h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
         h.lauf(max_takte=2)
-        check(att.meldungen[1]["code"] == "gesperrt" and io.system == [], "Klein 10: erst Ruhe, dann Antwort ohne Feld → Neustart gesperrt")
+        check(att.meldungen[1]["code"] == "keine_ruhe" and io.system == [], "Klein 10: erst Ruhe, dann Antwort ohne Feld → Neustart gesperrt")
         att.stoppen()
     finally:
         shutil.rmtree(ordner, ignore_errors=True)
@@ -1584,6 +1589,143 @@ def t_z2_nachtrag():
     bat = open(os.path.join(pdir, "copier_version.bat"), encoding="utf-8").read().lower()
     check(list(B) == ["copier_version"] and B["copier_version"]["sekunden"] == 30 and not any(w in bat for w in ("start ", "del ", "copy ", "move ", "python", "curl", "http")),
           "Beispiel copier_version: gültiger Eintrag, Skript nur lesend (ver, type, dir)")
+def t_kb3_zone3():
+    """KB3 Zone 3 (installer) + Profile, mit Gegenblick-Befunden: Kopie im eigenen Ordner, Hash der Kopie, nie aus Datei-Wurzeln, NIE-Listen, msi nur
+    PROPERTY=WERT, Rückgaben 0/3010/1603/1625, UAC-Erkennung, Mensch bricht Setup nicht ab, keine_ruhe."""
+    import hashlib
+    import ntpath
+    sha = "a" * 64
+    W_ = (ntpath.normcase(r"C:\Prophos-Setup"),)
+    L = K.installer_lesen({"mt5": {"datei": r"C:\Prophos-Installer\mt5setup.exe", "sha256": sha, "argumente": ["/auto"]},
+                           "msi": {"datei": r"C:\Prophos-Installer\tool.msi", "sha256": sha.upper(), "argumente": ["INSTALLLEVEL=100", "ALLUSERS=1"]},
+                           "in_wurzel": {"datei": r"C:\Prophos-Setup\setup.exe", "sha256": sha}, "ohne_sha": {"datei": r"C:\x\a.exe"},
+                           "bat": {"datei": r"C:\x\a.bat", "sha256": sha}, "cmd": {"datei": r"C:\Windows\System32\cmd.exe", "sha256": sha},
+                           "msiexec": {"datei": r"C:\Windows\System32\msiexec.exe", "sha256": sha}, "curl": {"datei": r"C:\Windows\System32\curl.exe", "sha256": sha},
+                           "trans": {"datei": r"C:\x\t.msi", "sha256": sha, "argumente": ["TRANSFORMS=evil.mst"]},
+                           "schalter": {"datei": r"C:\x\t.msi", "sha256": sha, "argumente": ["/a"]},
+                           "url": {"datei": r"C:\x\a.exe", "sha256": sha, "argumente": ["https://x.y/a"]}}, W_)
+    check(sorted(L) == ["msi", "mt5"], f"Zone 3: nur außerhalb der Datei-Wurzeln, mit SHA-256, keine Shell/Downloader, msi nur PROPERTY=WERT ({sorted(L)})")
+    a_, d_, s_, sek_ = K.installer_argv("msi", L)
+    check(a_[:5] == [K.MSIEXEC_EXE, "/i", r"C:\Prophos-Installer\tool.msi", "/qn", "/norestart"], "Zone 3: .msi über msiexec /i /qn /norestart (voller Pfad)")
+    R = K.installer_rc_code
+    check(R(0, True)[0] == "" and R(3010, True) == ("", "ok, Neustart nötig") and R(1603, True)[0] == "uac" and R(1625, True)[0] == "uac"
+          and R(1618, True)[0] == "fehler" and R(-740, False)[0] == "uac" and R(2, False)[0] == "fehler" and R(None, False)[0] == "fehler",
+          "Zone 3: Rückgaben 0/3010 ok, 1603/1625/740 → uac, sonst Fehler")
+    check({"uac", "keine_ruhe"} <= set(K.VERWEIGERUNG_KUERZEL), "Zone 3: Kürzel uac und keine_ruhe")
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="kb3z3-"))
+    quelle = os.path.realpath(tempfile.mkdtemp(prefix="kb3z3q-"))
+    try:
+        echt = os.path.join(quelle, "setup.exe")
+        with open(echt, "wb") as f:
+            f.write(b"MZ-setup")
+        fp = hashlib.sha256(b"MZ-setup").hexdigest()
+        alt_kopieren = KH.installer_kopieren
+        kopien = []
+
+        def kopieren(p_):   # Windows-Pfad aus der Liste → echte Datei im Temp-Ordner (auf dem Mac gibt es C:\ nicht)
+            k_ = alt_kopieren(echt)
+            kopien.append(k_)
+            return k_
+        KH.installer_kopieren = kopieren
+        z = {"zonen": {"installer": True}, "installer": {"setup": {"datei": "C:\\Prophos-Installer\\setup.exe", "sha256": fp}}}
+
+        def lauf(cfg, ruhe, rc=0, vor=None):
+            with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+                json.dump(cfg, f)
+            att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "installer_starten", "name": "setup"}}])
+            alt_antwort = att._antwort
+            if ruhe:
+                att._antwort = lambda pfad, body: dict(alt_antwort(pfad, body) or {}, neustart_erlaubt=True)
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+            io.befehl_rc = rc
+            if vor:
+                vor(io)
+            h.lauf(max_takte=2)
+            att.stoppen()
+            return att.meldungen[1]["code"], io.befehle, att.meldungen[0]
+        try:
+            code, bef, m0 = lauf({}, True)
+            check(code == "aktion_nicht_erlaubt" and bef == [], f"Zone 3: Standard (keine Zone) → verweigert ({code})")
+            code, bef, m0 = lauf(z, False)
+            check(code == "keine_ruhe" and bef == [] and m0.get("installer") == ["setup"], f"Zone 3: keine Backend-Ruhe → keine_ruhe ({code})")
+            code, bef, m0 = lauf(z, True)
+            check(code == "" and len(bef) == 1 and bef[0][0] == kopien[-1] and bef[0][0] != "C:\\Prophos-Installer\\setup.exe"
+                  and not os.path.exists(os.path.dirname(kopien[-1])), f"Zone 3: Kopie im eigenen Ordner gehasht und gestartet, danach aufgeräumt ({code})")
+            code, bef, m0 = lauf(z, True, rc=-740)
+            check(code == "uac", f"Zone 3: UAC (740 bzw. consent.exe erkannt) → uac ({code})")
+            code, bef, m0 = lauf(z, True, vor=lambda io: setattr(io, "mensch_waehrend_befehl", True))
+            check(code == "" and len(bef) == 1, f"Zone 3: Mensch am PC bricht ein Setup NICHT ab (Finn bestätigt evtl. selbst) ({code})")
+            with open(echt, "wb") as f:
+                f.write(b"MZ-ausgetauscht")
+            code, bef, m0 = lauf(z, True)
+            check(code == "aktion_ungueltig" and bef == [], f"Zone 3: ausgetauschte Datei (Fingerabdruck der Kopie falsch) → nie gestartet ({code})")
+        finally:
+            KH.installer_kopieren = alt_kopieren
+        check(KH.installer_kopieren(os.path.join(quelle, "fehlt.exe")) == "", "Zone 3: fehlende Quelle → keine Kopie")
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+        shutil.rmtree(quelle, ignore_errors=True)
+    wsrc = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+    check("consent.exe" in wsrc and "uac_pruefen" in wsrc and "winerror" in wsrc, "Zone 3: windows_io erkennt UAC (740 und laufende consent.exe)")
+    # Fertige Profile
+    pdir = os.path.join(HIER, "..", "pc-helfer", "profile")
+    for name, zonen_soll in (("profil_eng.json", K.STANDARD_ZONEN), ("profil_dashboards.json", ("browser_eigen", "browser_normal")),
+                             ("profil_voll_ohne_trades.json", ("browser_eigen", "tippen", "programme", "dateien", "shell", "system", "installer"))):
+        o_ = tempfile.mkdtemp(prefix="kb3p-")
+        try:
+            shutil.copy(os.path.join(pdir, name), os.path.join(o_, "ki_helfer_config.json"))
+            c_ = KH.cfg_lesen(o_)
+            check(tuple(c_["cfg_lokal_zonen"] if "cfg_lokal_zonen" in c_ else c_["zonen"]) == zonen_soll and "shell_frei" not in c_["zonen"],
+                  f"Profil {name}: Zonen {c_['zonen']}")
+            roh = json.load(open(os.path.join(pdir, name), encoding="utf-8"))
+            check(not any("autostart" in json.dumps(v).lower() or "start-alles" in json.dumps(v).lower() for v in (roh.get("befehle") or {}).values()),
+                  f"Profil {name}: kein Handels-Autostart als Befehl")
+        finally:
+            shutil.rmtree(o_, ignore_errors=True)
+
+
+def t_z3_auflagen():
+    """Prüfer zu 50b8fa0b: Vorher/Nachher-Protokoll eines Setups, Schnappschuss-Modul nur lesend, Profil dashboards mit Warnhinweis."""
+    D = K.schnappschuss_diff({"run": ["HKCU\\Run\\a=x"], "autostart": [], "dienste": ["Spooler"]},
+                             {"run": ["HKCU\\Run\\a=x", "HKLM\\Run\\neu=c:\\x.exe"], "autostart": ["C:\\...\\Startup\\x.lnk"], "dienste": []})
+    check("+ Run-Eintrag: HKLM\\Run\\neu=c:\\x.exe" in D and "+ Autostart: C:\\...\\Startup\\x.lnk" in D and "- Dienst: Spooler" in D
+          and K.schnappschuss_diff({}, {}).startswith("keine Änderung"), "KANN: Vorher/Nachher von Run-Schlüsseln, Autostart, Diensten")
+    src = open(os.path.join(HIER, "..", "pc-helfer", "schnappschuss.py"), encoding="utf-8").read()
+    check(not any(w in src for w in ("SetValue", "CreateKey", "DeleteKey", "DeleteValue", "SaveKey", "open(", "remove(", "rmtree")),
+          "KANN: Schnappschuss-Modul liest nur (keine schreibende Registry-/Datei-Funktion)")
+    ordner = os.path.realpath(tempfile.mkdtemp(prefix="z3a-"))
+    quelle = os.path.realpath(tempfile.mkdtemp(prefix="z3aq-"))
+    try:
+        import hashlib
+        echt = os.path.join(quelle, "setup.exe")
+        with open(echt, "wb") as f:
+            f.write(b"MZ")
+        alt_k = KH.installer_kopieren
+        KH.installer_kopieren = lambda p_: alt_k(echt)
+        try:
+            with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+                json.dump({"zonen": {"installer": True}, "installer": {"s": {"datei": "C:\\Prophos-Installer\\s.exe", "sha256": hashlib.sha256(b"MZ").hexdigest()}}}, f)
+            att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "installer_starten", "name": "s"}}])
+            alt_a = att._antwort
+            att._antwort = lambda pfad, body: dict(alt_a(pfad, body) or {}, neustart_erlaubt=True)
+            port = att.starten()
+            h, io, log = helfer_bauen(att, port, ordner, alle_erlaubt=False)
+            io.schnapp_folge = [{"run": [], "autostart": [], "dienste": ["A"]}, {"run": ["HKLM\\Run\\tool=x"], "autostart": [], "dienste": ["A", "NeuDienst"]}]
+            h.lauf(max_takte=2)
+            att.stoppen()
+            et = att.meldungen[1].get("ergebnis_text") or ""
+            check(att.meldungen[1]["code"] == "" and "+ Run-Eintrag: HKLM\\Run\\tool=x" in et and "+ Dienst: NeuDienst" in et,
+                  "KANN: Setup-Ergebnis nennt neue Run-Schlüssel und Dienste")
+        finally:
+            KH.installer_kopieren = alt_k
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+        shutil.rmtree(quelle, ignore_errors=True)
+    d = json.load(open(os.path.join(HIER, "..", "pc-helfer", "profile", "profil_dashboards.json"), encoding="utf-8"))
+    anl = open(os.path.join(HIER, "..", "pc-helfer", "ANLEITUNG.md"), encoding="utf-8").read()
+    check("KB2b" in d.get("_achtung", "") and "nicht an handels-pcs" in d["_achtung"].lower() and "bis zum KB2b-Fix nicht an Handels-PCs" in anl,
+          "Auflage (1): Profil dashboards und ANLEITUNG warnen — bis zum KB2b-Fix nicht an Handels-PCs")
 
 
 if __name__ == "__main__":
@@ -1603,6 +1745,8 @@ if __name__ == "__main__":
     t_z2_pruefer()
     t_zonen_backend()
     t_z2_nachtrag()
+    t_kb3_zone3()
+    t_z3_auflagen()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

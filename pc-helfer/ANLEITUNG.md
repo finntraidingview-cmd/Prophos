@@ -162,8 +162,32 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
     - `shell_frei` (freie Konsole) gibt es **noch nicht**: das wäre Vollzugriff (die KI könnte z. B. diese Datei umschreiben). Kommt nur nach Finns Entscheidung.
     - Benannte Befehle brechen ab bei Not-Aus, wenn Puls/Panel zu arbeiten beginnt oder ein Mensch an Maus/Tastatur geht. Skript und Arbeitsordner dürfen
       nicht in einem Ordner aus `datei_wurzeln` liegen (dort kann die KI Dateien ablegen).
-    - `system`: Neustart und Herunterfahren (mit 60 Sekunden Vorlauf, am PC abbrechbar mit `shutdown /a`). Nicht, wenn in der letzten Minute jemand am PC war. Der Helfer bricht selbst ab (`shutdown /a`), sobald im Vorlauf jemand an Maus/Tastatur geht, Puls/Panel arbeitet oder Not-Aus kommt. Ebenfalls **nur**, wenn Prophos den PC als ruhig meldet (Prophos meldet das noch nicht — bis dahin bleibt es zu).
-    - Die Zone `installer` kommt mit einer späteren Version.
+    - `system`: Neustart und Herunterfahren (mit 60 Sekunden Vorlauf, am PC abbrechbar mit `shutdown /a`). Nicht, wenn in der letzten Minute jemand am PC war. Der Helfer bricht selbst ab (`shutdown /a`), sobald im Vorlauf jemand an Maus/Tastatur geht, Puls/Panel arbeitet oder Not-Aus kommt. Ebenfalls **nur**, wenn Prophos den PC als ruhig meldet.
+    - `installer`: Setup-Programme starten, **nur** aus einer festen Liste mit Fingerabdruck (SHA-256), still im Hintergrund, und nur wenn Prophos den PC
+      als ruhig meldet. Beispiel: `"installer": {"mt5": {"datei": "C:\\Prophos-Installer\\mt5setup.exe", "sha256": "…64 Zeichen…", "argumente": ["/auto"]}}`.
+      Den Fingerabdruck zeigt PowerShell: `Get-FileHash C:\Prophos-Setup\mt5setup.exe`. Eine ausgetauschte Datei startet nie.
+      Der Setup-Ordner darf **nicht** in `datei_wurzeln` liegen (dort kann die KI Dateien ablegen) — z. B. `C:\\Prophos-Installer`. Der Helfer kopiert das
+      Setup vor dem Start in einen eigenen leeren Ordner, prüft dort den Fingerabdruck und startet die Kopie (keine fremden Nachbar-Dateien).
+      Nur **Offline-Installer** eintragen: ein Online-Lader holt Teile aus dem Netz, die der Fingerabdruck nicht abdeckt. Setups, die danach ein
+      Handels-Programm starten (z. B. MT5 mit `/auto`), meldet der Helfer als gesperrtes Fenster. `.msi` nur mit Werten wie `ALLUSERS=1`.
+      **Ehrlich zu UAC:** Will ein Setup Administratorrechte, erscheint die Windows-Abfrage auf dem „sicheren Desktop“. Dort nimmt Windows keine Eingaben
+      von Programmen an, auch nicht vom Helfer. Der Helfer meldet dann „uac“ und Finn muss am PC (oder per Parsec) selbst auf „Ja“ klicken.
+
+## Fertige Profile (zum Hineinkopieren)
+Im Ordner `pc-helfer\profile` liegen drei fertige Einstellungen. So nimmst du eine:
+1. Die gewünschte Datei kopieren.
+2. Im Helfer-Ordner als `ki_helfer_config.json` einfügen (vorhandene ersetzen).
+3. Den Helfer neu starten (Fenster schließen, `start-ki-helfer.bat` doppelklicken). In der ersten Log-Zeile steht, was jetzt erlaubt ist.
+
+| Profil | Wofür | Was die KI darf |
+|---|---|---|
+| `profil_eng.json` | Standard, jeder Handels-PC | Schauen, Maus, Klick und Adressen im eigenen KI-Chrome (ohne Logins). Kein Tippen. |
+| `profil_dashboards.json` | Dashboards der Firmen lesen | Zusätzlich das normale Chrome mit den Logins, nur auf den Seiten aus `erlaubte_domains`. Kein Tippen.  **Achtung: bis zum KB2b-Fix nicht an Handels-PCs verwenden** (das normale Chrome „Default“ ist dort nicht sicher vom Puls getrennt). |
+| `profil_voll_ohne_trades.json` | **Nur** ein neuer PC beim Einrichten, auf dem noch nicht gehandelt wird | Tippen, Editor, Dateien in `C:\Prophos-Setup`, der lesende Beispiel-Befehl `copier_version`, Setups mit Fingerabdruck aus `C:\Prophos-Installer`, Neustart — Befehle, Setups und Neustart nur, wenn Prophos den PC als ruhig meldet. Kein normales Chrome, kein Handels-Autostart. |
+
+In **jedem** Profil gesperrt: Handels-Fenster (Puls-Chrome, TradingView, Tradovate, TopstepX, MT5), Prophos selbst, Zahlungen, Passwort-/Code-/Kartenfelder,
+Konsolen und Systemwerkzeuge. Nach dem Einrichten eines PCs wieder `profil_eng.json` oder `profil_dashboards.json` nehmen.
+Auch mit offenem Profil gilt: Prophos (der Kopf) kann enger sein — er bietet nur an, was beide Seiten erlauben.
 - Jede Verweigerung meldet ein Kürzel (z. B. `shell`, `system`, `taste_gesperrt`, `aktion_nicht_erlaubt`, `handelsfenster`, `puls`, `mensch`). Die vollständige Liste steht in `helfer_kern.py` unter `VERWEIGERUNG`.
 
 ## 6. Bekannte Lücken (Stand 0.4.1)

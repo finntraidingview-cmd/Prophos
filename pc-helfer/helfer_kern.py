@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.8.2"
+VERSION = "0.9.0"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -35,7 +35,8 @@ SCROLL_MAX = 15
 
 AKTIONEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
             "programm_starten", "datei",   # KB3 Zone 1: Programme aus einer lokalen Liste starten, Datei-Aktionen in freigegebenen Ordnern
-            "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren")   # KB3 Zone 2: benannte Befehle (shell), Neustart/Herunterfahren (system)
+            "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren",   # KB3 Zone 2: benannte Befehle (shell), Neustart/Herunterfahren (system)
+            "installer_starten")   # KB3 Zone 3: Setup-Programme aus der lokalen Liste mit festem SHA-256
 MIT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "scrollen")
 PFLICHT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")      # scrollen ohne x/y = an der Mausposition (wie ki_speicher)
 # KA3e: LOKALE Erlaubnisliste der Aktions-Typen — Standard Version 0/Probe. Nur in ki_helfer_config.json am PC änderbar (erlaubte_aktionen),
@@ -364,6 +365,8 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
             return False, "menge keine Zahl"
         if m == 0 or abs(m) > SCROLL_MAX:
             return False, f"menge 1–{SCROLL_MAX} (negativ = nach unten)"
+    if typ == "installer_starten" and not re.fullmatch(r"[a-z0-9_-]{1,30}", str(aktion.get("name") or "").strip().lower()):
+        return False, "installer_starten: name (aus der lokalen Installer-Liste)"
     if typ == "befehl_ausfuehren" and not re.fullmatch(r"[a-z0-9_-]{1,30}", str(aktion.get("name") or "").strip().lower()):
         return False, "befehl_ausfuehren: name (aus der lokalen Befehls-Liste)"
     if typ == "programm_starten" and not re.fullmatch(r"[a-z0-9_-]{1,30}", str(aktion.get("name") or "").strip().lower()):
@@ -647,13 +650,13 @@ def url_ziel(erlaubte):
 ZONEN = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "shell_frei", "system", "installer")
 # shell_frei bewusst NICHT gebaut (Gegenblick zu Zone 2, Stopp 2): freie Konsole = Vollzugriff (die KI könnte ki_helfer_config.json umschreiben und
 # sich Zonen selbst geben, MT5 starten/beenden, Aufgaben für später planen) — nur nach Finns ausdrücklicher Entscheidung
-ZONEN_GEBAUT = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "system")   # installer folgt (Prüfer zonenweise)
+ZONEN_GEBAUT = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "system", "installer")
 STANDARD_ZONEN = ("browser_eigen",)
 ZONE_AKTIONEN = {"tippen": ("tippen", "taste"), "programme": ("programm_starten",), "dateien": ("datei",), "shell": ("befehl_ausfuehren",),
-                 "system": ("pc_neustart", "pc_herunterfahren")}
+                 "system": ("pc_neustart", "pc_herunterfahren"), "installer": ("installer_starten",)}
 # KB3 Zone 2: Zonen, die NUR wirken, wenn das Backend den PC in der letzten Antwort ausdrücklich als ruhig meldet (neustart_erlaubt: true — kein
 # laufender Plan, kein offener Hedge, kein Start im Vorlauf). Fehlt das Feld → zu. Das Backend kann damit nur einschränken, nie eine Zone öffnen.
-ZONEN_NUR_MIT_RUHE = ("shell_frei", "system")
+ZONEN_NUR_MIT_RUHE = ("shell_frei", "system", "installer")   # installer: Setups starten Dienste neu/wollen Neustart → nur mit Ruhe
 
 
 def zonen_lesen(roh):
@@ -702,7 +705,7 @@ def zonen_anwenden(zonen, erlaubte_aktionen, erlaubte_browser_roh):
     """REIN RECHNEND (KB3): offene Zonen → (erlaubte_aktionen, erlaubte_browser_roh). Zonen erweitern nur; was die alten Schlüssel
     (erlaubte_aktionen/erlaubte_browser) schon erlauben, bleibt. programm_starten/datei gibt es NUR über ihre Zone (nicht über erlaubte_aktionen).
     browser_normal braucht weiter chrome_profil + erlaubte_domains (KA5)."""
-    nur_zone = {a: z for z, akts in ZONE_AKTIONEN.items() for a in akts if z in ("programme", "dateien", "shell", "system")}
+    nur_zone = {a: z for z, akts in ZONE_AKTIONEN.items() for a in akts if z in ("programme", "dateien", "shell", "system", "installer")}
     akt = [a for a in (erlaubte_aktionen or STANDARD_ERLAUBT) if a not in nur_zone]
     for z in zonen or ():
         akt += [a for a in ZONE_AKTIONEN.get(z, ()) if a not in akt]
@@ -962,6 +965,93 @@ def befehl_argv(name, befehle):
     else:
         argv = [prog] + args
     return argv, b.get("ordner") or "", int(b.get("sekunden") or 300)
+
+
+# Zone installer: NUR Setup-Programme aus der LOKALEN Liste installer {name: {"datei": absoluter Pfad .exe/.msi, "sha256": 64 Hex-Zeichen (Pflicht),
+# "argumente": [feste stille Schalter], "sekunden"}}. Der Helfer prüft vor dem Start den Fingerabdruck der echten Datei — eine ausgetauschte oder von
+# woanders abgelegte Datei läuft nie. UAC: der sichere Desktop nimmt keine Eingaben von außen an → Setup, das Admin-Rechte verlangt, meldet „uac“
+# (braucht_finn); einrichten kann das nur ein Mensch am PC oder ein vorher als Admin eingerichteter Weg.
+INSTALLER_ENDUNGEN = ("exe", "msi")
+MSIEXEC_EXE = SYSTEM32 + r"\msiexec.exe"
+
+
+def installer_lesen(roh, wurzeln=()):
+    """REIN RECHNEND (KB3 installer): lokale Liste → {name: {...}}. Pfad wie bei befehle (nur [A-Za-z0-9 _.-\]), .exe/.msi, sha256 Pflicht, feste
+    Argumente nur [A-Za-z0-9_.:=/-]. Kaputt → leer."""
+    import ntpath
+    aus = {}
+    if not isinstance(roh, dict):
+        return aus
+    for n, b in roh.items():
+        n_ = str(n or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9_-]{1,30}", n_) or not isinstance(b, dict):
+            continue
+        datei = str(b.get("datei") or "").strip()
+        if not ntpath.isabs(datei) or re.search(r"~\d", datei) or not re.fullmatch(r"[A-Za-z]:[A-Za-z0-9 _.\-\\]+", datei):
+            continue
+        if datei.rsplit(".", 1)[-1].lower() not in INSTALLER_ENDUNGEN:
+            continue
+        # Gegenblick Zone 3 Stopp 1 / Wichtig 4: nie aus einem Ordner, den die KI über die Zone dateien beschreiben kann; nie Shell/Download-Werkzeuge
+        if _unter_wurzel(datei, wurzeln) or os_basis(datei) in BEFEHL_NIE or os_basis(datei) in PROGRAMM_NIE_BEFEHL:
+            continue
+        sha = str(b.get("sha256") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            continue
+        args = b.get("argumente") or []
+        if not isinstance(args, list) or len(args) > 10 or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.:=/\-]{1,200}", x)
+                                                                     and not RE_BEFEHL_ARG_NIE.search(x) for x in args):
+            continue
+        # Gegenblick Klein: .msi nur PROPERTY=WERT (keine Schalter wie /a /x /qb, kein TRANSFORMS/PATCH)
+        if datei.lower().endswith(".msi") and not all(re.fullmatch(r"[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9_.:\-]{0,120}", x)
+                                                       and not re.match(r"(TRANSFORMS|PATCH|MSIPATCHREMOVE|REINSTALL|REMOVE)=", x) for x in args):
+            continue
+        try:
+            sek = int(b.get("sekunden") or 900)
+        except (TypeError, ValueError):
+            continue
+        aus[n_] = {"datei": datei, "sha256": sha, "argumente": list(args), "sekunden": max(30, min(1800, sek))}
+    return aus
+
+
+# Gegenblick Zone 3 Wichtig 3: msiexec-Rückgaben — 0 ok, 3010 ok (Neustart nötig), 1625/1603 → keine Rechte (uac), sonst Fehler
+MSI_OK = (0, 3010)
+MSI_UAC = (1625, 1603)
+
+
+def installer_rc_code(rc, ist_msi):
+    """REIN RECHNEND: Rückgabe → ('' | 'uac' | 'fehler', Text)."""
+    if rc == -740:
+        return "uac", "Setup verlangt Administratorrechte (UAC)"
+    if rc is None:
+        return "fehler", "abgebrochen"
+    if ist_msi:
+        if rc in MSI_OK:
+            return "", ("ok, Neustart nötig" if rc == 3010 else "ok")
+        if rc in MSI_UAC:
+            return "uac", f"msiexec {rc}: keine Administratorrechte (still installiert, keine UAC-Abfrage möglich)"
+        return "fehler", f"msiexec Rückgabe {rc}"
+    return ("", "ok") if rc == 0 else ("fehler", f"Setup Rückgabe {rc}")
+
+
+def schnappschuss_diff(vor, nach):
+    """REIN RECHNEND (Prüfer-KANN zu 50b8fa0b): Vergleich vor/nach einem Setup — Run-Schlüssel, Autostart-Ordner, Dienste → Textzeilen „+ …“/„- …“."""
+    aus = []
+    for teil, name in (("run", "Run-Eintrag"), ("autostart", "Autostart"), ("dienste", "Dienst")):
+        a, b = set((vor or {}).get(teil) or ()), set((nach or {}).get(teil) or ())
+        aus += [f"+ {name}: {x}" for x in sorted(b - a)[:30]] + [f"- {name}: {x}" for x in sorted(a - b)[:30]]
+    return "\n".join(aus) or "keine Änderung an Run-Schlüsseln, Autostart, Diensten"
+
+
+def installer_argv(name, liste):
+    """REIN RECHNEND: → (argv, datei, sha256, sekunden). .msi über msiexec /i … /qn /norestart (voller Pfad), .exe direkt. Unbekannt → ValueError."""
+    b = (liste or {}).get(str(name or "").strip().lower())
+    if not b:
+        raise ValueError(f"Installer {str(name)[:30]!r} steht nicht in der lokalen Installer-Liste")
+    if b["datei"].lower().endswith(".msi"):
+        argv = [MSIEXEC_EXE, "/i", b["datei"], "/qn", "/norestart"] + list(b["argumente"])
+    else:
+        argv = [b["datei"]] + list(b["argumente"])
+    return argv, b["datei"], b["sha256"], int(b["sekunden"])
 
 
 def system_befehl(typ):
@@ -1442,5 +1532,7 @@ VERWEIGERUNG = {
     "passwort": "Passwort-/Code-/Kartenfeld hat den Fokus",
     "passwort_unklar": "nicht erkennbar, ob ein Passwortfeld den Fokus hat (ohne kein_passwortfeld vom Kopf)",
     "fehler": "unerwarteter Fehler beim Ausführen",
+    "uac": "Setup verlangt Administratorrechte (UAC) — der sichere Desktop nimmt keine Eingaben von außen an, nur ein Mensch am PC",
+    "keine_ruhe": "Prophos meldet den PC nicht als ruhig (neustart_erlaubt fehlt) — kein Neustart/Setup",
 }
 VERWEIGERUNG_KUERZEL = tuple(VERWEIGERUNG)

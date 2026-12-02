@@ -1,0 +1,22 @@
+{
+  "_hinweis": "Voll ohne Trades — nur für einen NEUEN PC beim Einrichten, auf dem noch nicht gehandelt wird. Tippen, Editor, Dateien in C:\\Prophos-Setup, benannte Befehle (Beispiel copier_version, nur lesend), Setups mit Fingerabdruck aus C:\\Prophos-Installer, Neustart — beides nur, wenn Prophos den PC als ruhig meldet. Nie: Handels-Fenster, Prophos, Zahlungen, Passwörter, Handels-Autostart. Nach dem Einrichten wieder profil_eng.json nehmen.",
+  "zonen": {
+    "browser_eigen": true,
+    "tippen": true,
+    "programme": true,
+    "dateien": true,
+    "shell": true,
+    "system": true,
+    "installer": true
+  },
+  "datei_wurzeln": [
+    "C:\\Prophos-Setup"
+  ],
+  "befehle": {
+    "copier_version": {
+      "programm": "C:\\Prophos-KI\\befehle\\copier_version.bat",
+      "sekunden": 30
+    }
+  },
+  "installer": {}
+}

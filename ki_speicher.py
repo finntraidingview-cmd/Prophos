@@ -20,7 +20,8 @@ KI_STATUS_ENDE = ("fertig", "fehler", "abgebrochen")
 KI_SCHRITT_STATUS = ("wartet_helfer", "beim_helfer", "erledigt", "verworfen")
 AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
                 "programm_starten", "datei",   # KB3 Zone 1 (Helfer 0.7.0): der Helfer prüft Zone, Programm-Liste und Ordner selbst
-                "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren")   # KB3 Zone 2 (Helfer 0.8.0): Befehls-Liste/Ruhe prüft der Helfer
+                "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren",   # KB3 Zone 2 (Helfer 0.8.0): Befehls-Liste/Ruhe prüft der Helfer
+                "installer_starten")   # KB3 Zone 3 (Helfer 0.9.0): Installer-Liste, Fingerabdruck, Ruhe prüft der Helfer
 AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
 # KB1 (02.12.2026, Finn: „keine 20 oder 30 Minuten Puffer … 1 Minute davor, 1 Minute danach“): kurze Fenster um jeden Vorgang statt 45 min Vorlauf.
 # vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 30 s, Obergrenze 1 h.
@@ -195,6 +196,11 @@ def aktion_pruefen(a):
         if m == 0 or abs(m) > 15:
             return None, "scrollen: menge ±1–15"
         out["menge"] = m
+    if typ == "installer_starten":   # KB3 installer: nur ein Name aus der lokalen Installer-Liste des PCs
+        n = str(a.get("name") or "").strip().lower()
+        if not n or len(n) > 30:
+            return None, "installer_starten: name (1–30 Zeichen)"
+        out["name"] = n
     if typ == "befehl_ausfuehren":   # KB3 shell: nur ein Name aus der lokalen Befehls-Liste des PCs
         n = str(a.get("name") or "").strip().lower()
         if not n or len(n) > 30:
@@ -361,7 +367,7 @@ def ki_auftrag_status(auftrag_id, status, ergebnis=None, merkzettel=None, wartet
 
 
 LAGE_FELDER = ("fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "text", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse",
-               "browser_erlaubt", "zonen", "programme", "programm_prozesse", "ergebnis_text", "befehle", "neustart_erlaubt")   # KB3: offene Zonen des Helfers (lokal) für die Werkzeug-Wahl des Kopfs   # KA5 (Helfer 0.6.0): normales Chrome lokal freigegeben — der Kopf greift dort nur damit ein   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
+               "browser_erlaubt", "zonen", "programme", "programm_prozesse", "ergebnis_text", "befehle", "neustart_erlaubt", "installer")   # KB3: offene Zonen des Helfers (lokal) für die Werkzeug-Wahl des Kopfs   # KA5 (Helfer 0.6.0): normales Chrome lokal freigegeben — der Kopf greift dort nur damit ein   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
 
 
 def _antwort(status, sid=None, nr=None, erg=None, foto=None, fehler=""):

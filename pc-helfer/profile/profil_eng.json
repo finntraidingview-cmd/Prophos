@@ -1,0 +1,4 @@
+{
+  "_hinweis": "Standard (eng): nur Fotos, Maus, Klick, Scrollen und Adresse öffnen im eigenen KI-Chrome (ohne Logins). Diese Datei als ki_helfer_config.json in den Helfer-Ordner kopieren — oder die Datei dort einfach löschen, das ist dasselbe.",
+  "zonen": {"browser_eigen": true}
+}
