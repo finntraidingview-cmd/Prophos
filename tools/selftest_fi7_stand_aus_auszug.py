@@ -1,0 +1,113 @@
+"""Selbsttest FI7 Stufe 2 „Anfangsstand aus dem Auszug“ (02.12.2026) — bank_auszug.py ohne Netz: der Endsaldo jedes gelesenen Auszugs wird zum
+Stichtag-Stand (zahlungsmittel_stand) des Konto-Zahlungsmittels; erster Auszug = Anfangsstand, spätere schreiben fort; nie überschrieben,
+Hand-Stand am selben Tag → Differenz im Hinweis; EUR+USD-Mischdatei → je Währung das passende Zahlungsmittel.
+
+Aufruf: python3 tools/selftest_fi7_stand_aus_auszug.py   → „ALLES GRÜN“ oder Exit 1. Nur erfundene Beispieldaten."""
+import os
+import sys
+import warnings
+
+warnings.filterwarnings("ignore")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+import kapital_app as K  # noqa: E402
+import bank_auszug as AZ  # noqa: E402
+
+fehler = []
+
+
+def pruef(name, ok):
+    print(("  ok  " if ok else "  FEHLER ") + name)
+    if not ok:
+        fehler.append(name)
+
+
+T = [{"waehrung": "EUR", "endsaldo": 1234.5, "von": "2026-11-01", "bis": "2026-11-30"}]
+
+# (1) erster Auszug → Anfangsstand
+neu, h = AZ.stand_aus_auszug(T, [], "abcdef12-0000")
+pruef("erster Auszug: ein Stand 1.234,50 EUR zum 30.11.", len(neu) == 1 and neu[0]["betrag"] == 1234.5 and neu[0]["stichtag"] == "2026-11-30"
+      and neu[0]["waehrung"] == "EUR" and h == [])
+pruef("Notiz „Kontoauszug 01.11.2026 – 30.11.2026 · Auszug abcdef12“", neu[0]["notiz"] == "Kontoauszug 01.11.2026 – 30.11.2026 · Auszug abcdef12")
+pruef("automatischer Stand wird als auto erkannt, Hand-Stand nicht", AZ.stand_ist_auto({"notiz": neu[0]["notiz"], "gesetzt_von": None})
+      and not AZ.stand_ist_auto({"notiz": "von Ina erfragt", "gesetzt_von": "u1"}) and not AZ.stand_ist_auto({"notiz": "Kontoauszug", "gesetzt_von": "u1"}))
+
+# (2) Folge-Auszug schreibt fort
+alt = [{"betrag": 1000, "waehrung": "EUR", "stichtag": "2026-10-31", "notiz": "Kontoauszug 01.10.2026 – 31.10.2026", "gesetzt_von": None}]
+neu, h = AZ.stand_aus_auszug(T, alt)
+pruef("Folge-Auszug (älterer Auto-Stand) → neuer Stand, kein Hinweis", len(neu) == 1 and neu[0]["stichtag"] == "2026-11-30" and h == [])
+
+# (3) nie überschreiben: jüngerer Stand bleibt
+neu, h = AZ.stand_aus_auszug(T, [{"betrag": 5, "waehrung": "EUR", "stichtag": "2026-12-01", "notiz": "Hand", "gesetzt_von": "u"}])
+pruef("jüngerer Stand vorhanden → nichts, Hinweis juenger_vorhanden", neu == [] and h[0]["art"] == "juenger_vorhanden")
+
+# (4) Hand-Stand am selben Tag mit anderem Betrag → nichts geschrieben, Differenz gezeigt
+neu, h = AZ.stand_aus_auszug(T, [{"betrag": 1200, "waehrung": "EUR", "stichtag": "2026-11-30", "notiz": "von Chris erfragt", "gesetzt_von": "u"}])
+pruef("Hand-Stand gleicher Tag 1.200 → nicht überschrieben, Differenz +34,50", neu == [] and h[0]["art"] == "hand_gleicher_tag" and h[0]["differenz"] == 34.5)
+neu, h = AZ.stand_aus_auszug(T, [{"betrag": 1234.5, "waehrung": "EUR", "stichtag": "2026-11-30", "notiz": "Hand", "gesetzt_von": "u"}])
+pruef("gleicher Tag, gleicher Betrag → schon_gesetzt", neu == [] and h[0]["art"] == "schon_gesetzt")
+
+# (5) folgt auf einen älteren Hand-Stand → neuer Stand mit „vorher …“, Hinweis mit Differenz
+neu, h = AZ.stand_aus_auszug(T, [{"betrag": 900, "waehrung": "EUR", "stichtag": "2026-11-15", "notiz": "erfragt", "gesetzt_von": "u"}])
+pruef("nach Hand-Stand: neuer Stand + Notiz „vorher Hand-Stand 900,00 am 15.11.2026“ + Differenz 334,50",
+      len(neu) == 1 and "vorher Hand-Stand 900,00 am 15.11.2026" in neu[0]["notiz"] and h[0]["art"] == "nach_hand" and h[0]["differenz"] == 334.5)
+
+# (6) ohne Endsaldo → nichts
+neu, h = AZ.stand_aus_auszug([{"waehrung": "EUR", "endsaldo": None, "bis": "2026-11-30"}], [])
+pruef("ohne Endsaldo → kein Stand, Hinweis", neu == [] and h[0]["art"] == "kein_endsaldo")
+
+# (7) Währungen getrennt: USD-Stand stört EUR nicht
+neu, h = AZ.stand_aus_auszug(T + [{"waehrung": "USD", "endsaldo": 50, "von": "2026-11-01", "bis": "2026-11-30"}],
+                             [{"betrag": 9, "waehrung": "USD", "stichtag": "2026-12-01", "notiz": "x", "gesetzt_von": "u"}])
+pruef("EUR neu, USD bleibt (jüngerer USD-Stand)", [n["waehrung"] for n in neu] == ["EUR"] and h[0]["waehrung"] == "USD")
+
+# (8) Teile je Währung aus dem Auszug
+a = {"waehrung": "EUR", "endsaldo": 10, "von": "2026-11-01", "bis": "2026-11-30",
+     "teile": [{"waehrung": "EUR", "endsaldo": 10, "von": "2026-11-01", "bis": "2026-11-30"}, {"waehrung": "usd", "endsaldo": 20}]}
+tt = AZ.auszug_teile_je_waehrung(a, "EUR")
+pruef("Teile: EUR + USD, USD erbt Zeitraum", [t["waehrung"] for t in tt] == ["EUR", "USD"] and tt[1]["bis"] == "2026-11-30")
+pruef("ohne Teile: ein Teil in Auszugswährung", AZ.auszug_teile_je_waehrung({"waehrung": None, "endsaldo": 3, "bis": "2026-11-30"}, "USD")[0]["waehrung"] == "USD")
+
+# (9) IO: _stand_fortschreiben mit gefälschter DB — Mischdatei EUR + USD, zwei Konten derselben ID
+U, KE, KU, ZE, ZU, AID = "u-1", "k-eur", "k-usd", "z-eur", "z-usd", "a-1"
+DB = {
+    "bank_auszuege": [dict(a, id=AID, konto_id=KE, status="gelesen")],
+    "bank_konten": [{"id": KE, "user_id": U, "waehrung": "EUR"}, {"id": KU, "user_id": U, "waehrung": "USD"}],
+    "zahlungsmittel": [{"id": ZE, "user_id": U, "waehrung": "EUR", "bank_konto_id": KE, "aktiv": True, "art": "konto"},
+                       {"id": ZU, "user_id": U, "waehrung": "USD", "bank_konto_id": KU, "aktiv": True, "art": "konto"}],
+    "zahlungsmittel_stand": [{"id": "s0", "zahlungsmittel_id": ZE, "betrag": 4, "waehrung": "EUR", "stichtag": "2026-10-31",
+                              "notiz": "Kontoauszug alt", "gesetzt_von": None, "created_at": "1"}],
+}
+eingefuegt = []
+
+
+def _filter(rows, params):
+    out = list(rows)
+    for k, v in (params or {}).items():
+        if k in ("select", "order", "limit"):
+            continue
+        v = str(v)
+        if v.startswith("eq."):
+            out = [r for r in out if str(r.get(k)) == v[3:]]
+        elif v == "not.is.null":
+            out = [r for r in out if r.get(k) is not None]
+    return out
+
+
+K._sb = lambda m, t, p=None, **kw: _filter(DB.get(t, []), p)
+AZ.A["_sb_all"] = lambda t, p=None: _filter(DB.get(t, []), p)
+AZ.A["sb_insert"] = lambda t, row: (eingefuegt.append((t, row)), DB.setdefault(t, []).append(row))[1]
+erg = AZ._stand_fortschreiben(AID)
+staende = [r for t, r in eingefuegt if t == "zahlungsmittel_stand"]
+pruef("IO: zwei Stände geschrieben (EUR aufs EUR-Zahlungsmittel, USD aufs USD-Zahlungsmittel)",
+      sorted((r["zahlungsmittel_id"], r["waehrung"], r["betrag"]) for r in staende) == [(ZE, "EUR", 10.0), (ZU, "USD", 20.0)])
+pruef("IO: automatisch (gesetzt_von leer), Stichtag = bis, user_id gesetzt",
+      all(r["gesetzt_von"] is None and r["stichtag"] == "2026-11-30" and r["user_id"] == U for r in staende))
+eingefuegt.clear()
+AZ._stand_fortschreiben(AID)
+pruef("IO: zweiter Lauf schreibt nichts doppelt", eingefuegt == [])
+DB["bank_auszuege"][0]["status"] = "fehler"
+pruef("IO: ungelesener Auszug → nichts", AZ._stand_fortschreiben(AID) is None and eingefuegt == [])
+
+print("\nALLES GRÜN" if not fehler else f"\n{len(fehler)} FEHLER")
+sys.exit(1 if fehler else 0)

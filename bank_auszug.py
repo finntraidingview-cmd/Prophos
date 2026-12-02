@@ -505,6 +505,131 @@ def grob_zuordnen(zeilen, posten, fx_usd_eur=0.85, tol=GROB_TOL, tage=GROB_TAGE)
     return treffer, nur
 
 
+# ── FI7 Stufe 2 (02.12.2026): Anfangsstand aus dem Auszug ─────────────────────────────────────────────────────────────────────────
+# Finn 02.12.2026: „Wenn man einmal den Anfangsstand hätte von jedem einzelnen Konto“ — niemand tippt ab: jeder gelesene Auszug schreibt seinen
+# Endsaldo je Währung als Stichtag-Stand (zahlungsmittel_stand, FI9) des Konto-Zahlungsmittels, Stichtag = „bis“. Der erste Auszug setzt damit
+# den Anfangsstand, jeder spätere schreibt ihn fort (es gilt der jüngste Stichtag, stand_aktiv). Nie überschrieben: ein Stand mit gleichem oder
+# jüngerem Stichtag bleibt (bei einem Hand-Stand am selben Tag mit anderem Betrag steht die Differenz im Hinweis); folgt ein Auszug-Stand auf einen
+# Hand-Stand, trägt seine Notiz den Hand-Stand („vorher …“) — der Verlauf zeigt beide. Automatische Stände: gesetzt_von leer, Notiz „Kontoauszug …“.
+STAND_NOTIZ = "Kontoauszug"
+
+
+def stand_ist_auto(s):
+    """REIN: Stand aus einem Kontoauszug (FI7) statt von Hand gesetzt?"""
+    return not (s or {}).get("gesetzt_von") and str((s or {}).get("notiz") or "").startswith(STAND_NOTIZ)
+
+
+def _de(tag):
+    t = str(tag or "")[:10]
+    return f"{t[8:10]}.{t[5:7]}.{t[:4]}" if len(t) == 10 else t
+
+
+def stand_aus_auszug(teile, staende, auszug_id=""):
+    """REIN RECHNEND (Selbsttest), FI7 Stufe 2. teile = [{waehrung, endsaldo, von, bis}] je Währung (nur die Währungen, die das Zahlungsmittel führt),
+    staende = vorhandene zahlungsmittel_stand-Zeilen dieses Zahlungsmittels. → (neu [{betrag, waehrung, stichtag, notiz}], hinweise [{waehrung, art, …}])
+    art: kein_endsaldo · juenger_vorhanden (Stand mit jüngerem Stichtag bleibt) · schon_gesetzt (gleicher Tag, gleicher Betrag) ·
+    hand_gleicher_tag (Hand-Stand am selben Tag, Betrag anders → nichts geschrieben, differenz = Auszug − Hand) · nach_hand (neuer Stand folgt auf
+    einen Hand-Stand; vorher + differenz = Auszug − Hand, über die Zeit — nur zur Anzeige)."""
+    neu, hinweise = [], []
+    for t in teile or []:
+        w = str(t.get("waehrung") or "EUR").upper()
+        es, bis = t.get("endsaldo"), str(t.get("bis") or "")[:10]
+        if es is None or not bis:
+            hinweise.append({"waehrung": w, "art": "kein_endsaldo"})
+            continue
+        es = round(float(es), 2)
+        eigene = [s for s in staende or [] if str(s.get("waehrung") or w).upper() == w and s.get("stichtag")]
+        letzter = max(eigene, key=lambda s: (str(s["stichtag"])[:10], str(s.get("created_at") or "")), default=None)
+        lt = str(letzter["stichtag"])[:10] if letzter else ""
+        if letzter and lt > bis:
+            hinweise.append({"waehrung": w, "art": "juenger_vorhanden", "stichtag": lt})
+            continue
+        if letzter and lt == bis:
+            lb = round(float(letzter.get("betrag") or 0), 2)
+            if abs(lb - es) < 0.005:
+                hinweise.append({"waehrung": w, "art": "schon_gesetzt", "stichtag": bis})
+            elif not stand_ist_auto(letzter):
+                hinweise.append({"waehrung": w, "art": "hand_gleicher_tag", "stichtag": bis, "hand": lb, "auszug": es, "differenz": round(es - lb, 2)})
+            else:
+                hinweise.append({"waehrung": w, "art": "juenger_vorhanden", "stichtag": lt})   # Auto-Stand desselben Tages (anderer Auszug) bleibt
+            continue
+        notiz = f"{STAND_NOTIZ} {_de(t.get('von'))} – {_de(bis)}" + (f" · Auszug {str(auszug_id)[:8]}" if auszug_id else "")
+        if letzter and not stand_ist_auto(letzter):
+            lb = round(float(letzter.get("betrag") or 0), 2)
+            notiz += f" · vorher Hand-Stand {f'{lb:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')} am {_de(lt)}"
+            hinweise.append({"waehrung": w, "art": "nach_hand", "vorher": {"betrag": lb, "stichtag": lt}, "auszug": es, "differenz": round(es - lb, 2)})
+        neu.append({"betrag": es, "waehrung": w, "stichtag": bis, "notiz": notiz[:300]})
+    return neu, hinweise
+
+
+def auszug_teile_je_waehrung(a, konto_waehrung):
+    """REIN: Auszug-Zeile → [{waehrung, endsaldo, von, bis}] — Teile (FI10b), sonst der eine Teil in der Auszug- bzw. Kontowährung."""
+    teile = [x for x in (a.get("teile") or []) if isinstance(x, dict) and x.get("waehrung")]
+    if teile:
+        return [{"waehrung": str(x["waehrung"]).upper(), "endsaldo": x.get("endsaldo"), "von": x.get("von") or a.get("von"),
+                 "bis": x.get("bis") or a.get("bis")} for x in teile]
+    return [{"waehrung": str(a.get("waehrung") or konto_waehrung or "EUR").upper(), "endsaldo": a.get("endsaldo"), "von": a.get("von"),
+             "bis": a.get("bis")}]
+
+
+def _zm_je_waehrung(konto_id):
+    """{währung: zahlungsmittel-Zeile} für einen Auszug dieses Bankkontos: das Konto-Zahlungsmittel des Kontos (EUR+USD = „beides“ deckt beide),
+    dazu für die andere Währung das einzige Konto-Zahlungsmittel derselben ID in dieser Währung (FI10b-Mischdatei). Fehler → {}."""
+    kopf = (K._sb("GET", "bank_konten", {"select": "id,user_id,waehrung", "id": f"eq.{konto_id}"}) or [None])[0]
+    if not kopf:
+        return {}, None
+    uid = str(kopf["user_id"])
+    zms = A["_sb_all"]("zahlungsmittel", {"select": "id,user_id,waehrung,bank_konto_id,aktiv,art", "user_id": f"eq.{uid}",
+                                           "bank_konto_id": "not.is.null", "order": "id.asc"}) or []
+    zms = [z for z in zms if z.get("aktiv") is not False]
+    konten = {str(k["id"]): str(k.get("waehrung") or "EUR").upper()
+              for k in (K._sb("GET", "bank_konten", {"select": "id,waehrung", "user_id": f"eq.{uid}"}) or [])}
+    out = {}
+    eigen = [z for z in zms if str(z.get("bank_konto_id")) == str(konto_id)]
+    for z in eigen:
+        zw = str(z.get("waehrung") or "").upper()
+        for w in (("EUR", "USD") if zw == "EUR+USD" else (konten.get(str(konto_id)) or zw or "EUR",)):
+            out.setdefault(w, z)
+    for w in ("EUR", "USD"):
+        if w in out:
+            continue
+        andere = [z for z in zms if konten.get(str(z.get("bank_konto_id"))) == w and str(z.get("bank_konto_id")) != str(konto_id)]
+        if len(andere) == 1:
+            out[w] = andere[0]
+    return out, uid
+
+
+def _stand_fortschreiben(auszug_id):
+    """Nach dem Lesen (FI7 Stufe 2): Endsaldo je Währung als Stand der passenden Konto-Zahlungsmittel. Fehler → nur Log (das Lesen bleibt gültig)."""
+    try:
+        a = (K._sb("GET", "bank_auszuege", {"select": "*", "id": f"eq.{auszug_id}"}) or [None])[0]
+        if not a or a.get("status") != "gelesen":
+            return None
+        zm_je, uid = _zm_je_waehrung(a["konto_id"])
+        if not zm_je:
+            return None
+        teile = auszug_teile_je_waehrung(a, None)
+        ergebnis = []
+        for zid in {str(z["id"]) for z in zm_je.values()}:
+            ws = {w for w, z in zm_je.items() if str(z["id"]) == zid}
+            t_zm = [t for t in teile if t["waehrung"] in ws]
+            if not t_zm:
+                continue
+            staende = A["_sb_all"]("zahlungsmittel_stand", {"select": "id,betrag,waehrung,stichtag,notiz,gesetzt_von,created_at",
+                                                            "zahlungsmittel_id": f"eq.{zid}", "order": "id.asc"}) or []
+            neu, hinweise = stand_aus_auszug(t_zm, staende, auszug_id)
+            for n in neu:
+                A["sb_insert"]("zahlungsmittel_stand", dict(n, zahlungsmittel_id=zid, user_id=uid, gesetzt_von=None))
+            ergebnis.append({"zahlungsmittel_id": zid, "neu": len(neu), "hinweise": hinweise})
+            for h in hinweise:
+                if h["art"] in ("hand_gleicher_tag", "nach_hand"):
+                    print(f"[bank-auszug] Stand {zid[:8]} {h['waehrung']}: {h['art']} Differenz {h.get('differenz')}", flush=True)
+        return ergebnis
+    except Exception as e:
+        print(f"[bank-auszug] ⚠️ Stand fortschreiben: {type(e).__name__}", flush=True)
+        return None
+
+
 def faellig(letzter, heute=None):
     """Tage seit dem letzten Auszug (Ende des Zeitraums, sonst Upload-Tag); fällig ab FAELLIG_TAGE. Kein Auszug → None (keine Erinnerung)."""
     if not letzter:
@@ -577,6 +702,7 @@ def _lesen(auszug_id, roh, typ):
             if erg.get("teile"):   # Spalte teile fehlt (SQL FI10b) — Endsaldo des ersten Teils, damit Einzel-Konten weiter gehen
                 zeile["endsaldo"], zeile["waehrung"] = erg["teile"][0].get("endsaldo"), erg["teile"][0]["waehrung"]
             A["sb_update"]("bank_auszuege", {"id": f"eq.{auszug_id}"}, zeile)
+        _stand_fortschreiben(auszug_id)   # FI7 Stufe 2: Endsaldo → Stand (eigener try, das Lesen bleibt gültig)
     except Exception as e:
         # nur eigene, feste Texte; JSON-Fehler tragen Auszugsinhalt in der Meldung → nur der Typ
         eigen = isinstance(e, (ValueError, RuntimeError)) and not isinstance(e, json.JSONDecodeError)
