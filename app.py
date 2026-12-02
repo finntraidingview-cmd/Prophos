@@ -24358,12 +24358,19 @@ def admin_ki_status():
             if aus:
                 sc = sb_select("ki_schritte", {"select": "nr,erledigt_at,ergebnis", "auftrag_id": "in.(" + ",".join(str(a["id"]) for a in aus) + ")",
                                                "status": "eq.erledigt", "order": "erledigt_at.desc", "limit": "30"}) or []
+                zl = next((x["ergebnis"]["zonen_helfer"] for x in sc if isinstance(x.get("ergebnis"), dict) and isinstance(x["ergebnis"].get("zonen_helfer"), list)),
+                          None)
                 sc = [x for x in sc if isinstance(x.get("ergebnis"), dict) and x["ergebnis"].get("code")]
                 if sc:
                     code = {"code": sc[0]["ergebnis"]["code"], "at": sc[0].get("erledigt_at"), "schritt_nr": sc[0].get("nr")}
+            else:
+                zl = None
             name = (namen.get(pc) or {}).get("name")
-            out.append({"pc_id": pc, "pc_name": f"PC von {name}" if name else pc, "helfer": {"at": h.get("at"), "version": h.get("version")} if h else None,
+            out.append({"pc_id": pc, "pc_name": f"PC von {name}" if name else pc, "helfer": {"at": h.get("at"), "version": h.get("version"), "bildschirm": h.get("bildschirm")} if h else None,
                         "frei": bool(frei), "grund": grund, "frei_bis": bis, "letzter_code": code,
+                        # KC2 (Oberfläche): Zonen lokal (letzte Helfer-Meldung) · Backend (Admin je PC) · wirksam (Schnitt — nur das nutzt der Kopf)
+                        "zonen": {"lokal": zl, "backend": ki_speicher.zonen_backend(einst, pc),
+                                  "wirksam": ki_speicher.zonen_schnitt(zl, ki_speicher.zonen_backend(einst, pc))},
                         "laufend": {k: lauf.get(k) for k in ("id", "art", "auftrag", "status", "erstellt_at")} if lauf else None})
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
@@ -24379,6 +24386,26 @@ def admin_ki_auftrag_neu():
         return err
     b = request.get_json(silent=True) or {}
     pc, art, text = str(b.get("pc_id") or "").strip(), str(b.get("art") or "").strip(), str(b.get("auftrag") or "").strip()
+    # KC2: Auftrag „nur lesen“ — ohne PC, nur die Prophos-Lese-Werkzeuge für EINE gewählte ID (Gruppe/Scope aus ihr); art nur_lesen oder Feld nur_lesen
+    if b.get("nur_lesen") is True or art == "nur_lesen":
+        uid = str(b.get("user_id") or "").strip()
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", uid) or not 3 <= len(text) <= 4000:
+            return jsonify({"ok": False, "msg": "nur lesen: user_id (die ID, über die gefragt wird) und auftrag (Klartext) nötig"}), 400
+        try:
+            if _ki_gruppe_von(uid) is None:
+                return jsonify({"ok": False, "msg": "ID ohne Gruppe — nur-lesen-Auftrag nicht möglich"}), 400
+        except Exception as e:
+            return jsonify({"ok": False, "msg": f"Gruppen nicht lesbar ({type(e).__name__})"}), 502
+        kontext = dict(b.get("kontext")) if isinstance(b.get("kontext"), dict) else {}
+        kontext.pop("neustart_erlaubt", None)
+        kontext["nur_lesen"] = True
+        zeile = {"pc_id": None, "art": art if re.fullmatch(r"[a-z0-9_]{2,40}", art) else "nur_lesen", "auftrag": text, "status": "offen",
+                 "kontext": kontext, "user_id": uid}
+        try:
+            neu = sb_insert("ki_auftraege", zeile)
+        except Exception as e:
+            return jsonify({"ok": False, "msg": f"nicht angelegt ({type(e).__name__}) — SQL sql/2026-12-02_kc2_ki_nur_lesen.sql eingespielt?"}), 502
+        return jsonify({"ok": True, "auftrag": neu, "pc_frei": [True, "nur lesen — kein PC nötig", None]})
     if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", pc) or not re.fullmatch(r"[a-z0-9_]{2,40}", art) or not 3 <= len(text) <= 4000:
         return jsonify({"ok": False, "msg": "pc_id (pc-xxxxxx), art (klein, z. B. test) und auftrag (Klartext) nötig"}), 400
     uid = str(b.get("user_id") or "").strip() or _pc_feed_besitzer(pc)
@@ -24533,6 +24560,18 @@ def _ki_bez(a, namen, gname):
     return f"{namen.get(str(a.get('user_id')), '?')} · {a.get('firm') or '?'}{gr}{(' …' + ext[-4:]) if ext else ''} · {gname or '?'}"
 
 
+def ki_review_gefunden(v, ext_alt):
+    """REIN (KC2): hat die Vorstufe die neue Kontonummer gefunden? ergebnis.konto_neu (vom Kopf) oder im Bericht eine Nummer „…1234“, die nicht die des
+    alten Kontos ist. Nicht eindeutig → False (dann sieht der PC-Auftrag im Dashboard nach)."""
+    erg = v.get("ergebnis") if isinstance(v.get("ergebnis"), dict) else {}
+    if v.get("status") != "fertig":
+        return False
+    if erg.get("konto_neu"):
+        return True
+    alt4 = str(ext_alt or "").strip()[-4:]
+    return any(t.upper() != alt4.upper() for t in re.findall(r"…([A-Za-z0-9]{4})", str(erg.get("bericht") or "")))
+
+
 def ki_impulse_rechnen(d, jetzt, e, quellen=None):
     """REIN RECHNEND (KC1, testbar): → {neu: [ki_auftraege-Zeilen], wecken: [{id, kontext}], je_quelle: {q: n}, ausgelassen: [{quelle, grund, anlass}]}.
     quellen = None → e['quellen'] (Trockenlauf übergibt alle). d: pcs, pc_ids {pc: [uid]}, pc_besitzer {pc: uid}, gruppe {uid: g|None}, gruppen_name {g: name},
@@ -24605,7 +24644,37 @@ def ki_impulse_rechnen(d, jetzt, e, quellen=None):
         g = (d.get("gruppe") or {}).get(uid)
         bez = _ki_bez(a, namen, gname.get(g))
         # (1) review: bestanden ohne Nachfolger (archiviert = Nachfolger steht; das Laden filtert Archiv und deaktiviert)
-        if a.get("ziel_erreicht_at") and a.get("account_type") in HAND_NACH:
+        if a.get("ziel_erreicht_at") and a.get("account_type") in HAND_NACH and e.get("impuls_review_vorstufe", True):
+            # KC2: erst die Vorstufe „nur lesen“ (Prophos-Mails, Review-Liste, Konten — kein PC nötig); nur wenn sie die neue Nummer nicht findet,
+            # danach EIN PC-Auftrag fürs Firmen-Dashboard (Anlass review_pc:…)
+            anlass = f"review:{kid}:{str(a['ziel_erreicht_at'])[:19]}"
+            v = vorhanden.get(anlass)
+            if v is None:
+                if platz("review", anlass):
+                    if g is None:
+                        aus.append({"quelle": "review", "grund": "ID ohne Gruppe — nichts (fail-closed)", "anlass": anlass})
+                    else:
+                        tr = [{"datum": t["datum"], "betreff": t["betreff"], "konto": ki_speicher.nummer_kurz(t["nr"]) if t.get("nr") else None}
+                              for t in mail_treffer(uid, a.get("firm"))[:3]]
+                        anlegen("review", {"pc_id": None, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["review"], "status": "offen",
+                                           "auftrag": f"Prüfe für {bez} NUR mit den Prophos-Lese-Werkzeugen (Prophos-Mails, Review-Liste, Konten), ob der "
+                                                      f"Nachfolger schon da ist. Gefunden: neue Kontonummer melden (konto_neu). Nicht gefunden: sagen, dass sie "
+                                                      f"fehlt. Lege nichts an.",
+                                           "kontext": {"quelle": "review", "anlass": anlass, "stufe": "vorstufe", "nur_lesen": True, "account_id": kid,
+                                                       "firma": a.get("firm"), "aufgabe": "challenge_bestanden", "konto": bez, "mail_treffer": tr,
+                                                       "nur_nachsehen": True}})
+            elif v.get("status") in ("fertig", "fehler", "braucht_finn") and not ki_review_gefunden(v, a.get("external_id")):
+                anlass_pc = f"review_pc:{kid}:{str(a['ziel_erreicht_at'])[:19]}"
+                if anlass_pc not in vorhanden and platz("review", anlass_pc):
+                    pc = pc_von(uid, "review", anlass_pc)
+                    if pc:
+                        anlegen("review", {"pc_id": pc, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["review"], "status": "offen",
+                                           "auftrag": f"Prüfe für {bez}, ob der Nachfolger da ist: Prophos-Mails haben ihn nicht gezeigt — sieh im "
+                                                      f"Firmen-Dashboard nach. Melde die neue Kontonummer. Lege nichts an.",
+                                           "kontext": {"quelle": "review", "anlass": anlass_pc, "stufe": "dashboard", "vorstufe": v.get("id"),
+                                                       "account_id": kid, "firma": a.get("firm"), "aufgabe": "challenge_bestanden", "konto": bez,
+                                                       "wiedervorlage_h": int(e["wiedervorlage_h"]), "nur_nachsehen": True}})
+        elif a.get("ziel_erreicht_at") and a.get("account_type") in HAND_NACH:
             anlass = f"review:{kid}:{str(a['ziel_erreicht_at'])[:19]}"
             if anlass not in vorhanden and platz("review", anlass):
                 pc = pc_von(uid, "review", anlass)
@@ -24713,7 +24782,7 @@ def _ki_impulse_laden(jetzt, e):
     d["doktor"] = [dict(x, **{k: v for k, v in (fs.get(str(x.get("fehlstart_id"))) or {}).items() if k != "id"}) for x in dok]
     d["mails"] = sb_select("mails", {"select": "id,user_id,von,betreff,datum,snippet", "user_id": u, "datum": f"gte.{(jetzt - timedelta(hours=72)).isoformat()}",
                                      "order": "datum.desc", "limit": "500"}) or []
-    d["auftraege"] = sb_select("ki_auftraege", {"select": "id,art,pc_id,user_id,account_id,status,kontext,erstellt_at,wartet_bis",
+    d["auftraege"] = sb_select("ki_auftraege", {"select": "id,art,pc_id,user_id,account_id,status,kontext,erstellt_at,wartet_bis,ergebnis",
                                                 "erstellt_at": f"gte.{(jetzt - timedelta(days=90)).isoformat()}", "order": "erstellt_at.desc",
                                                 "limit": "2000"}) or []
     return d

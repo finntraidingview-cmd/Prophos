@@ -28,7 +28,7 @@ KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_
                            "neustart_vorlauf_min": 30,   # KB1c: Neustart nur ohne Start in den nächsten 30 min (5–240)
                            # KC1 Impulse (Finn 02.12.2026: „Prophos gibt den Impuls“): Quellen Standard AUS, Tages-Deckel je Quelle und gesamt, Wiedervorlage
                            "quellen": [], "impuls_deckel": {"review": 10, "mail": 20, "fehlstart": 5, "payout": 10}, "impuls_deckel_gesamt": 20,
-                           "wiedervorlage_h": 24}
+                           "wiedervorlage_h": 24, "impuls_review_vorstufe": True}   # KC2: Review erst als nur_lesen-Vorstufe
 KI_QUELLEN = ("review", "mail", "fehlstart", "payout")
 # ZONEN je PC im Backend (Prüfer-Empfehlung 02.12.2026, Restlücke der lokalen Helfer-Config): offen ist nur, was die lokale Datei am PC UND die Admin-
 # Einstellung zonen_je_pc erlauben — weder eine lokale Manipulation noch das Backend allein öffnet etwas. browser_eigen ist immer offen (Standard).
@@ -138,7 +138,8 @@ def einstellung_norm(roh):
             zjp[str(pc)] = [z for z in KI_ZONEN if z in zl]
     return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d, "neustart_vorlauf_min": nv, "quellen": quellen, "impuls_deckel": deckel,
                  "zonen_je_pc": zjp,
-                 "impuls_deckel_gesamt": _int("impuls_deckel_gesamt", 0, 500), "wiedervorlage_h": _int("wiedervorlage_h", 1, 168)}, **sek)
+                 "impuls_deckel_gesamt": _int("impuls_deckel_gesamt", 0, 500), "wiedervorlage_h": _int("wiedervorlage_h", 1, 168),
+                 "impuls_review_vorstufe": r.get("impuls_review_vorstufe") is not False}, **sek)
 
 
 def aktion_pruefen(a):
@@ -272,12 +273,42 @@ def ki_einstellung():
         return dict(KI_EINSTELLUNG_STANDARD)
 
 
+def ki_nur_lesen_naechster():
+    """KC2: ältester offener/fälliger Auftrag mit kontext.nur_lesen und ohne PC → laeuft (Guard auf den alten Status) | None."""
+    jetzt = _jetzt()
+    zeilen = _f("select")("ki_auftraege", {"select": "*", "pc_id": "is.null", "kontext->>nur_lesen": "eq.true", "status": "in.(offen,wartet)",
+                                           "order": "erstellt_at.asc", "limit": "20"}) or []
+    gv = _db.get("gruppe_von")
+    for z in zeilen:
+        if not z.get("user_id") or not isinstance(z.get("kontext"), dict) or z["kontext"].get("nur_lesen") is not True:
+            continue
+        wb = _ts(z.get("wartet_bis"))
+        if z.get("status") == "wartet" and wb is not None and wb > jetzt:
+            continue
+        try:
+            if not callable(gv) or gv(str(z["user_id"])) is None:
+                continue
+        except Exception:
+            continue
+        neu = _f("update")("ki_auftraege", {"id": f"eq.{z['id']}", "status": f"eq.{z['status']}"}, {"status": "laeuft", "wartet_bis": None}) or []
+        if neu:
+            return neu[0]
+    return None
+
+
 def ki_auftrag_naechster(ausser_pcs=None):
     """Nächster Auftrag für einen freien, freigegebenen PC → Auftrags-Zeile (jetzt status laeuft) | None. Reihenfolge: älteste zuerst; nie ein PC aus
     ausser_pcs (der Kopf hat dort schon einen Lauf); ein PC mit laufendem Auftrag bekommt keinen zweiten (zusätzlich Teil-Unique-Index in der DB:
     höchstens ein laeuft je PC). Belegt atomar mit Guard auf den alten Status; verliert er das Rennen (Guard/Index), nächster Kandidat."""
     e = ki_einstellung()
-    if not e["an"] or not e["pcs"]:
+    if not e["an"]:
+        return None
+    # KC2: Aufträge „nur lesen“ (kontext.nur_lesen, pc_id leer) zuerst — ohne PC, ohne Helfer, ohne PC-Sperre; die Regel „ein laufender Auftrag je PC“
+    # betrifft sie nicht (pc_id NULL) und sie blockieren keinen PC. Ohne user_id oder ohne Gruppe der ID → nie (Lese-Bereich wäre leer/offen).
+    nl = ki_nur_lesen_naechster()
+    if nl:
+        return nl
+    if not e["pcs"]:
         return None
     aus = {str(p) for p in (ausser_pcs or ())}
     jetzt = _jetzt()
@@ -633,7 +664,7 @@ def _ki_scope(auftrag_id):
     if not au:
         raise PermissionError("Auftrag unbekannt")
     ids = set()
-    if callable(_db.get("ids_des_pcs")):
+    if au.get("pc_id") and callable(_db.get("ids_des_pcs")):   # KC2: nur_lesen ohne PC → nur die ID des Auftrags
         ids |= {str(i) for i in (_db["ids_des_pcs"](au.get("pc_id")) or [])}
     if not au.get("user_id"):
         raise PermissionError("Auftrag ohne ID — Gruppe nicht bestimmbar")

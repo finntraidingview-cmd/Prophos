@@ -139,6 +139,10 @@ def _passt(z, params):
         if k in ("select", "order", "limit"):
             continue
         x = z.get(k)
+        if "->>" in k:   # KC2: JSON-Pfad wie PostgREST (kontext->>nur_lesen → Text)
+            sp_, f_ = k.split("->>", 1)
+            x = (z.get(sp_) or {}).get(f_) if isinstance(z.get(sp_), dict) else None
+            x = ("true" if x is True else "false" if x is False else x)
         v = str(v)
         if v.startswith("eq."):
             if str(x) != v[3:]:
@@ -828,7 +832,7 @@ check("_ki_neustart_feld(pc, wer[0], frei)" in mk_, "KB1c: melden liefert neusta
 
 # ══ KC1 „Prophos gibt den Impuls“: Aufträge aus Ereignissen (rein: app.ki_impulse_rechnen; Takt: app.ki_impulse_tick) ══
 JI = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
-EI = K.einstellung_norm({"an": True, "pcs": ["pc-finn01", "pc-emin03"], "quellen": list(K.KI_QUELLEN)})
+EI = K.einstellung_norm({"an": True, "pcs": ["pc-finn01", "pc-emin03"], "quellen": list(K.KI_QUELLEN), "impuls_review_vorstufe": False})   # KC1-Fälle: direkter PC-Weg
 check(K.einstellung_norm({})["quellen"] == [] and K.einstellung_norm({"quellen": ["review", "kauf"]})["quellen"] == ["review"], "KC1: Quellen Standard leer, nur bekannte")
 
 
@@ -954,6 +958,86 @@ check(gz_["ok"] and gz_["zonen_je_pc"]["pc-finn01"] == ["programme", "dateien"] 
 C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": []})
 check("pc-finn01" not in DB["ki_einstellung"][0]["wert"]["zonen_je_pc"] and len(DB["ki_einstellung"][0]["wert"]["zonen_protokoll"]) == 2,
       "Zonen-Tür: leere Liste = zurück auf nur browser_eigen, wieder protokolliert")
+
+# ══ KC2: Aufträge „nur lesen“ (ohne PC) + Review erst als Lese-Vorstufe ══
+EV = K.einstellung_norm({"an": True, "pcs": ["pc-finn01", "pc-emin03"], "quellen": list(K.KI_QUELLEN)})
+check(EV["impuls_review_vorstufe"] is True and K.einstellung_norm({"impuls_review_vorstufe": False})["impuls_review_vorstufe"] is False, "KC2: Vorstufe Standard an")
+r_ = app.ki_impulse_rechnen(DI(konten=[KR]), JI, EV)
+z_ = r_["neu"][0] if r_["neu"] else {}
+check(len(r_["neu"]) == 1 and z_["pc_id"] is None and z_["kontext"]["nur_lesen"] is True and z_["kontext"]["stufe"] == "vorstufe" and z_["user_id"] == UA
+      and "NUR mit den Prophos-Lese-Werkzeugen" in z_["auftrag"], "KC2 review: zuerst Vorstufe nur_lesen ohne PC")
+check(len(app.ki_impulse_rechnen(DI(konten=[KE], pc_ids={"pc-finn01": [UA], "pc-emin03": []}), JI, EV)["neu"]) == 1,
+      "KC2 review: Vorstufe braucht keinen freien/zugeordneten PC (Gruppe reicht)")
+check(app.ki_impulse_rechnen(DI(konten=[KR], gruppe={UA: None}), JI, EV)["neu"] == [], "KC2 review: ID ohne Gruppe → auch keine Vorstufe")
+VS = dict(z_, id="vs1", erstellt_at=JI.isoformat())
+check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="laeuft")]), JI, EV)["neu"] == [], "KC2: Vorstufe läuft noch → kein PC-Auftrag")
+check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "x", "konto_neu": "…7788"})]), JI, EV)["neu"] == [],
+      "KC2: Vorstufe hat die Nummer (konto_neu) → kein PC-Auftrag")
+check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "Neues Konto …7788 laut Mail"})]), JI, EV)["neu"] == [],
+      "KC2: Vorstufe nennt eine andere Nummer …4 im Bericht → kein PC-Auftrag")
+r_ = app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "In den Mails nur das alte Konto …2725, kein Nachfolger."})]), JI, EV)
+z2_ = r_["neu"][0] if r_["neu"] else {}
+check(len(r_["neu"]) == 1 and z2_["pc_id"] == "pc-finn01" and z2_["kontext"]["stufe"] == "dashboard" and z2_["kontext"]["vorstufe"] == "vs1"
+      and z2_["kontext"]["anlass"].startswith("review_pc:") and "Firmen-Dashboard" in z2_["auftrag"], "KC2: Vorstufe ohne Antwort → genau EIN PC-Auftrag fürs Dashboard")
+check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "nichts"}), dict(z2_, id="pc1", status="abgebrochen",
+                                                                                                                        erstellt_at=JI.isoformat())]), JI, EV)["neu"] == [],
+      "KC2: PC-Auftrag schon da → kein Doppel")
+check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="abgebrochen")]), JI, EV)["neu"] == [], "KC2: Vorstufe abgebrochen (Finn) → kein PC-Auftrag")
+check(app.ki_review_gefunden({"status": "fertig", "ergebnis": {"bericht": "…2725 und …9911"}}, "26962725") is True
+      and app.ki_review_gefunden({"status": "fertig", "ergebnis": {"bericht": "nur …2725"}}, "26962725") is False
+      and app.ki_review_gefunden({"status": "braucht_finn", "ergebnis": {"konto_neu": "x"}}, "1") is False, "KC2: ki_review_gefunden")
+# ki_auftrag_naechster: nur_lesen ohne PC, ohne PC-Sperre; Schalter an gilt; ohne user_id nie
+DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_user_id": None}]
+DB["id_gruppe_mitglied"] = [{"user_id": UA, "gruppe_id": "g-ht"}]
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+for a_ in DB["ki_auftraege"]:
+    if a_.get("status") in ("offen", "wartet", "laeuft"):
+        a_["status"] = "fertig"
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": []}
+NL = {"id": str(uuid.uuid4()), "pc_id": None, "user_id": UA, "status": "offen", "art": "nur_lesen", "auftrag": "Welche Review-Konten haben schon einen Nachfolger?",
+      "kontext": {"nur_lesen": True}, "erstellt_at": datetime.now(timezone.utc).isoformat()}
+NO = dict(NL, id=str(uuid.uuid4()), user_id=None, erstellt_at=(datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat())
+DB["ki_auftraege"] += [NO, NL]
+n_ = K.ki_auftrag_naechster(ausser_pcs=["nur_lesen:x"])
+check(n_ and n_["id"] == NL["id"] and NL["status"] == "laeuft" and NO["status"] == "offen", "KC2: nur_lesen läuft ohne PC (pcs leer), ohne user_id nie")
+check(K.ki_auftrag_naechster() is None, "KC2: nichts Weiteres offen")
+NL2 = dict(NL, id=str(uuid.uuid4()), status="offen")
+DB["ki_auftraege"].append(NL2)
+DB["ki_einstellung"][0]["wert"] = {"an": False, "pcs": []}
+check(K.ki_auftrag_naechster() is None and NL2["status"] == "offen", "KC2: Schalter aus → auch nur_lesen nicht")
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+PCA = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UA, "status": "laeuft", "art": "test", "auftrag": "pc", "kontext": {},
+       "erstellt_at": datetime.now(timezone.utc).isoformat()}
+DB["ki_auftraege"].append(PCA)
+n_ = K.ki_auftrag_naechster(ausser_pcs=["pc-finn01"])
+check(n_ and n_["id"] == NL2["id"], "KC2: laufender PC-Auftrag blockiert nur_lesen nicht")
+check(K.prophos_konten(NL["id"]) is not None and all(k["user_id"] == UA for k in K.prophos_konten(NL["id"])), "KC2: Lese-Werkzeuge im nur_lesen-Auftrag: nur die ID des Auftrags")
+for a_ in (NL, NL2, NO, PCA):
+    a_["status"] = "fertig"
+# Admin-Tür: nur_lesen anlegen
+r_ = C.post("/admin/ki/auftrag", json={"nur_lesen": True, "user_id": UA, "art": "frage", "auftrag": "Welche Review-Konten von Finn haben laut Mails einen Nachfolger?"}).get_json()
+check(r_["ok"] and r_["auftrag"]["pc_id"] is None and r_["auftrag"]["kontext"]["nur_lesen"] is True and r_["auftrag"]["user_id"] == UA and r_["auftrag"]["art"] == "frage",
+      "KC2 Admin-Tür: nur_lesen mit ID statt PC")
+check(C.post("/admin/ki/auftrag", json={"art": "nur_lesen", "auftrag": "Frage ohne ID"}).status_code == 400, "KC2 Admin-Tür: nur_lesen ohne ID → 400")
+check(C.post("/admin/ki/auftrag", json={"nur_lesen": True, "user_id": UB, "auftrag": "ID ohne Gruppe"}).status_code == 400, "KC2 Admin-Tür: ID ohne Gruppe → 400")
+r_["auftrag"]["status"] = "fertig"
+for a_ in DB["ki_auftraege"]:
+    if a_.get("id") == r_["auftrag"]["id"]:
+        a_["status"] = "fertig"
+sq2_ = open(os.path.join(os.path.dirname(HIER), "sql", "2026-12-02_kc2_ki_nur_lesen.sql"), encoding="utf-8").read()
+check("alter column pc_id drop not null" in sq2_ and "kontext->>'nur_lesen' = 'true' and user_id is not null" in sq2_, "KC2 SQL: pc_id leer nur bei nur_lesen mit ID")
+# Status-Tür: Zonen lokal/Backend/wirksam
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "zonen_je_pc": {"pc-finn01": ["programme"]}}
+DB["ki_schritte"].append({"id": str(uuid.uuid4()), "auftrag_id": PCA["id"], "nr": 1, "status": "erledigt", "erledigt_at": datetime.now(timezone.utc).isoformat(),
+                          "ergebnis": {"ok": True, "zonen_helfer": ["browser_eigen", "programme", "dateien"]}})
+PCA["updated_at"] = datetime.now(timezone.utc).isoformat()
+ks_ = C.get("/admin/ki/status").get_json()
+zo_ = (ks_.get("pcs") or [{}])[0].get("zonen") or {}
+check(zo_.get("lokal") == ["browser_eigen", "programme", "dateien"] and zo_.get("backend") == ["browser_eigen", "programme"]
+      and zo_.get("wirksam") == ["browser_eigen", "programme"], f"KC2 Status-Tür: Zonen lokal/Backend/wirksam ({zo_})")
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)
