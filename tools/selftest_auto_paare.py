@@ -139,6 +139,53 @@ def main():
                           [{"user_id": "ina", "firma": "tradeify", "richtung": "sell", "start": 300.0, "route": "tvv2"}], random.Random(sd18))
         nah.append(out18["l"] - 300.0)
     check(min(nah) < 3.0 and min(nah) >= 2.0 and max(nah) <= 30.0, f"eigener Anker ausgenommen: Abstände {round(min(nah), 2)}–{round(max(nah), 2)} min (2–3 min kommen vor)")
+    # 19) MF3 (Master 02.12.2026, MyFunded Futures — Fair Play §2 verbietet gegenläufige Trades über mehrere Konten): Feld „paare": false im
+    #     Firmen-Eintrag → Schlüssel in waage_ohne (HT aus ap_waage_ohne_modell, Gruppe aus ap_waage_param_gruppe) → ap_paare_legen paart MFFU nie
+    import ast as _ast
+    src = open(APP, encoding="utf-8").read()
+    w = {"_firm_norm", "_FIRM_RULES", "_ist_tradeify_cfd", "_ap_norm", "ap_regel_finden", "AH_FIRMA", "AP_MODELLE", "AP_WAAGE_OHNE_FIRMEN", "ap_firma_modell", "ap_waage_schluessel",
+         "ap_paare_aus_schluessel", "ap_waage_ohne_modell", "ap_waage_param_gruppe", "ap_waage_ohne_liste"}
+    tl = [_ast.get_source_segment(src, n) for n in _ast.parse(src).body
+          if (isinstance(n, _ast.FunctionDef) and n.name in w) or (isinstance(n, _ast.Assign) and any(isinstance(t, _ast.Name) and t.id in w for t in n.targets))]
+    m = {"re": re}
+    exec("\n\n".join(tl), m)
+    check(all(x in m for x in w), "MF3-Bausteine in app.py gefunden")
+    import copy as _copy
+    FIRMEN = [{"namen": ["apextrader"], "route": "tvv2"}, {"namen": ["tradeify"], "route": "tvv2"}, {"namen": ["topstep"], "route": "tsv2"},
+              {"namen": ["lucidtrading"], "route": "tvv2"}, {"namen": ["myfundedfutures"], "route": "tvv2", "modell": "orbit_prio2", "paare": False}]
+    mf = m["ap_paare_aus_schluessel"](FIRMEN)
+    check(mf and all("myfundedfutures" in k or "myfunded" in k.replace(" ", "") for k in mf), f"Schlüssel der Firma mit paare false → {mf}")
+    check(m["ap_paare_aus_schluessel"]([dict(f, paare=True) for f in FIRMEN[:4]] + [{"namen": ["x"]}]) == [], "paare true / fehlt → keine (Standard wie bisher)")
+    ht = m["ap_waage_ohne_modell"](None, FIRMEN)
+    check(ht["waage_ohne"][0] == "apex" and all(k in ht["waage_ohne"] for k in mf), f"HT: waage_ohne = apex + MFFU → {ht['waage_ohne']}")
+    v2 = [dict(f) for f in FIRMEN]; v2[4]["modell"] = "orbit_v2"
+    check(all(k in m["ap_waage_ohne_modell"](None, v2)["waage_ohne"] for k in mf), "auch mit Modell orbit_v2: paare false hält MFFU draußen (unabhängig vom Modell)")
+    ohne_feld = [{k: v for k, v in f.items() if k != "paare"} for f in v2]
+    check(m["ap_waage_ohne_modell"](None, ohne_feld)["waage_ohne"] == ["apex"], "ohne das Feld (orbit_v2): wie bisher nur apex — bitgleich")
+    gp = m["ap_waage_param_gruppe"]({"waage_ohne": list(ht["waage_ohne"])}, {"waage_ohne_modell": ht["waage_ohne_modell"]}, FIRMEN, {"tradeify": "orbit_prio2"})
+    check(all(k in gp["waage_ohne"] for k in mf) and "tradeify" in gp["waage_ohne"], f"Verwalter-Gruppe ohne MFFU-Modell: MFFU bleibt draußen → {gp['waage_ohne']}")
+    gp0 = m["ap_waage_param_gruppe"]({"waage_ohne": ["apex"]}, {}, ohne_feld, {"tradeify": "orbit_prio2"})
+    check(gp0["waage_ohne"] == ["apex", "tradeify"], f"Gruppe ohne Feld: wie bisher → {gp0['waage_ohne']}")
+    OHNE = tuple(m["ap_waage_ohne_liste"]({"param": {"waage_ohne": ht["waage_ohne"]}}))
+    # MFFU-Trades mitten zwischen Tradeify/Topstep: nie verschoben, nie Partner; die anderen bitgleich wie ohne MFFU (MFFU-Starts belegen nur den PC)
+    TR = {"t1": TI("mike"), "t2": TI("marc"), "s1": TI("ina", "topstep", "tsv2"), "m1": TI("aurel", "myfundedfutures"), "m2": TI("moritz", "myfundedfutures")}
+    MIN = {"t1": 300.0, "t2": 420.0, "s1": 470.0, "m1": 305.0, "m2": 330.0}
+    RI = {"t1": "sell", "t2": "buy", "s1": "buy", "m1": "buy", "m2": "sell"}
+    FEST = [{"user_id": "jacob", "firma": "myfundedfutures", "richtung": "buy", "start": 410.0, "route": "tvv2"}]
+    gleich = mffu_fest = True
+    for sd in range(60):
+        o, i = P(dict(MIN), RI, TR, [], FEST, random.Random(sd), ohne=OHNE)
+        rest = {k: MIN[k] for k in ("t1", "t2", "s1")}
+        best = [{"user": TR[k]["user"], "start": MIN[k], "fkey": "myfundedfutures"} for k in ("m1", "m2")]
+        o2, i2 = P(rest, RI, {k: TR[k] for k in rest}, best, FEST, random.Random(sd), ohne=OHNE)
+        mffu_fest &= o["m1"] == 305.0 and o["m2"] == 330.0 and all("myfunded" not in str(x.get("firma")) + str(x.get("anker_firma")) and x["key"] not in ("m1", "m2")
+                                                                    and str(x.get("anker_id")) not in ("m1", "m2", "fest:0") for x in i)
+        gleich &= {k: o[k] for k in rest} == o2 and i == i2
+    check(mffu_fest, "MFFU-Trades bleiben unverschoben und sind nie Partner/Anker (neu wie fest, 60 Seeds)")
+    check(gleich, "alle anderen Firmen bitgleich wie ohne MFFU-Trades (gleiche Zufallszüge, 60 Seeds)")
+    gp_alt = sum(1 for sd in range(60) if any(x["key"] in ("m1", "m2") or str(x.get("anker_id")) in ("m1", "m2", "fest:0")
+                                              for x in P(dict(MIN), RI, TR, [], FEST, random.Random(sd), ohne=("apex",))[1]))
+    check(gp_alt == 60, f"Gegenprobe: ohne paare false würde MFFU gepaart ({gp_alt}/60 Seeds) — der Fall greift wirklich")
     # 9) gleicher rnd → gleiches Ergebnis (Probelauf = Anlegen)
     a = P(minuten, richtung, tr, [], [], random.Random(9))[0]; b = P(minuten, richtung, tr, [], [], random.Random(9))[0]
     check(a == b, "deterministisch je Seed")

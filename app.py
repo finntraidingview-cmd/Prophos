@@ -46913,6 +46913,19 @@ def ap_waage_schluessel(regel):
     return [k for k in dict.fromkeys([str(n).strip().lower(), str(_firm_norm(n) or "").strip().lower()]) if k]
 
 
+def ap_paare_aus_schluessel(firmen):
+    """REIN RECHNEND (testbar): MF3 (Master 02.12.2026, MyFunded Futures: „Fair Play §2" verbietet gegenläufige Trades über mehrere Konten) —
+    Schlüssel (ap_waage_schluessel) jeder Firma mit Feld „paare": false im Firmen-Eintrag (Standard true = wie bisher). Solche Firmen stehen in
+    waage_ohne: ap_paare_legen paart sie weder als neuen Trade noch nimmt sie sie als Partner (extern wie intern), und keine Waage zieht für sie
+    Gegen-Trades anderer IDs vor/zusammen oder plant Nachschub (dieselbe verbotene Gegenläufigkeit; ihre Trades sichert der Fusion-Hedge einzeln).
+    Einstellung je Firma statt Code-Sonderregel (Finn: „Modell über Einstellung") — unabhängig vom Modell, gilt auch in jeder Verwalter-Gruppe."""
+    aus = []
+    for f in firmen or []:
+        if isinstance(f, dict) and f.get("paare") is False:
+            aus += [k for k in ap_waage_schluessel(f) if k not in aus]
+    return aus
+
+
 def ap_waage_ohne_modell(ausgleich, firmen):
     """REIN RECHNEND (testbar): ORBIT PRIO 2 AUS DER WAAGE WIE APEX (MO1b, Master 05.11.2026) → neues regeln.ausgleich: waage_ohne = bisherige Liste
     (fehlt sie: AP_WAAGE_OHNE_FIRMEN) ohne die früher vom Modell gesetzten Einträge (waage_ohne_modell) + Schlüssel jeder HT-Firma mit Modell
@@ -46927,6 +46940,10 @@ def ap_waage_ohne_modell(ausgleich, firmen):
         if not isinstance(f, dict) or ap_regel_finden([f], AH_FIRMA) is f or ap_firma_modell(f, None) != "orbit_prio2":
             continue
         neu += [k for k in ap_waage_schluessel(f) if k not in basis and k not in neu]
+    try:   # MF3 (02.12.2026): Firmen mit „paare": false ebenso (abgeleitet, darum in waage_ohne_modell); ohne solche Firma bitgleich wie bisher
+        neu += [k for k in globals().get("ap_paare_aus_schluessel", lambda _f: [])(firmen) if k not in basis and k not in neu]
+    except Exception:
+        pass
     a["waage_ohne"] = basis + neu
     a["waage_ohne_modell"] = neu
     return a
@@ -46946,6 +46963,10 @@ def ap_waage_param_gruppe(param, ausgleich_roh, firmen, fm):
     for f in firmen or []:
         if isinstance(f, dict) and ap_regel_finden([f], AH_FIRMA) is not f and ap_firma_modell(f, None, fm or {}) == "orbit_prio2":
             ohne += [k for k in ap_waage_schluessel(f) if k not in ohne]
+    try:   # MF3 (02.12.2026): „paare": false gilt firmenweit, auch in der Gruppe (die HT-Einträge oben fielen mit waage_ohne_modell weg)
+        ohne += [k for k in globals().get("ap_paare_aus_schluessel", lambda _f: [])(firmen) if k not in ohne]
+    except Exception:
+        pass
     p["waage_ohne"] = ohne
     return p
 
