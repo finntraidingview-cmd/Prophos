@@ -35506,6 +35506,7 @@ def gp_planen(gruppe_id, trocken=False, quelle="hand", seed=None, tag=None):
     ausgelassen, kandidaten = [], []
     sperren = _ap_sperren()        # Muster-Portfolio (16.10.2026): gesperrte Firma je ID; Lesefehler → leer (wie bisher)
     _mg3_tab = mg3_marge_laden(uids)   # MG3 (23.11.2026): Lots-Deckel nach Marge, nur Werte dieser Gruppe
+    pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))()   # PA3 Stufe 2: einmal je Lauf (auch im Probelauf), Lesefehler → None = kein Filter
     for a in konten:
         aid, uid = str(a["id"]), str(a["user_id"])
         zeile_k = {"user": namen.get(uid, uid[:8]), "user_id": uid, "konto_id": aid, "konto": a.get("name"), "firma": a.get("firm"),
@@ -35518,6 +35519,9 @@ def gp_planen(gruppe_id, trocken=False, quelle="hand", seed=None, tag=None):
         aus = lambda grund, **x: ausgelassen.append(dict(zeile_k, grund=grund, **x))   # noqa: E731
         if a.get("auto_planer") is False:
             aus(AP_GRUND_DEAKTIVIERT if a.get("deaktiviert") else "vom Auto-Planer ausgenommen (Haken im Konto aus)")
+            continue
+        if pc_aus and uid in pc_aus:                   # PA3 Stufe 2: PC der ID aus — vor Paar-/Waage-Bildung
+            aus(AP_GRUND_PC_AUS)
             continue
         if ap_firma_gesperrt(a, sperren):
             aus(AP_GRUND_GESPERRT)
@@ -42846,22 +42850,46 @@ AP_GRUND_PC_AUS = "PC aus — plant wieder, sobald der PC erreichbar ist"
 AP_PC_AUS_FENSTER_TAGE = 7     # so weit zurück lesen — ohne das 400er-Limit der anderen Leser (ein lange stiller PC fiele sonst heraus und gälte als „unbekannt“)
 
 
-def ap_pc_aus_aus_zeilen(rows, jetzt):
+def ap_pc_aus_aus_zeilen(rows, jetzt, panel=None):
     """REIN RECHNEND (testbar, PA3): mt5_live-Zeilen → Set der user_ids, deren jüngster Herzschlag ≥ PC_AUS_S alt ist (pc_stand_zusammenfassen). IDs ohne Zeile
-    sind nie „aus“ (kein Filter, wie bisher)."""
-    return {u for u, v in pc_stand_zusammenfassen(rows, jetzt).items() if int(v.get("alt_s") or 0) >= PC_AUS_S}
+    sind nie „aus“ (kein Filter, wie bisher).
+    PA3 Stufe 2 (Prüfer-Hinweis 02.12.2026): mt5_live schreibt der Tab nur, solange der Copier Instanzen hat — eine ID, die nur noch über Puls (Futures) läuft,
+    hätte alte Zeilen und gälte als „aus“. panel = {pc_name: Unix-Sekunden des letzten Panel-Herzschlags} (_panel_herz, nur im Speicher): hat einer der PCs der ID
+    einen frischen Panel-Herzschlag (< PC_AUS_S), ist der PC an → nie „aus“. Fehlt der Panel-Stand (z. B. nach einem Neustart), zählt nur mt5_live wie bisher."""
+    t_j = jetzt.timestamp()
+    out = set()
+    for u, v in pc_stand_zusammenfassen(rows, jetzt).items():
+        if int(v.get("alt_s") or 0) < PC_AUS_S:
+            continue
+        pcs = set((v.get("je_pc") or {}).keys()) | ({str(v.get("pc_name"))} if v.get("pc_name") else set())
+        if any(t_j - float((panel or {}).get(pc) or 0) < PC_AUS_S for pc in pcs):
+            continue
+        out.add(u)
+    return out
 
 
 def ap_pc_aus_ids(jetzt=None):
-    """PA3: Set der IDs mit ausgeschaltetem PC (≥ PC_AUS_S ohne Herzschlag) aus mt5_live der letzten AP_PC_AUS_FENSTER_TAGE, ohne Zeilen-Limit, nur nötige Spalten.
-    Lesefehler → None = kein Filter (planen wie bisher)."""
+    """PA3: Set der IDs mit ausgeschaltetem PC (≥ PC_AUS_S ohne Herzschlag) aus mt5_live der letzten AP_PC_AUS_FENSTER_TAGE, ohne Zeilen-Limit, nur nötige Spalten;
+    ein frischer Panel-Herzschlag (_panel_herz) eines ihrer PCs hält die ID „an“. Lesefehler → None = kein Filter (planen wie bisher)."""
     j = jetzt or datetime.now(timezone.utc)
     try:
         rows = _sb_all("mt5_live", {"select": "pc_name,updated_at,user_id:status->>user_id",
                                     "updated_at": "gte." + (j - timedelta(days=AP_PC_AUS_FENSTER_TAGE)).isoformat()}) or []
-        return ap_pc_aus_aus_zeilen(rows, j)
+        return ap_pc_aus_aus_zeilen(rows, j, dict(globals().get("_panel_herz") or {}))
     except Exception as e:
         print(f"[auto-plan] ⚠️ PC-aus nicht lesbar ({type(e).__name__}) — Planer ohne PC-Filter", flush=True)
+        return None
+
+
+def ap_pc_aus_lauf(jetzt=None):
+    """PA3 Stufe 2: ap_pc_aus_ids für einen Planer-Lauf — fehlt der Helfer (Selbsttest-Lader, die nur Abschnitte laden) oder ist der Stand nicht lesbar → None =
+    kein Filter (alles wie vor PA3). Jeder Planer liest das einmal je Lauf/Takt; ein Konto, das deswegen ausgelassen wird, ist im nächsten Lauf wieder Kandidat."""
+    f = globals().get("ap_pc_aus_ids")
+    if not callable(f):
+        return None
+    try:
+        return f(jetzt) if jetzt is not None else f()
+    except Exception:
         return None
 
 
@@ -43188,12 +43216,18 @@ def ap_kette_tick(jetzt=None, rnd=None):
     stand_je = {}                  # UNT2 (Prüfung): Trade 2 gegen den Stand des Unternehmens seiner ID (HT-Kette nie gegen Emins Pläne und umgekehrt)
     neu, gruende = [], {}
     sperren = _ap_sperren()        # Muster-Portfolio (16.10.2026): gesperrte Firma je ID → kein Trade 2; Lesefehler → leer (wie bisher)
+    pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))(jetzt)   # PA3 Stufe 2: einmal je Takt, Lesefehler → None = kein Filter
     for t1 in offen_t1:
         pid = str(t1["id"])
         regel = ap_regel_unternehmen(t1.get("user_id"), firmen, t1.get("master_firm"), streng=False)   # UNT3: Regel des Unternehmens (Kettenfelder bleiben Standard, dd_usd je Unternehmen)
         kette = ap_kette_regel(regel)
         if not kette:
             gruende[pid] = "Firma ohne Kettenregel"
+            continue
+        if pc_aus and str(t1.get("user_id")) in pc_aus:
+            # PA3 Stufe 2: PC der ID aus → Trade 2 in diesem Takt nicht anlegen, NICHTS am Plan schreiben (kein _ap_kette_grund, kein tagesende) — der nächste
+            # Takt mit PC legt ihn an; ein laufender Trade wird nie angefasst
+            gruende[pid] = AP_GRUND_PC_AUS
             continue
         if ap_firma_gesperrt({"user_id": t1.get("user_id"), "firm": t1.get("master_firm")}, sperren):
             gruende[pid] = AP_GRUND_GESPERRT
@@ -44386,6 +44420,7 @@ def tt_tick(jetzt=None, rnd=None):
     aparam = ap_ausgleich_param(regeln)
     zeiten_r = reg.get("zeiten") if isinstance(reg.get("zeiten"), dict) else {}
     sperren = _ap_sperren()
+    pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))(jetzt)   # PA3 Stufe 2: einmal je Takt, Lesefehler → None = kein Filter
     stand_je, neu, ende, abgehakt = {}, [], [], []
     for p in rows:
         pid = str(p["id"])
@@ -44408,8 +44443,12 @@ def tt_tick(jetzt=None, rnd=None):
                         if sb_update("trade_plans", filt, upd):
                             abgehakt.append(pid)
                 continue
+            if pc_aus and str(p.get("user_id")) in pc_aus:
+                # PA3 Stufe 2: PC der ID aus → kein Folge-Trade in diesem Takt und KEIN Tagesende (das Abhaken oben läuft weiter); der nächste Takt mit PC
+                # rechnet den Teil wieder, ein abgelaufenes Fenster schließt dann der vorhandene Weg
+                continue
             regel = ap_regel_unternehmen(p.get("user_id"), firmen, p.get("master_firm"), streng=False)
-            bal_tag0 = _wd_num(k.get("balance_start_tag")) or (echt[0] if echt else None)
+            bal_tag0 =_wd_num(k.get("balance_start_tag")) or (echt[0] if echt else None)
             ende_code = ende_text = None
             zs = (p.get("mt5_baseline") or {}).get("zschluss") or {}
             bis = tt_fenster_bis(zeiten_r, route, p.get("ended_at"), tz,
@@ -51727,6 +51766,10 @@ def fd_nachplanen(plan_id, jetzt, rnd=None):
     riegel = fd_nachplan_riegel(p, jetzt)
     if riegel:
         return f"nicht nachgeplant: {riegel}"
+    # PA3 Stufe 2: PC der ID aus → nicht nachplanen (ein Start in 15–30 min fände keinen Tab); der Plan ruht und wird bei Rückkehr vom Nachholen des Tabs aufgegriffen
+    _pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))(jetzt)
+    if _pc_aus and str(p.get("user_id")) in _pc_aus:
+        return f"nicht nachgeplant: {AP_GRUND_PC_AUS}"
     andere = [_ap_ts(x.get("start_um")) for x in sb_select("trade_plans", {"select": "start_um", "user_id": f"eq.{p['user_id']}", "status": "eq.planned",
               "id": f"neq.{plan_id}", "start_um": f"gte.{jetzt.isoformat()}"}) or []]
     d = rnd.uniform(15, 30)
@@ -54368,10 +54411,15 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         return fdp_konto_rechnen(regel, jg, stufen, balance, peak, fdp_offen(jg.get("kosten_eur"), hedge_pls), start, g, rnd, fdp_tage(pl, ab), kt_fest=kt_fest,
                                  konto_id=str(a["id"]), konst=konst, zyklus=zy.get("nr")), zy
 
+    # PA3 Stufe 2 (Finn 02.12.2026: „PC aus → einfach keine Trades planen; wenn der PC wieder erreichbar ist, wieder weitermachen“): einmal je Lauf; ausgelassen,
+    # kein Tages-Merker — der nächste Lauf (Takt/Bestätigen) rechnet das Konto wieder. Lesefehler → None = kein Filter
+    pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))(jetzt)
     for a in konten:
         aid, pl = str(a["id"]), je_plan.get(str(a["id"]), [])
         zeile = {"konto_id": aid, "user_id": str(a.get("user_id")), "konto": a.get("name"), "firma": a.get("firm"),
                  "balance": _wd_num(a.get("tv_balance")), "balance_at": a.get("tv_balance_at")}
+        if pc_aus and str(a.get("user_id")) in pc_aus:   # PA3 Stufe 2: vor Rechnung, Paaren und Firmen-Abstand
+            erg["ausgelassen"].append(dict(zeile, grund=AP_GRUND_PC_AUS)); continue
         regel = ap_regel_finden(an_von(a.get("user_id")), a.get("firm"))   # UNT4
         g = _wd_konto_groesse(a)
         jg = fdp_je_groesse(regel, g)
@@ -54882,6 +54930,10 @@ def fdp_pump_tick(jetzt=None, rnd=None):
             if melden:
                 alarm_senden(3, "fdp_pump_tag_zu", "Pump-Tag zu — kein Trade 2", f"{p.get('master_name') or 'Konto'}: {grund}"[:300], uid=p.get("user_id"), plan_id=pid)
 
+    # PA3 Stufe 2: PC der ID aus → Trade 2 in diesem Takt NICHT anlegen und den Tag NICHT schließen (kein ende) — der nächste Takt versucht es wieder, sobald
+    # der PC erreichbar ist; ist das Pump-Fenster bis dahin vorbei, schließt der vorhandene Zweig „Pump-Tag vorbei“ den Tag beim ersten Takt mit PC (bleibt der PC
+    # länger als die 20-h-Suche aus, fällt Trade 1 ohne Entscheidung heraus — es entsteht nie ein später Trade 2). Lesefehler → None = kein Filter
+    pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))(jetzt)
     for p in rows:
         pid = str(p["id"])
         mb = p.get("mt5_baseline") if isinstance(p.get("mt5_baseline"), dict) else {}
@@ -54891,6 +54943,9 @@ def fdp_pump_tick(jetzt=None, rnd=None):
             a = konten.get(str(p.get("master_account_id")))
             if not a or str(a.get("account_type") or "") != "funded":
                 ende(p, pm, "Konto ist nicht mehr Funded — kein Trade 2")
+                continue
+            if pc_aus and str(a.get("user_id")) in pc_aus:
+                erg.setdefault("pc_aus", []).append(pid)   # PA3 Stufe 2: AP_GRUND_PC_AUS — nur warten, nichts schreiben
                 continue
             regel = ap_regel_finden(an_von(a.get("user_id")), a.get("firm")) or {}
             g = _wd_konto_groesse(a)
@@ -57878,6 +57933,7 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     # Tag für die Tagessumme der Consistency = Plan-Tag (nicht das Berlin-Datum von jetzt: im Nachtfenster 01:00–03:00 Dubai plant er schon den nächsten
     # Tag, Berlin ist noch gestern — Fremd-Review E1e). Nur bei N > 1: mit 1 Trade je Tag gibt es heute keinen weiteren, also bitgleich wie bisher
     heute_tag = plan_tag if n_tag > 1 else None
+    pc_aus = (globals().get("ap_pc_aus_lauf") or (lambda *x: None))(jetzt)   # PA3 Stufe 2: einmal je Lauf, Lesefehler → None = kein Filter
     for a in ([] if ruhe else konten):
         aid, uid, pl = str(a["id"]), str(a.get("user_id")), je_plan.get(str(a["id"]), [])
         reg_u = fd_unt_reg(reg, "cfd", uid, _ktx, True) or {"firmen": []}   # UNT4: Regel des Unternehmens der ID; streng: unbekannt → keine Firma an (S2)
@@ -57928,6 +57984,8 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             aus("Flex-Konto — plant der Funded-CFD-Planer noch nicht" if _ohne == "flex" else f"Name enthält „{_ohne}“ — nicht planen (Einstellung der Firma)"); continue
         if a.get("auto_planer") is False:
             aus(AP_GRUND_DEAKTIVIERT if a.get("deaktiviert") else "Haken „Auto-Planer“ am Konto aus"); continue
+        if pc_aus and uid in pc_aus:     # PA3 Stufe 2: PC der ID aus — ausgelassen, der nächste Lauf rechnet es wieder (kein Tages-Merker)
+            aus(AP_GRUND_PC_AUS); continue
         # PW1 (Zielbild Finn 24.11.2026): Phase nach der jüngsten Anfrage — None | offen (rechnet mit Balance − abzug) | abgebucht (Lesung = Balance)
         p_anfrage = anfrage_zuletzt.get(aid) if payouts_ok else None
         if p_anfrage is not None and jetzt - p_anfrage > timedelta(days=FCP_PAYOUT_ANFRAGE_MAX_TAGE):

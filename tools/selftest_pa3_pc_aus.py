@@ -123,6 +123,114 @@ pb = block("ap_planen")
 check(pb.index("AP_GRUND_PC_AUS") < pb.index("AP_GRUND_GESPERRT") and pb.index("pc_aus = ") < pb.index("for a in konten:\n        aid, wer"),
       "(3) Riegel in ap_planen: einmal vor der Konto-Schleife gelesen, nach dem Haken-Check, vor allem anderen")
 
+# ══ (5) PA3 STUFE 2 (Finn 02.12.2026): dieselbe Prüfung in den übrigen Planern ══════════════════════════════════════════════════════════════════════════
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import random  # noqa: E402
+
+exec("\n\n".join(block(n) for n in ("ap_pc_aus_lauf",)), a)
+# (5a) Panel-Herzschlag: mt5_live schreibt der Tab nur mit Copier-Instanzen — ein frisches Panel desselben PCs hält die ID „an“
+f = a["ap_pc_aus_aus_zeilen"]
+check(f([Z("u1", 36000, "pc-a")], J, {"pc-a": J.timestamp() - 30}) == set(), "(5a) mt5_live alt, Panel des PCs vor 30 s → nicht aus (reine Puls-ID)")
+check(f([Z("u1", 36000, "pc-a")], J, {"pc-a": J.timestamp() - 900}) == {"u1"} and f([Z("u1", 36000, "pc-a")], J, {"pc-b": J.timestamp()}) == {"u1"},
+      "(5a) Panel selbst alt bzw. nur ein fremder PC frisch → aus wie bisher")
+check(f([Z("u1", 36000, "pc-a")], J, None) == {"u1"} and f([Z("u1", 36000, "pc-a")], J, {}) == {"u1"}, "(5a) kein Panel-Stand (z. B. nach Neustart) → nur mt5_live wie Stufe 1")
+# (5b) gemeinsamer Lauf-Helfer
+a.pop("ap_pc_aus_ids", None)
+check(a["ap_pc_aus_lauf"]() is None, "(5b) ap_pc_aus_lauf: Helfer fehlt (Abschnitts-Lader) → None = kein Filter")
+a["ap_pc_aus_ids"] = lambda *x: (_ for _ in ()).throw(RuntimeError("weg"))
+check(a["ap_pc_aus_lauf"]() is None, "(5b) … Helfer wirft → None = kein Filter")
+a["ap_pc_aus_ids"] = lambda *x: {"u9"}
+check(a["ap_pc_aus_lauf"](J) == {"u9"}, "(5b) … sonst das Set der IDs mit PC aus")
+GRUND = a["AP_GRUND_PC_AUS"]
+
+
+def prefix_ns(datei, bis):
+    """Aufbau (Attrappen-DB) eines vorhandenen Selbsttests bis vor die Zeile `bis` in einen eigenen Namensraum — danach laufen die echten Planer darauf."""
+    s = open(os.path.join(HIER, datei), encoding="utf-8").read()
+    ns_ = {"__name__": "pa3_prefix", "__file__": os.path.join(HIER, datei)}
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(compile(s[:s.index(bis)], datei, "exec"), ns_)
+    return ns_
+
+
+def drei_laeufe(app_m, lauf, nm):
+    """lauf() → Ergebnis; je einmal ohne Filter (None), mit der ersten geplanten ID „aus“, mit leerem Set. Prüft aus → ausgelassen, None/leer → bitgleich."""
+    alt = getattr(app_m, "ap_pc_aus_ids", None)
+    try:
+        app_m.ap_pc_aus_ids = lambda *x: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            e0 = lauf()
+        geplant = [g for g in (e0.get("geplant") or []) if g.get("user_id")]
+        check(bool(geplant), f"(5) {nm}: Ausgangslauf plant ({len(geplant)} Zeilen)")
+        if not geplant:
+            return
+        uid = str(geplant[0]["user_id"])
+        kz = lambda e: sorted((str(g.get("konto_id") or g.get("master_account_id")), str(g.get("start") or g.get("start_um")), str(g.get("tp"))) for g in (e.get("geplant") or []))   # noqa: E731
+        app_m.ap_pc_aus_ids = lambda *x: {uid}
+        with contextlib.redirect_stdout(io.StringIO()):
+            e1 = lauf()
+        aus_u = [z for z in (e1.get("ausgelassen") or []) if str(z.get("user_id")) == uid and z.get("grund") == GRUND]
+        check(not any(str(g.get("user_id")) == uid for g in e1.get("geplant") or []) and aus_u,
+              f"(5) {nm}: PC der ID aus → nichts geplant, {len(aus_u)} Konto/Konten ausgelassen mit Grund „{GRUND}“")
+        app_m.ap_pc_aus_ids = lambda *x: set()
+        with contextlib.redirect_stdout(io.StringIO()):
+            e2 = lauf()
+        check(kz(e2) == kz(e0), f"(5) {nm}: PC wieder da (leeres Set) → derselbe Plan wie ohne Riegel (bitgleich, kein Merker)")
+    finally:
+        if alt is not None:
+            app_m.ap_pc_aus_ids = alt
+
+
+# (5c) Funded CFD (fcp_planen) auf der Attrappen-DB aus selftest_funded_cfd_planer
+try:
+    F = prefix_ns("selftest_funded_cfd_planer.py", "erg = app.fcp_planen(trocken=True, jetzt=JETZT, seed=42)")
+    drei_laeufe(F["app"], lambda: F["app"].fcp_planen(trocken=True, jetzt=F["JETZT"], seed=42), "fcp_planen (Funded CFD)")
+except Exception as e:
+    check(False, f"(5c) fcp_planen nicht lauffähig: {type(e).__name__}: {e}")
+# (5d) Funded Futures (fdp_planen) auf der Attrappen-DB aus selftest_funded_je_gruppe
+try:
+    D = prefix_ns("selftest_funded_je_gruppe.py", "e = app.fdp_planen(trocken=True, jetzt=jetzt, seed=3)")
+    drei_laeufe(D["app"], lambda: D["app"].fdp_planen(trocken=True, jetzt=D["jetzt"], seed=3), "fdp_planen (Funded Futures)")
+except Exception as e:
+    check(False, f"(5d) fdp_planen nicht lauffähig: {type(e).__name__}: {e}")
+
+# (5e) Fehlstart-Doktor fd_nachplanen mit Attrappen-DB
+GESCHR = []
+ns_fd = dict(a, fd_nachplan_urteil=lambda p, j: (True, ""), fd_nachplan_riegel=lambda p, j: "", SUPABASE_URL="x", _sb_headers=lambda: {},
+             _sb_anfrage=lambda *x, **k: None, _ap_ts=lambda r: datetime.fromisoformat(str(r).replace("Z", "+00:00")) if r else None,
+             sb_update=lambda tab, f_, w: GESCHR.append(w) or [{"id": "p-1"}])
+exec("\n".join(konst(k_) for k_ in ("MP1_TZ", "MP1_VOR_SCHLUSS_MIN", "MP1_NACH_OEFFNUNG_MIN")), ns_fd)
+for k_ in ("mp1_marktpause", "mp1_frei_ab", "mp2_hinter_pause", "_ap_tz", "_cme_handelstag"):
+    exec(block(k_), ns_fd)
+ns_fd["sb_select"] = lambda tab, q: ([{"id": "p-1", "user_id": "u1", "status": "planned", "updated_at": "z", "start_um_gestartet_at": None,
+                                      "start_um": "2026-12-02T09:00:00+00:00"}] if q.get("id") == "eq.p-1" else [])
+exec(block("fd_nachplanen"), ns_fd)
+JF = datetime(2026, 12, 2, 9, 30, tzinfo=timezone.utc)
+for nm, wert, soll in (("PC aus", {"u1"}, False), ("Stand nicht lesbar (None)", None, True), ("PC wieder da", set(), True)):
+    GESCHR.clear()
+    ns_fd["ap_pc_aus_lauf"] = lambda *x, _w=wert: _w
+    t = ns_fd["fd_nachplanen"]("p-1", JF, random.Random(1))
+    check(bool(GESCHR) is soll and ((GRUND in str(t)) is (not soll)), f"(5e) fd_nachplanen, {nm}: {'nachgeplant' if soll else 'nicht nachgeplant, nichts geschrieben'} ({t})")
+
+# (5f) Takt-Planer: Lage des Riegels (einmal je Takt gelesen, vor dem Anlegen; nie ein Tagesende/Grund am Plan schreiben)
+gp = block("gp_planen")
+check(gp.index("pc_aus = ") < gp.index("for a in konten:") < gp.index("aus(AP_GRUND_PC_AUS)") and gp.index("aus(AP_GRUND_PC_AUS)") < gp.index("ap_firma_gesperrt(a, sperren)"),
+      "(5f) gp_planen (Gruppen-Planer): einmal je Lauf gelesen, Konto vor Sperre/Paaren ausgelassen")
+kt = block("ap_kette_tick")
+i_k = kt.index("gruende[pid] = AP_GRUND_PC_AUS")
+check(kt.index("pc_aus = ") < kt.index("for t1 in offen_t1:") < i_k < kt.index('sb_insert("trade_plans", zeile)') and "_ap_kette_grund" not in kt[i_k:kt.index("continue", i_k)],
+      "(5f) ap_kette_tick (Topstep-Kette Trade 2): kein Trade 2 bei PC aus, kein Grund am Plan, nächster Takt legt an")
+tt = block("tt_tick")
+i_t = tt.index("if pc_aus and str(p.get(\"user_id\")) in pc_aus:")
+check(tt.index("pc_aus = ") < tt.index("for p in rows:", tt.index("pc_aus = ")) < tt.index("abgehakt.append(pid)") < i_t < tt.index('sb_insert("trade_plans", zeile)')
+      and "ende" not in tt[i_t:tt.index("continue", i_t)].replace("Tagesende", ""), "(5f) tt_tick (Tagesteilung): Abhaken läuft weiter, kein Folge-Trade und kein Tagesende bei PC aus")
+pt = block("fdp_pump_tick")
+i_p = pt.index("if pc_aus and str(a.get(\"user_id\")) in pc_aus:")
+check(pt.index("pc_aus = ") < pt.index("for p in rows:") < i_p < pt.index('sb_insert("trade_plans", zeile)') and "ende(" not in pt[i_p:pt.index("continue", i_p)],
+      "(5f) fdp_pump_tick (Pump Trade 2): bei PC aus warten, den Tag nicht schließen")
+check("AP_GRUND_PC_AUS" not in re.search(r"^AP_NACHPLAN_FEST_GRUENDE = \(.*?\)\n", SRC, re.S | re.M).group(0), "(5f) kein fester Grund — jeder nächste Lauf rechnet das Konto wieder")
+
 print()
 if FEHLER:
     print(f"✗ {len(FEHLER)} Fehler")
