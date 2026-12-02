@@ -101,6 +101,7 @@ def cfg_lesen(ordner):
         c = {}
     return {"sperr_titel": [str(x) for x in c.get("sperr_titel") or [] if str(x).strip()],
             "sperr_muster": [str(x) for x in c.get("sperr_muster") or [] if str(x).strip()],
+            "sperr_prozesse": [str(x) for x in c.get("sperr_prozesse") or [] if str(x).strip()],
             "gesperrte_tasten": list(K.GESPERRTE_TASTEN_FEST) + [str(x) for x in c.get("gesperrte_tasten") or [] if str(x).strip()],
             "mt5_ordner": c.get("mt5_ordner") or r"C:\mt5-copier", "backend": c.get("backend") or BACKEND}
 
@@ -126,6 +127,7 @@ class Helfer:
         self.status = K.status_zeile("wartet")
         self.stop_grund = None
         self._knopf_unten = None
+        self._ziel = None
         self.schritte = 0
 
     # Zustand
@@ -175,16 +177,31 @@ class Helfer:
         typ = (aktion or {}).get("typ")
         if typ not in ("foto", "warten"):
             l["puls_laeuft"] = self.io.puls_laeuft()
-            l["titel_vorn"] = self.io.titel_vorn()
+            l["titel_vorn"], l["prozess_vorn"] = self.io.fenster_vorn()
             if typ in K.MIT_KOORDINATEN and self.foto and self.bild:
                 try:
                     px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
-                    l["titel_ziel"] = self.io.titel_bei(px, py)
+                    l["titel_ziel"], l["prozess_ziel"] = self.io.fenster_bei(px, py)
                 except (ValueError, KeyError):
                     pass
-            if typ == "tippen":
+            if typ in ("tippen", "taste"):
                 l["passwortfeld"] = self.io.passwortfeld()
+                l["fokus"] = self.io.fokus_art()
         return l
+
+    def _handels_pruefen(self, px=None, py=None, tippen=False):
+        """KA3b: UNMITTELBAR vor dem Klick bzw. dem ersten Zeichen noch einmal: Handels-Fenster vorn oder unter dem Zielpunkt, Passwortfeld."""
+        tv, pv = self.io.fenster_vorn()
+        if not str(tv or "").strip() and not str(pv or "").strip():
+            raise Abbruch("fenster_unbekannt", "Vordergrundfenster nicht feststellbar — nichts geklickt/getippt")
+        g = K.handels_fenster(tv, pv, self.cfg)
+        if not g and px is not None:
+            tz, pz = self.io.fenster_bei(px, py)
+            g = K.handels_fenster(tz, pz, self.cfg)
+        if g:
+            raise Abbruch("handelsfenster", g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
+        if tippen and (self.io.passwortfeld() is True or str(self.io.fokus_art() or "").lower() in K.GEHEIM_FOKUS):
+            raise Abbruch("passwort", "Passwort-/Code-/Kartenfeld hat den Fokus — nichts getippt")
 
     # Aktionen
     def _pruef_waehrend(self, t0, soll=None):
@@ -206,6 +223,7 @@ class Helfer:
     def _klick(self, art, t0, doppelt=False):
         self.schlaf(self.rnd.uniform(0.06, 0.18))                       # kurze Pause vor dem Klick
         self._pruef_waehrend(t0)
+        self._handels_pruefen(*self.io.cursor())                        # KA3b: Fenster unter der echten Mausposition, jetzt
         for i in range(2 if doppelt else 1):
             self._knopf_unten = art
             self.io.knopf(art, True)
@@ -217,6 +235,7 @@ class Helfer:
 
     def ausfuehren(self, aktion):
         typ, t0 = aktion["typ"], self.uhr()
+        self._ziel = None
         if typ == "foto":
             return
         if typ == "warten":
@@ -227,9 +246,11 @@ class Helfer:
                     raise Abbruch("not_aus", self.not_aus())
             return
         if typ == "url_oeffnen":
+            self._handels_pruefen()
             self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")))
             return
         if typ == "tippen":
+            self._handels_pruefen(tippen=True)
             for i, c in enumerate(aktion["text"]):
                 self._pruef_waehrend(t0)
                 if i and i % 15 == 0 and self.io.puls_laeuft():
@@ -238,6 +259,7 @@ class Helfer:
                 self.schlaf(self.rnd.uniform(0.04, 0.16) + (self.rnd.uniform(0.15, 0.4) if self.rnd.random() < 0.06 else 0))
             return
         if typ == "taste":
+            self._handels_pruefen(tippen=True)
             mods, haupt = K.taste_zerlegen(aktion["tasten"])
             vks = [K.VK[m] for m in mods] + [K.VK[haupt]]
             gedrueckt = []
@@ -252,7 +274,7 @@ class Helfer:
                     self.schlaf(self.rnd.uniform(0.02, 0.06))
             return
         px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
-        self._bewegen(px, py, t0)
+        self._ziel = self._bewegen(px, py, t0)
         if typ == "klick":
             self._klick("links", t0)
         elif typ == "doppelklick":
@@ -260,6 +282,7 @@ class Helfer:
         elif typ == "rechtsklick":
             self._klick("rechts", t0)
         elif typ == "scrollen":
+            self._handels_pruefen(*self.io.cursor())                    # Mausrad über einer Order-Maske ändert Lots
             m = int(aktion.get("menge", -3))
             for _ in range(abs(m)):
                 self._pruef_waehrend(t0)
@@ -278,10 +301,21 @@ class Helfer:
                 body.update(foto_b64=base64.b64encode(daten).decode("ascii"), foto_typ=typ, foto=groesse)
             except Exception as e:
                 body["foto_fehler"] = f"{type(e).__name__}: {e}"[:200]
+        # KA3b (Kopf verlangt es in JEDER Meldung, ohne fenster stoppt er): fenster + prozess vorn, fenster_ziel unter dem letzten Zielpunkt
+        # (sonst unter der Maus), fokus = Art des fokussierten Elements. Leere Werte, wenn nicht lesbar — der Kopf entscheidet fail-closed.
+        for feld, wert in (("fenster", lambda: self.io.fenster_vorn()), ("ziel", lambda: self.io.fenster_bei(*(self._ziel or self.io.cursor()))),
+                           ("fokus", lambda: self.io.fokus_art())):
             try:
-                body["fenster_titel"] = self.io.titel_vorn()[:200]
+                v = wert()
             except Exception:
-                body["fenster_titel"] = ""
+                v = ("", "") if feld != "fokus" else ""
+            if feld == "fenster":
+                body["fenster"], body["prozess"] = str(v[0] or "")[:200], str(v[1] or "")[:80]
+                body["fenster_titel"] = body["fenster"]                 # alter Name (Attrappe/Slave 1)
+            elif feld == "ziel":
+                body["fenster_ziel"], body["prozess_ziel"] = str(v[0] or "")[:200], str(v[1] or "")[:80]
+            else:
+                body["fokus"] = str(v or "")[:40]
         antwort = self.netz.post("/ki/helfer/melden", body)
         self._frei_merken(antwort)
         return antwort
@@ -328,7 +362,7 @@ class Helfer:
         ok, code, grund = K.sperre_entscheid(self.lage(aktion), aktion, self.uhr(), self.cfg)
         if not ok:
             self.log(f"Schritt {sid} gesperrt ({code}): {grund}")
-            self._melden_sicher(sid, False, grund, code, code in ("sperrliste", "passwort", "frei_alt"))
+            self._melden_sicher(sid, False, grund, code, code in ("handelsfenster", "fenster_unbekannt", "passwort", "frei_alt"))
             if code == "mensch":
                 self._status("mensch")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
@@ -343,7 +377,7 @@ class Helfer:
                 self.mensch_bis = self.uhr() + K.gestreut(K.MENSCH_PAUSE_S, self.rnd)
                 self._status("mensch")
             self.log(f"Schritt {sid} abgebrochen ({a.code}): {a.grund}")
-            self._melden_sicher(sid, False, a.grund, a.code, False)
+            self._melden_sicher(sid, False, a.grund, a.code, a.code in ("handelsfenster", "fenster_unbekannt", "passwort"))
         except Exception as e:
             self._loslassen()
             self.log(f"Schritt {sid} Fehler: {type(e).__name__}: {e}")
@@ -394,6 +428,9 @@ class WindowsIO:
     def foto(self, bild): return self.W.foto(bild)
     def titel_vorn(self): return self.W.titel_vorn()
     def titel_bei(self, x, y): return self.W.titel_bei(x, y)
+    def fenster_vorn(self): return self.W.fenster_vorn()
+    def fenster_bei(self, x, y): return self.W.fenster_bei(x, y)
+    def fokus_art(self): return self.W.fokus_art()
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
     def passwortfeld(self): return self.W.passwortfeld_im_fokus()

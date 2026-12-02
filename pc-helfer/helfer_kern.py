@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -41,8 +41,19 @@ SPERR_TITEL_FEST = (
     "neuer auftrag", "new order", "order ändern", "modify order", "position ändern", "modify position", "auftrag ändern",
     "one click trading", "one-click trading", "market watch: trade", "handelsfenster",
 )
-# Muster (Regex, ohne Groß/klein): der MT5-Orderdialog heißt „Order“ bzw. „Auftrag“ allein oder „Order #123“ / „Auftrag #123“
-SPERR_TITEL_MUSTER_FEST = (r"^\s*(order|auftrag)(\s*#?\s*\d+)?\s*$",)
+# Muster (Regex, ohne Groß/klein) — KA3b: dieselben Handels-Fenster wie der Kopf (ki_kopf.RE_ORDERFENSTER) plus TradingView-Charttitel:
+#  · MT5-Orderdialog „Order“/„Auftrag“ (auch „#123“), MT5-Hauptfenster („12345678 - FTMO-Demo: Demo Account - Hedge - …“, „[EURUSD,H1]“)
+#  · TradingView/TopstepX im Titel, und der Charttitel OHNE das Wort TradingView („NQ1! 27,238.75 ▼ −1.18% Nicht benannt“ — so heißt der Puls-Tab)
+SPERR_TITEL_MUSTER_FEST = (
+    r"^\s*(order|auftrag)(\s*#?\s*\d+)?\s*$",
+    r"topstep\s*x|tradingview|trading\s*view|metatrader|\bmt[45]\b|terminal64|order\s*(maske|ticket|entry|fenster|window)|new order|neue order|"
+    r"place order|trading\s*panel|demo account|real account|- (hedge|netting) -|\[[a-z0-9.#_]+,\s*(m|h|d|w|mn)\d*\]",
+    r"^\S{1,24}\s+[\d.,]+\s*[▲▼△▽]\s*[−+\-]?[\d.,]+\s*%",
+)
+# Prozesse, in deren Fenstern der Helfer nie klickt/tippt (wie ki_kopf.GESPERRTE_PROZESSE)
+SPERR_PROZESSE_FEST = ("terminal64", "terminal.exe", "metatrader", "metaeditor", "topstepx", "tradingview")
+# Fokus-Arten, in die nie getippt wird (wie ki_kopf.GEHEIM_FOKUS)
+GEHEIM_FOKUS = ("password", "passwort", "kennwort", "kreditkarte", "card", "cc", "otp", "code")
 
 # Tasten, die der Helfer nie drückt: Handels-Kürzel (MT5 F9 = neuer Auftrag; TradingView Umschalt+B/S, Alt+B/S = Kaufen/Verkaufen)
 GESPERRTE_TASTEN_FEST = ("f9", "shift+b", "shift+s", "alt+b", "alt+s", "ctrl+b", "ctrl+s")
@@ -70,13 +81,14 @@ def gestreut(spanne, rnd=None):
 
 
 # ── Skalierung Foto ↔ Bildschirm ─────────────────────────────────────────────
-def foto_groesse(bild_b, bild_h, max_b=FOTO_MAX_BREITE):
-    """REIN RECHNEND: Größe des Fotos für den Kopf (nie größer als der Bildschirm, Seitenverhältnis bleibt)."""
+def foto_groesse(bild_b, bild_h, max_kante=FOTO_MAX_BREITE):
+    """REIN RECHNEND: Größe des Fotos für den Kopf — längste Kante höchstens max_kante (KA3b: auch Hochformat/Doppel-Monitor),
+    nie größer als der Bildschirm, Seitenverhältnis bleibt."""
     b, h = int(bild_b), int(bild_h)
     if b <= 0 or h <= 0:
         raise ValueError("Bildschirmgröße unbekannt")
-    fb = min(b, int(max_b))
-    return fb, max(1, round(h * fb / b))
+    f = min(1.0, float(max_kante) / max(b, h))
+    return max(1, min(int(max_kante), round(b * f))), max(1, min(int(max_kante), round(h * f)))
 
 
 def foto_zu_bildschirm(x, y, foto, bild):
@@ -281,6 +293,27 @@ def titel_gesperrt(titel, extra_titel=(), extra_muster=()):
     return ""
 
 
+def prozess_gesperrt(prozess, extra=()):
+    """REIN RECHNEND: Prozessname (z. B. 'terminal64.exe') auf der Sperrliste? → Eintrag oder ''."""
+    p = str(prozess or "").strip().lower()
+    if not p:
+        return ""
+    for s in tuple(SPERR_PROZESSE_FEST) + tuple(str(x).lower() for x in extra if str(x).strip()):
+        if s in p:
+            return s
+    return ""
+
+
+def handels_fenster(titel, prozess, cfg=None):
+    """REIN RECHNEND: liegt hier ein Handels-Fenster (Titel oder Prozess)? → Grund oder ''."""
+    cfg = cfg or {}
+    g = titel_gesperrt(titel, cfg.get("sperr_titel") or (), cfg.get("sperr_muster") or ())
+    if g:
+        return f"Fenster „{str(titel)[:60]}“ ({g[:40]})"
+    g = prozess_gesperrt(prozess, cfg.get("sperr_prozesse") or ())
+    return f"Prozess {str(prozess)[:40]} ({g})" if g else ""
+
+
 def handlauf_frisch(mtime, jetzt):
     """REIN RECHNEND: Puls-Handlauf-Sperre (puls_handlauf.lock neben dem Bot) gilt ≤ 15 min — wie order_bot.handlauf_sperre_frisch."""
     try:
@@ -313,12 +346,15 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
         return True, "", ""                                          # nur schauen/warten: keine Eingabe am PC
     if lage.get("puls_laeuft"):
         return False, "puls", "Puls/Echo arbeitet gerade auf diesem PC"
-    for wo in ("titel_vorn", "titel_ziel"):
-        g = titel_gesperrt(lage.get(wo), cfg.get("sperr_titel") or (), cfg.get("sperr_muster") or ())
+    if not str(lage.get("titel_vorn") or "").strip() and not str(lage.get("prozess_vorn") or "").strip():
+        return False, "fenster_unbekannt", "Vordergrundfenster nicht feststellbar — ohne das wird nicht geklickt/getippt"
+    for t, p in (("titel_vorn", "prozess_vorn"), ("titel_ziel", "prozess_ziel")):
+        g = handels_fenster(lage.get(t), lage.get(p), cfg)
         if g:
-            return False, "sperrliste", f"Fenster „{str(lage.get(wo))[:60]}“ steht auf der Sperrliste ({g})"
-    if typ == "tippen" and lage.get("passwortfeld") is True:
-        return False, "passwort", "Passwortfeld hat den Fokus — Version 0 tippt keine Passwörter"
+            return False, "handelsfenster", g + " — Handels-Fenster, dort klickt nur Puls oder Finn"
+    if typ in ("tippen", "taste"):
+        if lage.get("passwortfeld") is True or str(lage.get("fokus") or "").lower() in GEHEIM_FOKUS:
+            return False, "passwort", "Passwort-/Code-/Kartenfeld hat den Fokus — Version 0 tippt dort nicht"
     return True, "", ""
 
 

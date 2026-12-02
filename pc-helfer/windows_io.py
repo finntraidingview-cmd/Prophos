@@ -114,14 +114,51 @@ def _titel(hwnd):
     return puf.value
 
 
+u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+k32.OpenProcess.restype = wt.HANDLE
+k32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+
+
+def _prozess(hwnd):
+    """Prozessname des Fensters (z. B. 'chrome.exe', 'terminal64.exe'); '' wenn nicht lesbar."""
+    if not hwnd:
+        return ""
+    pid = wt.DWORD(0)
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return ""
+    h = k32.OpenProcess(0x1000, False, pid.value)                       # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        puf, n = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
+        if not k32.QueryFullProcessImageNameW(h, 0, puf, ctypes.byref(n)):
+            return ""
+        return os.path.basename(puf.value)
+    finally:
+        k32.CloseHandle(h)
+
+
 def titel_vorn():
     return _titel(u32.GetForegroundWindow())
 
 
-def titel_bei(px, py):
-    """Titel des obersten Fensters unter dem Punkt (Wurzelfenster, nicht das Kind-Steuerelement)."""
+def fenster_vorn():
+    """(Titel, Prozess) des Vordergrundfensters."""
+    h = u32.GetForegroundWindow()
+    return _titel(h), _prozess(h)
+
+
+def fenster_bei(px, py):
+    """(Titel, Prozess) des obersten Fensters unter dem Punkt (Wurzelfenster, nicht das Kind-Steuerelement)."""
     h = u32.WindowFromPoint(wt.POINT(int(px), int(py)))
-    return _titel(u32.GetAncestor(h, 2) if h else None)                 # GA_ROOT
+    w = u32.GetAncestor(h, 2) if h else None                            # GA_ROOT
+    return _titel(w), _prozess(w)
+
+
+def titel_bei(px, py):
+    return fenster_bei(px, py)[0]
 
 
 # ── Bildschirm gesperrt? ─────────────────────────────────────────────────────
@@ -190,6 +227,33 @@ class _GUITHREADINFO(ctypes.Structure):
 
 
 _UIA = {"obj": None, "fehler": None}
+
+
+_UIA_TYPEN = {50000: "button", 50002: "checkbox", 50003: "combobox", 50004: "edit", 50005: "hyperlink", 50008: "list", 50007: "listitem",
+              50011: "menuitem", 50013: "radiobutton", 50020: "text", 50030: "document", 50032: "window", 50033: "pane", 50018: "tab"}
+_FOKUS_HINWEIS = (("password", ("password", "passwort", "kennwort")), ("card", ("card", "karte", "cvc", "cvv", "expiry", "ablauf", "iban")),
+                  ("otp", ("otp", "one-time", "einmal", "2fa", "verification code", "bestätigungscode")), ("code", ("pin", "code")))
+
+
+def fokus_art():
+    """Art des fokussierten Elements für den Kopf: 'password' | 'card' | 'otp' | 'code' | Steuerelement-Art ('edit', 'button', …) | ''.
+    Über UI Automation (auch Chrome-Felder), sonst klassisches Feld (ES_PASSWORD → 'password', sonst 'edit')."""
+    try:
+        pw = passwortfeld_im_fokus()
+        if pw is True:
+            return "password"
+        if _UIA["obj"] is not None:
+            el = _UIA["obj"].GetFocusedElement()
+            name = " ".join(str(x or "") for x in (el.CurrentName, el.CurrentAutomationId, el.CurrentHelpText)).lower()
+            art = _UIA_TYPEN.get(int(el.CurrentControlType), "")
+            if art in ("edit", "combobox", "document", ""):
+                for kurz, woerter in _FOKUS_HINWEIS:
+                    if any(w in name for w in woerter):
+                        return kurz
+            return art
+        return "edit" if pw is False else ""
+    except Exception:
+        return ""
 
 
 def passwortfeld_im_fokus():

@@ -88,6 +88,10 @@ def t_bahn():
 def t_skalierung():
     fb, fh = K.foto_groesse(2560, 1440)
     check((fb, fh) == (1280, 720), "Foto 2560×1440 → 1280×720")
+    check(K.foto_groesse(1440, 2560) == (720, 1280), "Hochformat 1440×2560 → 720×1280 (längste Kante 1280)")
+    check(max(K.foto_groesse(4480, 1440)) == 1280, "Doppel-Monitor 4480×1440 → längste Kante 1280")
+    fp = {"b": 720, "h": 1280}
+    check(K.foto_zu_bildschirm(360, 640, fp, {"x": 0, "y": 0, "b": 1440, "h": 2560}) == (720, 1280), "Hochformat: Koordinaten skaliert")
     check(K.foto_groesse(1024, 768) == (1024, 768), "kleiner Bildschirm: Foto nicht vergrößert")
     foto = {"b": fb, "h": fh}
     check(K.foto_zu_bildschirm(0, 0, foto, BILD) == (0, 0), "Foto (0,0) → Bildschirm (0,0)")
@@ -139,16 +143,29 @@ def t_pruefen():
     check(e(gesperrt_bildschirm=True)[1] == "bildschirm_gesperrt", "Bildschirm gesperrt → nichts")
     check(e(mensch_bis=jetzt + 60)[1] == "mensch", "Mensch am PC → Pause")
     check(e(puls_laeuft=True)[1] == "puls", "Puls/Echo arbeitet → nichts")
-    check(e(titel_vorn="TopstepX - Trading")[1] == "sperrliste", "TopstepX vorn → verweigert")
-    check(e(titel_ziel="Order")[1] == "sperrliste", "MT5-Orderdialog unter dem Ziel → verweigert")
-    check(e(titel_ziel="Auftrag #12345")[1] == "sperrliste", "„Auftrag #12345“ → verweigert")
-    check(e(titel_ziel="Neuer Auftrag")[1] == "sperrliste", "„Neuer Auftrag“ → verweigert")
+    check(e(titel_vorn="TopstepX - Trading")[1] == "handelsfenster", "TopstepX vorn → verweigert")
+    check(e(titel_ziel="Order")[1] == "handelsfenster", "MT5-Orderdialog unter dem Ziel → verweigert")
+    check(e(titel_ziel="Auftrag #12345")[1] == "handelsfenster", "„Auftrag #12345“ → verweigert")
+    check(e(titel_ziel="Neuer Auftrag")[1] == "handelsfenster", "„Neuer Auftrag“ → verweigert")
+    check(e(titel_vorn="NQ1! 27,238.75 ▼ −1.18% Nicht benannt")[1] == "handelsfenster", "TradingView-Charttitel ohne „TradingView“ → verweigert")
+    check(e(titel_vorn="MNQZ6 21,540.25 ▲ +0.42% Prophos")[1] == "handelsfenster", "Charttitel mit ▲ → verweigert")
+    check(e(titel_vorn="12345678 - FTMO-Demo: Demo Account - Hedge - EURUSD,H1")[1] == "handelsfenster", "MT5-Hauptfenster → verweigert")
+    check(e(titel_ziel="Chart [NAS100,M5]")[1] == "handelsfenster", "MT5-Chart „[NAS100,M5]“ unter dem Ziel → verweigert")
+    check(e(prozess_vorn="terminal64.exe")[1] == "handelsfenster", "Prozess terminal64.exe vorn → verweigert")
+    check(e(prozess_ziel="TopstepX.exe")[1] == "handelsfenster", "Prozess TopstepX unter dem Ziel → verweigert")
+    check(e(titel_vorn="", prozess_vorn="")[1] == "fenster_unbekannt", "Vordergrundfenster unbekannt → verweigert (fail-closed)")
+    check(K.sperre_entscheid(dict(basis, titel_vorn="Dashboard – FundedNext – Google Chrome", prozess_vorn="chrome.exe"), klick, jetzt)[0],
+          "normales Firmen-Dashboard in Chrome erlaubt")
     check(K.sperre_entscheid(dict(basis), klick, jetzt, {"sperr_titel": ["Kasse"]})[0]
           and not K.sperre_entscheid(dict(basis, titel_vorn="Kasse – Shop"), klick, jetzt, {"sperr_titel": ["Kasse"]})[0],
           "Sperrliste per Einstellung erweiterbar")
     check(K.titel_gesperrt("Orders – Google Chrome") == "", "„Orders – Google Chrome“ ist kein MT5-Orderdialog")
     tip = {"typ": "tippen", "text": "abc"}
     check(K.sperre_entscheid(dict(basis, passwortfeld=True), tip, jetzt)[1] == "passwort", "Passwortfeld im Fokus → kein Tippen")
+    check(K.sperre_entscheid(dict(basis, fokus="card"), {"typ": "taste", "tasten": "ctrl+v"}, jetzt)[1] == "passwort",
+          "Kartenfeld im Fokus → auch kein Einfügen per Taste")
+    check(K.sperre_entscheid(dict(basis, fokus="otp"), tip, jetzt)[1] == "passwort", "Code-Feld (otp) → kein Tippen")
+    check(K.sperre_entscheid(dict(basis, fokus="edit"), tip, jetzt)[0], "normales Eingabefeld → Tippen erlaubt")
     check(K.sperre_entscheid(dict(basis, passwortfeld=None), tip, jetzt)[0], "Passwortfeld nicht prüfbar → tippen erlaubt (Kopf haftet)")
     check(K.sperre_entscheid(dict(basis, puls_laeuft=True), {"typ": "foto"}, jetzt)[0], "foto ist auch bei laufendem Puls erlaubt (keine Eingabe)")
     check(not K.sperre_entscheid(dict(basis, frei=False), {"typ": "foto"}, jetzt)[0], "foto nie bei frei:false")
@@ -185,6 +202,9 @@ class FakeIO:
         self.ereignisse = []
         self.vorn = "Google Chrome"
         self.ziel = "Google Chrome"
+        self.prozess = "chrome.exe"
+        self.fokus = "edit"
+        self.ziel_beim_klick = None        # Fenster wechselt zwischen Prüfung und Klick (z. B. TopstepX schiebt sich davor)
         self.gesperrt, self.puls, self.pw = False, False, False
         self._mensch_at = 0.0
         self._not = False
@@ -197,12 +217,17 @@ class FakeIO:
         return K.png_rgb(bytes(3 * 4), 2, 2), "png", {"b": f[0], "h": f[1]}
     def titel_vorn(self): return self.vorn
     def titel_bei(self, x, y): return self.ziel
+    def fenster_vorn(self): return self.vorn, self.prozess
+    def fenster_bei(self, x, y): return self.ziel, self.prozess
+    def fokus_art(self): return self.fokus
     def bildschirm_gesperrt(self): return self.gesperrt
     def puls_laeuft(self): return self.puls
     def passwortfeld(self): return self.pw
     def cursor(self): return self.pos
     def maus_auf(self, x, y, bild):
         self._schritte += 1
+        if self.ziel_beim_klick:
+            self.ziel = self.ziel_beim_klick
         self.pos = (x, y)
         if self.mensch_bei_schritt and self._schritte == self.mensch_bei_schritt:
             self.pos = (x + 80, y + 40)                  # echte Hand zieht weg
@@ -241,6 +266,8 @@ def t_protokoll():
         check(m0.get("foto_typ") == "png" and base64.b64decode(m0["foto_b64"])[:4] == b"\x89PNG" and m0["foto"] == {"b": 1280, "h": 720}
               and m0.get("fenster_titel") == "Google Chrome" and m0.get("bildschirm") == {"b": 2560, "h": 1440},
               "Meldung trägt Foto (b64), Fotogröße, Fenstertitel, Bildschirm")
+        check(all(m.get("fenster") == "Google Chrome" and m.get("prozess") == "chrome.exe" and m.get("fenster_ziel") == "Google Chrome"
+                  and m.get("fokus") == "edit" for m in att.meldungen), "JEDE Meldung trägt fenster, prozess, fenster_ziel, fokus (KA3b)")
         check(att.abfragen[0] == {"pc_id": "pc-test01", "helfer_version": K.VERSION, "bildschirm": {"b": 2560, "h": 1440}},
               "abholen schickt pc_id, Version, Bildschirm")
         knoepfe = [e for e in io.ereignisse if e[0] == "knopf"]
@@ -291,9 +318,38 @@ def t_protokoll():
         io.puls = True
         h.lauf(max_takte=1)
         codes = [x["code"] for x in att.meldungen]
-        check(codes == ["", "sperrliste", "passwort", "puls"] and not any(e[0] in ("knopf", "zeichen") for e in io.ereignisse),
+        check(codes == ["", "handelsfenster", "passwort", "puls"] and not any(e[0] in ("knopf", "zeichen") for e in io.ereignisse),
               f"TopstepX-Fenster, Passwortfeld, Puls → je verweigert und gemeldet ({codes})")
         att.stoppen()
+
+        check(all("fenster" in m and "fokus" in m for m in att.meldungen), "auch verweigerte Schritte melden fenster + fokus")
+        att.stoppen()
+
+        # (d2) KA3b: Fenster wechselt NACH der Prüfung, während die Maus fährt → direkt vor dem Klick erkannt, kein Klick
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 900, "y": 500}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.ziel_beim_klick = "NQ1! 27,241.25 ▼ −1.17% Nicht benannt"
+        h.lauf(max_takte=2)
+        m = att.meldungen
+        check(len(m) == 2 and m[1]["code"] == "handelsfenster" and not any(e[0] == "knopf" for e in io.ereignisse)
+              and m[1].get("foto_b64") and m[1].get("fenster_ziel", "").startswith("NQ1!"),
+              "Handels-Fenster schiebt sich während der Bewegung unter das Ziel → kein Klick, Meldung mit Foto + fenster_ziel")
+        att.stoppen()
+
+        # (d3) Fokus wechselt in ein Kartenfeld zwischen Prüfung und erstem Zeichen → nichts getippt
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "1234"}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        aufrufe = {"n": 0}
+
+        def fokus_wechselt():
+            aufrufe["n"] += 1
+            return "edit" if aufrufe["n"] <= 2 else "card"
+        io.fokus_art = fokus_wechselt
+        h.lauf(max_takte=2)
+        check(att.meldungen[-1]["code"] == "passwort" and not any(e[0] == "zeichen" for e in io.ereignisse),
+              "Fokus springt vor dem ersten Zeichen ins Kartenfeld → nichts getippt")
 
         # (e) frei kippt beim Melden → nächster Schritt läuft nicht ohne neue Freigabe; Stopp-Datei beendet
         att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}])

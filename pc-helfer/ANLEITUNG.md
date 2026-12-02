@@ -5,9 +5,9 @@ Stand 02.12.2026 (KA3).
 **Was es ist:** ein kleines Programm auf dem Windows-PC. Es macht Bildschirmfotos und bewegt die echte Maus und Tastatur, aber nur genau den einen Schritt, den Prophos gerade schickt. Es denkt nicht selbst und kennt keine Firmen.
 
 **Was es nicht kann:**
-- Es klickt nie in TopstepX oder in Order-Fenster von MetaTrader 5.
+- Es klickt und tippt nie in Handels-Fenstern: TopstepX, MetaTrader 5 (ganzes Programm), TradingView (auch Chart-Tabs wie „NQ1! 27,238 ▼ …“). Das prüft es vor der Aktion und noch einmal direkt vor dem Klick bzw. dem ersten Zeichen, am Fenster vorn und am Fenster unter dem Mauszeiger, nach Titel und Programmname.
 - Es drückt keine Handels-Tasten (F9, Umschalt+B/S, Alt+B/S, Strg+B/S).
-- Es tippt kein Passwort, wenn ein Passwortfeld aktiv ist.
+- Es tippt nicht (auch kein Einfügen per Taste), wenn ein Passwort-, Code- oder Kartenfeld aktiv ist.
 - Es arbeitet nie, solange Prophos den PC sperrt (Trade oder Start in Kürze), Puls/Echo gerade arbeitet, der Bildschirm gesperrt ist oder du selbst an Maus oder Tastatur bist.
 
 **Test-PC:** „Finn+Pascal“ (**pc-2zc2we**). Dort laufen Puls-Chrome und Echo. Heute gab es 95 Puls-Läufe, der letzte um 07:44 UTC, der PC war um 08:32 UTC zuletzt aktiv. Die Probe also nur machen, wenn in Prophos in der nächsten Stunde **kein Start** auf diesem PC steht.
@@ -82,7 +82,7 @@ Am Mac geprüft (Selbsttest `tools/selftest_ka3_pc_helfer.py`, 5× grün):
 - Erkennung „Mensch am PC“ (Eingabe-Haken) und Not-Aus-Tasten. Windows entfernt einen Haken, der zu langsam antwortet. Darum gibt es als zweiten Weg den Abgleich der Mausposition: Steht die Maus nicht dort, wo der Helfer sie hingesetzt hat, gilt das als Mensch am PC.
 - Bildschirm gesperrt (Eingabe-Desktop)
 - Puls-Sperre (Datei `puls_handlauf.lock` und Echo-Tipp-Sperre)
-- Passwortfeld-Erkennung (UI Automation über comtypes, sonst klassische Felder)
+- Passwortfeld- und Fokus-Erkennung (UI Automation über comtypes, sonst klassische Felder), Programmname zum Fenster
 - Statusfenster (tkinter), DPI-Einstellung des Prozesses
 - Fotos: JPEG nur, wenn Pillow installiert ist, sonst PNG (Feld `foto_typ`)
 
