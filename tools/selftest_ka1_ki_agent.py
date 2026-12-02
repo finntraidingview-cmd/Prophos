@@ -59,6 +59,9 @@ check(K.einstellung_norm({"an": True, "pcs": ["x"], "start_vorlauf_min": 999})["
 # ══ 2) Aktionen ══
 A = K.aktion_pruefen
 check(A({"typ": "klick", "x": 10, "y": 20})[0] == {"typ": "klick", "x": 10, "y": 20} and A({"typ": "klick"})[0] is None, "klick braucht x/y")
+check(A({"typ": "tippen", "text": "x" * 61})[0] is None and A({"typ": "tippen", "text": "a\nb"})[0] is None
+      and A({"typ": "tippen", "text": "abc", "kein_passwortfeld": True})[0].get("kein_passwortfeld") is True
+      and "kein_passwortfeld" not in A({"typ": "tippen", "text": "abc", "kein_passwortfeld": "ja"})[0], "tippen ≤ 60 ohne Umbruch (Helfer), kein_passwortfeld nur echtes true")
 check(A({"typ": "tippen", "text": "abc"})[0] and A({"typ": "tippen", "text": ""})[0] is None and A({"typ": "url_oeffnen", "text": "javascript:x"})[0] is None,
       "tippen braucht Text; url_oeffnen nur http(s)")
 check(A({"typ": "taste", "tasten": ["ctrl", "l"]})[0]["tasten"] == ["ctrl", "l"] and A({"typ": "taste", "tasten": "enter"})[0]["tasten"] == "enter",
@@ -259,15 +262,17 @@ for _ in range(100):
     if d9.get("schritt"):
         break
     time.sleep(0.05)
-r9 = C.post("/ki/helfer/melden", json={"pc_id": "pc-finn01", "schritt_id": d9["schritt"]["id"], "ok": False, "foto_b64": base64.b64encode(PNG).decode(),
+r9 = C.post("/ki/helfer/melden", json={"schritt_id": d9["schritt"]["id"], "ok": False, "foto_b64": base64.b64encode(PNG).decode(),
                                        "fenster": "Tradeify — Chrome", "prozess": "chrome.exe", "fenster_ziel": "Tradeify — Chrome", "fokus": "text", "text": "Dashboard",
-                                       "prozess_ziel": "chrome.exe", "foto_typ": "png", "code": "mensch_am_pc", "foto": {"b": 1280, "h": 720}, "bildschirm": {"b": 2560, "h": 1440}}, headers=H)
+                                       "prozess_ziel": "chrome.exe", "fenster_art": "ki_browser", "foto_typ": "png", "code": "mensch_am_pc", "foto": {"b": 1280, "h": 720}, "bildschirm": {"b": 2560, "h": 1440}}, headers=H)
 t9.join(5)
 s9 = [z for z in DB["ki_schritte"] if z["id"] == d9["schritt"]["id"]][0]
 check(r9.status_code == 200 and s9["foto_pfad"].endswith(".png") and STORE[s9["foto_pfad"]] == PNG, "PNG-Foto mit Endung .png abgelegt (KA3)")
 check(erg9["fenster"] == "Tradeify — Chrome" and erg9["prozess"] == "chrome.exe" and erg9["fenster_ziel"] == "Tradeify — Chrome" and erg9["fokus"] == "text"
       and erg9["text"] == "Dashboard" and erg9["prozess_ziel"] == "chrome.exe" and s9["ergebnis"]["prozess_ziel"] == "chrome.exe",
       "Lage (fenster, prozess, fenster_ziel, prozess_ziel, fokus, text) kommt beim Kopf an und steht in ki_schritte.ergebnis (KA2/KA3)")
+check(r9.status_code == 200 and erg9["agent_fenster"] is True and erg9["fenster_art"] == "ki_browser" and erg9["foto_b64"] == base64.b64encode(PNG).decode(),
+      "Helfer meldet ohne pc_id (PC aus dem Schlüssel); fenster_art ki_browser → agent_fenster True; foto_b64 für den Kopf")
 check(erg9["status"] == "fehler" and erg9["code"] == "mensch_am_pc" and erg9["foto_mass"] == {"b": 1280, "h": 720} and erg9["foto"] == PNG and erg9["foto_typ"] == "png",
       "code (Abbruch-Grund), Foto-Maße und -Typ kommen beim Kopf an, status fehler")
 # Ungültige Aktion legt keinen Schritt an
@@ -319,15 +324,16 @@ check(K.ki_schritt_anlegen(au["id"], {"typ": "foto"})["ok"] is False, "abgebroch
 check(C.post("/admin/ki/auftrag", json={"pc_id": "x", "art": "test", "auftrag": "abc"}).status_code == 400, "Admin-Auftrag: Eingaben geprüft")
 # Wissen
 # Prüfung KA2 (02.12.2026): Kopf schreibt nur Vorschläge, liest nur Freigegebenes; Freigabe/Verwerfen nur Admin
+check(K.ki_wissen_schreiben is K.ki_wissen_start and K.ki_wissen_lesen("Tradeify", "konto_nachfolger") is None, "ki_wissen_schreiben = Start-Wissen (Kopf-Schnittstelle)")
 check(K.ki_wissen_start("Tradeify", "konto_nachfolger", "Start: erst Dashboard") is True and K.ki_wissen_start("Tradeify", "konto_nachfolger", "anders") is False,
       "Start-Wissen: freigegeben angelegt, zweiter Start überschreibt nicht")
-w1 = K.ki_wissen_schreiben("Tradeify", "konto_nachfolger", "Gelernt: erst Dashboard, dann Accounts", au["id"])
+w1 = K.ki_wissen_vorschlag("Tradeify", "konto_nachfolger", "Gelernt: erst Dashboard, dann Accounts", au["id"])
 check(w1["status"] == "vorschlag" and w1["version"] == 2 and K.ki_wissen_lesen("Tradeify", "konto_nachfolger")["inhalt"] == "Start: erst Dashboard",
       "Vorschlag (Version 2) überschreibt das Freigegebene nicht — Kopf liest weiter Version 1")
-check(K.ki_wissen_schreiben("Tradeify", "konto_nachfolger", "Gelernt: erst Dashboard, dann Accounts")["id"] == w1["id"]
+check(K.ki_wissen_vorschlag("Tradeify", "konto_nachfolger", "Gelernt: erst Dashboard, dann Accounts")["id"] == w1["id"]
       and len([w for w in DB["ki_wissen"] if w["status"] == "vorschlag"]) == 1, "gleicher Vorschlag doppelt → kein zweiter Eintrag")
-check(K.ki_wissen_schreiben("Tradeify", "konto_nachfolger", "Start: erst Dashboard")["status"] == "freigegeben", "Inhalt wie freigegeben → kein Vorschlag")
-check(K.ki_wissen_lesen("Apex", "x") is None and K.ki_wissen_schreiben("Apex", "x", "neu")["status"] == "vorschlag" and K.ki_wissen_lesen("Apex", "x") is None,
+check(K.ki_wissen_vorschlag("Tradeify", "konto_nachfolger", "Start: erst Dashboard")["status"] == "freigegeben", "Inhalt wie freigegeben → kein Vorschlag")
+check(K.ki_wissen_lesen("Apex", "x") is None and K.ki_wissen_vorschlag("Apex", "x", "neu")["status"] == "vorschlag" and K.ki_wissen_lesen("Apex", "x") is None,
       "ohne Freigegebenes: Vorschlag wird nie gelesen")
 ADMIN["ja"] = False
 check(C.get("/admin/ki/wissen").status_code == 403 and C.post(f"/admin/ki/wissen/{w1['id']}/freigeben").status_code == 403
@@ -355,17 +361,18 @@ DB["ki_auftraege"].append({"id": str(uuid.uuid4()), "status": "fertig", "pc_id":
                            "updated_at": datetime.now(timezone.utc).isoformat()})
 DB["ki_auftraege"].append({"id": str(uuid.uuid4()), "status": "fertig", "pc_id": "pc-finn01", "ergebnis": {"kosten": {"usd": 99}},
                            "updated_at": (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()})
-kh = K.ki_kosten_heute()
+kh = K.ki_tagesdeckel()
 check(kh["usd"] == 4.5 and kh["deckel_usd"] == 10.0 and kh["erreicht"] is False, f"Tagesdeckel: heute 4,5 $ von 10 $ (gestern zählt nicht) → {kh}")
 DB["ki_auftraege"][-2]["ergebnis"] = {"kosten": {"usd": 10.2}}
-check(K.ki_kosten_heute()["erreicht"] is True, "Tagesdeckel erreicht bei ≥ 10 $")
+check(K.ki_tagesdeckel()["erreicht"] is True and K.ki_kosten_heute() == 10.2, "Tagesdeckel erreicht bei ≥ 10 $; ki_kosten_heute für den Kopf als Zahl")
+check(K.ki_auftrag_lesen(DB["ki_auftraege"][-2]["id"])["status"] == "fertig" and K.ki_auftrag_lesen(str(uuid.uuid4())) is None, "ki_auftrag_lesen (Kopf W3)")
 DB["ki_auftraege"][-2]["ergebnis"] = {"kosten": {"usd": 0}}
 # Prüfer KA1: Abbrechen behält die gebuchten Kosten (sonst Deckel aushebelbar)
 k_au = C.post("/admin/ki/auftrag", json={"pc_id": "pc-finn01", "art": "test", "auftrag": "Kosten-Test"}).get_json()["auftrag"]
 [z for z in DB["ki_auftraege"] if z["id"] == k_au["id"]][0].update({"ergebnis": {"kosten": {"usd": 8}}, "updated_at": datetime.now(timezone.utc).isoformat()})
 C.post(f"/admin/ki/auftrag/{k_au['id']}/abbrechen")
 k_end = [z for z in DB["ki_auftraege"] if z["id"] == k_au["id"]][0]
-check(k_end["status"] == "abgebrochen" and k_end["ergebnis"].get("kosten") == {"usd": 8} and "grund" in k_end["ergebnis"] and K.ki_kosten_heute()["usd"] == 8.0,
+check(k_end["status"] == "abgebrochen" and k_end["ergebnis"].get("kosten") == {"usd": 8} and "grund" in k_end["ergebnis"] and K.ki_tagesdeckel()["usd"] == 8.0,
       "Abbrechen: gebuchte Kosten bleiben (zählen weiter für den Tagesdeckel)")
 k_end["ergebnis"] = {"kosten": {"usd": 0}}
 check(K.einstellung_norm({"tagesdeckel_usd": 3})["tagesdeckel_usd"] == 3.0 and K.einstellung_norm({"tagesdeckel_usd": -1})["tagesdeckel_usd"] == 10.0
@@ -404,7 +411,7 @@ DB["ki_schritte"].append({"id": str(uuid.uuid4()), "auftrag_id": au2["id"], "nr"
 check(K.ki_aufraeumen() == 1 and [z for z in DB["ki_auftraege"] if z["id"] == au2["id"]][0]["status"] == "wartet" and DB["ki_schritte"][-1]["status"] == "verworfen",
       "Kopf-Start: laufender Auftrag → wartet, offene Schritte verworfen")
 try:
-    K.ki_wissen_schreiben("x" * 81, "a", "i")
+    K.ki_wissen_vorschlag("x" * 81, "a", "i")
     zu_lang = False
 except ValueError:
     zu_lang = True

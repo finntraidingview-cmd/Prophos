@@ -10,6 +10,7 @@ Dieses Modul importiert app.py NICHT (ki_kopf.py darf es ohne die 60.000 Zeilen 
 Datenbank-Funktionen (sb_select/insert/update, Storage) und die Sperre (ki_pc_frei) herein. Ohne einrichten() wirft jede DB-Funktion RuntimeError.
 Version 0: nur Test-Aufträge von Hand (Admin-Tür), keine Geld-Freigabe, keine Passwörter, keine automatischen Aufträge.
 """
+import base64
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -20,7 +21,8 @@ AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "
 AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
 KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "start_vorlauf_min": 10, "tagesdeckel_usd": 10.0}   # Tagesdeckel: Prüfung Kopf KA2 (Standard 10 $)
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
-KI_TIPPEN_MAX = 2000            # Zeichen je tippen-Schritt
+KI_TIPPEN_MAX = 2000
+KI_TIPPEN_SCHRITT_MAX = 60   # KA3-Helfer helfer_kern.TEXT_MAX            # Zeichen je tippen-Schritt
 KI_SCHRITT_ZEITLIMIT_S = 120    # so lange wartet ki_schritt_anlegen auf die Meldung des Helfers
 KI_WARTET_ERNEUT_S = 120        # PC unfrei → Auftrag wartet, frühestens dann wieder
 KI_SIGNAL_FRISCH_MIN = 30       # wartende order_signale der IDs älter als das zählen nicht mehr (laufende Signale des PCs zählen immer, wie DR1)
@@ -100,7 +102,13 @@ def aktion_pruefen(a):
             return None, f"{typ}: text (1–{KI_TIPPEN_MAX} Zeichen)"
         if typ == "url_oeffnen" and not t.lower().startswith(("https://", "http://")):
             return None, "url_oeffnen: nur http(s)"
+        # Abgleich KA3-Helfer 22719a38 (02.12.2026): tippen ≤ 60 Zeichen je Schritt, ohne \n/\r/\t (Enter nur als eigene taste) — der Helfer verweigert
+        # sonst erst am PC; hier sofort ein klarer Fehler an den Kopf
+        if typ == "tippen" and (len(t) > KI_TIPPEN_SCHRITT_MAX or any(c in t for c in "\n\r\t")):
+            return None, f"tippen: höchstens {KI_TIPPEN_SCHRITT_MAX} Zeichen je Schritt, ohne Zeilenumbruch/Tab (Enter als eigene taste)"
         out["text"] = t
+    if typ in ("tippen", "taste") and a.get("kein_passwortfeld") is True:
+        out["kein_passwortfeld"] = True   # KA3-Helfer: Fokus nicht erkennbar (Chrome) → tippt nur mit dieser Zusage des Kopfs
     if typ == "taste":
         # KA2-Kopf schickt tasten als Text (z. B. "ctrl+l", Computer-Use-Schreibweise), Liste geht auch; menge = Wiederholungen 1–20
         k = a.get("tasten")
@@ -232,7 +240,7 @@ def ki_auftrag_status(auftrag_id, status, ergebnis=None, merkzettel=None, wartet
     return z[0] if z else None
 
 
-LAGE_FELDER = ("fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "text", "code")   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
+LAGE_FELDER = ("fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "text", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse")   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
 
 
 def _antwort(status, sid=None, nr=None, erg=None, foto=None, fehler=""):
@@ -240,7 +248,9 @@ def _antwort(status, sid=None, nr=None, erg=None, foto=None, fehler=""):
     + schritt_id, nr, ergebnis (roh), fehler, ok (Kurzform)."""
     e = erg if isinstance(erg, dict) else {}
     out = {"status": status, "ok": status == "ok", "schritt_id": sid, "nr": nr, "ergebnis": e, "foto": foto, "fehler": fehler,
-           "foto_typ": e.get("foto_typ") if foto else None, "foto_mass": e.get("foto")}
+           "foto_typ": e.get("foto_typ") if foto else None, "foto_mass": e.get("foto"),
+           # KA2-Kopf (72bb377d) liest foto als Bytes ODER foto_b64 — beides mitgeben
+           "foto_b64": base64.b64encode(foto).decode("ascii") if isinstance(foto, (bytes, bytearray)) else None}
     out.update({k: e.get(k) for k in LAGE_FELDER})
     return out
 
@@ -313,10 +323,10 @@ def ki_wissen_lesen(firma, aufgabe):
     firma, aufgabe = _wissen_schluessel(firma, aufgabe)
     z = _f("select")("ki_wissen", {"select": "id,inhalt,version,updated_at,quelle_auftrag", "firma": f"eq.{firma}", "aufgabe": f"eq.{aufgabe}",
                                    "status": "eq.freigegeben", "limit": "1"}) or []
-    return z[0] if z else None
+    return dict(z[0], freigegeben=True) if z else None   # Kopf 72bb377d: {inhalt, version, freigegeben}
 
 
-def ki_wissen_schreiben(firma, aufgabe, inhalt, quelle_auftrag=None):
+def ki_wissen_vorschlag(firma, aufgabe, inhalt, quelle_auftrag=None):
     """Der Kopf lernt: legt einen VORSCHLAG an (status vorschlag, version = freigegebene + 1) — überschreibt nie einen freigegebenen Eintrag. Gleicher Inhalt
     wie der freigegebene oder wie ein offener Vorschlag → nichts Neues (gibt den vorhandenen zurück). → Zeile."""
     firma, aufgabe = _wissen_schluessel(firma, aufgabe)
@@ -349,9 +359,9 @@ def ki_wissen_verwerfen(wissen_id, von):
     return n[0] if n else None
 
 
-def ki_wissen_start(firma, aufgabe, inhalt):
-    """Start-Wissen (ki_kopf.kopf_wissen_einrichten bzw. die SQL-Datei): FREIGEGEBEN anlegen, nur wenn es für firma+aufgabe noch keinen freigegebenen gibt.
-    → True, wenn angelegt."""
+def ki_wissen_schreiben(firma, aufgabe, inhalt, quelle_auftrag=None):
+    """Start-Wissen (ki_kopf.kopf_wissen_einrichten — Kopf-Schnittstelle 72bb377d: „nur Start-Wissen, der Lauf schreibt nie direkt“): FREIGEGEBEN anlegen,
+    nur wenn es für firma+aufgabe noch keinen freigegebenen gibt — überschreibt nie. → True, wenn angelegt. Gelerntes aus einem Lauf: ki_wissen_vorschlag."""
     firma, aufgabe = _wissen_schluessel(firma, aufgabe)
     if ki_wissen_lesen(firma, aufgabe):
         return False
@@ -363,12 +373,28 @@ def ki_wissen_start(firma, aufgabe, inhalt):
         return False        # Teil-Unique-Index: ein anderer war schneller
 
 
+ki_wissen_start = ki_wissen_schreiben
+
+
+def ki_auftrag_lesen(auftrag_id):
+    """Kopf (W3): → {id, status, wartet_bis, updated_at} | None — der Lauf hört still auf, wenn status ≠ laeuft (Neustart/Aufräumen/Abbrechen)."""
+    z = _f("select")("ki_auftraege", {"select": "id,status,wartet_bis,updated_at", "id": f"eq.{auftrag_id}"}) or []
+    return z[0] if z else None
+
+
 def ki_kosten_heute():
-    """Tagesdeckel (Prüfung KA2): Summe der API-Kosten (ki_auftraege.ergebnis.kosten.usd) aller Aufträge, die seit 00:00 UTC geändert wurden, und der Deckel
+    """Kopf (W2, 72bb377d): $ heute (Dubai-Tag) über alle Aufträge — eine Zahl. Nicht lesbar → unendlich (fail-closed: Kopf startet nichts)."""
+    d = ki_tagesdeckel()
+    return float("inf") if d["usd"] is None else d["usd"]
+
+
+def ki_tagesdeckel():
+    """Tagesdeckel (Prüfung KA2): Summe der API-Kosten (ki_auftraege.ergebnis.kosten.usd) aller Aufträge, die seit 00:00 Dubai (wie der Kopf) geändert wurden, und der Deckel
     aus ki_einstellung.tagesdeckel_usd → {usd, deckel_usd, erreicht}. Nicht lesbar → erreicht True (fail-closed: der Kopf startet nichts)."""
     e = ki_einstellung()
     try:
-        heute = _jetzt().astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        dubai = _jetzt().astimezone(timezone.utc) + timedelta(hours=4)
+        heute = dubai.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=4)   # 00:00 Dubai in UTC
         rows = _f("select")("ki_auftraege", {"select": "usd:ergebnis->kosten->>usd", "updated_at": f"gte.{_iso(heute)}", "limit": "2000"}) or []
         summe = 0.0
         for r in rows:

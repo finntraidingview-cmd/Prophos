@@ -23985,6 +23985,8 @@ def ki_helfer_melden():
         return jsonify({"frei": False, "grund": "zu groß"}), 413
     b = request.get_json(silent=True) or {}
     pc = str(b.get("pc_id") or "").strip()
+    if not pc:   # Abgleich KA3-Helfer 22719a38 (02.12.2026): melden schickt keine pc_id — dann gilt der PC des Schlüssels (Schritt muss zu ihm gehören)
+        pc = str((_code_zugang() or (None, ""))[1] or "")
     wer, err = _ki_helfer_zugang(pc)
     if err:
         return err
@@ -24021,6 +24023,12 @@ def ki_helfer_melden():
            "prozess": _t("prozess", 120), "fenster_ziel": _t("fenster_ziel", 200), "fokus": _t("fokus", 60), "text": _t("text", 4000),
            # KA3 (02.12.2026): Prozess des Fensters unter dem Ziel-Punkt — der Kopf vergleicht ihn mit prozess (Klick ins richtige Programm?)
            "prozess_ziel": _t("prozess_ziel", 120),
+           # Abgleich Kopf 72bb377d ↔ Helfer 22719a38: Helfer meldet fenster_art (kein_browser|puls_chrome|ki_browser|browser_fremd|unbekannt), der Kopf
+           # will agent_fenster (True = eigenes KI-Chrome) — hier übersetzt: ki_browser → True, puls_chrome/browser_fremd → False, sonst None (fail-closed)
+           "fenster_art": _t("fenster_art", 20), "ziel_art": _t("ziel_art", 20),
+           "agent_fenster": b.get("agent_fenster") if isinstance(b.get("agent_fenster"), bool)
+           else {"ki_browser": True, "puls_chrome": False, "browser_fremd": False}.get(str(b.get("fenster_art") or "")),
+           "adresse": _t("adresse", 2000) or _t("url", 2000),
            "bildschirm": _zahlen(b.get("bildschirm")),
            # KA3: Grund-Kürzel bei Abbruch/Verweigerung des Helfers (Mensch am PC, Sperrliste, Not-Aus …) und Maße des gelieferten Fotos (für den Kopf)
            "code": (str(b.get("code"))[:40] if b.get("code") else None), "foto": _zahlen(b.get("foto")), "foto_typ": str(b.get("foto_typ") or "jpg")[:3] if pfad else None}
@@ -24138,7 +24146,7 @@ def admin_ki_wissen():
         frei = sb_select("ki_wissen", {"select": sel, "status": "eq.freigegeben", "order": "firma.asc,aufgabe.asc", "limit": "500"}) or []
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
-    return jsonify({"ok": True, "vorschlaege": vor, "freigegeben": frei, "kosten_heute": ki_speicher.ki_kosten_heute()})
+    return jsonify({"ok": True, "vorschlaege": vor, "freigegeben": frei, "kosten_heute": ki_speicher.ki_tagesdeckel()})
 
 
 def admin_ki_wissen_entscheiden(wid, was):
