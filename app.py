@@ -24175,17 +24175,78 @@ def admin_ki_zonen():
     zjp = dict(roh.get("zonen_je_pc") if isinstance(roh.get("zonen_je_pc"), dict) else {})
     alt = list(zjp.get(pc) or [])
     neu = [z for z in ki_speicher.KI_ZONEN if z in zl and z not in ki_speicher.KI_ZONE_STANDARD]
+    # KC3 (Prüfung SOLL): shell/system/installer auf einem PC, an dem in den letzten 14 Tagen gehandelt wurde (Pläne oder Konten seiner IDs), nur mit
+    # erzwingen: true — und das steht im Protokoll
+    heikel = [z for z in neu if z in KI_ZONEN_HEIKEL and z not in alt]
+    erzwungen = False
+    if heikel:
+        try:
+            grund = _ki_pc_aktiv_14t(pc)
+        except Exception as e:
+            return jsonify({"ok": False, "msg": f"Handel am PC nicht prüfbar ({type(e).__name__}) — nicht gespeichert"}), 502
+        if grund:
+            if b.get("erzwingen") is not True:
+                return jsonify({"ok": False, "msg": f"{', '.join(heikel)} auf diesem PC nur mit erzwingen: {grund}", "erzwingen_noetig": True}), 409
+            erzwungen = True
     if neu:
         zjp[pc] = neu
     else:
         zjp.pop(pc, None)
-    prot = (list(roh.get("zonen_protokoll") or []) + [{"at": datetime.now(timezone.utc).isoformat(), "von": str(uid or ""), "pc_id": pc, "alt": alt, "neu": neu}])[-200:]
+    prot = (list(roh.get("zonen_protokoll") or []) + [dict({"at": datetime.now(timezone.utc).isoformat(), "von": str(uid or ""), "pc_id": pc, "alt": alt, "neu": neu},
+                                                           **({"erzwungen": heikel} if erzwungen else {}))])[-200:]
     try:
         sb_update("ki_einstellung", {"id": "eq.1"}, {"wert": dict(roh, zonen_je_pc=zjp, zonen_protokoll=prot)})
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht gespeichert ({type(e).__name__})"}), 502
     _ki_frei_cache.clear()
     return jsonify({"ok": True, "pc_id": pc, "zonen_backend": _ki_zonen_backend(pc)})
+
+
+KI_ZONEN_HEIKEL = ("shell", "system", "installer")
+
+
+def _ki_pc_aktiv_14t(pc_id):
+    """KC3: '' wenn an diesem PC in den letzten 14 Tagen nicht gehandelt wurde, sonst ein Grund (Pläne oder Konten der IDs des PCs). Fehler fliegen durch."""
+    ids = _ki_ids_des_pcs(pc_id, None, seit_h=14 * 24)
+    if not ids:
+        return ""
+    u, ab = "in.(" + ",".join(ids) + ")", (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+    if sb_select("trade_plans", {"select": "id", "user_id": u, "created_at": f"gte.{ab}", "limit": "1"}):
+        return "Pläne der IDs dieses PCs in den letzten 14 Tagen"
+    if sb_select("accounts", {"select": "id", "user_id": u, "updated_at": f"gte.{ab}", "limit": "1"}):
+        return "Konten der IDs dieses PCs in den letzten 14 Tagen geändert"
+    return ""
+
+
+_ki_archiv_merk = {"bis": 0.0, "wert": None}
+
+
+def _ki_archiv_info():
+    """KC3: {konto_id: {reason, successor, at}} aus user_settings key archive (Nachfolger-Assistent trägt successorId ein) — gleiche Lesart wie _admin_basis
+    (Einträge mehrerer Profile, erster Grund/Nachfolger gilt). 60 s gemerkt. Fehler fliegen durch (der Speicher liefert dann {})."""
+    if _ki_archiv_merk["wert"] is not None and time.time() < _ki_archiv_merk["bis"]:
+        return _ki_archiv_merk["wert"]
+    out = {}
+    for row in _sb_all("user_settings", {"select": "value", "key": "eq.archive"}):
+        v = row.get("value")
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                v = None
+        for kid, info in (v.items() if isinstance(v, dict) else ()):
+            if not info:
+                continue
+            z = out.setdefault(str(kid), {"reason": "", "successor": "", "at": ""})
+            if isinstance(info, dict):
+                if not z["reason"] and info.get("reason"):
+                    z["reason"] = str(info.get("reason") or "").strip().lower()[:40]
+                if not z["successor"] and info.get("successorId"):
+                    z["successor"] = str(info.get("successorId"))
+                if not z["at"] and info.get("at"):
+                    z["at"] = str(info.get("at"))[:25]
+    _ki_archiv_merk.update(bis=time.time() + 60, wert=out)
+    return out
 
 
 def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt bleibt ohne app ausführbar (Selbsttest-Lader wie selftest_pc_backend)
@@ -24588,15 +24649,13 @@ def _ki_bez(a, namen, gname):
 
 
 def ki_review_gefunden(v, ext_alt):
-    """REIN (KC2): hat die Vorstufe die neue Kontonummer gefunden? ergebnis.konto_neu (vom Kopf) oder im Bericht eine Nummer „…1234“, die nicht die des
-    alten Kontos ist. Nicht eindeutig → False (dann sieht der PC-Auftrag im Dashboard nach)."""
+    """REIN (KC2, KC3 Prüfung SOLL): hat die Vorstufe die neue Kontonummer gefunden? NUR ergebnis.konto_neu (setzt der Kopf im Werkzeug „fertig“,
+    Slave 4 dae89536) — der Bericht-Text zählt nicht mehr (eine Nummer darin kann auch eine fremde oder alte sein). Sonst → False (PC-Auftrag sieht nach)."""
     erg = v.get("ergebnis") if isinstance(v.get("ergebnis"), dict) else {}
     if v.get("status") != "fertig":
         return False
-    if erg.get("konto_neu"):
-        return True
-    alt4 = str(ext_alt or "").strip()[-4:]
-    return any(t.upper() != alt4.upper() for t in re.findall(r"…([A-Za-z0-9]{4})", str(erg.get("bericht") or "")))
+    k = str(erg.get("konto_neu") or "").strip()
+    return bool(k) and k[-4:].upper() != str(ext_alt or "").strip()[-4:].upper()
 
 
 def ki_impulse_rechnen(d, jetzt, e, quellen=None):
@@ -61488,7 +61547,8 @@ def _ki_registrieren():
                                storage_hochladen=lambda pfad, roh, mime="image/jpeg": _ki_foto_hochladen(pfad, roh, mime),
                                storage_holen=lambda pfad: _ki_foto_holen(pfad), rpc=_ki_rpc,
                                ids_des_pcs=lambda pc: _ki_ids_des_pcs(pc, None, seit_h=24),   # KB1: Lese-Werkzeuge sehen nur die IDs des Auftrags-PCs (24 h)
-                               gruppe_von=_ki_gruppe_von,   # KB1b: und davon nur die der Gruppe der Auftrags-ID (HT / Emin getrennt)
+                               gruppe_von=_ki_gruppe_von,
+                               archiv=_ki_archiv_info,   # KC3: Nachfolger/Vorgänger aus der Archiv-Verknüpfung   # KB1b: und davon nur die der Gruppe der Auftrags-ID (HT / Emin getrennt)
                                pc_frei=lambda pc, uid=None: ki_pc_frei(pc, uid),   # Prüfer KB1: mit der ID des Auftrags (deren Pläne zählen mit)
                                einstellung=lambda: _ki_einstellung_roh())
 

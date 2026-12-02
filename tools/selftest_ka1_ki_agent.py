@@ -629,34 +629,36 @@ DB["puls_fehlstarts"] = [{"at": datetime.now(timezone.utc).isoformat(), "user_id
 AF = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UA, "status": "laeuft", "art": "test", "auftrag": "x"}
 AM = {"id": str(uuid.uuid4()), "pc_id": "pc-mike02", "user_id": UB, "status": "fertig", "art": "test", "auftrag": "y"}
 DB["ki_auftraege"] += [AF, AM]
+IDS_ = lambda r: [z[0] for z in r["zeilen"]]   # noqa: E731
+DB["mail_schluessel"] = [{"user_id": UA}, {"user_id": UB}]
 ko = K.prophos_konten(AF["id"])
 js = _json.dumps(ko, ensure_ascii=False)
-check([k["id"] for k in ko] == ["acc-a"] and ko[0]["konto"] == "…0007" and "LFE15084019460007" not in js and "GEHEIM" not in js and "tok-geheim" not in js
-      and ko[0]["balance"] == 151234.5 and ko[0]["status"] == "aktiv", f"prophos_konten: nur Konten des PCs, Nummer …4, keine Zugangsdaten ({js[:120]})")
+check(IDS_(ko) == ["acc-a"] and ko["zeilen"][0][3] == "…0007" and "LFE15084019460007" not in js and "GEHEIM" not in js and "tok-geheim" not in js
+      and ko["zeilen"][0][6] in (151234, 151235) and ko["zeilen"][0][5] == "aktiv" and ko["spalten"][0] == "id8", f"prophos_konten: nur Konten des PCs, Nummer …4, keine Zugangsdaten ({js[:120]})")
 try:
     K.prophos_konten(AF["id"], user_id=UB)
     r_ = False
 except PermissionError:
     r_ = True
-check(r_ and [k["id"] for k in K.prophos_konten(AM["id"])] == ["acc-b"], "Rechte: fremde user_id → PermissionError; Auftrag des anderen PCs sieht nur dessen Konten")
+check(r_ and IDS_(K.prophos_konten(AM["id"])) == ["acc-b"], "Rechte: fremde user_id → PermissionError; Auftrag des anderen PCs sieht nur dessen Konten")
 try:
     K.prophos_konten(str(uuid.uuid4()))
     r_ = False
 except PermissionError:
     r_ = True
 check(r_, "unbekannter Auftrag → PermissionError")
-ma = K.prophos_mails(AF["id"], firma="Lucid Trading")
+ma = K.prophos_mails(AF["id"], firma="Lucid Trading")["mails"]
 jm = _json.dumps(ma, ensure_ascii=False)
 check(len(ma) == 2 and "Xy9" not in jm and "482913" not in jm and "GEHEIM" not in jm and "LFE15084019460007" not in jm and "[geschwärzt]" in jm
       and any(m["konto_erkannt"] == "…0007" for m in ma) and all(m["von_domain"] == "lucidtrading.com" for m in ma) and "snippet" not in jm and "text" not in ma[0],
       f"prophos_mails: Betreff geschwärzt/maskiert, Kontonummer …4, nie Text/Snippet ({jm[:160]})")
-check(len(K.prophos_mails(AF["id"], account_id="acc-a")) == 1, "prophos_mails nach Konto (Firma + Nummer)")
+check(len(K.prophos_mails(AF["id"], account_id="acc-a")["mails"]) == 1, "prophos_mails nach Konto (Firma + Nummer)")
 try:
     K.prophos_mails(AF["id"], account_id="acc-b")
     r_ = False
 except PermissionError:
     r_ = True
-check(r_ and all(m["von_domain"] != "audacitycapital.co.uk" for m in K.prophos_mails(AF["id"])), "Rechte: fremdes Konto/fremde Mails → nicht sichtbar")
+check(r_ and all(m["von_domain"] != "audacitycapital.co.uk" for m in K.prophos_mails(AF["id"])["mails"]), "Rechte: fremdes Konto/fremde Mails → nicht sichtbar")
 fs = K.prophos_fehlstarts(AF["id"])
 check(len(fs) == 1 and fs[0]["konto"] == "…0007" and "LFE15084019460007" not in fs[0]["msg"], "prophos_fehlstarts: nur IDs des PCs, Nummern maskiert")
 ABFRAGEN.clear()
@@ -692,10 +694,10 @@ DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_us
 DB["id_gruppe_mitglied"] = [{"user_id": UE, "gruppe_id": "g-emin"}, {"user_id": UA, "gruppe_id": "g-ht"}, {"user_id": UB, "gruppe_id": "g-ht"}]
 app._admin_gruppe_cache.update(bis=0.0, daten=None)
 DB["accounts"].append({"id": "acc-e", "user_id": UE, "name": "Emin 100k 77665544", "firm": "FundingPips", "external_id": "77665544"})
-check([k["id"] for k in K.prophos_konten(AF["id"])] == ["acc-a"], "KB1b: Auftrag einer HT-ID sieht am gemischten PC nur HT-Konten")
+check(IDS_(K.prophos_konten(AF["id"])) == ["acc-a"], "KB1b: Auftrag einer HT-ID sieht am gemischten PC nur HT-Konten")
 AE = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UE, "status": "fertig", "art": "test", "auftrag": "e"}
 DB["ki_auftraege"].append(AE)
-check([k["id"] for k in K.prophos_konten(AE["id"])] == ["acc-e"], "KB1b: Auftrag einer Emin-ID sieht nur Emins Konten")
+check(IDS_(K.prophos_konten(AE["id"])) == ["acc-e"], "KB1b: Auftrag einer Emin-ID sieht nur Emins Konten")
 try:
     K.prophos_konten(AE["id"], user_id=UA)
     r_ = False
@@ -744,7 +746,7 @@ check(T_("[21178534] Phase 1 passed") == "[…8534] Phase 1 passed" and K.konto_
 check(T_("Password reset requested") == "Password reset requested" and T_("Ihr Passwort wurde geändert") == "Ihr Passwort wurde geändert",
       "KB1b: „Passwort zurücksetzen/geändert“ ohne Wert bleibt lesbar")
 DB["mails"].append({"user_id": UA, "von": "FTMO <x@ftmo.com>", "betreff": "[21178534] Phase 1 passed", "snippet": "", "datum": datetime.now(timezone.utc).isoformat()})
-mf = K.prophos_mails(AF["id"], firma="FTMO")
+mf = K.prophos_mails(AF["id"], firma="FTMO")["mails"]
 check(len(mf) == 1 and mf[0]["konto_erkannt"] == "…8534" and mf[0]["betreff"] == "[…8534] Phase 1 passed", f"KB1b: FTMO-Betreff einem Konto zuordenbar ({mf})")
 # (3) Kosten/Ablehnungen während des Laufs + ziel_text
 AL = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UA, "status": "laeuft", "art": "test", "auftrag": "l", "ergebnis": None,
@@ -984,8 +986,8 @@ VS = dict(z_, id="vs1", erstellt_at=JI.isoformat())
 check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="laeuft")]), JI, EV)["neu"] == [], "KC2: Vorstufe läuft noch → kein PC-Auftrag")
 check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "x", "konto_neu": "…7788"})]), JI, EV)["neu"] == [],
       "KC2: Vorstufe hat die Nummer (konto_neu) → kein PC-Auftrag")
-check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "Neues Konto …7788 laut Mail"})]), JI, EV)["neu"] == [],
-      "KC2: Vorstufe nennt eine andere Nummer …4 im Bericht → kein PC-Auftrag")
+check(len(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "Neues Konto …7788 laut Mail"})]), JI, EV)["neu"]) == 1,
+      "KC3: nur ergebnis.konto_neu zählt — eine Nummer im Bericht allein → PC-Auftrag sieht nach")
 r_ = app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig", ergebnis={"bericht": "In den Mails nur das alte Konto …2725, kein Nachfolger."})]), JI, EV)
 z2_ = r_["neu"][0] if r_["neu"] else {}
 check(len(r_["neu"]) == 1 and z2_["pc_id"] == "pc-finn01" and z2_["kontext"]["stufe"] == "dashboard" and z2_["kontext"]["vorstufe"] == "vs1"
@@ -994,8 +996,9 @@ check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="fertig"
                                                                                                                         erstellt_at=JI.isoformat())]), JI, EV)["neu"] == [],
       "KC2: PC-Auftrag schon da → kein Doppel")
 check(app.ki_impulse_rechnen(DI(konten=[KR], auftraege=[dict(VS, status="abgebrochen")]), JI, EV)["neu"] == [], "KC2: Vorstufe abgebrochen (Finn) → kein PC-Auftrag")
-check(app.ki_review_gefunden({"status": "fertig", "ergebnis": {"bericht": "…2725 und …9911"}}, "26962725") is True
-      and app.ki_review_gefunden({"status": "fertig", "ergebnis": {"bericht": "nur …2725"}}, "26962725") is False
+check(app.ki_review_gefunden({"status": "fertig", "ergebnis": {"bericht": "…2725 und …9911"}}, "26962725") is False
+      and app.ki_review_gefunden({"status": "fertig", "ergebnis": {"konto_neu": "…9911"}}, "26962725") is True
+      and app.ki_review_gefunden({"status": "fertig", "ergebnis": {"konto_neu": "…2725"}}, "26962725") is False
       and app.ki_review_gefunden({"status": "braucht_finn", "ergebnis": {"konto_neu": "x"}}, "1") is False, "KC2: ki_review_gefunden")
 # ki_auftrag_naechster: nur_lesen ohne PC, ohne PC-Sperre; Schalter an gilt; ohne user_id nie
 DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_user_id": None}]
@@ -1022,7 +1025,7 @@ PCA = {"id": str(uuid.uuid4()), "pc_id": "pc-finn01", "user_id": UA, "status": "
 DB["ki_auftraege"].append(PCA)
 n_ = K.ki_auftrag_naechster(ausser_pcs=["pc-finn01"])
 check(n_ and n_["id"] == NL2["id"], "KC2: laufender PC-Auftrag blockiert nur_lesen nicht")
-check(K.prophos_konten(NL["id"]) is not None and all(k["user_id"] == UA for k in K.prophos_konten(NL["id"])), "KC2: Lese-Werkzeuge im nur_lesen-Auftrag: nur die ID des Auftrags")
+check(IDS_(K.prophos_konten(NL["id"])) == ["acc-a"], "KC2: Lese-Werkzeuge im nur_lesen-Auftrag: nur die ID des Auftrags")
 for a_ in (NL, NL2, NO, PCA):
     a_["status"] = "fertig"
 # Admin-Tür: nur_lesen anlegen
@@ -1046,6 +1049,83 @@ ks_ = C.get("/admin/ki/status").get_json()
 zo_ = (ks_.get("pcs") or [{}])[0].get("zonen") or {}
 check(zo_.get("lokal") == ["browser_eigen", "programme", "dateien"] and zo_.get("backend") == ["browser_eigen", "programme"]
       and zo_.get("wirksam") == ["browser_eigen", "programme"], f"KC2 Status-Tür: Zonen lokal/Backend/wirksam ({zo_})")
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+
+# ══ KC3: Lese-Werkzeuge nach dem ersten echten Lauf (22b49c8a) — Konten kompakt/gefiltert/geblättert, Nachfolger, Mails mit Postfach-Hinweis ══
+DB["id_gruppen"] = [{"id": "g-ht", "name": "Hermann Technologies", "verwalter_user_id": None}]
+DB["id_gruppe_mitglied"] = [{"user_id": UA, "gruppe_id": "g-ht"}, {"user_id": UB, "gruppe_id": "g-ht"}]
+app._admin_gruppe_cache.update(bis=0.0, daten=None)
+K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []))
+FIRMEN_ = ["Blue Guardian", "FundedNext Futures", "Lucid Trading", "MyFundedFutures", "Goat Funded Trader", "FTMO Futures"]
+alt_konten = DB["accounts"]
+DB["accounts"] = [{"id": f"{i:08x}-0000-4000-8000-{i:012x}", "user_id": UA, "firm": FIRMEN_[i % 6], "account_type": ["challenge", "phase1", "phase2", "funded"][i % 4],
+                   "account_size": 100000, "external_id": f"88{i:06d}", "balance": 100000 + i, "name": f"100k 88{i:06d} → Phase",
+                   "ziel_erreicht_at": "2026-11-20T10:00:00+00:00" if i % 5 == 0 else None, "created_at": f"2026-11-{(i % 28) + 1:02d}T10:00:00+00:00"}
+                  for i in range(95)]
+KA_ = {k["id"]: k for k in DB["accounts"]}
+NACH_ = DB["accounts"][5]["id"]   # Konto 0 (Ziel erreicht) archiviert mit Nachfolger Konto 5
+ARCH_ = {DB["accounts"][0]["id"]: {"reason": "passed", "successor": NACH_, "at": "2026-11-21"}, DB["accounts"][10]["id"]: {"reason": "blown", "successor": "", "at": ""}}
+K.einrichten(archiv=lambda: ARCH_)
+k1 = K.prophos_konten(AF["id"])
+check(k1["gesamt"] == 93 and len(k1["zeilen"]) == 40 and k1["seiten"] == 3 and k1["weitere"] == 53 and "seite=2" in k1["hinweis"]
+      and len(_json.dumps(k1, ensure_ascii=False)) < 6000, f"KC3: 95 Konten (2 archiviert) → Seite 1 mit 40 Zeilen, klar „gekürzt, 53 weitere, seite=2“, < 6000 Zeichen ({len(_json.dumps(k1, ensure_ascii=False))})")
+k3 = K.prophos_konten(AF["id"], seite=3)
+check(len(k3["zeilen"]) == 13 and k3["weitere"] == 0 and k3["hinweis"] == "vollständig", "KC3: letzte Seite vollständig")
+check(K.prophos_konten(AF["id"], firma="lucid")["gesamt"] == len([k for k in DB["accounts"] if k["firm"] == "Lucid Trading" and k["id"] not in ARCH_]),
+      "KC3: Filter firma (Teiltext)")
+zo_ = K.prophos_konten(AF["id"], nur="ohne_nachfolger")
+check(zo_["gesamt"] >= 1 and all(z[8] in ("nein", "unbekannt") for z in zo_["zeilen"]) and DB["accounts"][0]["id"][:8] not in IDS_(zo_),
+      "KC3: nur=ohne_nachfolger — Ziel erreicht ohne verknüpften Nachfolger; das archivierte mit Nachfolger fehlt")
+ka_ = K.prophos_konten(AF["id"], status="archiviert")
+z0_ = [z for z in ka_["zeilen"] if z[0] == DB["accounts"][0]["id"][:8]][0]
+z5_ = [z for z in K.prophos_konten(AF["id"], status="alle", seite=1)["zeilen"] + K.prophos_konten(AF["id"], status="alle", seite=2)["zeilen"]
+       + K.prophos_konten(AF["id"], status="alle", seite=3)["zeilen"] if z[0] == NACH_[:8]][0]
+check(ka_["gesamt"] == 2 and z0_[5].startswith("archiviert") and "…0005" in z0_[8] and "angelegt" in z0_[8] and z5_[9] and "…0000" in z5_[9],
+      f"KC3: Nachfolger/Vorgänger aus der Archiv-Verknüpfung ({z0_[8]} / {z5_[9]})")
+check(K.prophos_konten(AF["id"], typ="funded")["gesamt"] == len([k for k in DB["accounts"] if k["account_type"] == "funded" and k["id"] not in ARCH_]),
+      "KC3: Filter typ")
+# Review-Liste mit Nachfolger je Eintrag
+PLAENE[:] = [{"id": "r1", "user_id": UA, "status": "review", "master_account_id": DB["accounts"][0]["id"], "master_name": "x", "master_firm": "Blue Guardian"},
+             {"id": "r2", "user_id": UA, "status": "review", "master_account_id": DB["accounts"][20]["id"], "master_name": "y", "master_firm": "Lucid Trading"},
+             {"id": "r3", "user_id": UA, "status": "review", "master_account_id": DB["accounts"][3]["id"], "master_name": "z", "master_firm": "Lucid Trading"}]
+rl_ = {z["id"]: z for z in K.prophos_review_liste(AF["id"])}
+check(rl_["r1"]["nachfolger"].startswith("ja: ") and rl_["r2"]["nachfolger"] == "nein" and rl_["r3"]["nachfolger"] == "nicht nötig",
+      f"KC3: Review-Liste nachfolger ja/nein/nicht nötig ({[z['nachfolger'] for z in rl_.values()]})")
+PLAENE.clear()
+# Mails: kein Postfach → klarer Hinweis statt leerer Liste; id8 als account_id
+DB["mail_schluessel"] = [{"user_id": UB}]
+mk_ = K.prophos_mails(AF["id"])
+check(mk_["mails"] == [] and UA in mk_["postfach"]["ohne"] and "KEIN Postfach" in mk_["hinweis"], "KC3 (1): ID ohne Postfach → „KEIN Postfach verbunden“ statt stumm leer")
+DB["mail_schluessel"] = [{"user_id": UA}, {"user_id": UB}]
+DB["mails"].append({"user_id": UA, "von": "FTMO <x\x40ftmo.com>", "betreff": "Account 88000005 passed", "snippet": "", "datum": datetime.now(timezone.utc).isoformat()})
+mi_ = K.prophos_mails(AF["id"], account_id=NACH_[:8])
+check(len(mi_["mails"]) == 1 and mi_["mails"][0]["konto_erkannt"] == "…0005" and mi_["hinweis"] == "vollständig", "KC3: prophos_mails mit id8 aus prophos_konten")
+check("keine passende Mail" in K.prophos_mails(AF["id"], firma="Alpha Future")["hinweis"], "KC3: Postfach da, aber nichts passt → eigener Hinweis")
+try:
+    K.prophos_mails(AF["id"], account_id="acc-b")
+    r_ = False
+except PermissionError:
+    r_ = True
+check(r_, "KC3: fremdes Konto als account_id → PermissionError")
+DB["accounts"] = alt_konten
+K.einrichten(archiv=lambda: {})
+# Zonen: shell/system/installer an einem PC mit Handel (14 Tage) nur mit erzwingen + Protokoll
+_akt = app._ki_pc_aktiv_14t
+app._ki_pc_aktiv_14t = lambda pc: "Pläne der IDs dieses PCs in den letzten 14 Tagen"
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+rz_ = C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": ["programme", "system"]})
+check(rz_.status_code == 409 and rz_.get_json().get("erzwingen_noetig") and "zonen_je_pc" not in DB["ki_einstellung"][0]["wert"],
+      "KC3: system an einem PC mit Handel → 409 ohne erzwingen, nichts gespeichert")
+rz_ = C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": ["programme", "system"], "erzwingen": True}).get_json()
+w_ = DB["ki_einstellung"][0]["wert"]
+check(rz_["ok"] and w_["zonen_je_pc"]["pc-finn01"] == ["programme", "system"] and w_["zonen_protokoll"][-1].get("erzwungen") == ["system"],
+      "KC3: mit erzwingen gespeichert, im Protokoll als erzwungen vermerkt")
+check(C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": ["programme", "dateien"]}).status_code == 200, "KC3: programme/dateien brauchen kein erzwingen")
+app._ki_pc_aktiv_14t = lambda pc: ""
+check(C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": ["shell"]}).status_code == 200, "KC3: PC ohne Handel → shell ohne erzwingen")
+app._ki_pc_aktiv_14t = _akt
 DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
 DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
 app._admin_gruppe_cache.update(bis=0.0, daten=None)

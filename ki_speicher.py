@@ -692,7 +692,9 @@ def _in(ids):
     return "in.(" + ",".join(ids) + ")"
 
 
-def _konto_status(k):
+def _konto_status(k, arch=None):
+    if arch:
+        return "archiviert" + (f" ({arch.get('reason')})" if arch.get("reason") else "")
     if k.get("deaktiviert_at"):
         return "deaktiviert"
     if k.get("waiting_payout_since"):
@@ -702,42 +704,156 @@ def _konto_status(k):
     return "aktiv"
 
 
-def prophos_konten(auftrag_id, user_id=None):
-    """Konten der IDs des Auftrags (oder einer davon): {id, user_id, firma, groesse, konto (…4), name, typ, status, balance, balance_at, ziel_erreicht_at,
-    review_notiz, auto_planer}. Ohne Zugangsdaten."""
+# KC3 (02.12.2026, erster echter Lauf 22b49c8a: Kontenliste stumm gekürzt, kein Nachfolger-Feld) — kompakt, gefiltert, geblättert.
+KI_KONTEN_SEITE = 40
+KI_KONTEN_SPALTEN = ["id8", "firma", "groesse", "konto", "typ", "status", "balance", "ziel_erreicht", "nachfolger", "vorgaenger", "angelegt"]
+KI_NACHFOLGER_NOETIG = ("challenge", "phase1", "phase2")   # wie HAND_NACH: bestanden → neues Konto nötig
+
+
+def _archiv():
+    """{konto_id: {reason, successor, at}} aus dem Archiv-Stand (app.py reicht archiv herein; Nachfolger-Assistent trägt successorId ein). Fehlt → {}."""
+    f = _db.get("archiv")
+    try:
+        return f() or {} if callable(f) else {}
+    except Exception:
+        return {}
+
+
+def _kurz_konto(k):
+    """„Firma 150k …1234 Phase 1“ — für Nachfolger/Vorgänger."""
+    try:
+        gr = f" {int(float(k.get('account_size')) // 1000)}k" if k.get("account_size") else ""
+    except (TypeError, ValueError):
+        gr = ""
+    return f"{k.get('firm') or '?'}{gr} {nummer_kurz(k.get('external_id')) or '?'} {k.get('account_type') or ''}".strip()
+
+
+def _nachfolger_je_konto(konten, arch):
+    """→ {konto_id: (nachfolger_text|'nein'|'unbekannt'|None, vorgaenger_text|None)} — nur aus dem, was Prophos weiß: Archiv-Verknüpfung (successorId).
+    None = kein Nachfolger nötig (Funded/Live …). 'nein' = Ziel erreicht, nicht archiviert, keiner verknüpft. 'unbekannt' = archiviert ohne Verknüpfung."""
+    nach_id = {str(kid): str(v.get("successor")) for kid, v in (arch or {}).items() if isinstance(v, dict) and v.get("successor")}
+    vor_id = {}
+    for kid, sid in nach_id.items():
+        vor_id.setdefault(sid, kid)
+    nach = {}
+    for kid, k in konten.items():
+        n = None
+        if kid in nach_id:
+            s = konten.get(nach_id[kid]) if isinstance(konten, dict) else None
+            n = (_kurz_konto(s) + f" angelegt {str(s.get('created_at') or '')[:10]}") if s else "ja (Konto einer anderen Sicht)"
+        elif k.get("account_type") in KI_NACHFOLGER_NOETIG and k.get("ziel_erreicht_at"):
+            n = "unbekannt" if kid in (arch or {}) else "nein"
+        v = konten.get(vor_id[kid]) if isinstance(konten, dict) and kid in vor_id else None
+        nach[kid] = (n, _kurz_konto(v) if v else None)
+    return nach
+
+
+def _konten_laden(ids):
+    rows = _f("select")("accounts", {"select": "id,user_id,name,firm,account_type,account_size,external_id,balance,tv_balance,ziel_erreicht_at,"
+                                               "waiting_payout_since,deaktiviert_at,created_at",
+                                     "user_id": _in(ids), "order": "firm.asc,name.asc", "limit": "2000"}) or []
+    return {str(k.get("id")): k for k in rows}
+
+
+def _konto_per_id(konten, account_id):
+    """account_id als volle UUID oder als die 8 ersten Zeichen (id8 aus prophos_konten) — nur innerhalb des Lese-Bereichs."""
+    a = str(account_id or "").strip().lower()
+    if a in {kid.lower() for kid in konten}:
+        return next(k for kid, k in konten.items() if kid.lower() == a)
+    if not re.fullmatch(r"[0-9a-f-]{8,36}", a):
+        return None
+    treffer = [k for kid, k in konten.items() if kid.lower() == a or kid.lower().startswith(a)]
+    return treffer[0] if len(treffer) == 1 else None
+
+
+def prophos_konten(auftrag_id, user_id=None, status=None, firma=None, typ=None, nur=None, seite=1):
+    """Konten der IDs des Auftrags als KOMPAKTE Tabelle {spalten, zeilen, gesamt, seite, seiten, weitere, hinweis} — eine Zeile je Konto mit festen Feldern
+    (KI_KONTEN_SPALTEN), höchstens KI_KONTEN_SEITE je Seite. Filter: status (aktiv | ziel_erreicht | wartet_auf_payout | deaktiviert | archiviert | alle;
+    Standard: alles außer archiviert/deaktiviert), firma (Teiltext), typ (challenge/phase1/phase2/funded …), nur = „ohne_nachfolger“ (Ziel erreicht, kein
+    Nachfolger verknüpft) bzw. „review“ (Ziel erreicht oder Überprüfen-Plan). nachfolger/vorgaenger aus der Archiv-Verknüpfung des Nachfolger-Assistenten."""
     _au, ids = _ki_scope(auftrag_id)
-    if user_id is not None:
+    if user_id:
         if str(user_id) not in ids:
             raise PermissionError("user_id gehört nicht zu diesem Auftrag/PC")
         ids = [str(user_id)]
-    rows = _f("select")("accounts", {"select": "id,user_id,name,firm,account_type,account_size,external_id,balance,tv_balance,tv_balance_at,ziel_erreicht_at,"
-                                               "waiting_payout_since,deaktiviert_at,review_notiz,auto_planer",
-                                     "user_id": _in(ids), "order": "firm.asc,name.asc", "limit": str(KI_LESE_MAX)}) or []
-    out = []
-    for k in rows:
+    konten, arch = _konten_laden(ids), _archiv()
+    nf = _nachfolger_je_konto(konten, arch)
+    st = str(status or "").strip().lower().replace(" ", "_")
+    f_l = str(firma or "").strip().lower()
+    review_kids = set()
+    if str(nur or "") == "review":
+        review_kids = {str(p.get("master_account_id")) for p in (_f("select")("trade_plans", {"select": "master_account_id", "user_id": _in(ids),
+                                                                                                "status": "eq.review", "limit": "500"}) or [])}
+    zeilen = []
+    for kid, k in konten.items():
+        a = arch.get(kid)
+        s = _konto_status(k, a)
+        s_key = s.split(" (")[0].replace(" ", "_").lower()
+        if st and st != "alle" and s_key != st:
+            continue
+        if not st and s_key in ("archiviert", "deaktiviert"):
+            continue
+        if f_l and f_l not in str(k.get("firm") or "").lower():
+            continue
+        if typ and str(k.get("account_type") or "") != str(typ):
+            continue
+        n, v = nf.get(kid, (None, None))
+        if str(nur or "") == "ohne_nachfolger" and n not in ("nein", "unbekannt"):
+            continue
+        if str(nur or "") == "review" and not (k.get("ziel_erreicht_at") or kid in review_kids):
+            continue
         bal = k.get("tv_balance") if k.get("tv_balance") is not None else k.get("balance")
-        out.append({"id": k.get("id"), "user_id": k.get("user_id"), "firma": k.get("firm"), "groesse": k.get("account_size"),
-                    "konto": nummer_kurz(k.get("external_id")), "name": text_maskieren(k.get("name")), "typ": k.get("account_type"),
-                    "status": _konto_status(k), "balance": bal, "balance_at": k.get("tv_balance_at"), "ziel_erreicht_at": k.get("ziel_erreicht_at"),
-                    "review_notiz": text_maskieren(k.get("review_notiz"))[:500] or None, "auto_planer": k.get("auto_planer")})
-    return out
+        try:
+            gr = int(float(k.get("account_size")) // 1000) if k.get("account_size") else None
+        except (TypeError, ValueError):
+            gr = None
+        try:
+            bal = round(float(bal)) if bal is not None else None
+        except (TypeError, ValueError):
+            bal = None
+        zeilen.append([kid[:8], k.get("firm"), f"{gr}k" if gr else None, nummer_kurz(k.get("external_id")), k.get("account_type"), s, bal,
+                       str(k.get("ziel_erreicht_at") or "")[:10] or None, n, v, str(k.get("created_at") or "")[:10] or None])
+    try:
+        seite = max(1, int(seite or 1))
+    except (TypeError, ValueError):
+        seite = 1
+    seiten = max(1, -(-len(zeilen) // KI_KONTEN_SEITE))
+    teil = zeilen[(seite - 1) * KI_KONTEN_SEITE: seite * KI_KONTEN_SEITE]
+    weitere = max(0, len(zeilen) - seite * KI_KONTEN_SEITE)
+    return {"spalten": KI_KONTEN_SPALTEN, "zeilen": teil, "gesamt": len(zeilen), "seite": seite, "seiten": seiten, "weitere": weitere,
+            "hinweis": (f"gekürzt: {weitere} weitere — nächste Seite mit seite={seite + 1}" if weitere else "vollständig"),
+            "erklaerung": "nachfolger: Text = verknüpftes Folgekonto · nein = Ziel erreicht, keiner verknüpft · unbekannt = archiviert ohne Verknüpfung · "
+                          "leer = keiner nötig. id8 = Konto-ID (für prophos_mails account_id)."}
 
 
-_PLAN_SEL = "id,user_id,status,route,richtung,master_name,master_firm,start_um,started_at,ended_at,master_pl,planned_for,winning_day,konto_typ"
+_PLAN_SEL = ("id,user_id,status,route,richtung,master_name,master_firm,master_account_id,start_um,started_at,ended_at,master_pl,planned_for,winning_day,"
+             "konto_typ")
 
 
 def _plan_kurz(p):
     return {"id": p.get("id"), "user_id": p.get("user_id"), "status": p.get("status"), "weg": p.get("route"), "richtung": p.get("richtung"),
-            "konto": text_maskieren(p.get("master_name")), "firma": p.get("master_firm"), "start_um": p.get("start_um"), "started_at": p.get("started_at"),
-            "ended_at": p.get("ended_at"), "ergebnis_usd": p.get("master_pl"), "winning_day": p.get("winning_day"), "konto_typ": p.get("konto_typ")}
+            "konto": text_maskieren(p.get("master_name")), "firma": p.get("master_firm"), "konto_id8": str(p.get("master_account_id") or "")[:8] or None,
+            "start_um": p.get("start_um"), "started_at": p.get("started_at"), "ended_at": p.get("ended_at"), "ergebnis_usd": p.get("master_pl"),
+            "winning_day": p.get("winning_day"), "konto_typ": p.get("konto_typ")}
 
 
 def prophos_review_liste(auftrag_id):
-    """Pläne im Status „Überprüfen“ (review) der IDs des Auftrags — was noch abgehakt werden muss."""
+    """Pläne im Status „Überprüfen“ (review) der IDs des Auftrags — je Eintrag nachfolger: ja (Folgekonto) | nein | unbekannt | nicht nötig."""
     _au, ids = _ki_scope(auftrag_id)
     rows = _f("select")("trade_plans", {"select": _PLAN_SEL, "user_id": _in(ids), "status": "eq.review", "order": "ended_at.desc.nullslast",
                                         "limit": str(KI_LESE_MAX)}) or []
-    return [_plan_kurz(p) for p in rows]
+    konten, arch = _konten_laden(ids), _archiv()
+    nf = _nachfolger_je_konto(konten, arch)
+    out = []
+    for p in rows:
+        z = _plan_kurz(p)
+        n = nf.get(str(p.get("master_account_id") or ""), (None, None))[0]
+        k = konten.get(str(p.get("master_account_id") or ""))
+        z["nachfolger"] = ("unbekannt" if k is None else n if n in ("nein", "unbekannt") else ("ja: " + n) if n else
+                           ("nicht nötig" if str(k.get("account_type") or "") not in KI_NACHFOLGER_NOETIG or not k.get("ziel_erreicht_at") else "nein"))
+        z["konto_status"] = _konto_status(k, arch.get(str(k.get("id")))) if k else None
+        out.append(z)
+    return out
 
 
 def prophos_plaene_heute(auftrag_id):
@@ -757,34 +873,51 @@ def _von_domain(von):
     return re.sub(r"[^A-Za-z0-9.-].*$", "", teil) or None
 
 
-def prophos_mails(auftrag_id, account_id=None, firma=None, seit=None):
-    """Firmen-Mails, die Prophos schon gelesen hat (Tabelle mails der IDs des Auftrags): {datum, von_domain, betreff (geschwärzt/maskiert), konto_erkannt
-    (…4)} — gefiltert nach Konto (Firma + Nummer) oder Firma, seit (ISO, Standard 14 Tage). NIE Text/HTML/Snippet/Anhänge."""
+KI_MAILS_SEITE = 40
+
+
+def prophos_mails(auftrag_id, account_id=None, firma=None, seit=None, seite=1):
+    """Firmen-Mails, die Prophos schon gelesen hat (Tabelle mails der IDs des Auftrags) → {mails: [{datum, von_domain, betreff (geschwärzt/maskiert),
+    konto_erkannt (…4)}], postfach: {verbunden: [IDs mit Postfach], ohne: [IDs ohne]}, gesamt, seite, weitere, hinweis}. Filter: Konto (account_id = UUID oder
+    id8 aus prophos_konten; Firma + Nummer), Firma, seit (ISO, Standard 30 Tage). NIE Text/HTML/Snippet/Anhänge.
+    KC3 (erster Lauf 22b49c8a): leer hieß vorher „keine Mails“ ODER „kein Postfach“ — jetzt steht es im hinweis."""
     _au, ids = _ki_scope(auftrag_id)
     nummer = None
     if account_id:
-        k = (_f("select")("accounts", {"select": "id,user_id,firm,external_id", "id": f"eq.{account_id}"}) or [None])[0]
-        if not k or str(k.get("user_id")) not in ids:
-            raise PermissionError("Konto gehört nicht zu diesem Auftrag/PC")
+        k = _konto_per_id(_konten_laden(ids), account_id)
+        if not k:
+            raise PermissionError("Konto gehört nicht zu diesem Auftrag/PC (oder id8 nicht eindeutig)")
         firma, nummer = firma or k.get("firm"), str(k.get("external_id") or "") or None
-    ab = seit or _iso(_jetzt() - timedelta(days=14))
+    verbunden = sorted({str(r.get("user_id")) for r in (_f("select")("mail_schluessel", {"select": "user_id", "user_id": _in(ids)}) or [])})
+    ohne = [i for i in ids if i not in verbunden]
+    ab = seit or _iso(_jetzt() - timedelta(days=30))
     rows = _f("select")("mails", {"select": "user_id,von,betreff,datum,snippet", "user_id": _in(ids), "datum": f"gte.{ab}", "order": "datum.desc",
-                                  "limit": "500"}) or []
-    f_l = [w for w in re.split(r"[^a-z0-9]+", str(firma or "").lower()) if len(w) >= 3 and w not in ("trading", "capital", "funded", "futures", "trader")]
-    out = []
+                                  "limit": "1000"}) or [] if verbunden else []
+    f_l = firma_woerter(firma)
+    alle = []
     for m in rows:
         roh = f"{m.get('betreff') or ''} {m.get('snippet') or ''}"
         if f_l and not any(w in (str(m.get("von") or "") + " " + str(m.get("betreff") or "")).lower() for w in f_l):
             continue
         k_nr = konto_im_text(m.get("betreff")) or konto_im_text(roh)
-        treffer = [k_nr] if k_nr else []
-        if nummer and nummer not in roh and not any(nummer.endswith(t[-6:]) for t in treffer):
+        if nummer and nummer not in roh and not (k_nr and nummer.endswith(k_nr[-6:])):
             continue
-        out.append({"datum": m.get("datum"), "von_domain": _von_domain(m.get("von")), "betreff": text_maskieren(m.get("betreff"))[:300],
-                    "konto_erkannt": nummer_kurz(treffer[0]) if treffer else None})
-        if len(out) >= KI_LESE_MAX:
-            break
-    return out
+        alle.append({"datum": str(m.get("datum") or "")[:16], "von_domain": _von_domain(m.get("von")), "betreff": text_maskieren(m.get("betreff"))[:160],
+                     "konto_erkannt": nummer_kurz(k_nr) if k_nr else None})
+    try:
+        seite = max(1, int(seite or 1))
+    except (TypeError, ValueError):
+        seite = 1
+    teil = alle[(seite - 1) * KI_MAILS_SEITE: seite * KI_MAILS_SEITE]
+    weitere = max(0, len(alle) - seite * KI_MAILS_SEITE)
+    if not verbunden:
+        hinweis = ("Für diese ID ist KEIN Postfach mit Prophos verbunden — es gibt keine gelesenen Mails. Ob ein Nachfolger da ist, lässt sich nur im "
+                   "Firmen-Dashboard prüfen (oder Finn verbindet das Postfach).")
+    elif not alle:
+        hinweis = f"Postfach verbunden, aber keine passende Mail seit {str(ab)[:10]}" + (" (Filter Firma/Konto)" if (firma or nummer) else "") + "."
+    else:
+        hinweis = f"gekürzt: {weitere} weitere — nächste Seite mit seite={seite + 1}" if weitere else "vollständig"
+    return {"mails": teil, "postfach": {"verbunden": verbunden, "ohne": ohne}, "gesamt": len(alle), "seite": seite, "weitere": weitere, "hinweis": hinweis}
 
 
 def prophos_fehlstarts(auftrag_id, seit=None):
