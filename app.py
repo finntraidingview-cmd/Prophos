@@ -24138,6 +24138,56 @@ def _ki_neustart_feld(pc_id, uid, frei):
     return {"neustart_erlaubt": bool(erlaubt), "neustart_grund": grund}
 
 
+def _ki_zonen_backend(pc_id):
+    """Zonen je PC im Backend (ki_einstellung.zonen_je_pc + browser_eigen). Nicht lesbar → nur browser_eigen (fail-closed)."""
+    try:
+        return ki_speicher.zonen_backend(ki_speicher.einstellung_norm(_ki_einstellung_roh()), pc_id)
+    except Exception:
+        return list(ki_speicher.KI_ZONE_STANDARD) if ki_speicher is not None else ["browser_eigen"]
+
+
+def admin_ki_zonen():
+    """POST {pc_id, zonen: [...]} → {ok, pc_id, zonen_backend}: Zonen dieses PCs im Backend setzen (browser_eigen ist immer offen und muss nicht genannt
+    werden). Nur Admin „Finn + Pascal“; jede Änderung als Protokoll-Eintrag {at, von, pc_id, alt, neu} in ki_einstellung.wert.zonen_protokoll (letzte 200).
+    GET → {ok, zonen_je_pc, zonen_protokoll, bekannt}."""
+    if request.method == "OPTIONS":
+        return "", 200
+    if ki_speicher is None:
+        return jsonify({"ok": False, "msg": "ki_speicher fehlt auf dem Server"}), 503
+    uid, err = _admin_voll()
+    if err:
+        return err
+    try:
+        roh = dict(_ki_einstellung_roh() or {})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
+    if request.method == "GET":
+        return jsonify({"ok": True, "zonen_je_pc": ki_speicher.einstellung_norm(roh)["zonen_je_pc"], "zonen_protokoll": (roh.get("zonen_protokoll") or [])[-50:],
+                        "bekannt": list(ki_speicher.KI_ZONEN)})
+    b = request.get_json(silent=True) or {}
+    pc = str(b.get("pc_id") or "").strip()
+    zl = b.get("zonen")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", pc) or not isinstance(zl, list) or not all(isinstance(z, str) for z in zl):
+        return jsonify({"ok": False, "msg": "pc_id und zonen (Liste) nötig"}), 400
+    unbekannt = [z for z in zl if z not in ki_speicher.KI_ZONEN]
+    if unbekannt:
+        return jsonify({"ok": False, "msg": f"unbekannte Zone(n): {', '.join(unbekannt)[:200]}", "bekannt": list(ki_speicher.KI_ZONEN)}), 400
+    zjp = dict(roh.get("zonen_je_pc") if isinstance(roh.get("zonen_je_pc"), dict) else {})
+    alt = list(zjp.get(pc) or [])
+    neu = [z for z in ki_speicher.KI_ZONEN if z in zl and z not in ki_speicher.KI_ZONE_STANDARD]
+    if neu:
+        zjp[pc] = neu
+    else:
+        zjp.pop(pc, None)
+    prot = (list(roh.get("zonen_protokoll") or []) + [{"at": datetime.now(timezone.utc).isoformat(), "von": str(uid or ""), "pc_id": pc, "alt": alt, "neu": neu}])[-200:]
+    try:
+        sb_update("ki_einstellung", {"id": "eq.1"}, {"wert": dict(roh, zonen_je_pc=zjp, zonen_protokoll=prot)})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht gespeichert ({type(e).__name__})"}), 502
+    _ki_frei_cache.clear()
+    return jsonify({"ok": True, "pc_id": pc, "zonen_backend": _ki_zonen_backend(pc)})
+
+
 def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt bleibt ohne app ausführbar (Selbsttest-Lader wie selftest_pc_backend)
     """POST {pc_id, helfer_version, bildschirm:{b,h}} → {frei, grund, frei_bis, schritt: {id, aktion} | null}. Sperre bei JEDEM Ruf; unfrei → offene Schritte
     verworfen, Auftrag wartet."""
@@ -24154,12 +24204,12 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
     frei, grund, bis = ki_pc_frei(pc, wer[0])
     if not frei:
         _ki_verwerfen(pc, grund)
-        return jsonify({"frei": False, "grund": grund, "frei_bis": bis, "schritt": None})
+        return jsonify({"frei": False, "grund": grund, "frei_bis": bis, "schritt": None, "zonen_backend": _ki_zonen_backend(pc)})
     rest = ki_speicher.fenster_rest_s(bis)
     if rest is not None and rest < KI_ABHOL_REST_S:   # Prüfer KB1: kurz vor dem nächsten Vorgang keinen Schritt mehr ausliefern (er bleibt liegen)
         return jsonify({"frei": True, "grund": f"Fenster schließt in {int(rest)} s — kein neuer Schritt", "frei_bis": bis, "schritt": None,
-                        "neustart_erlaubt": False, "neustart_grund": "Fenster schließt gleich"})
-    nf = _ki_neustart_feld(pc, wer[0], frei)
+                        "neustart_erlaubt": False, "neustart_grund": "Fenster schließt gleich", "zonen_backend": _ki_zonen_backend(pc)})
+    nf = dict(_ki_neustart_feld(pc, wer[0], frei), zonen_backend=_ki_zonen_backend(pc))
     try:
         laufend = sb_select("ki_auftraege", {"select": "id", "pc_id": f"eq.{pc}", "status": "eq.laeuft", "order": "erstellt_at.asc", "limit": "5"}) or []
         jetzt = datetime.now(timezone.utc)
@@ -24237,7 +24287,9 @@ def ki_helfer_melden():
            # zählt (sonst bleibt es beim Kopf gesperrt)
            "browser_erlaubt": b.get("browser_erlaubt") is True,
            # KB3 (Helfer 0.7.0): offene Zonen des PCs (nur lokal am PC gesetzt) + Namen der freigegebenen Programme — der Kopf bietet Werkzeuge danach an
-           "zonen": [str(z)[:20] for z in b.get("zonen") or [] if isinstance(z, str)][:12] if isinstance(b.get("zonen"), list) else None,
+           # Zonen je PC im Backend (02.12.2026): zonen_helfer = Meldung des Helfers (lokal), zonen = Schnitt mit zonen_backend — nur das sieht der Kopf
+           "zonen_helfer": [str(z)[:20] for z in b.get("zonen") or [] if isinstance(z, str)][:12] if isinstance(b.get("zonen"), list) else None,
+           "zonen": ki_speicher.zonen_schnitt(b.get("zonen") if isinstance(b.get("zonen"), list) else None, _ki_zonen_backend(pc)),
            "programme": [str(z)[:30] for z in b.get("programme") or [] if isinstance(z, str)][:30] if isinstance(b.get("programme"), list) else None,
            "programm_prozesse": [str(z)[:60] for z in b.get("programm_prozesse") or [] if isinstance(z, str)][:30] if isinstance(b.get("programm_prozesse"), list) else None,
            # KB3: Ergebnis einer Datei-Aktion/eines Programmstarts (eigenes Feld — „text“ ist der sichtbare Bildschirmtext für die Captcha-Prüfung)
@@ -61328,6 +61380,7 @@ def _ki_registrieren():
                                 ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
                                 ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC
                                 ("/admin/ki/impulse", admin_ki_impulse, ["GET", "OPTIONS"]),   # KC1: Trockenlauf der Impulse
+                                ("/admin/ki/zonen", admin_ki_zonen, ["GET", "POST", "OPTIONS"]),   # Zonen je PC im Backend (Admin, mit Protokoll)
                                 ("/admin/ki/wissen/<wid>/freigeben", admin_ki_wissen_freigeben, ["POST", "OPTIONS"]),
                                 ("/admin/ki/wissen/<wid>/verwerfen", admin_ki_wissen_verwerfen, ["POST", "OPTIONS"])):
         app.add_url_rule(regel, fn.__name__, fn, methods=methoden)

@@ -29,6 +29,24 @@ KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_
                            "quellen": [], "impuls_deckel": {"review": 10, "mail": 20, "fehlstart": 5, "payout": 10}, "impuls_deckel_gesamt": 20,
                            "wiedervorlage_h": 24}
 KI_QUELLEN = ("review", "mail", "fehlstart", "payout")
+# ZONEN je PC im Backend (Prüfer-Empfehlung 02.12.2026, Restlücke der lokalen Helfer-Config): offen ist nur, was die lokale Datei am PC UND die Admin-
+# Einstellung zonen_je_pc erlauben — weder eine lokale Manipulation noch das Backend allein öffnet etwas. browser_eigen ist immer offen (Standard).
+KI_ZONEN = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "shell_frei", "system", "installer")   # wie pc-helfer helfer_kern.ZONEN
+KI_ZONE_STANDARD = ("browser_eigen",)
+
+
+def zonen_backend(einst, pc_id):
+    """→ Liste der im Backend freigegebenen Zonen dieses PCs: browser_eigen + ki_einstellung.zonen_je_pc[pc_id] (nur bekannte)."""
+    z = ((einst or {}).get("zonen_je_pc") or {}).get(str(pc_id or ""), [])
+    return list(KI_ZONE_STANDARD) + [x for x in KI_ZONEN if x in z and x not in KI_ZONE_STANDARD]
+
+
+def zonen_schnitt(helfer, backend):
+    """→ Schnittmenge der vom Helfer gemeldeten offenen Zonen mit zonen_backend (Reihenfolge wie KI_ZONEN). Fehlt die Helfer-Liste → nur browser_eigen,
+    wenn das Backend es erlaubt (Standard)."""
+    h = {str(x).strip().lower() for x in helfer} if isinstance(helfer, (list, tuple)) else set(KI_ZONE_STANDARD)
+    b = set(backend or ())
+    return [x for x in KI_ZONEN if x in h and x in b]
 KI_SEK_GRENZEN = (30, 3600)
 KI_SCHRITT_FENSTER_S = 20       # KB1: ein Schritt beginnt nur, wenn das freie Fenster noch mindestens so lange offen ist (warten: + sekunden)
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
@@ -113,7 +131,12 @@ def einstellung_norm(roh):
             return min(hi, max(lo, int(r.get(k))))
         except (TypeError, ValueError):
             return KI_EINSTELLUNG_STANDARD[k]
+    zjp = {}
+    for pc, zl in ((r.get("zonen_je_pc") or {}).items() if isinstance(r.get("zonen_je_pc"), dict) else ()):
+        if isinstance(zl, list):
+            zjp[str(pc)] = [z for z in KI_ZONEN if z in zl]
     return dict({"an": r.get("an") is True, "pcs": pcs, "tagesdeckel_usd": d, "neustart_vorlauf_min": nv, "quellen": quellen, "impuls_deckel": deckel,
+                 "zonen_je_pc": zjp,
                  "impuls_deckel_gesamt": _int("impuls_deckel_gesamt", 0, 500), "wiedervorlage_h": _int("wiedervorlage_h", 1, 168)}, **sek)
 
 
@@ -381,6 +404,11 @@ def ki_schritt_anlegen(auftrag_id, aktion, begruendung="", zeitlimit_s=KI_SCHRIT
                 except Exception:
                     foto = None
             ok = erg.get("ok") is not False
+            try:   # Zonen-Schnitt: Helfer-Meldung ∩ Backend je PC (aktueller Stand); nicht lesbar → nur browser_eigen ∩ Helfer
+                zb = zonen_backend(ki_einstellung(), au.get("pc_id"))
+            except Exception:
+                zb = list(KI_ZONE_STANDARD)
+            erg = dict(erg, zonen=zonen_schnitt(erg.get("zonen_helfer", erg.get("zonen")), zb))
             return _antwort("ok" if ok else "fehler", sid, nr, erg, foto, "" if ok else str(erg.get("fehler") or erg.get("code") or "Helfer meldet Fehler"))
         if time.monotonic() >= ende:
             _f("update")("ki_schritte", {"id": f"eq.{sid}", "status": "in.(wartet_helfer,beim_helfer)"},

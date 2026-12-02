@@ -346,8 +346,10 @@ for wert, soll in ((True, True), ("true", False), (None, False)):
     t10.join(5)
     check(r10.status_code == 200 and erg10.get("browser_erlaubt") is soll and erg10.get("fenster_art") == "browser_fremd" and erg10.get("agent_fenster") is False
           and erg10.get("adresse") == "app.tradeify.co/dashboard", f"KA5: browser_erlaubt {wert!r} → beim Kopf {soll} (Route + ki_speicher)")
-    check(erg10.get("zonen") == ["browser_eigen", "programme"] and erg10.get("programme") == ["editor"] and erg10.get("programm_prozesse") == ["notepad.exe"],
-          "KB3: offene Zonen/Programme des Helfers kommen über Route + ki_speicher beim Kopf an")
+    # Zonen je PC im Backend (02.12.2026): ohne Backend-Freigabe sieht der Kopf nur browser_eigen — die Helfer-Meldung steht als zonen_helfer daneben
+    check(erg10.get("zonen") == ["browser_eigen"] and erg10.get("programme") == ["editor"] and erg10.get("programm_prozesse") == ["notepad.exe"]
+          and d10.get("zonen_backend") == ["browser_eigen"],
+          f"KB3 + Zonen je PC: Helfer meldet browser_eigen+programme, Backend leer → Kopf sieht nur browser_eigen ({erg10.get('zonen')})")
 # KB3: neue Aktionen programm_starten/datei — Form im Speicher
 check(K.aktion_pruefen({"typ": "programm_starten", "name": "Editor", "datei": "C:\\x\\a.txt"})[0] == {"typ": "programm_starten", "name": "editor", "datei": "C:\\x\\a.txt"}
       and K.aktion_pruefen({"typ": "datei", "op": "kopieren", "quelle": "a", "ziel": "b"})[0] == {"typ": "datei", "op": "kopieren", "quelle": "a", "ziel": "b"}
@@ -919,6 +921,33 @@ check("ki_impulse_tick()" in kl_ and "ki_impulse_tick" not in src_[src_.index("d
       "KC1: Impulse laufen im KI-Thread, nie im Planer-/Order-Takt")
 sqk_ = open(os.path.join(os.path.dirname(HIER), "sql", "2026-12-02_kc1_ki_impulse.sql"), encoding="utf-8").read()
 check("create unique index if not exists ki_auftraege_ein_anlass" in sqk_, "KC1: DB-Riegel je Anlass (idempotent)")
+
+# ══ Zonen je PC: lokale Datei ∩ Admin-Einstellung im Backend ══
+check(K.zonen_schnitt(["browser_eigen", "programme", "shell"], ["browser_eigen", "programme"]) == ["browser_eigen", "programme"]
+      and K.zonen_schnitt(["browser_eigen"], ["browser_eigen", "programme", "system"]) == ["browser_eigen"]
+      and K.zonen_schnitt(None, ["browser_eigen", "programme"]) == ["browser_eigen"] and K.zonen_schnitt(["programme"], ["browser_eigen"]) == [],
+      "Zonen: nur die Schnittmenge; lokale Liste allein oder Backend allein öffnet nichts")
+check(K.zonen_backend(K.einstellung_norm({}), "pc-finn01") == ["browser_eigen"]
+      and K.zonen_backend(K.einstellung_norm({"zonen_je_pc": {"pc-finn01": ["system", "kaputt", "programme"]}}), "pc-finn01") == ["browser_eigen", "programme", "system"]
+      and K.zonen_backend(K.einstellung_norm({"zonen_je_pc": {"pc-finn01": ["programme"]}}), "pc-mike02") == ["browser_eigen"],
+      "Zonen: Standard nur browser_eigen, unbekannte fallen weg, je PC getrennt")
+ADMIN["ja"] = False
+check(C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": ["programme"]}).status_code == 403 and C.get("/admin/ki/zonen").status_code == 403,
+      "Zonen-Tür nur Admin")
+ADMIN["ja"] = True
+check(C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": ["programme", "root"]}).status_code == 400, "Zonen-Tür: unbekannte Zone → 400")
+zr_ = C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": ["programme", "dateien"]}).get_json()
+w_ = DB["ki_einstellung"][0]["wert"]
+check(zr_["ok"] and zr_["zonen_backend"] == ["browser_eigen", "programme", "dateien"] and w_["zonen_je_pc"]["pc-finn01"] == ["programme", "dateien"]
+      and w_["zonen_protokoll"][-1]["von"] == "admin" and w_["zonen_protokoll"][-1]["neu"] == ["programme", "dateien"] and w_["zonen_protokoll"][-1]["alt"] == []
+      and w_.get("an") is True, "Zonen-Tür setzt je PC, Protokoll wer/wann/was, übrige Einstellung bleibt")
+st_, d_ = abholen()
+check(d_.get("zonen_backend") == ["browser_eigen", "programme", "dateien"], f"abholen liefert zonen_backend ({d_.get('zonen_backend')})")
+gz_ = C.get("/admin/ki/zonen").get_json()
+check(gz_["ok"] and gz_["zonen_je_pc"]["pc-finn01"] == ["programme", "dateien"] and len(gz_["zonen_protokoll"]) >= 1, "Zonen-Tür GET zeigt Stand und Protokoll")
+C.post("/admin/ki/zonen", json={"pc_id": "pc-finn01", "zonen": []})
+check("pc-finn01" not in DB["ki_einstellung"][0]["wert"]["zonen_je_pc"] and len(DB["ki_einstellung"][0]["wert"]["zonen_protokoll"]) == 2,
+      "Zonen-Tür: leere Liste = zurück auf nur browser_eigen, wieder protokolliert")
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)
