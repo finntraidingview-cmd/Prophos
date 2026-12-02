@@ -412,6 +412,8 @@ def fokus_art():
             el = _UIA["obj"].GetFocusedElement()
             name = " ".join(str(x or "") for x in (el.CurrentName, el.CurrentAutomationId, el.CurrentHelpText)).lower()
             art = _UIA_TYPEN.get(int(el.CurrentControlType), "")
+            if art in ("edit", "combobox") and _ADRESSLEISTE.search(str(el.CurrentName or "")):   # Prüfer-Auflage SOLL 2: Adressleiste des Browsers
+                return "adressleiste"
             if art in ("edit", "combobox", "document", ""):
                 for kurz, woerter in _FOKUS_HINWEIS:
                     if any(w in name for w in woerter):

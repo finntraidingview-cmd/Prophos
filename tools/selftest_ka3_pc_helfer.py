@@ -266,11 +266,11 @@ def t_pruefen():
           and tg("alt+shift+tab") and tg("alt+esc") and tg("alt+space") and tg("ctrl+shift+enter") and tg("ctrl+alt+t"),
           "KA3e: Alt+F4, Strg+Alt+Entf, Task-Manager, Startmenü, Alt+Tab-Ketten, Fenstermenü, Als-Admin gesperrt")
     check(tg("f1") and tg("F12") and tg("f2") and tg("f11") and not tg("f5"), "KA3e: Funktionstasten gesperrt außer F5")
-    check(not tg("Return") and not tg("ctrl+l") and not tg("Page_Down") and not tg("BackSpace") and not tg("Escape") and not tg("ctrl+a"),
+    check(not tg("Return") and not tg("Page_Down") and not tg("BackSpace") and not tg("Escape") and not tg("ctrl+a"),
           "KA3e: Schreibweise des Kopfs (Return, Page_Down, BackSpace …) verstanden und frei")
     check(K.tasten_folge("ctrl+a Delete") == ["ctrl+a", "Delete"] and K.tasten_folge(["ctrl", "l"]) == ["ctrl+l"],
           "Abgleich ki_speicher: tasten als Folge (Text) oder Liste (eine Kombination)")
-    check(not ok({"typ": "taste", "tasten": "ctrl+a super+r"}) and ok({"typ": "taste", "tasten": ["ctrl", "l"], "menge": 3})
+    check(not ok({"typ": "taste", "tasten": "ctrl+a super+r"}) and ok({"typ": "taste", "tasten": ["ctrl", "a"], "menge": 3})
           and not ok({"typ": "taste", "tasten": "Tab", "menge": 21}), "Abgleich: gesperrte Taste in einer Folge → ganze Aktion verweigert; menge 1–20")
     check(ok({"typ": "scrollen", "menge": -3}) and ok({"typ": "scrollen", "menge": 2}, None), "Abgleich: scrollen ohne x/y (an der Mausposition) erlaubt")
     std = {"erlaubte_aktionen": K.STANDARD_ERLAUBT}
@@ -646,14 +646,14 @@ def t_protokoll():
         att.stoppen()
 
         # (Abgleich) Taste als Liste + menge, scrollen ohne x/y, pc_id in melden
-        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "taste", "tasten": ["ctrl", "l"], "menge": 2}},
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "taste", "tasten": ["ctrl", "a"], "menge": 2}},
                                         {"aktion": {"typ": "scrollen", "menge": -2}}])
         port = att.starten()
         h, io, log = helfer_bauen(att, port, ordner)
         h.lauf(max_takte=3)
         tasten = [e for e in io.ereignisse if e[0] == "taste"]
-        check(att.meldungen[1]["ok"] and tasten == [("taste", 0x11, True), ("taste", 0x4C, True), ("taste", 0x4C, False), ("taste", 0x11, False)] * 2,
-              "Abgleich: tasten [\"ctrl\",\"l\"] mit menge 2 → zweimal Strg+L")
+        check(att.meldungen[1]["ok"] and tasten == [("taste", 0x11, True), ("taste", 0x41, True), ("taste", 0x41, False), ("taste", 0x11, False)] * 2,
+              "Abgleich: tasten [\"ctrl\",\"a\"] mit menge 2 → zweimal Strg+A")
         check(att.meldungen[2]["ok"] and [e for e in io.ereignisse if e[0] == "rad"] == [("rad", -1), ("rad", -1)]
               and not [e for e in io.ereignisse if e[0] == "maus"], "Abgleich: scrollen ohne x/y → an der Mausposition, Maus nicht bewegt")
         check(all(m.get("pc_id") == "pc-test01" for m in att.meldungen), "Abgleich: melden schickt pc_id mit (Backend nimmt sonst den PC des Schlüssels)")
@@ -1197,6 +1197,45 @@ def t_kb3_zone1_haerte():
         shutil.rmtree(draussen, ignore_errors=True)
 
 
+def t_kb3_aufl1():
+    """Prüfer-Auflagen zu a461e195 (Helfer): SOLL 2 Fokus Adressleiste / Tasten · KANN Programmpfad, makedirs erst nach Prüfung."""
+    import ntpath
+    ok_, code, _ = K.passwort_entscheid(False, "adressleiste", {"typ": "tippen", "text": "127.0.0.1:8770"})
+    check(not ok_ and code == "domain_nicht_erlaubt", "SOLL 2: Fokus in der Adressleiste → Tippen verweigert (domain_nicht_erlaubt)")
+    for k_ in ("ctrl+l", "alt+d", "ctrl+k", "ctrl+e", "ctrl+t", "ctrl+n", "f6"):
+        check(bool(K.taste_sperrgrund(k_, K.GESPERRTE_TASTEN_FEST)), f"SOLL 2 / Bing: {k_} gesperrt")
+    pr = K.programme_lesen({"np": r"D:\Tools\notepad.exe", "np2": r"C:\Users\fp\notepad.exe", "sum": r"C:\Program Files\SumatraPDF\SumatraPDF.exe",
+                            "sum86": r"C:\Program Files (x86)\SumatraPDF\SumatraPDF.exe"})
+    check(sorted(pr) == ["editor", "sum", "sum86"], f"KANN: Programme nur aus Windows-/Programme-Ordner, umbenannte .exe anderswo nie ({sorted(pr)})")
+    ordner = tempfile.mkdtemp(prefix="kb3a-")
+    try:
+        with open(os.path.join(ordner, "ki_helfer_config.json"), "w", encoding="utf-8") as f:
+            json.dump({"zonen": {"tippen": True}}, f)
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "127.0.0.1:8770", "kein_passwortfeld": True}}])
+        port = att.starten()
+        h, io, log = helfer_bauen(att, port, ordner)
+        io.fokus = "adressleiste"
+        h.lauf(max_takte=2)
+        check(att.meldungen[1]["code"] == "domain_nicht_erlaubt" and not [e for e in io.ereignisse if e[0] == "zeichen"],
+              "SOLL 2 (Probe-Fall): „127.0.0.1:8770“ in die Adressleiste → kein Zeichen getippt")
+        att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+    w = os.path.realpath(tempfile.mkdtemp(prefix="kb3m-"))
+    draussen = os.path.realpath(tempfile.mkdtemp(prefix="kb3n-"))
+    try:
+        os.symlink(draussen, os.path.join(w, "link"))
+        try:
+            KH.datei_ausfuehren({"op": "ordner_anlegen", "ziel": os.path.join(w, "link", "neu", "tief")}, (w,))
+            ok_ = False
+        except KH.Abbruch:
+            ok_ = True
+        check(ok_ and not os.path.exists(os.path.join(draussen, "neu")), "KANN: ordner_anlegen hinter einem Link legt draußen nichts an (Prüfung vor makedirs)")
+    finally:
+        shutil.rmtree(w, ignore_errors=True)
+        shutil.rmtree(draussen, ignore_errors=True)
+
+
 if __name__ == "__main__":
     t_bahn()
     t_skalierung()
@@ -1207,6 +1246,7 @@ if __name__ == "__main__":
     t_ka5c_default()
     t_kb3_zone1()
     t_kb3_zone1_haerte()
+    t_kb3_aufl1()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

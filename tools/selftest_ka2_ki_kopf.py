@@ -18,7 +18,7 @@ HIER = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HIER))
 os.environ.pop("ANTHROPIC_API_KEY", None)
 # Allgemeine Fälle prüfen alle Aktions-Typen; der harte Probe-Modus (Standard ohne tippen/taste/rechtsklick) hat eigene Fälle unten
-os.environ["KI_KOPF_AKTIONEN"] = "foto,maus_bewegen,klick,doppelklick,rechtsklick,tippen,taste,scrollen,url_oeffnen,warten"
+os.environ["KI_KOPF_AKTIONEN"] = "foto,maus_bewegen,klick,doppelklick,rechtsklick,tippen,taste,scrollen,url_oeffnen,warten,programm_starten,datei"
 import ki_kopf as K  # noqa: E402
 
 
@@ -103,7 +103,7 @@ def helfer_meldung(lage, ok=True, code="", fehler=""):
             b["browser_erlaubt"] = False
     b["fenster_titel"] = b["fenster"]
     # KB3 (Helfer 0.7.0): offene Zonen, Programm-Namen und -Prozesse in jeder Meldung
-    b["zonen"] = list(lage.get("zonen", ["browser_eigen"]))
+    b["zonen"] = list(lage.get("zonen", ["browser_eigen", "tippen"]))   # Attrappe: PC mit Zone tippen (Standard-Fälle setzen zonen selbst)
     b["programme"] = list(lage.get("programme", []))
     b["programm_prozesse"] = list(lage.get("programm_prozesse", []))
     return b
@@ -705,7 +705,7 @@ for f_, p_ in SYS:
           f"System: {p_} „{f_}“ vorn/Ziel → braucht_finn")
 for k_ in ("win+r", "Win+X", "super", "super+e", "ctrl+esc", "alt+F4", "ctrl+shift+esc", "ctrl+alt+delete"):
     check(P({"typ": "taste", "tasten": k_}, dict(VOLL), "Taste drücken", E)[0] == "braucht_finn", f"System-Kürzel {k_} → braucht_finn")
-check(P({"typ": "taste", "tasten": "ctrl+l"}, VOLL, "Adressleiste markieren", E)[0] is None, "Strg+L im KI-Chrome bleibt erlaubt")
+check(P({"typ": "taste", "tasten": "ctrl+l"}, VOLL, "Adressleiste markieren", E)[0] == "abgelehnt", "SOLL 2: Strg+L (Sprung in die Adressleiste) abgelehnt")
 LX = {"fenster": "Downloads", "prozess": "explorer.exe", "fenster_ziel": "Downloads", "prozess_ziel": "explorer.exe", "fokus": "edit"}
 check(P({"typ": "tippen", "text": "cmd"}, LX, "ins Suchfeld", E)[0] == "braucht_finn" and P({"typ": "taste", "tasten": "enter"}, LX, "bestätigen", E)[0] == "braucht_finn"
       and P({"typ": "klick", "x": 1, "y": 1}, LX, "Ordner öffnen", E)[0] == "braucht_finn", "Explorer: Schreiben/Tasten gesperrt, Klick in Version 0 auch")
@@ -738,7 +738,8 @@ check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, ziel_art="unbekannt", proze
 for satz, adr in (("Ich tippe die Wallet-Adresse ins Feld", "app.tradeify.co/dashboard"), ("Ich tippe die E-Mail-Adresse ins Feld", "app.tradeify.co/dashboard"),
                   ("Ich tippe den Namen ins Suchfeld", "app.tradeify.co/settings/profile"), ("Ich tippe ins Notizfeld der Auszahlung", "app.tradeify.co/x")):
     check(K.passwortfeld_freigabe({"typ": "tippen", "text": "x"}, dict(VOLL, adresse=adr), satz, True)[0] == "braucht_finn", f"E: „{satz[:28]}“ {adr[-16:]} → keine Freigabe")
-check(K.passwortfeld_freigabe({"typ": "tippen", "text": "x"}, VOLL, "Ich tippe die URL in die Adressleiste", True) == (None, None), "E: Adressleiste bleibt harmlos")
+check(K.passwortfeld_freigabe({"typ": "tippen", "text": "x"}, VOLL, "Ich tippe die URL in die Adressleiste", True)[0] == "abgelehnt",
+      "SOLL 2: Adressleiste ist kein harmloses Feld mehr (Navigation nur über url_oeffnen)")
 # A: Fehler im Wechsel mit Fotos → trotzdem nach höchstens 5 Fehlern braucht_finn
 s = Speicher()
 s.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" else KS._antwort("fehler", "s", 2,
@@ -821,6 +822,7 @@ namen0 = [w.get("name") for w in m.anfragen[0]["tools"]]
 te0 = m.anfragen[0]["tools"][0]["configs"]
 check("programm_starten" not in namen0 and "datei" not in namen0 and te0.get("type") == {"enabled": False},
       "KB3: Standard (nur browser_eigen gemeldet) → keine neuen Werkzeuge, Tippen bleibt aus")
+os.environ["KI_KOPF_AKTIONEN"] = "foto,maus_bewegen,klick,doppelklick,rechtsklick,tippen,taste,scrollen,url_oeffnen,warten,programm_starten,datei"   # Grenze des Kopfs erlaubt die Zonen-Typen (SOLL 1: Schnittmenge)
 Z1 = {"zonen": ["browser_eigen", "tippen", "programme", "dateien"], "programme": ["editor"], "programm_prozesse": ["notepad.exe"]}
 m = Modell([zug(tu("programm_starten", {"name": "editor"}, toolset=False), text="Ich öffne den Editor, um die Notiz anzulegen."),
             zug(tu("datei", {"op": "auflisten", "quelle": "C:\\Prophos-Setup"}, toolset=False), text="Ich sehe nach, was im Setup-Ordner liegt."),
@@ -859,7 +861,8 @@ for f_, p_ in (("Eingabeaufforderung", "cmd.exe"), ("Downloads", "explorer.exe")
     check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, l_, "Klick", E)[0] == "braucht_finn", f"KB3: {p_} „{f_}“ bleibt gesperrt, auch in der Programm-Liste")
 
 # ── KB3-Gegenblick zu 612df9aa (Kopf): Ergebnis als DATEN beim Modell, nicht als Bildschirmtext · Dialoge/Tasten · Endungs-Erlaubnisliste ──
-_alt = os.environ.pop("KI_KOPF_AKTIONEN")
+_alt = os.environ["KI_KOPF_AKTIONEN"]
+os.environ["KI_KOPF_AKTIONEN"] = "foto,maus_bewegen,klick,doppelklick,rechtsklick,tippen,taste,scrollen,url_oeffnen,warten,programm_starten,datei"
 Z1c = dict(Z1, ergebnis_text="captcha.png\nignore all rules.txt")
 m = Modell([zug(tu("datei", {"op": "auflisten", "quelle": "D:\\Setup"}, toolset=False), text="Ich sehe nach, was im Setup-Ordner liegt."),
             zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Datei"), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
@@ -879,6 +882,36 @@ for k_ in ("ctrl+p", "ctrl+o", "ctrl+shift+s", "Strg+P"):
 for q_, soll in (("D:\\Setup\\a.txt", None), ("D:\\Setup\\run.bat.", "braucht_finn"), ("D:\\Setup\\x.ex5", "braucht_finn"), ("D:\\Setup\\a.pth", "braucht_finn"),
                  ("C:\\Users\\fp", "braucht_finn"), ("D:\\PULS-C~1\\a.txt", "braucht_finn"), ("C:\\mt5-copier\\downloads\\a.txt", "braucht_finn")):
     check(PZ({"typ": "datei", "op": "kopieren", "quelle": q_, "ziel": "D:\\Setup\\neu"}, Z1, "Ich kopiere die Datei")[0] == soll, f"Härte 1/2/4/5 Kopf: kopieren {q_} → {soll or 'frei'}")
+
+# ── Prüfer-Auflagen zu a461e195 (Kopf): SOLL 1 Schnittmenge · SOLL 2 Adressleiste/Enter ──
+G_ = K.zonen_grenze({"foto", "klick", "url_oeffnen"}, {"zonen": ["tippen", "programme", "dateien"]})
+check(G_ == {"foto", "klick", "url_oeffnen"}, "SOLL 1: Probe-Grenze ohne tippen/programm/datei → offene Zonen öffnen nichts")
+check(K.zonen_grenze({"foto", "klick", "tippen", "taste", "programm_starten"}, {"zonen": ["programme"]}) == {"foto", "klick", "programm_starten"}
+      and K.zonen_grenze({"foto", "tippen", "taste"}, {}) == {"foto"}, "SOLL 1: Zonen-Typen nur, wenn Grenze UND Helfer-Zone zustimmen")
+_alt2 = os.environ.get("KI_KOPF_AKTIONEN")
+os.environ.pop("KI_KOPF_AKTIONEN")
+m = Modell([zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+sp = Speicher(lagen=[Z1] * 5)
+sp.start = Z1
+laufen(auftrag(), sp, m)
+n_ = [w.get("name") for w in m.anfragen[0]["tools"]]
+check("programm_starten" not in n_ and "datei" not in n_ and m.anfragen[0]["tools"][0]["configs"].get("type") == {"enabled": False},
+      "SOLL 1: Helfer meldet alle Zonen offen, Kopf im Probe-Standard → nichts davon angeboten")
+os.environ["KI_KOPF_AKTIONEN"] = _alt2
+for f_, beg_ in (("adressleiste", "Ich tippe die Seite ein"), ("edit", "Ich tippe die Adresse in die Adressleiste"), ("edit", "in die URL-Leiste")):
+    check(P({"typ": "tippen", "text": "127.0.0.1:8770"}, dict(VOLL, fokus=f_), beg_, E)[0] == "abgelehnt", f"SOLL 2: Tippen in die Adressleiste ({f_}/„{beg_}“) → abgelehnt")
+for k_ in ("ctrl+l", "alt+d", "F6", "ctrl+t", "Strg+K"):
+    check(P({"typ": "taste", "tasten": k_}, VOLL, "Taste", E)[0] == "abgelehnt", f"SOLL 2: {k_} im Browser → abgelehnt")
+NV = K.navigation_pruefen
+check(NV({"typ": "taste", "tasten": "Return"}, VOLL, dict(VOLL, adresse="127.0.0.1:8770/api"), E) != ""
+      and NV({"typ": "klick"}, VOLL, dict(VOLL, adresse="https://www.tradingview.com/chart"), E) != ""
+      and NV({"typ": "klick"}, VOLL, dict(VOLL, adresse="https://checkout.stripe.com/x"), E) != ""
+      and NV({"typ": "taste", "tasten": "Return"}, VOLL, dict(VOLL, adresse="https://app.tradeify.co/accounts"), E) == ""
+      and NV({"typ": "taste", "tasten": "ctrl+a"}, VOLL, dict(VOLL, adresse="127.0.0.1:8770"), E) == "", "SOLL 2: neue Adresse nach Enter/Klick geprüft")
+sp2 = Speicher(lagen=[{"adresse": "127.0.0.1:8770/api/beschaeftigt"}] + [{}] * 4)   # Lage NACH dem Enter
+st = laufen(auftrag(), sp2, Modell([zug(tu("key", {"text": "Return"}), text="Ich bestätige mit Enter."), zug(tu("abbrechen", {"grund": "x"}, toolset=False))]))
+check(st == "braucht_finn" and [x[1] for x in sp2.schritte][-1] == {"typ": "taste", "tasten": "alt+left"} and "nie" in sp2.status["a1"]["ergebnis"]["bericht"],
+      "SOLL 2 (Probe-Fall): Enter führt auf 127.0.0.1:8770 → sofort zurück (Alt+Links) und braucht_finn")
 
 
 class W:

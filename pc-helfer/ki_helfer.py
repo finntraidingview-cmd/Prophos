@@ -180,6 +180,18 @@ def _echt_pruefen(pfad, wurzeln, nie, muss_da_sein=False):
     return echt
 
 
+def _naechster_echt(pfad, wurzeln, nie):
+    """Prüfer-KANN (a461e195): vor makedirs den nächsten VORHANDENEN übergeordneten Ordner am echten Pfad prüfen — eine Junction mitten im Weg
+    darf nicht erst Ordner außerhalb der Wurzel anlegen."""
+    p = os.path.abspath(pfad)
+    while not os.path.exists(p):
+        obere = os.path.dirname(p)
+        if obere == p:
+            raise Abbruch("aktion_ungueltig", "kein vorhandener Ordner im Weg")
+        p = obere
+    _echt_pruefen(p, wurzeln, nie, True)
+
+
 def datei_ausfuehren(aktion, wurzeln, nie=()):
     """KB3 Zone dateien (nach helfer_kern.datei_pruefen): Datei-Aktion ausführen → kurzer Ergebnistext. Jeder Pfad zusätzlich über den echten Pfad
     geprüft (_echt_pruefen). kopieren nur einzelne Dateien mit harmloser Endung, exklusiv angelegt (nie überschreiben, kein Rennen); entpacken je
@@ -197,9 +209,7 @@ def datei_ausfuehren(aktion, wurzeln, nie=()):
         namen = sorted(os.listdir(q))[:200]
         return "\n".join(n + ("/" if os.path.isdir(os.path.join(q, n)) else "") for n in namen) or "(leer)"
     if op == "ordner_anlegen":
-        obere = os.path.dirname(os.path.abspath(z))
-        if os.path.exists(obere):
-            _echt_pruefen(obere, wurzeln, nie, True)
+        _naechster_echt(z, wurzeln, nie)   # Prüfer-KANN: erst den nächsten vorhandenen Ordner prüfen, dann anlegen
         os.makedirs(z, exist_ok=True)
         _echt_pruefen(z, wurzeln, nie, True)
         return f"Ordner da: {os.path.basename(z)}"
@@ -229,6 +239,7 @@ def datei_ausfuehren(aktion, wurzeln, nie=()):
                 raise Abbruch("aktion_ungueltig", "datei entpacken: zu groß (> 2000 Einträge / 500 MB)")
             if any((i.external_attr >> 16) & 0o170000 == 0o120000 for i in infos):
                 raise Abbruch("aktion_ungueltig", "datei entpacken: Zip enthält Links — nie")
+            _naechster_echt(z, wurzeln, nie)
             os.makedirs(z, exist_ok=True)
             _echt_pruefen(z, wurzeln, nie, True)
             n_ = 0
@@ -236,9 +247,11 @@ def datei_ausfuehren(aktion, wurzeln, nie=()):
                 teile = [t_ for t_ in i.filename.replace("\\", "/").split("/") if t_]
                 ziel = os.path.join(z, *teile)
                 if i.filename.endswith("/"):
+                    _naechster_echt(ziel, wurzeln, nie)
                     os.makedirs(ziel, exist_ok=True)
                     _echt_pruefen(ziel, wurzeln, nie, True)
                     continue
+                _naechster_echt(os.path.dirname(ziel), wurzeln, nie)
                 os.makedirs(os.path.dirname(ziel), exist_ok=True)
                 _echt_pruefen(os.path.dirname(ziel), wurzeln, nie, True)
                 try:

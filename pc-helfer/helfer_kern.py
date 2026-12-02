@@ -14,7 +14,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -96,7 +96,10 @@ GESPERRTE_TASTEN_FEST = ("f9", "shift+b", "shift+s", "alt+b", "alt+s", "ctrl+b",
                          "alt+f4", "ctrl+f4", "alt+tab", "alt+shift+tab", "ctrl+alt+tab", "alt+esc", "ctrl+esc", "ctrl+shift+esc", "alt+space",
                          "ctrl+shift+enter",
                          # KB3-Gegenblick 3: Drucken/Öffnen/Speichern unter öffnen Shell-Datei-Dialoge (Adresszeile = Befehl) — nie per Taste
-                         "ctrl+p", "ctrl+o", "ctrl+shift+s", "ctrl+shift+p")
+                         "ctrl+p", "ctrl+o", "ctrl+shift+s", "ctrl+shift+p",
+                         # Prüfer-Auflage SOLL 2 (a461e195): nie per Taste in die Adressleiste/einen neuen Tab (Navigation nur über url_oeffnen);
+                         # Strg+E = Bing-Suche im Win11-Editor (öffnet Edge)
+                         "ctrl+l", "alt+d", "ctrl+k", "ctrl+e", "ctrl+t", "ctrl+n", "ctrl+shift+n")
 ERLAUBTE_F_TASTEN = ("f5",)            # KA3e: Funktionstasten starten Programme/Hilfe/Entwicklerwerkzeuge — nur Neu laden bleibt
 
 VK = {
@@ -690,6 +693,9 @@ def programme_lesen(roh):
             continue
         if os_basis(p_) not in PROGRAMME_FREIGEBBAR:
             continue
+        # Prüfer-KANN (a461e195): nicht nur am Namen — nur aus dem Windows- bzw. Programme-Ordner (eine umbenannte .exe anderswo zählt nicht)
+        if not re.match(r"^[a-z]:\\(windows\\|program files\\|program files \(x86\)\\)", ntpath.normcase(ntpath.normpath(p_))):
+            continue
         aus[n_] = p_
     return aus
 
@@ -1067,12 +1073,17 @@ def taste_schreibt(aktion):
     return len(haupt) == 1 or haupt == "space"
 
 
+FOKUS_ADRESSLEISTE = ("adressleiste",)
+
+
 def passwort_entscheid(passwortfeld, fokus, aktion):
     """REIN RECHNEND (W1, fail-closed): darf in das fokussierte Feld geschrieben werden?
       · Passwort-/Code-/Kartenfeld (UI Automation oder Name des Felds) → nie
       · nicht erkennbar (None, z. B. Chrome ohne UI Automation) → nur, wenn der Kopf den Schritt ausdrücklich mit kein_passwortfeld: true
         markiert (er sieht das Foto und sagt damit: kein Passwortfeld sichtbar)
       · erkennbar kein Passwortfeld → ja. → (ok, code, grund)"""
+    if str(fokus or "").lower() in FOKUS_ADRESSLEISTE:   # Prüfer-Auflage SOLL 2: getippte Adresse + Enter umginge die Domain-Prüfung
+        return False, "domain_nicht_erlaubt", "Fokus in der Adressleiste — Adressen nur über url_oeffnen (Domain-Prüfung), nie getippt"
     if passwortfeld is True or str(fokus or "").lower() in GEHEIM_FOKUS:
         return False, "passwort", "Passwort-/Code-/Kartenfeld hat den Fokus — Version 0 schreibt dort nicht"
     if passwortfeld is None:

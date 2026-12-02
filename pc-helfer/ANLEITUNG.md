@@ -127,6 +127,8 @@ Liegt die Datei auf dem Schreibtisch, startet der Helfer auch nicht wieder, bis 
   - `zonen` (ab 0.7.0) schaltet ganze Bereiche frei, **nur hier in der Datei am PC**. Prophos kann das nicht aus der Ferne. Fehlt der Eintrag oder ist die Datei kaputt, gilt der enge Standard.
     Beispiel: `{"zonen": {"tippen": true, "programme": true, "dateien": true}, "datei_wurzeln": ["C:\\Prophos-Setup"]}`
     - `tippen`: Text und Tasten in erlaubten Fenstern (z. B. im Editor). Passwort-, Code- und Kartenfelder bleiben immer zu.
+      In die Adressleiste des Browsers wird nie getippt, und Strg+L, Alt+D, F6, Strg+T/N/K/E sind gesperrt. Seiten öffnet die KI nur über „Adresse öffnen“ (mit Domain-Prüfung).
+      Die Zonen wirken nur, wenn auch Prophos (Kopf) die Aktion erlaubt. Der Kopf kann also enger sein als der PC.
     - `programme`: Programme starten. Ohne eigene Liste nur der Editor. Zusätzlich möglich sind nur Paint und SumatraPDF, mit vollem Pfad:
       `"programme": {"pdf": "C:\\Program Files\\SumatraPDF\\SumatraPDF.exe"}`. Alles andere (Konsolen, Explorer, Office, Notepad++, Browser, MT5, Installer) nie.
       Drucken, Öffnen und „Speichern unter“ sind gesperrt (Tasten und Dialoge), weil diese Dialoge Befehle ausführen können.
