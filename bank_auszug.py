@@ -739,7 +739,8 @@ def _stand_fortschreiben(auszug_id=None, a=None, schreiben=True):
 PAYOUT_SUCH_TOL = 0.07          # Vorschlag
 PAYOUT_AUTO_TOL = 0.03          # Prüfer-Stopp 02.12.2026: automatisch bei gleicher Währung/Originalbetrag nur ≤ 3 % (Mike 2.271 → 2.250 = 0,9 %)
 PAYOUT_AUTO_TOL_KURS = 0.07     # … über den Tageskurs umgerechnet ≤ 7 %
-PAYOUT_DIENSTE = ("rise", "deel", "wise")   # echte Auszahlungsdienste — Kauf-Prozessoren (stripe/paypal/checkout …) machen nur Vorschläge
+PAYOUT_DIENSTE = ("rise", "deel")   # echte Auszahlungsdienste — Kauf-Prozessoren (stripe/paypal/checkout …) machen nur Vorschläge
+PAYOUT_NUR_VORSCHLAG = ("wise",)    # Prüfer 02.12.2026: Wise ist für viele ein normales Konto („Wise“ steht in jeder Wise-Überweisung) → nur Vorschlag
 PAYOUT_SUCH_TAGE = 21
 PAYOUT_SUCH_STATUS = ("pending", "approved", "received")
 
@@ -757,7 +758,7 @@ def text_art(text, firma):
     wort = lambda p: re.search(r"(?<![a-z0-9])" + re.escape(p) + r"(?![a-z0-9])", t)
     if any(wort(p) for p in PAYOUT_DIENSTE):
         return "dienst"
-    return "prozessor" if any(wort(p) for p in PROZESSOREN) else None
+    return "prozessor" if any(wort(p) for p in PROZESSOREN + PAYOUT_NUR_VORSCHLAG) else None
 
 
 def _betrag_passt(z, p, fx, tol=PAYOUT_SUCH_TOL):
@@ -994,11 +995,13 @@ def _abgedeckt(spannen, von, bis):
     return v > b
 
 
-def payout_fehlt_liste(payouts, wege, spannen_je_uid, kandidaten_je_pid, konto_uids, heute, tage=PAYOUT_FEHLT_TAGE):
+def payout_fehlt_liste(payouts, wege, spannen_je_zm, kandidaten_je_pid, eingang_je_uid, heute, tage=PAYOUT_FEHLT_TAGE):
     """REIN RECHNEND (Selbsttest), FI7 Stufe 4. payouts = pending_payouts (user_id, account_firm, amount, currency, status, requested_at,
-    received_at, bank_angekommen_at), spannen_je_uid = {uid: [(von, bis)]} gelesener Auszüge, kandidaten_je_pid = {pid: [treffer]} aus
-    payout_suche, konto_uids = IDs mit Konto-Zahlungsmittel. → [{id, user_id, firma, konto, betrag, waehrung, status, angefragt_am,
-    erhalten_am, tage, ampel: fehlt|vorschlag|auszug_fehlt|kein_konto, aktuell_bis, vorschlaege}] — rot zuerst, dann älteste."""
+    received_at, bank_angekommen_at), spannen_je_zm = {zahlungsmittel_id: [(von, bis)]} gelesener Auszüge, kandidaten_je_pid = {pid: [treffer]}
+    aus payout_suche, eingang_je_uid = {uid: [{zahlungsmittel_id, name}]} — die in Frage kommenden Konto-Zahlungsmittel (markierter
+    Payout-Eingang, sonst alle aktiven). Prüfer 02.12.2026: abgedeckt erst, wenn JEDES davon den Zeitraum Anfrage … +N lückenlos hat.
+    → [{id, user_id, firma, konto, betrag, waehrung, status, angefragt_am, erhalten_am, tage, ampel: fehlt|vorschlag|auszug_fehlt|kein_konto,
+    aktuell_bis, konten [{zahlungsmittel_id, name, aktuell_bis, abgedeckt}], auszug_fehlt_fuer [{zahlungsmittel_id, name}], vorschlaege}]."""
     h = _tag(str(heute)[:10])
     rang = {"fehlt": 0, "vorschlag": 1, "auszug_fehlt": 2, "kein_konto": 3}
     out = []
@@ -1013,26 +1016,47 @@ def payout_fehlt_liste(payouts, wege, spannen_je_uid, kandidaten_je_pid, konto_u
         if alt < tage:
             continue
         uid = str(p.get("user_id") or "")
-        sp = (spannen_je_uid or {}).get(uid) or []
+        bis_n = (_tag(an) + timedelta(days=tage)).isoformat()
+        konten = []
+        for e in (eingang_je_uid or {}).get(uid) or []:
+            sp = (spannen_je_zm or {}).get(str(e["zahlungsmittel_id"])) or []
+            konten.append({"zahlungsmittel_id": str(e["zahlungsmittel_id"]), "name": e.get("name") or "",
+                           "aktuell_bis": max((str(y)[:10] for _, y in sp if y), default=None), "abgedeckt": _abgedeckt(sp, an, bis_n)})
         kand = (kandidaten_je_pid or {}).get(str(p["id"])) or []
-        if uid not in (konto_uids or set()):
+        fehlt_fuer = [{"zahlungsmittel_id": k["zahlungsmittel_id"], "name": k["name"]} for k in konten if not k["abgedeckt"]]
+        if not konten:
             ampel = "kein_konto"
         elif kand:
             ampel = "vorschlag"
-        elif _abgedeckt(sp, an, (_tag(an) + timedelta(days=tage)).isoformat()):
+        elif not fehlt_fuer:
             ampel = "fehlt"
         else:
             ampel = "auszug_fehlt"
+        bis_alle = [k["aktuell_bis"] for k in konten]
         out.append({"id": str(p["id"]), "user_id": uid, "firma": p.get("account_firm") or "", "konto": p.get("account_name") or "",
                     "betrag": abs(float(K._num(p.get("amount")))), "waehrung": str(p.get("currency") or "EUR").upper(),
                     "status": p.get("status"), "angefragt_am": an, "erhalten_am": str(p.get("received_at") or "")[:10] or None,
-                    "tage": alt, "ampel": ampel, "aktuell_bis": max((str(y)[:10] for _, y in sp if y), default=None), "vorschlaege": kand})
+                    "tage": alt, "ampel": ampel,
+                    # aktuell_bis = das am wenigsten aktuelle der in Frage kommenden Konten (None, wenn eines ganz ohne Auszug ist)
+                    "aktuell_bis": (None if any(b is None for b in bis_alle) else min(bis_alle)) if bis_alle else None,
+                    "konten": konten, "auszug_fehlt_fuer": fehlt_fuer if ampel == "auszug_fehlt" else [], "vorschlaege": kand})
     out.sort(key=lambda x: (rang[x["ampel"]], x["angefragt_am"], x["id"]))
     return out
 
 
+def _zm_fuer_teil(konto_id, w, zms, konto_w):
+    """Konto-Zahlungsmittel, zu dem der Währungsteil w eines Auszugs von konto_id gehört: das des Kontos (Währung passt bzw. EUR+USD), sonst das
+    einzige der ID mit einem Konto in Währung w (FI10b-Mischdatei). Mehrdeutig/keins → None."""
+    eigen = [z for z in zms if str(z.get("bank_konto_id")) == str(konto_id)
+             and (str(z.get("waehrung") or "").upper() == "EUR+USD" or (konto_w.get(str(konto_id)) or str(z.get("waehrung") or "").upper()) == w)]
+    if eigen:
+        return eigen[0] if len(eigen) == 1 else None
+    andere = [z for z in zms if konto_w.get(str(z.get("bank_konto_id"))) == w and str(z.get("bank_konto_id")) != str(konto_id)]
+    return andere[0] if len(andere) == 1 else None
+
+
 def payout_fehlt_lesen(uids, heute=None, tage=PAYOUT_FEHLT_TAGE):
-    """IO zu payout_fehlt_liste für eine Menge IDs. → (liste, eingang {uid: [{zahlungsmittel_id, name}]})."""
+    """IO zu payout_fehlt_liste für eine Menge IDs. → (liste, eingang {uid: [{zahlungsmittel_id, name, payout_eingang}]})."""
     heute = heute or datetime.now(timezone.utc).date().isoformat()
     uids = sorted({str(u) for u in uids or []})
     if not uids:
@@ -1047,31 +1071,43 @@ def payout_fehlt_lesen(uids, heute=None, tage=PAYOUT_FEHLT_TAGE):
                                                "bank_angekommen_at": "is.null",
                                                "account_firm": "in.(" + ",".join('"' + f.replace('"', '') + '"' for f in bank_firmen) + ")",
                                                "order": "id.asc"}) or []
-    zms = A["_sb_all"]("zahlungsmittel", {"select": "id,user_id,name,bank_konto_id,aktiv", "user_id": K._in(uids),
-                                          "bank_konto_id": "not.is.null", "order": "id.asc"}) or []
+    par = {"user_id": K._in(uids), "bank_konto_id": "not.is.null", "order": "id.asc"}
+    try:     # payout_eingang (ZM1-B, SQL 2026-12-02_zm1_payout_eingang) — fehlt die Spalte, gelten alle Konto-Zahlungsmittel
+        zms = A["_sb_all"]("zahlungsmittel", dict(par, select="id,user_id,name,waehrung,bank_konto_id,aktiv,payout_eingang")) or []
+    except Exception:
+        zms = A["_sb_all"]("zahlungsmittel", dict(par, select="id,user_id,name,waehrung,bank_konto_id,aktiv")) or []
     zms = [z for z in zms if z.get("aktiv") is not False]
+    konto_w = {str(k["id"]): str(k.get("waehrung") or "EUR").upper()
+               for k in (A["_sb_all"]("bank_konten", {"select": "id,user_id,waehrung", "user_id": K._in(uids), "order": "id.asc"}) or [])}
     eingang = {}
-    for z in zms:
-        eingang.setdefault(str(z["user_id"]), []).append({"zahlungsmittel_id": str(z["id"]), "name": z.get("name") or ""})
-    konto_uid = {str(z["bank_konto_id"]): str(z["user_id"]) for z in zms}
+    for u in uids:
+        eig = [z for z in zms if str(z["user_id"]) == u]
+        markiert = [z for z in eig if z.get("payout_eingang") is True]
+        for z in (markiert or eig):
+            eingang.setdefault(u, []).append({"zahlungsmittel_id": str(z["id"]), "name": z.get("name") or "", "payout_eingang": bool(markiert)})
     spannen, kand = {}, {}
     offen = [p for p in payouts if _anfrage_tag(p)]
-    if konto_uid and offen:
+    konto_ids = sorted({str(z["bank_konto_id"]) for z in zms})
+    if konto_ids and offen:
         ab = min(_anfrage_tag(p) for p in offen)
-        auszuege = A["_sb_all"]("bank_auszuege", {"select": "id,konto_id,status,von,bis,waehrung,zeilen,teile",
-                                                  "konto_id": K._in(list(konto_uid)), "status": "eq.gelesen", "order": "id.asc"}) or []
+        auszuege = A["_sb_all"]("bank_auszuege", {"select": "id,konto_id,status,von,bis,waehrung,zeilen,teile,vorschlag",
+                                                  "konto_id": K._in(konto_ids), "status": "eq.gelesen", "order": "id.asc"}) or []
         for a in auszuege:
-            uid = konto_uid.get(str(a.get("konto_id")))
+            kid = str(a.get("konto_id"))
+            uid = next((str(z["user_id"]) for z in zms if str(z.get("bank_konto_id")) == kid), None)
             if not uid:
                 continue
-            for t in auszug_teile_je_waehrung(a, None):
-                spannen.setdefault(uid, []).append((t.get("von") or a.get("von"), t.get("bis") or a.get("bis")))
+            eig = [z for z in zms if str(z["user_id"]) == uid]
+            for t in auszug_teile_je_waehrung(a, konto_w.get(kid)):
+                z = _zm_fuer_teil(kid, t["waehrung"], eig, konto_w)
+                if z:
+                    spannen.setdefault(str(z["id"]), []).append((t.get("von") or a.get("von"), t.get("bis") or a.get("bis")))
             if str(a.get("bis") or "")[:10] < ab:
                 continue                         # endet vor der ältesten offenen Anfrage → kann keinen Eingang enthalten
             erg = payout_treffer(a) or {}
             for t in (erg.get("auto") or []) + (erg.get("vorschlaege") or []):
                 kand.setdefault(t["pending_id"], []).append(t)
-    return payout_fehlt_liste(payouts, wege, spannen, kand, set(eingang), heute, tage), eingang
+    return payout_fehlt_liste(payouts, wege, spannen, kand, eingang, heute, tage), eingang
 
 
 def faellig(letzter, heute=None):

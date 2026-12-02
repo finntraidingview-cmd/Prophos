@@ -48,9 +48,10 @@ P = [po("p-rot", "u1", "Apex Trader", 2000, "2026-11-05"),                # abge
      po("p-rise", "u1", "Tradeify", 3000, "2026-11-01"),                  # Rise-Firma → nicht in der Liste
      po("p-da", "u1", "Apex Trader", 2200, "2026-11-01", da="2026-11-04"),  # angekommen → nicht in der Liste
      po("p-pend", "u2", "Topstep", 400, "2026-11-01", status="pending")]   # offen (noch nicht abgehakt), Auszug deckt 01.–11.11. ab → fehlt
-SP = {"u1": [("2026-11-01", "2026-11-30")], "u2": [("2026-10-01", "2026-11-15")]}
+SP = {"z1": [("2026-11-01", "2026-11-30")], "z2": [("2026-10-01", "2026-11-15")]}
+EIN = {"u1": [{"zahlungsmittel_id": "z1", "name": "Revolut"}], "u2": [{"zahlungsmittel_id": "z2", "name": "N26"}]}
 KAND = {"p-vor": [{"pending_id": "p-vor", "i": 3, "datum": "2026-11-12", "betrag": 1490}]}
-L = AZ.payout_fehlt_liste(P, WEGE, SP, KAND, {"u1", "u2"}, HEUTE)
+L = AZ.payout_fehlt_liste(P, WEGE, SP, KAND, EIN, HEUTE)
 amp = {x["id"]: x["ampel"] for x in L}
 pruef("rot nur mit Abdeckung ohne Kandidat", amp.get("p-rot") == "fehlt")
 pruef("Kandidat → vorschlag (mit Vorschlägen)", amp.get("p-vor") == "vorschlag" and next(x for x in L if x["id"] == "p-vor")["vorschlaege"][0]["i"] == 3)
@@ -61,8 +62,22 @@ pruef("zu jung / Rise-Firma / angekommen → nicht in der Liste", not ({"p-jung"
 pruef("Reihenfolge: rot zuerst (älteste Anfrage oben), kein_konto zuletzt", [x["id"] for x in L[:2]] == ["p-pend", "p-rot"] and L[-1]["id"] == "p-ohne")
 r = next(x for x in L if x["id"] == "p-rot")
 pruef("Felder für die Anzeige", set(r) == {"id", "user_id", "firma", "konto", "betrag", "waehrung", "status", "angefragt_am", "erhalten_am", "tage",
-                                         "ampel", "aktuell_bis", "vorschlaege"} and r["tage"] == 27 and r["aktuell_bis"] == "2026-11-30")
-pruef("tage=30: 27 Tage alt → nicht in der Liste", "p-rot" not in {x["id"] for x in AZ.payout_fehlt_liste(P, WEGE, SP, KAND, {"u1"}, HEUTE, tage=30)})
+                                         "ampel", "aktuell_bis", "konten", "auszug_fehlt_fuer", "vorschlaege"}
+      and r["tage"] == 27 and r["aktuell_bis"] == "2026-11-30" and r["konten"] == [{"zahlungsmittel_id": "z1", "name": "Revolut",
+                                                                                  "aktuell_bis": "2026-11-30", "abgedeckt": True}])
+g = next(x for x in L if x["id"] == "p-grau")
+pruef("auszug_fehlt nennt das Konto, dessen Auszug fehlt", g["auszug_fehlt_fuer"] == [{"zahlungsmittel_id": "z2", "name": "N26"}])
+
+# (2b) Prüfer-Stopp: ID mit zwei Konten — rot erst, wenn JEDES in Frage kommende Konto den Zeitraum hat
+P2 = [po("p-mehr", "u9", "Apex Trader", 2000, "2026-11-05")]
+EIN2 = {"u9": [{"zahlungsmittel_id": "z-eur", "name": "Revolut EUR"}, {"zahlungsmittel_id": "z-usd", "name": "Revolut USD"}]}
+L = AZ.payout_fehlt_liste(P2, WEGE, {"z-eur": [("2026-11-01", "2026-11-30")]}, {}, EIN2, HEUTE)
+pruef("zwei Konten, nur EUR hochgeladen → auszug_fehlt (nicht rot), fehlt für Revolut USD, aktuell_bis leer",
+      L[0]["ampel"] == "auszug_fehlt" and L[0]["auszug_fehlt_fuer"] == [{"zahlungsmittel_id": "z-usd", "name": "Revolut USD"}]
+      and L[0]["aktuell_bis"] is None)
+L = AZ.payout_fehlt_liste(P2, WEGE, {"z-eur": [("2026-11-01", "2026-11-30")], "z-usd": [("2026-11-01", "2026-11-20")]}, {}, EIN2, HEUTE)
+pruef("beide Konten lückenlos → fehlt (rot), aktuell_bis = das ältere (20.11.)", L[0]["ampel"] == "fehlt" and L[0]["aktuell_bis"] == "2026-11-20")
+pruef("tage=30: 27 Tage alt → nicht in der Liste", "p-rot" not in {x["id"] for x in AZ.payout_fehlt_liste(P, WEGE, SP, KAND, EIN, HEUTE, tage=30)})
 
 # (3) IO: payout_fehlt_lesen mit gefälschter DB — Mike-Fall: Apex 2.271 hat einen Eingang im Auszug → vorschlag/auto-Kandidat, nicht rot
 U = "u-mike"
@@ -105,7 +120,31 @@ L, ein = AZ.payout_fehlt_lesen({U}, HEUTE)
 amp = {x["id"]: x["ampel"] for x in L}
 pruef("IO: Apex 2.271 mit „apex payout“ im Auszug → vorschlag (nicht rot)", amp.get("p-2271") == "vorschlag")
 pruef("IO: Topstep 1.830 ohne Eingang, Auszug deckt 10.–20.11. ab → fehlt", amp.get("p-1830") == "fehlt")
-pruef("IO: Eingangskonto genannt, nichts geschrieben", ein == {U: [{"zahlungsmittel_id": "z1", "name": "Revolut EUR"}]} and geschrieben == [])
+pruef("IO: Eingangskonto genannt, nichts geschrieben", ein == {U: [{"zahlungsmittel_id": "z1", "name": "Revolut EUR", "payout_eingang": False}]}
+      and geschrieben == [])
+DB["bank_konten"].append({"id": "k2", "user_id": U, "waehrung": "USD"})
+DB["zahlungsmittel"].append({"id": "z2", "user_id": U, "name": "Revolut USD", "bank_konto_id": "k2", "aktiv": True, "waehrung": "USD", "art": "konto"})
+L, ein = AZ.payout_fehlt_lesen({U}, HEUTE)
+pruef("IO: zweites Konto (USD) ohne Auszug → Topstep nicht rot, auszug_fehlt für Revolut USD",
+      {x["id"]: x["ampel"] for x in L}.get("p-1830") == "auszug_fehlt"
+      and next(x for x in L if x["id"] == "p-1830")["auszug_fehlt_fuer"] == [{"zahlungsmittel_id": "z2", "name": "Revolut USD"}])
+DB["zahlungsmittel"][0]["payout_eingang"] = True
+L, ein = AZ.payout_fehlt_lesen({U}, HEUTE)
+pruef("IO: Revolut EUR als Payout-Eingang markiert, dessen Auszug lückenlos → nur dieses Konto zählt → rot",
+      {x["id"]: x["ampel"] for x in L}.get("p-1830") == "fehlt" and ein == {U: [{"zahlungsmittel_id": "z1", "name": "Revolut EUR", "payout_eingang": True}]})
+DB["zahlungsmittel"][0]["payout_eingang"] = False
+DB["zahlungsmittel"][1]["payout_eingang"] = True
+L, _ = AZ.payout_fehlt_lesen({U}, HEUTE)
+pruef("IO: USD-Konto als Payout-Eingang markiert, ohne Auszug → auszug_fehlt", {x["id"]: x["ampel"] for x in L}.get("p-1830") == "auszug_fehlt")
+DB["zahlungsmittel"][1]["payout_eingang"] = False
+DB["bank_auszuege"][0]["teile"] = [{"waehrung": "EUR", "endsaldo": 1, "von": "2026-11-01", "bis": "2026-11-30"},
+                                   {"waehrung": "USD", "endsaldo": 2, "von": "2026-11-01", "bis": "2026-11-30"}]
+L, _ = AZ.payout_fehlt_lesen({U}, HEUTE)
+pruef("IO: EUR+USD-Mischdatei auf dem EUR-Konto deckt auch Revolut USD ab → rot",
+      {x["id"]: x["ampel"] for x in L}.get("p-1830") == "fehlt")
+DB["bank_auszuege"][0]["teile"] = None
+DB["zahlungsmittel"].pop()
+DB["bank_konten"].pop()
 DB["bank_auszuege"][0]["bis"] = "2026-11-18"
 L, _ = AZ.payout_fehlt_lesen({U}, HEUTE)
 pruef("IO: Auszug nur bis 18.11. → Topstep grau (auszug_fehlt)", {x["id"]: x["ampel"] for x in L}.get("p-1830") == "auszug_fehlt")

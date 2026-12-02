@@ -95,6 +95,11 @@ e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2100, "text": "AP
 pruef("5 % Abweichung bei gleicher Währung, Firmenwort → nur Vorschlag", e["auto"] == [] and len(e["vorschlaege"]) == 1)
 e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 1990, "text": "Rise Works Inc"}], AP, 0.86, WEGE)
 pruef("Auszahlungsdienst (Rise) + 0,5 % → automatisch", len(e["auto"]) == 1 and e["auto"][0]["text_art"] == "dienst")
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 1990, "text": "Transfer from Max Muster via Wise", "gegenseite": "WISE"}], AP, 0.86, WEGE)
+pruef("Wise-Eingang (privates Konto möglich) ± 0,5 % → nur Vorschlag (Prüfer 02.12.2026)", e["auto"] == [] and len(e["vorschlaege"]) == 1
+      and e["vorschlaege"][0]["text_art"] == "prozessor")
+e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 1990, "text": "Deel Inc payment"}], AP, 0.86, WEGE)
+pruef("Deel bleibt Auszahlungsdienst → automatisch", len(e["auto"]) == 1)
 e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2440, "waehrung": "USD", "text": "APEX"}], AP, 0.86, WEGE)
 pruef("über den Kurs: USD 2.440 × 0,86 = 2.098 € (4,9 %) + Firmenwort → automatisch", len(e["auto"]) == 1)
 e = AZ.payout_suche([{"i": 0, "datum": "2026-11-10", "betrag": 2440, "waehrung": "USD", "text": "PAYPAL"}], AP, 0.86, WEGE)
