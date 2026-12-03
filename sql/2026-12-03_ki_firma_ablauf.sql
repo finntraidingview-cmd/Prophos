@@ -19,7 +19,7 @@ alter table public.ki_firma_ablauf enable row level security;   -- nur das Backe
 
 insert into public.ki_firma_ablauf (firma, ereignis, aktiv, min_minuten, max_minuten, lesezeichen, schritte, notiz) values
   ('Lucid Trading', 'bestanden', true, 15, 240, 'Lucid Trading Dash…',
-   'Im Dashboard auf „Accounts“ gehen, beim bestandenen Konto „Upgrade zu Funded“ (Upgrade to Funded) drücken, das Kästchen „I have read and agree to the terms and conditions“ anhaken und auf „Submit“ drücken.',
+   'Im Dashboard auf „Accounts“ gehen, beim bestandenen Konto „Upgrade to Funded“ drücken. Es öffnet sich der Dialog „Lucid Trading Agreement“: das Kästchen „I have read and agree to the terms“ anhaken und auf „Submit“ drücken — FINN HAT DAS ZUSTIMMEN HIER AUSDRÜCKLICH UND DAUERHAFT FREIGEGEBEN (03.12.2026: „Er darf da zustimmen. Ich bestätige es. Immer hier darf er draufdrücken“). Danach zeigt Lucid „Account upgrade successful“; das neue Konto steht unter Accounts → LucidFunded (erst Pending, nach ca. 5 Minuten aktiv).',
    'Finn 03.12.2026: Lucid unter Review → 15 min bis 4 h warten, dann aktivieren')
 on conflict (firma, ereignis) do nothing;
 
