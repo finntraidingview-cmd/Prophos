@@ -33,9 +33,9 @@ AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "ziehen"
 KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 20, "nachlauf_sek": 30, "nach_ende_sek": 120, "tagesdeckel_usd": 10.0,
                            "neustart_vorlauf_min": 30,   # KB1c: Neustart nur ohne Start in den nächsten 30 min (5–240)
                            # KC1 Impulse (Finn 02.12.2026: „Prophos gibt den Impuls“): Quellen Standard AUS, Tages-Deckel je Quelle und gesamt, Wiedervorlage
-                           "quellen": [], "impuls_deckel": {"review": 10, "mail": 20, "fehlstart": 5, "payout": 10}, "impuls_deckel_gesamt": 20,
+                           "quellen": [], "impuls_deckel": {"review": 10, "mail": 20, "fehlstart": 5, "payout": 10, "aktivieren": 5}, "impuls_deckel_gesamt": 20,
                            "wiedervorlage_h": 24, "impuls_review_vorstufe": True, "impuls_fehlstart_vorstufe": True}   # KC2: Review erst als nur_lesen-Vorstufe
-KI_QUELLEN = ("review", "mail", "fehlstart", "payout")
+KI_QUELLEN = ("review", "mail", "fehlstart", "payout", "aktivieren")   # aktivieren (03.12.2026): bestandenes Konto nach Zufallszeit bei der Firma hochstufen (ki_firma_ablauf)
 # ZONEN je PC im Backend (Prüfer-Empfehlung 02.12.2026, Restlücke der lokalen Helfer-Config): offen ist nur, was die lokale Datei am PC UND die Admin-
 # Einstellung zonen_je_pc erlauben — weder eine lokale Manipulation noch das Backend allein öffnet etwas. browser_eigen ist immer offen (Standard).
 KI_ZONEN = ("browser_eigen", "browser_normal", "tippen", "programme", "dateien", "shell", "shell_frei", "system", "installer")   # wie pc-helfer helfer_kern.ZONEN

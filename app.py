@@ -24992,7 +24992,7 @@ def admin_ki_wissen_verwerfen(wid):
 #   fehlstart  Fehlstart-Doktor ohne Rezept (rezept unbekannt/unklar, 24 h) → art fehlstart_ansehen, höchstens einer je PC gleichzeitig
 #   payout     Konto im Waiting for Payout → art payout_vormerken, status braucht_finn (Finn gibt jede Anfrage einzeln frei — nie ausführbar)
 KI_IMPULS_TAKT_S = (240.0, 360.0)   # gestreut (Jitter-Regel)
-KI_IMPULS_ARTEN = {"review": "review_nachsehen", "fehlstart": "fehlstart_ansehen", "payout": "payout_vormerken"}
+KI_IMPULS_ARTEN = {"review": "review_nachsehen", "fehlstart": "fehlstart_ansehen", "payout": "payout_vormerken", "aktivieren": "funded_aktivieren"}
 KI_IMPULS_OFFEN = ("offen", "laeuft", "wartet")
 _ki_impuls = {"naechster": 0.0, "letztes": None, "fehler": ""}
 
@@ -25019,6 +25019,37 @@ def ki_review_gefunden(v, ext_alt):
         return False
     k = str(erg.get("konto_neu") or "").strip()
     return bool(k) and k[-4:].upper() != str(ext_alt or "").strip()[-4:].upper()
+
+
+def ki_ablauf_warte_min(konto_id, ziel_at, mn, mx):
+    """REIN (testbar): Wartezeit in Minuten zwischen mn und mx — je Konto × Pass-Zeitpunkt immer dieselbe (aus beidem gewürfelt), damit der Takt
+    alle 4–6 min nicht jedes Mal neu würfelt. Unsinn → 15…240."""
+    import hashlib
+    try:
+        mn, mx = max(0, int(mn)), int(mx)
+        if mx < mn:
+            raise ValueError
+    except (TypeError, ValueError):
+        mn, mx = 15, 240
+    h = int(hashlib.sha256(f"{konto_id}|{str(ziel_at)[:19]}".encode()).hexdigest()[:12], 16)
+    return mn + (h % (mx - mn + 1))
+
+
+def ki_ablauf_auftrag(a, bez, regel):
+    """REIN: Auftragstext „bestandenes Konto bei der Firma hochstufen“ aus der Firmen-Zeile (ki_firma_ablauf). Finns Weg steht grob drin — den genauen
+    Weg sucht Atlas selbst und meldet ihn als gelernten Weg. Immer: nur DIESES Konto, bei Geld/Zahlung stoppen, am Ende nur den einen Tab schließen."""
+    ext = str(a.get("external_id") or "").strip()
+    lz = str(regel.get("lesezeichen") or "").strip()
+    firma = str(a.get("firm") or "der Firma")
+    return (f"Das Konto {bez} (Kontonummer {ext or '?'}) hat die Challenge bestanden. Stufe es bei {firma} zum Funded-Konto hoch. "
+            f"Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab und dann in der Lesezeichenleiste auf das Lesezeichen "
+            f"{('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht eingeloggt bist: einmal ins E-Mail-Feld klicken, den gespeicherten "
+            f"Vorschlag wählen, anmelden. Der Weg grob: {str(regel.get('schritte') or '').strip()} "
+            f"Es geht NUR um das Konto mit der Nummer {ext or '?'} — fasse kein anderes Konto an. Erscheint dabei ein Preis, eine Zahlung, eine "
+            f"Karten-Abfrage oder etwas anderes als das Hochstufen dieses Kontos: nichts bestätigen, braucht_finn melden. Ist das Konto schon "
+            f"hochgestuft oder gibt es den Knopf nicht: nichts tun und genau das melden. Mach nach dem Absenden ein Foto, lies die Bestätigung und, "
+            f"falls schon sichtbar, die neue Funded-Kontonummer ab (konto_neu). Schließe am Ende nur diesen einen Tab. Melde fertig mit einem kurzen "
+            f"Bericht und dem gelernten Weg als nummerierte Schritte.")
 
 
 def ki_impulse_rechnen(d, jetzt, e, quellen=None):
@@ -25136,6 +25167,32 @@ def ki_impulse_rechnen(d, jetzt, e, quellen=None):
                                        "kontext": {"quelle": "review", "anlass": anlass, "account_id": kid, "firma": a.get("firm"),
                                                    "aufgabe": "challenge_bestanden", "konto": bez, "mail_treffer": tr,
                                                    "wiedervorlage_h": int(e["wiedervorlage_h"]), "nur_nachsehen": True}})
+        # (5) aktivieren (Finn 03.12.2026: „Lucid-Account wurde gepasst … wenn er unter Review ist, 15 Minuten bis 4 Stunden danach geht Atlas hin:
+        # Lesezeichen, anmelden, Accounts, Upgrade zu Funded, Bedingungen anhaken, Submit“). Je Firma eine Zeile in ki_firma_ablauf (aktiv, Zeitspanne,
+        # Lesezeichen, Finns grober Weg). Die Wartezeit wird je Konto EINMAL gewürfelt (fest aus Konto + Zeitpunkt, ki_ablauf_warte_min) — Jitter-Regel.
+        # Nachzügler-Schutz: ein Pass, der beim Einschalten schon älter als Wartezeit + 24 h ist, wird NICHT mehr angefasst.
+        if a.get("ziel_erreicht_at") and a.get("account_type") in HAND_NACH:
+            regel = next((r for r in d.get("ablauf") or () if r.get("aktiv") is True and str(r.get("ereignis") or "") == "bestanden"
+                          and str(r.get("firma") or "").strip().lower() == str(a.get("firm") or "").strip().lower()), None)
+            ziel_t = _ap_ts(a.get("ziel_erreicht_at"))
+            if regel and ziel_t is not None:
+                anlass = f"aktivieren:{kid}:{str(a['ziel_erreicht_at'])[:19]}"
+                warte = ki_ablauf_warte_min(kid, a["ziel_erreicht_at"], regel.get("min_minuten"), regel.get("max_minuten"))
+                faellig = ziel_t + timedelta(minutes=warte)
+                if anlass in vorhanden:
+                    pass
+                elif jetzt < faellig:
+                    aus.append({"quelle": "aktivieren", "grund": f"wartet noch {int((faellig - jetzt).total_seconds() // 60)} min (gewürfelt {warte} min)",
+                                "anlass": anlass})
+                elif jetzt > faellig + timedelta(hours=24):
+                    aus.append({"quelle": "aktivieren", "grund": "Pass älter als Wartezeit + 24 h — nicht mehr von selbst", "anlass": anlass})
+                elif platz("aktivieren", anlass):
+                    pc = pc_von(uid, "aktivieren", anlass)
+                    if pc:
+                        anlegen("aktivieren", {"pc_id": pc, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["aktivieren"], "status": "offen",
+                                               "auftrag": ki_ablauf_auftrag(a, bez, regel),
+                                               "kontext": {"quelle": "aktivieren", "anlass": anlass, "account_id": kid, "firma": a.get("firm"),
+                                                           "aufgabe": "funded_aktivieren", "konto": bez, "warte_min": warte}})
         # (4) payout: nur Vormerkung, braucht_finn
         if a.get("waiting_payout_since"):
             anlass = f"payout:{kid}:{str(a['waiting_payout_since'])[:19]}"
@@ -25240,6 +25297,10 @@ def _ki_impulse_laden(jetzt, e):
             d["ext_ids"].setdefault(str(a.get("user_id")), set()).add(str(a["external_id"]).strip())
     d["konten"] = [a for a in alle if str(a.get("id")) not in archiv and not a.get("deaktiviert_at")
                    and (a.get("ziel_erreicht_at") or a.get("waiting_payout_since"))]
+    try:   # Ablauf je Firma (ki_firma_ablauf, 03.12.2026) — fehlt die Tabelle oder der Abruf, gibt es schlicht keine Aktivierungs-Impulse
+        d["ablauf"] = sb_select("ki_firma_ablauf", {"select": "firma,ereignis,aktiv,min_minuten,max_minuten,lesezeichen,schritte", "aktiv": "eq.true"}) or []
+    except Exception:
+        d["ablauf"] = []
     dok = sb_select("fehlstart_doktor", {"select": "id,at,fehlstart_id,plan_id,user_id,pc,rezept,befund", "rezept": "in.(unbekannt,unklar)",
                                          "at": f"gte.{(jetzt - timedelta(hours=24)).isoformat()}",
                                          # KC4: mit Vorstufe (ohne PC) zählen die Fehlstarts der IDs, nicht nur die an freigegebenen PCs
