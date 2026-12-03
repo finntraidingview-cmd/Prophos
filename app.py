@@ -25024,11 +25024,105 @@ def admin_ki_wissen():
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
     try:   # Abläufe je Firma (Reiter „Abläufe", Finn 03.12.2026) — reine Anzeige; fehlt etwas, bleibt der Reiter leer
-        abl = sb_select("ki_firma_ablauf", {"select": "firma,ereignis,aktiv,min_minuten,max_minuten,lesezeichen,freigabe,ziel,warte_text,schritte_kurz,mail_hinweis",
-                                            "order": "firma.asc"}) or []
+        abl = sb_select("ki_firma_ablauf", {"select": KI_ABLAUF_ANZEIGE + ",schritte", "order": "firma.asc"}) or []
     except Exception:
         abl = []
     return jsonify({"ok": True, "vorschlaege": vor, "freigegeben": frei, "kosten_heute": ki_speicher.ki_tagesdeckel(), "ablaeufe": abl})
+
+
+# ── Atlas für jede ID + Abläufe pflegen (Finn 03.12.2026) ─────────────────────────────────────────────────────────────────────────────────────
+# „Jede eigene ID soll ihren eigenen Navigationsbereich Atlas haben, wo nur ihre eigenen Aktionen drin sind. … In den Settings unter Admin möchte ich
+# diesen Atlas-Planer haben, wo ich von jeder Aktion diesen Zeitplan von der Admin-ID managen kann. Ich will es auch von jeder ID einsehen können.
+# Nur wenn ich Sachen ändern will, geht's nur von der Admin-ID."
+KI_ABLAUF_ANZEIGE = "firma,ereignis,aktiv,min_minuten,max_minuten,lesezeichen,freigabe,start,ziel,warte_text,schritte_kurz,mail_hinweis"
+
+
+def atlas_meine():
+    """GET /atlas/meine → {ok, aktionen: {konto_id: {jetzt, art, punkte, firma, konto}}, ablaeufe}. Jede eingeloggte ID, NUR die eigenen Aufträge
+    (user_id = Login, hart im Abruf); die Abläufe ohne den Auftragstext (reine Anzeige). Schreibt nichts."""
+    if request.method == "OPTIONS":
+        return "", 200
+    uid, _mail, err = _login_uid_mail()
+    if err:
+        return err
+    try:
+        from datetime import timedelta
+        seit = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
+        z = _sb_all("ki_auftraege", {"select": "id,account_id,user_id,status,kontext,erstellt_at,updated_at,bericht:ergebnis->>bericht",
+                                     "user_id": f"eq.{uid}", "account_id": "not.is.null", "erstellt_at": f"gte.{seit}", "order": "erstellt_at.asc"}) or []
+        abl = sb_select("ki_firma_ablauf", {"select": KI_ABLAUF_ANZEIGE, "order": "firma.asc"}) or []
+        ab = {str(r.get("firma") or ""): str(r.get("freigabe") or "") for r in abl}
+        try:
+            ab["_mails"] = sb_select("ki_mail_urteil", {"select": "account_id,betreff,grund,mail_datum", "user_id": f"eq.{uid}", "freigabe": "eq.true",
+                                                        "order": "mail_datum.asc", "limit": "200"}) or []
+        except Exception:
+            pass
+        akt = hand_atlas(z, ab, {uid}, set())
+        kids = sorted(akt)
+        if kids:   # Kontoname fürs Auge (der Auftrag kennt oft nur die Nummer)
+            for a in sb_select("accounts", {"select": "id,name,firm", "user_id": f"eq.{uid}", "id": "in.(" + ",".join(kids) + ")"}) or []:
+                e = akt.get(str(a.get("id")))
+                if e:
+                    e["firma"], e["konto"] = str(a.get("firm") or e.get("firma") or ""), str(a.get("name") or e.get("konto") or "")
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
+    return jsonify({"ok": True, "aktionen": akt, "ablaeufe": abl})
+
+
+def ki_ablauf_aenderung(b):
+    """REIN (testbar): Eingabe des Formulars → (felder, fehler). Nur diese Felder sind änderbar; Zahlen 0…20160 min (14 Tage), min ≤ max, Texte gekürzt,
+    Hinweise als Liste kurzer Zeilen."""
+    b = b if isinstance(b, dict) else {}
+    f = {}
+    if "aktiv" in b:
+        f["aktiv"] = b.get("aktiv") is True
+    for k in ("min_minuten", "max_minuten"):
+        if k in b:
+            try:
+                f[k] = int(b[k])
+            except (TypeError, ValueError):
+                return None, "Wartezeit muss eine ganze Zahl in Minuten sein"
+            if not 0 <= f[k] <= 20160:
+                return None, "Wartezeit zwischen 0 und 20160 Minuten"
+    if "min_minuten" in f and "max_minuten" in f and f["min_minuten"] > f["max_minuten"]:
+        return None, "Wartezeit: von ist größer als bis"
+    for k, n in (("ziel", 400), ("warte_text", 160), ("lesezeichen", 80), ("schritte", 4000)):
+        if k in b:
+            f[k] = str(b.get(k) or "").strip()[:n] or None
+    if "schritte" in f and not f["schritte"]:
+        return None, "Der Auftragstext für Atlas darf nicht leer sein"
+    if "schritte_kurz" in b:
+        z = b.get("schritte_kurz")
+        if not isinstance(z, list):
+            return None, "Hinweise müssen eine Liste sein"
+        f["schritte_kurz"] = [str(x).strip()[:200] for x in z if str(x).strip()][:12]
+    if not f:
+        return None, "nichts zu ändern"
+    return f, None
+
+
+def admin_ki_ablauf():
+    """POST /admin/ki/ablauf {firma, ereignis, …Felder} → {ok, ablauf}. Nur die volle Admin-ID. Ändert eine bestehende Zeile (legt keine an)."""
+    if request.method == "OPTIONS":
+        return "", 200
+    uid, err = _admin_voll()
+    if err:
+        return err
+    b = request.get_json(silent=True) or {}
+    firma, ereignis = str(b.get("firma") or "").strip(), str(b.get("ereignis") or "bestanden").strip()
+    felder, fehler = ki_ablauf_aenderung(b)
+    if not firma or fehler:
+        return jsonify({"ok": False, "msg": fehler or "Firma fehlt"}), 400
+    try:
+        felder["updated_at"] = datetime.now(timezone.utc).isoformat()
+        z = sb_update("ki_firma_ablauf", {"firma": f"eq.{firma}", "ereignis": f"eq.{ereignis}"}, felder)
+        neu = sb_select("ki_firma_ablauf", {"select": KI_ABLAUF_ANZEIGE + ",schritte", "firma": f"eq.{firma}", "ereignis": f"eq.{ereignis}", "limit": "1"}) or []
+        if not neu:
+            return jsonify({"ok": False, "msg": "Ablauf nicht gefunden"}), 404
+        print(f"[ki-ablauf] {firma}/{ereignis} geändert von {str(uid)[:8]}: {sorted(k for k in felder if k != 'updated_at')}", flush=True)
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht speicherbar ({type(e).__name__})"}), 502
+    return jsonify({"ok": True, "ablauf": neu[0]})
 
 
 def admin_ki_wissen_entscheiden(wid, was):
@@ -25405,11 +25499,17 @@ def ki_mail_urteil_lesen(antwort, ext, ohne_nummer=False):
     """REIN: Antwort der KI → (freigabe, konto, grund). Freigabe zählt NUR, wenn die KI als Konto der Mail genau die erwartete Kontonummer nennt
     (Riegel gegen ein falsch zugeordnetes Ja); unlesbare Antwort = nein. ohne_nummer (Start per Mail, Tradeify CFD 03.12.2026): die Mail der Firma nennt
     gar keine Kontonummer — dann zählt auch ein Ja OHNE Nummer; nennt die KI aber eine ANDERE Nummer, ist es die Mail eines anderen Kontos (nein)."""
+    roh = str(antwort or "")
     try:
-        m = re.search(r"\{.*\}", str(antwort or ""), re.S)
+        m = re.search(r"\{.*\}", roh, re.S)
         j = json.loads(m.group(0)) if m else {}
     except ValueError:
-        j = {}
+        # Vorfall 03.12.2026 (Tradeify CFD, Chris): die KI zitierte den Betreff mit „…" (gerades Schluss-Anführungszeichen) im grund → kaputtes JSON →
+        # jede echte Phase-2-Mail wurde als „nein" ohne Grund gespeichert. Darum die drei Felder einzeln herauslesen.
+        f = re.search(r'"freigabe"\s*:\s*(true|false)', roh)
+        k = re.search(r'"konto"\s*:\s*"([^"]*)"', roh)
+        g = re.search(r'"grund"\s*:\s*"(.*)"\s*\}', roh, re.S)
+        j = {"freigabe": bool(f and f.group(1) == "true"), "konto": k.group(1) if k else "", "grund": g.group(1) if g else ""}
     konto = str(j.get("konto") or "").strip()
     passt = bool(ext) and (admin_konto_ext_norm(konto) == admin_konto_ext_norm(ext) or (ohne_nummer and not konto))
     return bool(j.get("freigabe") is True and passt), konto[:40], str(j.get("grund") or "")[:300]
@@ -62673,6 +62773,8 @@ def _ki_registrieren():
                                 # Prüfung KA2 (02.12.2026): Wissen-Vorschläge freigeben/verwerfen, nur Admin
                                 ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
                                 ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC
+                                ("/atlas/meine", atlas_meine, ["GET", "OPTIONS"]),              # Navigationspunkt Atlas: eigene Aktionen jeder ID (03.12.2026)
+                                ("/admin/ki/ablauf", admin_ki_ablauf, ["POST", "OPTIONS"]),     # Abläufe pflegen, nur Admin (03.12.2026)
                                 ("/admin/ki/einstellung", admin_ki_einstellung, ["POST", "OPTIONS"]),   # KS1: Schalter + PC-Auswahl (Admin, mit Protokoll)
                                 ("/admin/ki/impulse", admin_ki_impulse, ["GET", "OPTIONS"]),   # KC1: Trockenlauf der Impulse
                                 ("/admin/ki/zonen", admin_ki_zonen, ["GET", "POST", "OPTIONS"]),   # Zonen je PC im Backend (Admin, mit Protokoll)
