@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.28"   # 0.9.28 Statusfenster als rundes Badge zum Hinziehen (Symbol je Phase, Ring in Zustandsfarbe, Fahne beim Drüberfahren) (Finn 03.12.2026); 0.9.27 Ziehen zittriger (grobes Schwanken + feines Zittern) (Finn 03.12.2026); 0.9.26 Ziehen fährt wie Finns gezeichnete Striche: ~230–460 px/s, wechselndes Tempo, leichtes Zittern (03.12.2026); 0.9.25 Statusfenster als schmale Ein-Zeilen-Leiste oben mittig, verschiebbar, Platz gemerkt (Finn 03.12.2026: „überdeckt immer was“); 0.9.24 Atlas startet Editor/Paint selbst (Zone programme immer offen, feste Liste; Paint auch als Store-App) (Finn 03.12.2026); 0.9.23 Fenster zeigt die Phase: Atlas macht ein Foto · KI wertet aus · Atlas führt aus (Finn 03.12.2026); 0.9.22 Statusfenster cleaner (weiß, Punkt, Knopf rechts) + Sekunden live aus der letzten Eingabe (Finn 03.12.2026); 0.9.21 Mausbahn nach Finns eigener Aufnahme: schneller auf langen Wegen, Anfahr-Phase, Krümmung 4–9 % (03.12.2026); 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.29"   # 0.9.29 jede Mausbewegung wie Finns Striche: kleiner Bogen, Tempo-Wellen, Zittern — nicht nur beim Ziehen; Zittern etwas stärker (03.12.2026); 0.9.28 Statusfenster als rundes Badge zum Hinziehen (Symbol je Phase, Ring in Zustandsfarbe, Fahne beim Drüberfahren) (Finn 03.12.2026); 0.9.27 Ziehen zittriger (grobes Schwanken + feines Zittern) (Finn 03.12.2026); 0.9.26 Ziehen fährt wie Finns gezeichnete Striche: ~230–460 px/s, wechselndes Tempo, leichtes Zittern (03.12.2026); 0.9.25 Statusfenster als schmale Ein-Zeilen-Leiste oben mittig, verschiebbar, Platz gemerkt (Finn 03.12.2026: „überdeckt immer was“); 0.9.24 Atlas startet Editor/Paint selbst (Zone programme immer offen, feste Liste; Paint auch als Store-App) (Finn 03.12.2026); 0.9.23 Fenster zeigt die Phase: Atlas macht ein Foto · KI wertet aus · Atlas führt aus (Finn 03.12.2026); 0.9.22 Statusfenster cleaner (weiß, Punkt, Knopf rechts) + Sekunden live aus der letzten Eingabe (Finn 03.12.2026); 0.9.21 Mausbahn nach Finns eigener Aufnahme: schneller auf langen Wegen, Anfahr-Phase, Krümmung 4–9 % (03.12.2026); 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -341,30 +341,31 @@ def mausbahn(start, ziel, rnd=None, takt_s=0.011, ziehen=False):
     # 0.9.26 ZIEHEN mit gedrückter Taste (Finn 03.12.2026: „genau die gleichen Striche wie davor, immer gleiches Tempo“ — bisher lief Ziehen wie
     # eine freie Bewegung). Gemessen an Finns 11 gezeichneten Strichen (Aufnahme 50867636): 120–710 px/s (Mitte ~320, freie Bewegung ~1.500),
     # Tempo im Strich stark wechselnd (Streuung ~0,7–1,0 des Mittels), gerade Striche weichen nur 2–6 % der Strecke ab und zittern leicht.
-    wellen = None
     if ziehen:
         dauer = max(0.45, d / r.uniform(230.0, 460.0))
-        bogen = d * r.uniform(0.02, 0.06) * r.choice((-1, 1))
-        c1 = (x0 + dx * r.uniform(0.2, 0.4) + nx * bogen, y0 + dy * r.uniform(0.2, 0.4) + ny * bogen)
-        c2 = (x0 + dx * r.uniform(0.6, 0.8) + nx * bogen * r.uniform(0.3, 0.9), y0 + dy * r.uniform(0.6, 0.8) + ny * bogen * r.uniform(0.3, 0.9))
-        f_t = r.uniform(1.3, 3.2)                                        # Tempo-Wellen je Strich (mal schneller, mal langsamer)
-        wellen = (f_t, r.uniform(0.55, 0.85) / (2 * math.pi * f_t), r.uniform(0, 2 * math.pi),
-                  r.uniform(2.0, 5.5), min(d * 0.05, r.uniform(2.5, 6.0)), r.uniform(0, 2 * math.pi),
-                  r.uniform(7.0, 13.0), r.uniform(0.8, 2.0), r.uniform(0, 2 * math.pi))   # 0.9.27 (Finn: „noch ein bisschen mehr zittrig“): grobes Schwanken 2,5–6 px + feines Zittern 0,8–2 px   # Zittern quer: Frequenz, px, Phase
+    # 0.9.29 (Finn 03.12.2026: „die Striche passen jetzt … so wie die Striche soll JEDE Mausbewegung gefahren werden, nicht nur das Malen — die
+    # Striche waren nur die Übung“ + „noch ein bisschen mehr“): dieselbe Hand für alles — kleiner Bogen (2–6 % statt 5–19 %), Tempo-Wellen und
+    # Zittern quer zur Bahn. Frei bleibt die Dauer aus Finns freien Bewegungen (bahn_dauer) mit Anfahren/Auslaufen; Ziehen bleibt langsam.
+    bogen = d * r.uniform(0.02, 0.06) * r.choice((-1, 1))
+    c1 = (x0 + dx * r.uniform(0.2, 0.4) + nx * bogen, y0 + dy * r.uniform(0.2, 0.4) + ny * bogen)
+    c2 = (x0 + dx * r.uniform(0.6, 0.8) + nx * bogen * r.uniform(0.3, 0.9), y0 + dy * r.uniform(0.6, 0.8) + ny * bogen * r.uniform(0.3, 0.9))
+    f_t = max(0.8, r.uniform(1.5, 3.0) * dauer)                          # Tempo-Wellen: 1,5–3 je Sekunde (mal schneller, mal langsamer)
+    wellen = (f_t, (r.uniform(0.55, 0.85) if ziehen else r.uniform(0.3, 0.55)) / (2 * math.pi * f_t), r.uniform(0, 2 * math.pi),
+              max(1.0, r.uniform(2.0, 4.5) * dauer), min(d * 0.06, r.uniform(3.0, 7.5)), r.uniform(0, 2 * math.pi),    # grobes Schwanken 3–7,5 px, 2–4,5 Hz
+              max(2.0, r.uniform(8.0, 12.0) * dauer), min(d * 0.02, r.uniform(1.0, 2.5)), r.uniform(0, 2 * math.pi))   # feines Zittern 1–2,5 px, 8–12 Hz
     n = max(6, int(dauer / takt_s))
     k, anf = r.uniform(2.2, 3.0), r.uniform(1.3, 1.8)                  # 0.9.21: mit Anfahr-Phase (s. _glatt)
     stopp_bei = r.uniform(0.35, 0.75) if (d > 250 and r.random() < 0.35 and not ziehen) else None
     punkte = []
     letzt = None
     for i in range(1, n + 1):
-        t = _glatt(i / n, k, anf)
-        quer = 0.0
-        if wellen:
-            tl = i / n
-            w0 = wellen[1] * math.sin(wellen[2])
-            w1 = wellen[1] * math.sin(2 * math.pi * wellen[0] + wellen[2])
-            t = min(1.0, max(0.0, tl + wellen[1] * math.sin(2 * math.pi * wellen[0] * tl + wellen[2]) - w0 - (w1 - w0) * tl))
-            quer = (wellen[4] * math.sin(2 * math.pi * wellen[3] * tl + wellen[5]) + wellen[7] * math.sin(2 * math.pi * wellen[6] * tl + wellen[8])) * math.sin(math.pi * tl) ** 0.5
+        tl = i / n
+        w0 = wellen[1] * math.sin(wellen[2])
+        w1 = wellen[1] * math.sin(2 * math.pi * wellen[0] + wellen[2])
+        t = min(1.0, max(0.0, tl + wellen[1] * math.sin(2 * math.pi * wellen[0] * tl + wellen[2]) - w0 - (w1 - w0) * tl))
+        if not ziehen:
+            t = _glatt(t, k, anf)                                        # freie Bewegung: anfahren, vor dem Ziel langsamer — Wellen liegen darüber
+        quer = (wellen[4] * math.sin(2 * math.pi * wellen[3] * tl + wellen[5]) + wellen[7] * math.sin(2 * math.pi * wellen[6] * tl + wellen[8])) * math.sin(math.pi * tl) ** 0.5
         u = 1 - t
         bx = u ** 3 * x0 + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t ** 3 * x1
         by = u ** 3 * y0 + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t ** 3 * y1
