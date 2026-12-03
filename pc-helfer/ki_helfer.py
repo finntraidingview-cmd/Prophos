@@ -115,7 +115,9 @@ def browser_cfg_ergaenzen(cfg, mt5_cfg, local_state):
         profile = {}
     e, p, tabu, hinweis = K.browser_freigabe_bauen(cfg.pop("_erlaubte_browser_roh", None), cfg.pop("_chrome_profil_roh", None), mt5_cfg, profile)
     # KA5c: „Default“ ohne tv_chrome_profil in einer Bot-Config → nur, solange das Puls-Chrome im eigenen Datenordner erkannt wird (vor jeder Eingabe)
-    cfg.update(erlaubte_browser=e, chrome_profil=p, chrome_tabu=tabu, browser_hinweis=hinweis, puls_eigen_noetig=bool(p) and K.puls_bedingung(p, mt5_cfg, profile))
+    cfg.update(erlaubte_browser=e, chrome_profil=p, chrome_tabu=tabu, browser_hinweis=hinweis, puls_eigen_noetig=bool(p) and K.puls_bedingung(p, mt5_cfg, profile),
+               # ATC1: Profil „Atlas“ (Anzeigename aus Local State) — nur wenn es das freigegebene Profil ist
+               atlas_profil=p if p and p == K.atlas_profil_finden(profile, tabu) else "")
     return cfg
 
 
@@ -492,6 +494,9 @@ class Helfer:
                     l["titel_ziel"], l["prozess_ziel"], l["art_ziel"] = self.io.fenster_bei(px, py)
                     l["hwnd_ziel"] = self._kennung_bei(px, py)[0]
                     l["popup_besitzer"] = self._popup_besitzer(px, py)   # KL1: Autovorschlag-Popup gehört zum Fenster vorn
+                    l["inhalt_ziel"] = self._inhalt_bei(px, py)          # ATC1: Seiten-Inhalt (True) oder Chrome-Oberfläche (False), unklar None
+                    if l.get("art_vorn") == "browser_fremd" and K.login_klick(l.get("adresse_vorn"), typ):   # Prüfer-Folgepunkt KL1: Passwort-Auge
+                        l["passwort_nahe"] = self._passwort_nahe(px, py)
                 except (ValueError, KeyError):
                     pass
             if typ in ("tippen", "taste"):
@@ -509,18 +514,29 @@ class Helfer:
         if not str(tv or "").strip() and not str(pv or "").strip():
             raise Abbruch("fenster_unbekannt", "Vordergrundfenster nicht feststellbar — nichts geklickt/getippt")
         cfg_j = self._cfg_jetzt()
-        code, g = K.fenster_sperre(tv, pv, cfg_j, av)
-        az = None
+        # ATC1: Atlas-Chrome am PROFIL des Fensters (nie am Tab-Titel) — dann sperrt ein Handels-/Prophos-Tabtitel nicht das ganze Fenster
+        hv, pv_ = self._kennung_vorn() if av == "browser_fremd" else (None, "")
+        atlas_v = av == "browser_fremd" and K.ist_atlas(pv_, cfg_j)
+        code, g = K.fenster_sperre(tv, pv, cfg_j, av, atlas=atlas_v)
+        az, hz = None, None
         if not code and px is not None:
             tz, pz, az = self.io.fenster_bei(px, py)
-            code, g = K.fenster_sperre(tz, pz, cfg_j, az)
+            hz = self._kennung_bei(px, py)[0] if "browser_fremd" in (av, az) else None
+            code, g = K.fenster_sperre(tz, pz, cfg_j, az, atlas=atlas_v and az == "browser_fremd" and hz is not None and hz == hv)
+        tasten = (aktion or {}).get("tasten")
+        if not code and K.atlas_taste(tasten) and K.taste_gesperrt(tasten) and not atlas_v:
+            code, g = "taste_gesperrt", f"Kombination {tasten} nur im Chrome-Profil „Atlas“"
         if not code and "browser_fremd" in (av, az):                   # KA5: normales Chrome — Fenster, Profil, Adresse unmittelbar vor der Eingabe
-            hv, pv_ = self._kennung_vorn()
+            adr_ = self._adresse(("browser_fremd",))
+            typ_ = (aktion or {}).get("typ") or getattr(self, "_akt_typ", None)
             code, g = K.fremd_fenster_pruefen({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_, "puls_eigen": self._puls_eigen(),
-                                               "hwnd_ziel": self._kennung_bei(px, py)[0] if px is not None else None,
+                                               "hwnd_ziel": hz,
                                                "popup_besitzer": self._popup_besitzer(px, py) if px is not None else None,
-                                               "adresse_vorn": self._adresse(("browser_fremd",))}, self.cfg, mit_adresse=fremd_adresse,
-                                              typ=(aktion or {}).get("typ") or getattr(self, "_akt_typ", None))   # KL1: Anmeldeseite nur für Klicks
+                                               "inhalt_ziel": self._inhalt_bei(px, py) if (px is not None and atlas_v) else None,
+                                               "passwort_nahe": self._passwort_nahe(px, py) if (px is not None and K.login_klick(adr_, typ_)) else None,
+                                               "adresse_vorn": adr_}, self.cfg, mit_adresse=fremd_adresse,
+                                              typ=typ_,   # KL1: Anmeldeseite nur für Klicks
+                                              tasten=tasten)
         if code:                                                        # handelsfenster | shell | system | dateidialog | domain_nicht_erlaubt
             raise Abbruch(code, g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
         if passwort:
@@ -605,7 +621,9 @@ class Helfer:
         if typ == "url_oeffnen":
             self._handels_pruefen(fremd_adresse=False)                  # tippt nicht ins Fenster; Ziel-Adresse prüft url_ziel_pruefen
             u_ = str(aktion.get("text") or aktion.get("url"))
-            code, g = K.url_ziel_pruefen(u_, K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("erlaubte_domains"))
+            ziel_ = K.url_ziel(self.cfg.get("erlaubte_browser"))
+            code, g = K.url_ziel_pruefen(u_, ziel_, self.cfg.get("erlaubte_domains"),
+                                         atlas=ziel_ == "browser_fremd" and bool(self.cfg.get("atlas_profil")) and self.cfg.get("chrome_profil") == self.cfg.get("atlas_profil"))
             if code:
                 raise Abbruch(code, g)
             if K.url_ziel(self.cfg.get("erlaubte_browser")) == "browser_fremd" and self.cfg.get("puls_eigen_noetig") \
@@ -725,7 +743,7 @@ class Helfer:
             # einzelne Taste wieder geprüft (Sperrgrund, Fenster vorn, Puls, Passwort)
             for _ in range(int(aktion.get("menge") or 1)):
                 for kombi in K.tasten_folge(aktion["tasten"]):
-                    g = K.taste_sperrgrund(kombi, self.cfg.get("gesperrte_tasten") or K.GESPERRTE_TASTEN_FEST)
+                    g = K.taste_sperrgrund(kombi, K.gesperrte_tasten_fuer(kombi, self.cfg))   # ATC1: Strg+T/Tab nur Atlas (Fenster: _handels_pruefen)
                     if g:
                         raise Abbruch("taste_gesperrt", g)
                     mods, haupt = K.taste_zerlegen(kombi)
@@ -814,13 +832,19 @@ class Helfer:
         body["browser_erlaubt"] = K.browser_freigabe_wert(body.get("fenster_art"), body.get("prozess"), body.get("ziel_art"), body.get("prozess_ziel"),
                                                           self.cfg.get("erlaubte_browser") or K.STANDARD_BROWSER)
         body["adresse"] = self._adresse(("ki_browser", "browser_fremd")) if (body["agent_fenster"] or body["browser_erlaubt"]) else ""
+        body["atlas_chrome"] = False
         if body["browser_erlaubt"] and body.get("fenster_art") == "browser_fremd":   # Gegenblick 2/3: nur wenn Fenster, Profil und Adresse passen
             hv, pv_ = self._kennung_vorn()
             pz = self._ziel or self.io.cursor()
+            # ATC1: im Atlas-Chrome zählen hier nur Fenster + Profil (ein Chart-Tab vorn sperrt nicht Tab-Leiste/Lesezeichen) — den Inhalt prüft der
+            # Helfer vor jeder Eingabe an der Adresse; der Kopf bekommt atlas_chrome = True und die Adresse
+            atlas_ = K.ist_atlas(pv_, self.cfg)
             if K.fremd_fenster_pruefen({"art_vorn": "browser_fremd", "art_ziel": body.get("ziel_art"), "hwnd_vorn": hv, "profil_vorn": pv_, "puls_eigen": self._puls_eigen(),
                                         "hwnd_ziel": self._kennung_bei(*pz)[0], "popup_besitzer": self._popup_besitzer(*pz),
-                                        "adresse_vorn": body["adresse"]}, self.cfg, typ="klick")[0]:   # KL1: Anmeldeseite zählt (nur Klicks)
+                                        "adresse_vorn": body["adresse"]}, self.cfg, mit_adresse=not atlas_, typ="klick")[0]:   # KL1: Anmeldeseite zählt (nur Klicks)
                 body["browser_erlaubt"] = False
+            else:
+                body["atlas_chrome"] = atlas_
         antwort = self.netz.post("/ki/helfer/melden", body)
         self._frei_merken(antwort)
         return antwort
@@ -910,6 +934,22 @@ class Helfer:
             return self.io.kennung_vorn()
         except Exception:
             return None, ""
+
+    def _passwort_nahe(self, px, py):
+        """Prüfer-Folgepunkt KL1: Klick in/neben einem Passwortfeld (UIA)? True/False, None = nicht lesbar (zählt wie True)."""
+        f = getattr(self.io, "passwort_rechtecke", None)
+        try:
+            return K.klick_nahe_passwort(px, py, f(px, py)) if callable(f) else None
+        except Exception:
+            return None
+
+    def _inhalt_bei(self, px, py):
+        """ATC1: Punkt im Seiten-Inhalt (True), auf der Chrome-Oberfläche (False) oder unklar (None — zählt wie Inhalt)."""
+        f = getattr(self.io, "inhalt_bei", None)
+        try:
+            return f(px, py) if callable(f) else None
+        except Exception:
+            return None
 
     def _popup_besitzer(self, px, py):
         f = getattr(self.io, "popup_besitzer_bei", None)
@@ -1126,6 +1166,8 @@ class WindowsIO:
     def kennung_vorn(self): return self.W.kennung_vorn()
     def kennung_bei(self, x, y): return self.W.kennung_bei(x, y)
     def popup_besitzer_bei(self, x, y): return self.W.popup_besitzer_bei(x, y)
+    def inhalt_bei(self, x, y): return self.W.inhalt_bei(x, y)
+    def passwort_rechtecke(self, x, y): return self.W.passwort_rechtecke(x, y)
     def mensch_at(self): return self.wache.mensch_at
     def not_aus(self): return self.wache.not_aus
     def konsolen_titel(self, t): self.W.konsolen_titel(t)

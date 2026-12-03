@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.4"   # KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.5"   # ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -49,6 +49,24 @@ STANDARD_ERLAUBT = ("foto", "maus_bewegen", "klick", "doppelklick", "scrollen", 
 STANDARD_BROWSER = ("ki_browser",)
 FREIGEBBARE_BROWSER = ("ki_browser", "browser_fremd")
 NORMAL_CHROME_PROZESS = "chrome.exe"
+# ATC1 (Finn 03.12.2026, Atlas-Reiter „Braucht dich“: „Handels-/Order-Fenster (NQ1! … - Google Chrome)“ — ein TradingView-Tab vorn sperrte das ganze
+# Fenster): Finn hat ein eigenes Chrome-Profil „Atlas“ angelegt — „hier darf er alles bedienen“. Erkannt am Profil (Verzeichnis aus dem Relaunch-Befehl
+# des Fensters, Anzeigename aus Chrome „Local State“), NIE am Tab-Titel. Dort gilt: Chrome-Oberfläche (Tab-Leiste, Lesezeichen-Leiste, Knöpfe) und
+# die Tab-Tasten frei; der INHALT des aktiven Tabs nur, wenn dessen Adresse nicht gesperrt ist (Handel/Chart, Prophos/lokal, chrome://…, Erweiterungen,
+# Geld-/Kassen-Seiten). Erlaubnisliste der Domains gilt dort nicht. Puls-Chrome (Port 9333) bleibt ganz tabu (eigene Art puls_chrome).
+ATLAS_PROFIL_NAME = "atlas"
+ATLAS_TASTEN = ("ctrl+t", "ctrl+tab", "ctrl+shift+tab")      # neuer Tab / Tab wechseln — Chrome fängt sie vor der Seite ab (keine Seite sieht sie)
+ATLAS_UI_TYPEN = ("klick", "doppelklick", "rechtsklick", "maus_bewegen", "scrollen")
+# ATC1: Geld bewegen — nie (auch im Atlas-Profil, zusätzlich zu FREMD_PFAD_SPERRE und dem Kopf)
+GELD_HOSTS = ("paypal.com", "stripe.com", "checkout.com", "paddle.com", "fastspring.com", "2checkout.com", "wise.com", "revolut.com",
+              "pay.google.com", "payments.google.com", "coinbase.com", "binance.com", "kraken.com", "bybit.com", "crypto.com", "metamask.io",
+              "phantom.app", "rabby.io", "nowpayments.io", "coinpayments.net", "rise.works", "riseworks.io", "deel.com",
+              # Gegenblick ATC1 4: Börsen/DeFi (Sperrliste bleibt lückenhaft — der Kopf prüft Kauf/Payout zusätzlich an der Begründung)
+              "okx.com", "kucoin.com", "bitget.com", "gate.io", "gate.com", "uniswap.org", "bitpanda.com", "bitstamp.net", "gemini.com", "bitfinex.com",
+              "htx.com", "mexc.com", "skrill.com", "neteller.com", "payoneer.com", "moonpay.com", "ramp.network", "transak.com")
+RE_GELD_HOST_TEIL = re.compile(r"^(checkout|pay|payment|payments|billing|wallet)\.", re.I)
+# ATC1: Krypto-Wallet-Erweiterungen (eigene Fenster/Popups) — Fenstertitel, überall gesperrt
+RE_WALLET_TITEL = re.compile(r"metamask|phantom|rabby|coinbase wallet|trust wallet|\bwallet\b|krypto-?wallet", re.I)
 
 # Harte Sperrliste (zweite Linie neben dem Kopf, in ki_helfer_config.json erweiterbar, nie verkürzbar): Fenstertitel, in denen der
 # Helfer nichts klickt und nichts tippt — TopstepX (Klickverbot) und die Order-/Handelsdialoge von MetaTrader 5.
@@ -482,12 +500,90 @@ def aktion_entscheid(aktion, foto, cfg=None):
     erlaubt = tuple(cfg.get("erlaubte_aktionen") or STANDARD_ERLAUBT)
     if typ in AKTIONEN and typ not in erlaubt:
         return False, "aktion_nicht_erlaubt", f"Aktion {typ} ist auf diesem PC nicht freigegeben (lokale Erlaubnisliste: {', '.join(erlaubt)})"
-    ok, grund = aktion_pruefen(aktion, foto, cfg.get("gesperrte_tasten") or GESPERRTE_TASTEN_FEST)
+    ok, grund = aktion_pruefen(aktion, foto, gesperrte_tasten_fuer(aktion.get("tasten") if typ == "taste" else None, cfg))
     if ok:
         return True, "", ""
     if typ == "taste" and "gesperrt" in grund:
         return False, "taste_gesperrt", grund
     return False, "aktion_ungueltig", grund
+
+
+def atlas_taste(tasten):
+    """REIN RECHNEND (ATC1): ist das eine der Tab-Tasten des Atlas-Chrome (Strg+T, Strg+Tab, Strg+Umschalt+Tab)? Unbekannt → False."""
+    try:
+        mods, haupt = taste_zerlegen(tasten)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    kombi = "+".join(mods + [haupt])
+    return any("+".join(m + [h]) == kombi for m, h in (taste_zerlegen(t) for t in ATLAS_TASTEN))
+
+
+def gesperrte_tasten_fuer(tasten, cfg):
+    """REIN RECHNEND (ATC1): Liste gesperrter Tasten für DIESE Kombination. Mit Atlas-Profil fallen Strg+T/Strg+Tab aus der FESTEN Liste (eine lokale
+    Erweiterung in gesperrte_tasten bleibt gesperrt) — ob das Atlas-Chrome wirklich vorn ist, prüfen sperre_entscheid und der Helfer vor jeder Taste."""
+    cfg = cfg or {}
+    gesperrt = tuple(cfg.get("gesperrte_tasten") or GESPERRTE_TASTEN_FEST)
+    if not cfg.get("atlas_profil") or not tasten or not atlas_taste(tasten):
+        return gesperrt
+    n = len(GESPERRTE_TASTEN_FEST)
+    lokal = gesperrt[n:] if gesperrt[:n] == GESPERRTE_TASTEN_FEST else tuple(g for g in gesperrt if g not in GESPERRTE_TASTEN_FEST)
+    return tuple(g for g in GESPERRTE_TASTEN_FEST if g not in ATLAS_TASTEN) + tuple(lokal)
+
+
+def atlas_profil_finden(profile, tabu=()):
+    """REIN RECHNEND (ATC1): Verzeichnis des Chrome-Profils mit dem Anzeigenamen „Atlas“ (Local State info_cache) — nur wenn GENAU eines so heißt und
+    es nicht Puls/Reader gehört (tabu). Sonst ''. profile = {verzeichnis: anzeigename}."""
+    treffer = [str(d).lower() for d, n in (profile or {}).items() if str(n or "").strip().lower() == ATLAS_PROFIL_NAME]
+    if len(treffer) != 1 or treffer[0] in {str(t).lower() for t in (tabu or ())}:
+        return ""
+    return treffer[0]
+
+
+PASSWORT_KLICK_TYPEN = ("klick", "doppelklick", "rechtsklick")
+PASSWORT_RAND_RECHTS = 60     # Auge/„anzeigen“-Knopf sitzt rechts im oder neben dem Feld
+PASSWORT_RAND = 12
+
+
+def login_klick(adresse, typ):
+    """REIN (ATC1/Prüfer-Folgepunkt KL1): Klick auf einer Anmeldeseite (Pfad /login, /signin, /anmelden …)? Dann prüft der Helfer per UIA die Passwortfelder."""
+    return typ in PASSWORT_KLICK_TYPEN and bool(FREMD_LOGIN_PFAD.search(_host_aus(adresse)[1]))
+
+
+def klick_nahe_passwort(px, py, rechtecke):
+    """REIN RECHNEND (Prüfer-Folgepunkt zu KL1, 03.12.2026): liegt der Klick IN oder NEBEN (gleiche Zeile, rechts bis PASSWORT_RAND_RECHTS px) einem
+    Passwortfeld? Das Passwort-Auge ist am Satz des Kopfs nicht von „Weiter“ zu unterscheiden — ein Klick darauf zeigt das Passwort im Klartext im Foto.
+    rechtecke = [(l, o, r, u)] der Felder mit IsPassword (UI Automation). → True · False (keins in der Nähe) · None (nicht lesbar → wie True)."""
+    if rechtecke is None or px is None or py is None:
+        return None
+    for r in rechtecke:
+        if not (isinstance(r, (list, tuple)) and len(r) == 4):
+            continue
+        l, o, rr, u = r
+        if rr <= l or u <= o:
+            continue
+        if o - PASSWORT_RAND <= py <= u + PASSWORT_RAND and l - PASSWORT_RAND <= px <= rr + PASSWORT_RAND_RECHTS:
+            return True
+    return False
+
+
+def ist_atlas(profil, cfg):
+    """REIN (ATC1): gehört dieses Fenster-Profil zum Atlas-Chrome? Leer/unlesbar → False."""
+    a, p = str((cfg or {}).get("atlas_profil") or "").strip().lower(), str(profil or "").strip().lower()
+    return bool(a) and p == a
+
+
+def punkt_im_inhalt(px, py, rechtecke):
+    """REIN RECHNEND (ATC1): liegt der Punkt im Seiten-Inhalt eines Chrome-Fensters? rechtecke = [(l, o, r, u)] der sichtbaren Inhalts-Fenster
+    (Chrome_RenderWidgetHostHWND). → True (im Inhalt) · False (Fenster hat Inhalt, Punkt liegt daneben = Chrome-Oberfläche) · None (unklar → wie Inhalt)
+    · "mehrdeutig" (Punkt im Inhalt, aber mehrere sichtbare Inhalte — im Atlas-Chrome gesperrt)."""
+    if rechtecke is None or px is None or py is None:
+        return None
+    gut = [r for r in rechtecke if isinstance(r, (list, tuple)) and len(r) == 4 and r[2] > r[0] and r[3] > r[1]]
+    if not gut:
+        return None
+    drin = any(l <= px < r and o <= py < u for l, o, r, u in gut)
+    # Gegenblick ATC1 2: mehrere sichtbare Inhalte (geteilte Ansicht, Seitenleiste) — die gelesene Adresse gehört evtl. zum ANDEREN Teil
+    return "mehrdeutig" if (drin and len(gut) > 1) else drin
 
 
 def erlaubte_browser_lesen(roh):
@@ -577,13 +673,21 @@ def erlaubte_domains_lesen(roh):
     return tuple(dict.fromkeys(d for d in (domain_normal(x) for x in roh) if d))
 
 
+def geld_host(host):
+    """REIN (ATC1): Seite, die Geld bewegt (Zahlung, Krypto, Kasse)? → Grund oder ''."""
+    h = str(host or "").lower().rstrip(".").removeprefix("www.")
+    if any(h == g or h.endswith("." + g) for g in GELD_HOSTS) or RE_GELD_HOST_TEIL.match(h):
+        return f"Zahlungs-/Krypto-Seite {h[:60]} — nie (Geld bewegt nur Finn)"
+    return ""
+
+
 def passwort_host(host):
     """REIN (KL1): Passwort-Manager-Seite? → Grund oder ''."""
     h = str(host or "").lower().rstrip(".")
     return f"Passwort-Manager-Seite {h} — nie" if any(h == p or h.endswith("." + p) for p in PASSWORT_HOSTS) else ""
 
 
-def fremd_adresse_pruefen(adresse, erlaubte_domains, typ=None):
+def fremd_adresse_pruefen(adresse, erlaubte_domains, typ=None, atlas=False):
     """REIN RECHNEND (KA5, Prüfer-Stopp 2fd022e2): Adresse des aktiven Tabs im NORMALEN Chrome → (code, grund) oder ('', '').
     Reihenfolge: unlesbar/keine Web-Seite → domain_nicht_erlaubt · Prophos/lokal (hart) → domain_nicht_erlaubt · Handel → handelsfenster ·
     Domain nicht in erlaubte_domains (inkl. Unter-Domains) → domain_nicht_erlaubt · Kassen-/Konto-/Anmelde-/Auszahlungs-Pfad → domain_nicht_erlaubt."""
@@ -597,9 +701,14 @@ def fremd_adresse_pruefen(adresse, erlaubte_domains, typ=None):
         return "domain_nicht_erlaubt", g
     for h in GESPERRTE_HOSTS:
         if host == h or host.endswith("." + h):
+            if atlas:   # ATC1: Chart/Handel im Atlas-Chrome — nie (braucht_finn statt warten: der Tab geht nicht von selbst weg)
+                return "domain_nicht_erlaubt", f"Handels-/Chart-Seite {h} im Atlas-Chrome — Inhalt nie (Tab-Leiste/Lesezeichen gehen)"
             return "handelsfenster", f"Handels-Seite {h} im normalen Chrome"
+    g = geld_host(host)
+    if g:
+        return "domain_nicht_erlaubt", g
     h0 = host.removeprefix("www.")
-    if not any(h0 == d or h0.endswith("." + d) for d in (erlaubte_domains or ())):
+    if not atlas and not any(h0 == d or h0.endswith("." + d) for d in (erlaubte_domains or ())):   # ATC1: im Atlas-Chrome alle übrigen Seiten
         return "domain_nicht_erlaubt", f"Domain {h0[:60]} steht nicht in erlaubte_domains (lokale Erlaubnisliste)"
     if FREMD_PFAD_SPERRE.search(pfad):
         return "domain_nicht_erlaubt", f"Kassen-/Konto-/Anmelde-Seite ({pfad[:40]}) im normalen Chrome — nur durch Finn"
@@ -649,6 +758,9 @@ def browser_freigabe_bauen(erlaubte_roh, chrome_profil_roh, mt5_cfg, profile):
     tabu = (tv_eigen or {"default"}) | tv_reader
     if "browser_fremd" not in erlaubte:
         return erlaubte, "", tabu, ""
+    atlas = atlas_profil_finden(profile, tabu)   # ATC1: Finns Profil „Atlas“ geht vor chrome_profil (dort darf Atlas alles außer den Sperren)
+    if atlas:
+        return erlaubte, atlas, tabu, f"normales Chrome freigegeben: Profil „Atlas“ ({atlas}) — Oberfläche frei, Inhalt außer Handel/Prophos/Geld/chrome://"
     wahl = profil_verzeichnisse(chrome_profil_roh if isinstance(chrome_profil_roh, str) else "", profile)
     if profile:   # Local State bekannt: nur echte Profil-Verzeichnisse zählen (Anzeigename → Verzeichnis)
         wahl &= {str(d).lower() for d in profile}
@@ -686,7 +798,7 @@ def puls_eigen_erkannt(browser_liste):
     return any((e or ("",))[0] == "puls_chrome" for e in (browser_liste or ()))
 
 
-def fremd_fenster_pruefen(lage, cfg, mit_adresse=True, typ=None):
+def fremd_fenster_pruefen(lage, cfg, mit_adresse=True, typ=None, tasten=None):
     """REIN RECHNEND (KA5, Prüfer-Stopp 2fd022e2 S3): im normalen Chrome nur, wenn vorn UND unter dem Ziel DASSELBE Fenster liegt (hwnd — die Adresse
     wird nur vom Vordergrund gelesen), dieses Fenster zum eingestellten Profil gehört (nie Puls-/Reader-Profil, unlesbar = gesperrt) und die Adresse
     des aktiven Tabs in erlaubte_domains liegt. → (code, grund) oder ('', ''). mit_adresse=False nur für url_oeffnen (tippt nicht ins Fenster)."""
@@ -717,7 +829,24 @@ def fremd_fenster_pruefen(lage, cfg, mit_adresse=True, typ=None):
                                   "puls_im_eigenen_chrome bestätigen) — gesperrt")
     if not mit_adresse:
         return "", ""
-    return fremd_adresse_pruefen(lage.get("adresse_vorn"), cfg.get("erlaubte_domains") or (), typ)
+    if login_klick(lage.get("adresse_vorn"), typ) and lage.get("passwort_nahe") is not False:   # Prüfer-Folgepunkt KL1: Auge/Feld nie (unlesbar = nie)
+        return "domain_nicht_erlaubt", ("Anmeldeseite: Klick in oder neben ein Passwortfeld (Auge/„anzeigen“) — nie (Klartext-Passwort im Foto)"
+                                        if lage.get("passwort_nahe") else "Anmeldeseite: Passwortfelder nicht lesbar (UI Automation) — Klick im Zweifel gesperrt")
+    atlas = ist_atlas(profil, cfg)
+    if atlas:   # ATC1: Chrome-Oberfläche und Tab-Tasten sind frei — die Adresse des aktiven Tabs zählt nur für seinen Inhalt
+        if typ == "taste" and atlas_taste(tasten):
+            return "", ""
+        # Gegenblick ATC1 3: aktiver Tab Prophos/lokal (PC-Tab mit Bot/Neulade-Wächter) — auch die Oberfläche nicht (Tab-X, Neu laden, Zurück,
+        # Fenster schließen); weg davon nur mit Strg+Tab / Strg+T
+        if lage.get("inhalt_ziel") == "mehrdeutig" and typ in ATLAS_UI_TYPEN:
+            return "domain_nicht_erlaubt", "Geteilte Ansicht/Seitenleiste: Klickpunkt gehört evtl. nicht zum gelesenen Tab — im Zweifel gesperrt"
+        h_ = _host_aus(lage.get("adresse_vorn"))[0]
+        if hart_gesperrt_host(h_):
+            return "domain_nicht_erlaubt", f"Aktiver Tab ist Prophos/lokal ({h_[:40]}) — dort nichts klicken (Tab-Wechsel nur mit Strg+Tab)"
+        if (typ in ATLAS_UI_TYPEN and lage.get("inhalt_ziel") is False and lage.get("hwnd_ziel") is not None
+                and lage.get("hwnd_ziel") == lage.get("hwnd_vorn")):
+            return "", ""
+    return fremd_adresse_pruefen(lage.get("adresse_vorn"), cfg.get("erlaubte_domains") or (), typ, atlas=atlas)
 
 
 def fremd_fenster_sperre(lage, cfg, mit_adresse=True):
@@ -725,12 +854,19 @@ def fremd_fenster_sperre(lage, cfg, mit_adresse=True):
     return fremd_fenster_pruefen(lage, cfg, mit_adresse)[1]
 
 
-def url_ziel_pruefen(url, ziel, erlaubte_domains):
+def url_ziel_pruefen(url, ziel, erlaubte_domains, atlas=False):
     """REIN RECHNEND (S1/S2): url_oeffnen — Prophos/lokal nie (jedes Ziel); im normalen Chrome nur Domains aus erlaubte_domains. → (code, grund)."""
     host = _host_aus(url)[0]
-    g = hart_gesperrt_host(host) or passwort_host(host)                # KL1: Passwort-Manager nie öffnen
+    g = hart_gesperrt_host(host) or passwort_host(host) or geld_host(host)   # KL1: Passwort-Manager nie öffnen · ATC1: Geld nie
     if g:
         return "domain_nicht_erlaubt", g
+    if ziel == "browser_fremd" and atlas:   # ATC1 (Gegenblick 1): auch im Atlas-Chrome nur echte Web-Seiten, nie Handel/chrome://, Erweiterung, Datei
+        h0 = host.removeprefix("www.")
+        if not h0 or "." not in h0:
+            return "domain_nicht_erlaubt", "Adresse ohne echte Web-Domain (chrome://, Erweiterung, Datei …) — im Atlas-Chrome nicht geöffnet"
+        if any(h0 == g or h0.endswith("." + g) for g in GESPERRTE_HOSTS):
+            return "domain_nicht_erlaubt", f"Handels-Seite {h0[:60]} — öffnet Atlas nie"
+        return "", ""
     if ziel == "browser_fremd":
         h0 = host.removeprefix("www.")
         if not h0 or not any(h0 == d or h0.endswith("." + d) for d in (erlaubte_domains or ())):
@@ -820,6 +956,7 @@ def cfg_effektiv(cfg_lokal, backend_liste, probe):
     c["erlaubte_aktionen"] = tuple(a for a in (c.get("erlaubte_aktionen") or STANDARD_ERLAUBT) if a not in weg)
     if "browser_normal" not in eff:
         c["erlaubte_browser"] = tuple(b for b in (c.get("erlaubte_browser") or STANDARD_BROWSER) if b != "browser_fremd")
+        c["atlas_profil"] = ""   # ATC1: ohne wirksame Zone browser_normal auch kein Atlas-Chrome (Strg+T bleibt gesperrt)
     return c
 
 
@@ -1335,13 +1472,18 @@ def programm_titel_sperre(titel, prozess, geoeffnet):
     return f"Datei „{teil[:40]}“ wurde nicht vom Helfer aus einem freigegebenen Ordner geöffnet (z. B. wiederhergestellter Tab) — nicht bedienen"
 
 
-def fenster_sperre(titel, prozess, cfg=None, art=None):
+def fenster_sperre(titel, prozess, cfg=None, art=None, atlas=False):
     """REIN RECHNEND (KA3e): → (code, grund) oder ('', ''). code: handelsfenster (Handel, Puls-Chrome, fremder/unklarer Browser) ·
-    shell (Konsole, Ausführen-Dialog, Explorer) · system (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …)."""
-    g = handels_fenster(titel, prozess, cfg, art)
+    shell (Konsole, Ausführen-Dialog, Explorer) · system (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …).
+    atlas=True (ATC1, nur für ein normales Chrome-Fenster im Profil „Atlas“): der Fenstertitel ist nur der Titel des aktiven Tabs — Handels- und
+    Prophos-Titel sperren dort nicht das ganze Fenster; den Tab-Inhalt prüft fremd_fenster_pruefen an der ADRESSE."""
+    if RE_WALLET_TITEL.search(str(titel or "")):   # ATC1: Krypto-Wallet (MetaMask …) — überall nie
+        return "domain_nicht_erlaubt", f"Krypto-Wallet „{str(titel)[:40]}“ — dort klickt/tippt der Helfer nie (Geld bewegt nur Finn)"
+    atlas = bool(atlas) and art == "browser_fremd"
+    g = handels_fenster("" if atlas else titel, prozess, cfg, art)
     if g:
         return "handelsfenster", g
-    if RE_PROPHOS_TITEL.search(str(titel or "")):   # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Tab — nie, nicht freischaltbar
+    if not atlas and RE_PROPHOS_TITEL.search(str(titel or "")):   # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Tab — nie, nicht freischaltbar
         return "domain_nicht_erlaubt", f"Prophos-Fenster „{str(titel)[:40]}“ — dort klickt der Helfer nie"
     t, p = str(titel or "").strip().lower(), os_basis(prozess)
     if p in SHELL_PROZESSE or any(re.search(m, t, re.I) for m in SHELL_TITEL_MUSTER):
@@ -1476,16 +1618,23 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
         return False, "puls", "Puls/Panel arbeitet gerade auf diesem PC" + (f" ({str(lage.get('puls_grund'))[:120]})" if lage.get("puls_grund") else "")
     if not str(lage.get("titel_vorn") or "").strip() and not str(lage.get("prozess_vorn") or "").strip():
         return False, "fenster_unbekannt", "Vordergrundfenster nicht feststellbar — ohne das wird nicht geklickt/getippt"
-    for t, p, a in (("titel_vorn", "prozess_vorn", "art_vorn"), ("titel_ziel", "prozess_ziel", "art_ziel")):
-        code, g = fenster_sperre(lage.get(t), lage.get(p), cfg, lage.get(a))
+    atlas_vorn = lage.get("art_vorn") == "browser_fremd" and ist_atlas(lage.get("profil_vorn"), cfg)   # ATC1: Profil, nie Titel
+    atlas_ziel = atlas_vorn and lage.get("art_ziel") == "browser_fremd" and lage.get("hwnd_ziel") is not None and lage.get("hwnd_ziel") == lage.get("hwnd_vorn")
+    for t, p, a, at in (("titel_vorn", "prozess_vorn", "art_vorn", atlas_vorn), ("titel_ziel", "prozess_ziel", "art_ziel", atlas_ziel)):
+        code, g = fenster_sperre(lage.get(t), lage.get(p), cfg, lage.get(a), atlas=at)
         if code:
             return False, code, g + (" — Handels-Fenster, dort klickt nur Puls oder Finn" if code == "handelsfenster" else "")
+    tasten = (aktion or {}).get("tasten")
+    if typ == "taste" and atlas_taste(tasten) and taste_gesperrt(tasten) and not atlas_vorn:   # ATC1: Strg+T/Strg+Tab nur im Atlas-Chrome
+        return False, "taste_gesperrt", f"Kombination {tasten} nur im Chrome-Profil „Atlas“ — hier gesperrt"
     # KA5: im freigegebenen normalen Chrome zusätzlich: dasselbe Fenster vorn/Ziel, eingestelltes Profil, Adresse in erlaubte_domains
-    code, g = fremd_fenster_pruefen(lage, cfg, mit_adresse=typ != "url_oeffnen", typ=typ)
+    code, g = fremd_fenster_pruefen(lage, cfg, mit_adresse=typ != "url_oeffnen", typ=typ, tasten=tasten)
     if code:
         return False, code, g
-    if typ == "url_oeffnen":   # S1/S2: Ziel-Adresse — Prophos/lokal nie, im normalen Chrome nur erlaubte Domains
-        code, g = url_ziel_pruefen((aktion or {}).get("text") or (aktion or {}).get("url"), url_ziel(cfg.get("erlaubte_browser")), cfg.get("erlaubte_domains"))
+    if typ == "url_oeffnen":   # S1/S2: Ziel-Adresse — Prophos/lokal nie, im normalen Chrome nur erlaubte Domains (ATC1: im Atlas-Chrome alle außer Sperren)
+        ziel = url_ziel(cfg.get("erlaubte_browser"))
+        code, g = url_ziel_pruefen((aktion or {}).get("text") or (aktion or {}).get("url"), ziel, cfg.get("erlaubte_domains"),
+                                   atlas=ziel == "browser_fremd" and bool(cfg.get("atlas_profil")) and cfg.get("chrome_profil") == cfg.get("atlas_profil"))
         if code:
             return False, code, g
     if typ in ("tippen", "taste") and taste_schreibt(aktion):

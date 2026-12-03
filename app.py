@@ -24412,6 +24412,8 @@ def ki_helfer_melden():
            # KA5 (Finn 02.12.2026 „Zum Testen einfach alles freigeben“): Helfer meldet browser_erlaubt = normales Chrome LOKAL freigegeben — nur echtes True
            # zählt (sonst bleibt es beim Kopf gesperrt)
            "browser_erlaubt": b.get("browser_erlaubt") is True,
+           # ATC1 (Helfer 0.9.5): Fenster vorn ist Finns Chrome-Profil „Atlas“ (am Profil erkannt) — nur echtes True zählt
+           "atlas_chrome": b.get("atlas_chrome") is True and b.get("browser_erlaubt") is True,
            # KB3 (Helfer 0.7.0): offene Zonen des PCs (nur lokal am PC gesetzt) + Namen der freigegebenen Programme — der Kopf bietet Werkzeuge danach an
            # Zonen je PC im Backend (02.12.2026): zonen_helfer = Meldung des Helfers (lokal), zonen = Schnitt mit zonen_backend — nur das sieht der Kopf
            "zonen_helfer": [str(z)[:20] for z in b.get("zonen") or [] if isinstance(z, str)][:12] if isinstance(b.get("zonen"), list) else None,

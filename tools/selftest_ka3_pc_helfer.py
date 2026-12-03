@@ -1817,7 +1817,8 @@ def t_kl1_login():
     def lage(adresse, hz=11, popup=None):
         return {"frei": True, "frei_at": 100.0, "titel_vorn": "Login – Google Chrome", "prozess_vorn": "chrome.exe", "art_vorn": "browser_fremd",
                 "titel_ziel": "", "prozess_ziel": "chrome.exe", "art_ziel": "browser_fremd", "adresse_vorn": adresse, "hwnd_vorn": 11, "hwnd_ziel": hz,
-                "profil_vorn": "Profile 2", "popup_besitzer": popup, "fokus": "edit", "passwortfeld": False}
+                "profil_vorn": "Profile 2", "popup_besitzer": popup, "fokus": "edit", "passwortfeld": False,
+                "passwort_nahe": False}   # ATC1/Prüfer-Folgepunkt: UIA hat kein Passwortfeld am Klickpunkt gefunden
     LOG = "app.fundednext.com/login"
     ok_ = lambda a, l=None: K.sperre_entscheid(l or lage(LOG), a, 101.0, frei_)
     check(ok_({"typ": "klick", "x": 5, "y": 5})[0] is True and ok_({"typ": "maus_bewegen", "x": 5, "y": 5})[0] is True

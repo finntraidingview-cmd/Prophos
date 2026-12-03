@@ -288,6 +288,71 @@ def vorn_hwnd():
     return int(u32.GetForegroundWindow() or 0)
 
 
+def passwort_rechtecke(px, py):
+    """Prüfer-Folgepunkt KL1 (03.12.2026): Rechtecke aller Felder mit IsPassword (UI Automation) im Fenster unter dem Punkt, dazu das Element am Punkt,
+    wenn es selbst ein Passwortfeld ist. → [(l, o, r, u)] oder None (UIA nicht verfügbar/Fehler — der Helfer sperrt dann den Klick)."""
+    try:
+        if _UIA["obj"] is None and _UIA["fehler"] is None:
+            import comtypes.client
+            mod = comtypes.client.GetModule("UIAutomationCore.dll")
+            _UIA["obj"] = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=mod.IUIAutomation)
+        ua = _UIA["obj"]
+        if ua is None:
+            return None
+    except Exception as e:
+        _UIA["fehler"] = f"{type(e).__name__}"
+        return None
+    try:   # Fehler beim Suchen schalten UIA NICHT dauerhaft ab (nur dieser Klick wird gesperrt)
+        import comtypes.client
+        punkt_typ = getattr(comtypes.client.GetModule("UIAutomationCore.dll"), "tagPOINT")   # comtypes erwartet seinen eigenen POINT-Typ
+        aus = []
+        el = ua.ElementFromPoint(punkt_typ(int(px), int(py)))
+        if el is not None and el.CurrentIsPassword:
+            b = el.CurrentBoundingRectangle
+            aus.append((b.left, b.top, b.right, b.bottom))
+        h = u32.WindowFromPoint(wt.POINT(int(px), int(py)))
+        r = u32.GetAncestor(h, 2) if h else None
+        if not r:
+            return None
+        wurzel = ua.ElementFromHandle(r)
+        bedingung = ua.CreatePropertyCondition(30019, True)          # UIA_IsPasswordPropertyId
+        liste = wurzel.FindAll(4, bedingung)                         # TreeScope_Descendants
+        for i in range(int(liste.Length or 0)):
+            b = liste.GetElement(i).CurrentBoundingRectangle
+            aus.append((b.left, b.top, b.right, b.bottom))
+        return aus
+    except Exception:
+        return None
+
+
+def inhalt_bei(px, py):
+    """ATC1: liegt der Punkt im Seiten-Inhalt (Chrome_RenderWidgetHostHWND) des Chrome-Fensters unter ihm? → True · False (Fenster hat sichtbaren Inhalt,
+    der Punkt liegt daneben: Tab-Leiste, Lesezeichen-Leiste, Knöpfe) · None (kein Inhalt gefunden/unlesbar — zählt wie Inhalt, fail-closed)."""
+    pt = wt.POINT(int(px), int(py))
+    h = u32.WindowFromPoint(pt)
+    if not h:
+        return None
+    if _klasse(h) == "Chrome_RenderWidgetHostHWND":
+        return True
+    r = u32.GetAncestor(h, 2)
+    if not r or _klasse(r) != "Chrome_WidgetWin_1":
+        return None
+    rechtecke = []
+    WNDENUM = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    def je(c, _):
+        try:
+            if _klasse(c) == "Chrome_RenderWidgetHostHWND" and u32.IsWindowVisible(c):
+                rc = wt.RECT()
+                if u32.GetWindowRect(c, ctypes.byref(rc)):
+                    rechtecke.append((rc.left, rc.top, rc.right, rc.bottom))
+        except Exception:
+            pass
+        return True
+    u32.EnumChildWindows(r, WNDENUM(je), 0)
+    return K.punkt_im_inhalt(int(px), int(py), rechtecke)
+
+
 def titel_vorn():
     return _titel(u32.GetForegroundWindow())
 

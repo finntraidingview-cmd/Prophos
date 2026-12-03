@@ -854,6 +854,24 @@ def anmelde_seite(lage):
 RE_ADRESSLEISTE_SATZ = re.compile(r"adress[- ]?(leiste|zeile|feld)|address\s*bar|url[- ]?(leiste|zeile|feld|bar)|omnibox|suchleiste des browsers", re.I)
 RE_ADRESSLEISTE_TASTE = re.compile(r"^\s*((ctrl|control|strg)\s*\+\s*(l|k|e|t|n|shift\s*\+\s*n)|alt\s*\+\s*d|f6)\s*$", re.I)
 FOKUS_ADRESSLEISTE = ("adressleiste", "address_bar", "omnibox")
+# ATC1 (Finn 03.12.2026, Chrome-Profil „Atlas“: „hier darf er alles bedienen“): meldet der Helfer (ab 0.9.5) atlas_chrome = True (Profil am Fenster
+# erkannt, nie am Tab-Titel), sperrt ein Handels-/Prophos-Tab vorn NICHT mehr das ganze Fenster: Klicks/Scrollen und die Tab-Tasten gehen an den Helfer,
+# der unmittelbar vor der Eingabe Oberfläche (Tab-Leiste, Lesezeichen) und Seiten-Inhalt unterscheidet und den Inhalt an der Adresse sperrt
+# (Handel/Chart, Prophos/lokal, chrome://, Erweiterungen, Geld). Tippen/übrige Tasten prüft der Kopf weiter an der Adresse.
+RE_ATLAS_TASTE = re.compile(r"^\s*(ctrl|control|strg)\s*\+\s*(t|tab|(shift|umschalt)\s*\+\s*tab)\s*$", re.I)   # nie Strg+Umschalt+T
+ATLAS_UI_TYPEN = ("klick", "doppelklick", "rechtsklick", "scrollen")
+
+
+def atlas_frei(aktion, lage):
+    """REIN (ATC1): geht dieser Schritt im Atlas-Chrome an der Kopf-Seitenprüfung vorbei (Oberfläche/Tab-Tasten)? Nur mit atlas_chrome True vom Helfer
+    UND normalem Chrome frei (browser_erlaubt, chrome.exe vorn und unter dem Ziel). Strg+T/Strg+Tab (nicht Strg+N/L/K/E)."""
+    a = aktion or {}
+    if (lage or {}).get("atlas_chrome") is not True or not normales_chrome_frei(lage):
+        return False
+    if a.get("typ") in ATLAS_UI_TYPEN:
+        return True
+    t = str(a.get("tasten") or "")
+    return a.get("typ") == "taste" and bool(RE_ATLAS_TASTE.match(t))
 
 
 def navigation_pruefen(aktion, lage_vor, lage_nach, erlaubt):
@@ -870,6 +888,9 @@ def navigation_pruefen(aktion, lage_vor, lage_nach, erlaubt):
     neu = str((lage_nach or {}).get("adresse") or "").strip()
     if not neu or neu == str((lage_vor or {}).get("adresse") or "").strip() or re.match(r"^(about:blank|chrome://newtab|edge://newtab)", neu, re.I):
         return ""
+    if atlas_frei(aktion, lage_vor):   # ATC1: Tab-Wechsel im Atlas-Chrome (z. B. zum Chart-Tab) ist keine Navigation — nur Geld/Kasse zählt
+        h_ = host_von(neu)
+        return f"Neue Seite {h_ or neu[:40]} ist eine Zahlungs-/Kassenseite" if (_domain_in(h_, ZAHL_DOMAINS) or RE_KASSEN_PFAD.search(neu)) else ""
     g = prophos_hart(neu)
     if g:
         return g
@@ -1014,17 +1035,20 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     if not eingreifend:
         return None, None
     # (1) Handel — Titel (auch Charttitel ohne „TradingView“) und Prozess, vorn UND unter dem Zielpunkt
-    for t_ in (fenster, ziel):
+    # ATC1: im Atlas-Chrome ist der Fenstertitel nur der Titel des aktiven Tabs — dort entscheidet die Adresse (unten bzw. im Helfer)
+    atlas_ = lage.get("atlas_chrome") is True and normales_chrome_frei(lage)
+    atlas_ui = atlas_frei(aktion, lage)
+    for t_ in (() if atlas_ else (fenster, ziel)):
         if _handel_titel(t_):
             return "braucht_finn", f"Handels-/Order-Fenster („{t_[:60]}“) — dort klickt nur Puls oder Finn"
     for p_ in (prozess, prozess_ziel):
         if p_ and any(s in p_ for s in GESPERRTE_PROZESSE):
             return "braucht_finn", f"Prozess {p_[:40]} ist gesperrt (Handel) — dort klickt nur Puls oder Finn"
     # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Seiten und Lokales — hart, vor allem anderen
-    for t_ in (fenster, ziel):
+    for t_ in (() if atlas_ else (fenster, ziel)):
         if RE_PROPHOS_TITEL.search(t_):
             return "braucht_finn", f"Prophos-Fenster („{t_[:50]}“) — die KI bedient Prophos nie"
-    for a_ in (adresse if typ != "url_oeffnen" else "", str(aktion.get("text") or "") if typ == "url_oeffnen" else ""):
+    for a_ in (adresse if typ != "url_oeffnen" and not atlas_ui else "", str(aktion.get("text") or "") if typ == "url_oeffnen" else ""):
         g_ = prophos_hart(a_)
         if g_:
             return "braucht_finn", g_
@@ -1040,10 +1064,10 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
             g_ = ""
         if g_:
             return "braucht_finn", f"System-/Shell-Werkzeug ({g_}) — Version 0 bedient dort nichts"
-    if typ in ("tippen", "taste") and any(b_ in prozess for b_ in BROWSER_PROZESSE):   # SOLL 2: Adressleiste nur über url_oeffnen
+    if typ in ("tippen", "taste") and any(b_ in prozess for b_ in BROWSER_PROZESSE) and not atlas_ui:   # SOLL 2: Adressleiste nur über url_oeffnen (ATC1: Tab-Tasten schreiben nicht)
         if str(lage.get("fokus") or "").strip().lower() in FOKUS_ADRESSLEISTE or RE_ADRESSLEISTE_SATZ.search(beg):
             return "abgelehnt", "In die Adressleiste wird nie getippt — Adressen nur mit url_oeffnen (Domain-Prüfung)"
-        if typ == "taste" and RE_ADRESSLEISTE_TASTE.search(str(aktion.get("tasten") or "")):
+        if typ == "taste" and RE_ADRESSLEISTE_TASTE.search(str(aktion.get("tasten") or "")) and not atlas_ui:   # ATC1: Strg+T im Atlas-Chrome
             return "abgelehnt", "Kein Sprung in die Adressleiste/neuer Tab per Taste — Adressen nur mit url_oeffnen"
     if typ == "taste" and RE_SYSTEM_TASTE.search(str(aktion.get("tasten") or "")):
         return "braucht_finn", f"Tastenkürzel {str(aktion.get('tasten'))[:30]} (Win-/System-Kürzel) ist gesperrt"
@@ -1083,11 +1107,11 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     # In Version 0 (Probe ohne tippen/taste) egal; kommt Tippen dazu, adresse nur aus einem Foto ohne Fokus in der Adressleiste werten.
     if browser and typ != "url_oeffnen" and not re.match(r"^(about:blank|chrome://newtab|edge://newtab)", adresse, re.I):
         host = host_von(adresse)
-        if _domain_in(host, HANDELS_DOMAINS):
+        if _domain_in(host, HANDELS_DOMAINS) and not atlas_ui:   # ATC1: Oberfläche/Tab-Tasten im Atlas-Chrome — Chart-Inhalt sperrt der Helfer
             return "braucht_finn", f"Handels-Seite {host} — dort klickt nur Puls oder Finn"
         if _domain_in(host, ZAHL_DOMAINS) or RE_KASSEN_PFAD.search(adresse) or host.startswith(("checkout.", "pay.", "billing.")):
             return "braucht_finn", f"Zahlungs-/Kassenseite ({host}) — Version 0 macht dort nichts"
-        if not url_erlaubt(adresse, erlaubt):
+        if not atlas_ui and not url_erlaubt(adresse, erlaubt):
             return "braucht_finn", f"Seite {host or adresse[:40]} gehört nicht zum Auftrag — zurück nur durch Finn"
     # KA2e → KL1 (03.12.2026): Anmeldeseite einer erlaubten Domain — nur Feld/gespeicherter Vorschlag/Anmelden anklicken, nie tippen (login_schritt).
     # Gegenblick KL1: Code-Titel nur zusammen mit einer Anmeldeseite werten (sonst Fehlalarm), Code-Pfade (/2fa, /verify …) immer
@@ -1502,6 +1526,7 @@ class _Lauf:
                      "prozess_ziel": r.get("prozess_ziel"), "fokus": r.get("fokus"), "adresse": r.get("adresse") or r.get("url"),
                      "agent_fenster": agent_fenster_aus(r), "ziel_art": r.get("ziel_art"), "text": r.get("text"),
                      "fenster_art": r.get("fenster_art"), "browser_erlaubt": r.get("browser_erlaubt"),   # KA5
+                     "atlas_chrome": r.get("atlas_chrome") is True,   # ATC1
                      "zonen": r.get("zonen"), "programme": r.get("programme"), "programm_prozesse": r.get("programm_prozesse"),   # KB3
                      "befehle": r.get("befehle"), "neustart_erlaubt": r.get("neustart_erlaubt"), "installer": r.get("installer")}   # KB3 Zone 2/3
         self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": str(begruendung or "")[:300], "status": r.get("status"),

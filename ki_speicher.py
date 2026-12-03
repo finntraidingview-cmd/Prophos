@@ -371,7 +371,7 @@ def ki_auftrag_status(auftrag_id, status, ergebnis=None, merkzettel=None, wartet
 
 
 LAGE_FELDER = ("fenster", "prozess", "fenster_ziel", "prozess_ziel", "fokus", "text", "code", "fenster_art", "ziel_art", "agent_fenster", "adresse",
-               "browser_erlaubt", "zonen", "programme", "programm_prozesse", "ergebnis_text", "befehle", "neustart_erlaubt", "installer")   # KB3: offene Zonen des Helfers (lokal) für die Werkzeug-Wahl des Kopfs   # KA5 (Helfer 0.6.0): normales Chrome lokal freigegeben — der Kopf greift dort nur damit ein   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
+               "browser_erlaubt", "atlas_chrome", "zonen", "programme", "programm_prozesse", "ergebnis_text", "befehle", "neustart_erlaubt", "installer")   # KB3: offene Zonen des Helfers (lokal) für die Werkzeug-Wahl des Kopfs   # KA5 (Helfer 0.6.0): normales Chrome lokal freigegeben — der Kopf greift dort nur damit ein   # KA2/KA3: Lage nach dem Schritt, vom Helfer gemeldet, an den Kopf durchgereicht
 
 
 def _antwort(status, sid=None, nr=None, erg=None, foto=None, fehler=""):
