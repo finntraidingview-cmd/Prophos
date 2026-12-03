@@ -569,12 +569,14 @@ class Helfer:
         if K.ATLAS_FREI:                                                # Finn 03.12.2026: nur der Puls-Vorrang bleibt — dazu gehört: kein
             if (aktion or {}).get("typ") != "url_oeffnen" and getattr(self, "_akt_typ", None) != "url_oeffnen" and not getattr(self, "_oeffnet", False):   # Klick/Tippen in ein Handelsfenster
                 tv, pv, av = self.io.fenster_vorn()                     # (Vorfall 04:04:58 UTC, Plan f1ce094e)
-                g = K.handel_vorrang(tv, pv, self._cfg_jetzt(), av)
-                if not g and px is not None:
+                # 0.9.30: mit Ziel zählt das Fenster UNTER dem Ziel, ohne Ziel (Tippen/Tasten/Rad) das Fenster vorn — s. sperre_entscheid
+                if px is not None:
                     tz, pz, az = self.io.fenster_bei(px, py)
                     g = K.handel_vorrang(tz, pz, self._cfg_jetzt(), az)
+                else:
+                    g = K.handel_vorrang(tv, pv, self._cfg_jetzt(), av)
                 if g:
-                    raise Abbruch("puls", g + " — Puls/Echo hat Vorrang, nichts geklickt/getippt")
+                    raise Abbruch("puls", g.replace(" vorn", "") + " ist das Ziel — dort gibt Atlas nichts ein, nichts geklickt/getippt")
                 if K.falsches_chrome(az if px is not None else av):   # 0.9.16: Leerlauf-Puls-Chrome — nicht hineinklicken, aber auch nicht warten
                     raise Abbruch("falsches_chrome", K.FALSCHES_CHROME_TEXT)
             return
@@ -725,7 +727,9 @@ class Helfer:
                     befehl[1] = _echt_pruefen(befehl[1], self.cfg.get("datei_wurzeln"), (self.cfg.get("mt5_ordner") or r"C:\mt5-copier",), True)
             except ValueError as e:
                 raise Abbruch("aktion_ungueltig", str(e))
-            self._handels_pruefen()
+            laeuft_, grund_ = self._puls_laeuft()                       # 0.9.30: Programm-Start gibt nichts ins Fenster vorn ein — nur Puls selbst sperrt
+            if laeuft_:
+                raise Abbruch("puls", f"Puls/Panel arbeitet ({grund_}) — Programm nicht gestartet")
             if len(befehl) > 1:   # S1 zu b32c0172: nur selbst geöffnete Dateien dürfen danach im Programm-Fenster bedient werden
                 self.cfg.setdefault("geoeffnete_dateien", [])
                 self.cfg["geoeffnete_dateien"] = (list(self.cfg["geoeffnete_dateien"]) + [os.path.basename(befehl[1]).lower()])[-20:]
