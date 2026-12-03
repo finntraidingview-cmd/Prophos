@@ -25316,6 +25316,7 @@ def ki_ablauf_auftrag(a, bez, regel):
 # Beleg Chris 02.12.: Ziel 03:51, „Passed" 03:52, „Phase 2 Started" 03:54 deutscher Zeit; die Mail nennt KEINE Kontonummer), und erst nach ihrem Ja liest
 # Atlas die neue Nummer im Dashboard (nachfolger_lesen) → Nachfolger. Läuft nur, solange die Firmen-Zeile aktiv = true ist (das ist Finns Schalter).
 KI_START_MAIL_VORLAUF_MIN = 30
+KI_START_MAIL_FENSTER_H = 6   # ohne Kontonummer zählt nur eine Mail bis 6 h nach dem eigenen Bestehen
 KI_NACHLAUF_START = ("funded_aktivieren", "ftmo_futures_agreement")
 KI_NACHLAUF_AUFGABEN = ("funded_aktivieren", "nachfolger_lesen", "ftmo_futures_agreement", "freigabe_aktivieren")
 KI_NACHLAUF_VERSUCHE = 6
@@ -25601,7 +25602,16 @@ def _ki_mail_pruefen(s, urteile, jetzt):
     if s.get("ohne_nummer"):   # ohne Nummer: eine Mail, die schon einem anderen Konto der ID gehört (auch einem längst weitergeführten), zählt nur einmal
         schon |= {str(x.get("mail_id")) for x in (sb_select("ki_mail_urteil", {"select": "mail_id", "user_id": f"eq.{uid}", "freigabe": "eq.true",
                                                                                  "account_id": f"neq.{kid}", "limit": "500"}) or [])}
-    mails = sb_select("mails", {"select": "id,von,betreff,datum,snippet,text", "user_id": f"eq.{uid}", "datum": f"gt.{s['seit'].isoformat()}",
+    zeitraum = {"datum": f"gt.{s['seit'].isoformat()}"}
+    if s.get("ohne_nummer"):
+        # Vorfall 03.12.2026 (Tradeify CFD …3600 / …7708): das ältere Konto nahm die Phase-2-Mail des jüngeren — ohne Nummer zählt nur eine Mail
+        # kurz NACH dem eigenen Bestehen (Tradeify: 0–3 min; Fenster großzügig KI_START_MAIL_FENSTER_H)
+        try:
+            bis = datetime.fromisoformat(str(a.get("ziel_erreicht_at")).replace("Z", "+00:00")) + timedelta(hours=KI_START_MAIL_FENSTER_H)
+            zeitraum = {"and": f"(datum.gt.{s['seit'].isoformat()},datum.lt.{bis.isoformat()})"}
+        except (TypeError, ValueError):
+            pass
+    mails = sb_select("mails", {"select": "id,von,betreff,datum,snippet,text", "user_id": f"eq.{uid}", **zeitraum,
                                 "or": f"(von.ilike.*{marke}*,betreff.ilike.*{marke}*)", "order": "datum.asc", "limit": "40"}) or []
     offen = [m for m in mails if str(m.get("id")) not in schon][:KI_MAIL_JE_TAKT]
     if not offen:
@@ -25703,6 +25713,25 @@ def _ki_nachlauf_tick(jetzt=None):
                         if isinstance(qa.get("ergebnis"), dict):
                             qa["ergebnis"] = {k: v for k, v in qa["ergebnis"].items() if k != "zugang"}
                             sb_update("ki_auftraege", {"id": f"eq.{qa['id']}"}, {"ergebnis": qa["ergebnis"]})
+                        # LETZTER SCHRITT (Finn 03.12.2026: „als letzte Instanz noch das MT5-Echo-Ding"): dasselbe Signal wie „Direkt in Echo einrichten"
+                        # (prophos.html mt5EchoEinrichtenListe) an den PC der ID — der PC-Tab richtet das Terminal mit den cred_* des Kontos ein;
+                        # Stand je Konto in order_signale (plan_id echo:<id>) und in der Konto-Zeile (MT5-Copier ✓).
+                        try:
+                            uid_ = str(s["konto"]["user_id"])
+                            pc_ = (d.get("pc_der_id") or {}).get(uid_)
+                            if not pc_:
+                                z_ = sb_select("mt5_live", {"select": "pc_name", "status->>user_id": f"eq.{uid_}", "order": "updated_at.desc", "limit": "1"}) or []
+                                pc_ = z_[0].get("pc_name") if z_ else None
+                            par_ = {"aktion": "mt5_provision", "account_id": nid, "login": zg["login"],
+                                    "name": ki_nachfolger_name(s["konto"].get("name"), s["nummer"], s["typ"]), "von": "atlas"}
+                            if pc_:
+                                par_["pc"] = pc_
+                            sb_insert("order_signale", {"plan_id": f"echo:{nid}", "user_id": uid_, "pc": pc_, "params": par_})
+                            sb_update("accounts", {"id": f"eq.{s['konto']['id']}"},
+                                      {"review_notiz": f"Atlas: Nachfolger {ki_speicher.nummer_kurz(s['nummer'])} angelegt — Echo wird am PC eingerichtet"})
+                            print(f"[ki-nachlauf] Echo-Einrichtung für {ki_speicher.nummer_kurz(s['nummer'])} an {pc_ or 'PC der ID'} geschickt", flush=True)
+                        except Exception as ex:
+                            print(f"[ki-nachlauf] ⚠️ Echo-Signal: {type(ex).__name__}: {str(ex)[:120]}", flush=True)
                     if qa.get("id"):   # Zeitstrahl im Atlas-Reiter (Finn 03.12.2026): der Auftrag, der die Nummer brachte, trägt das Ende der Kette
                         try:
                             sb_update("ki_auftraege", {"id": f"eq.{qa['id']}"},
