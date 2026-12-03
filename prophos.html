@@ -46064,7 +46064,8 @@
     if(_bstNotizEdit && _bstNotizEdit.kid === String(kid)) return `<span class="wdl-z-notiz"><input type="text" class="wdl-bst-notiz-feld" data-wdl-bst-notiz-feld="${escapeHtml(String(kid))}" maxlength="${BST_NOTIZ_MAX}" value="${escapeHtml(_bstNotizEdit.text)}" placeholder="Notiz" aria-label="Notiz zum Konto"></span>`
     // Ohne Serverstand (Handarbeit noch nicht geladen) kein „+ Notiz": ein leeres Feld könnte eine vorhandene Notiz überschreiben
     if(!_bstNotizNeu.has(String(kid)) && !(typeof _hand !== 'undefined' && _hand.d && _hand.d.review_notizen)) return '<span class="wdl-z-notiz"></span>'
-    const t = bstNotizText(kid)
+    // „Atlas: …"-Notiz einer Kette steht als Chip in der Atlas-Spalte (03.12.2026) — hier nicht noch einmal als Satz
+    const t0 = bstNotizText(kid), t = (String(t0 || '').startsWith('Atlas:') && bstAtlasVon(kid)) ? '' : t0
     if(!bstNotizDarf(uid)) return `<span class="wdl-z-notiz">${t ? `<span class="wdl-bst-notiz ist-lesen">${escapeHtml(t)}</span>` : ''}</span>`   // Speichern gäbe 403 (Mitglied einer Gruppe, fremde ID)
     return `<span class="wdl-z-notiz"><button type="button" class="wdl-bst-notiz${t ? '' : ' ist-leer'}" data-wdl-bst-notiz="${escapeHtml(String(kid))}" data-wdl-bst-notiz-uid="${escapeHtml(String(uid || ''))}" title="${t ? 'Notiz bearbeiten' : 'Notiz zu diesem Konto schreiben'}">${t ? escapeHtml(t) : '+ Notiz'}</button></span>`
   }

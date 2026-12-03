@@ -19439,7 +19439,7 @@ REVIEW_NOTIZ_MAX = 120
 def _review_notizen_lesen():
     """accounts.review_notiz (sql/2026-10-30_review_notiz.sql) → Zeilen {id, user_id, review_notiz}. Ein Lesefehler kostet nur die Notizen, nie den Radar."""
     try:
-        return _sb_all("accounts", {"select": "id,user_id,review_notiz", "review_notiz": "not.is.null"}) or []
+        return _sb_all("accounts", {"select": "id,user_id,review_notiz,name,firm", "review_notiz": "not.is.null"}) or []
     except Exception as e:
         print(f"[handarbeit] ⚠️ Notizen: {type(e).__name__}", flush=True)
         return []
@@ -19524,6 +19524,33 @@ def hand_atlas_stufen(auftr, firma, mail_regel, mail):
     else:
         s.append({"t": "Nachfolger in Prophos", "art": "offen", "at": None, "kurz": "kommt noch"})
     return s
+
+
+def hand_atlas_aus_notiz(atlas, notiz_zeilen, ein, ausgeblendet, namen=None):
+    """REIN RECHNEND (testbar): Konten, deren Stand eine Atlas-Kette nur als review_notiz „Atlas: …" führt (z. B. Tradeify CFD: die Firma startet die nächste
+    Phase selbst, bis zur Mail gibt es keinen Auftrag), bekommen denselben Chip + dasselbe Pop-up wie alle anderen (Finn 03.12.2026: „nicht nur ein dummer
+    Satz"). Ergänzt atlas um diese Konten (vorhandene Einträge bleiben) und gibt es zurück. Der Radar blendet die „Atlas:"-Notiz dann aus."""
+    aus = set(ausgeblendet or ())
+    for a in notiz_zeilen or ():
+        kid, uid, t = str(a.get("id") or ""), str(a.get("user_id") or ""), str(a.get("review_notiz") or "").strip()
+        if not kid or kid in atlas or not t.startswith("Atlas:") or not (uid in ein if ein is not None else uid not in aus):
+            continue
+        t, firma = t[6:].strip(), str(a.get("firm") or "")
+        tl = t.lower()
+        mail, fertig, hand = "e-mail" in tl and "wartet" in tl, "angelegt" in tl, "bitte" in tl
+        e = {"uid": uid, "wer": str((namen or {}).get(uid) or ""), "firma": firma, "konto": str(a.get("name") or ""), "punkte": [], "stufen": [], "aus_notiz": True,
+             "jetzt": "Pending · wartet auf E-Mail" if mail else "Nachfolger angelegt" if fertig else "braucht dich" if hand else (t[:38] + "…" if len(t) > 39 else t),
+             "art": "pending" if mail else "ok" if fertig else "rot" if hand else "lauf"}
+        if mail or fertig:
+            z = "ok" if fertig else "offen"
+            e["stufen"] = [{"t": "Konto bestanden", "art": "ok", "at": None, "kurz": "geschafft"},
+                           {"t": f"Mail von {firma}", "art": "ok" if fertig else "jetzt", "at": None, "kurz": "erledigt" if fertig else "wartet auf die E-Mail der Firma"},
+                           {"t": "Atlas liest das neue Konto", "art": z, "at": None, "kurz": "erledigt" if fertig else "kommt noch"},
+                           {"t": "Nachfolger in Prophos", "art": z, "at": None, "kurz": "angelegt" if fertig else "kommt noch"}]
+        else:
+            e["stufen"] = [{"t": t, "art": "rot" if hand else "jetzt", "at": None, "kurz": ""}]
+        atlas[kid] = e
+    return atlas
 
 
 def hand_atlas(zeilen, ablauf, ein, ausgeblendet, namen=None):
@@ -19830,10 +19857,11 @@ def admin_handarbeit():
         except Exception as e_w:
             print(f"[handarbeit] ⚠️ radar_waiting: {type(e_w).__name__}: {e_w}", flush=True)
             radar_wait = None
+        notiz_z = _review_notizen_lesen()
         antwort = {"ok": True, "at": datetime.now(timezone.utc).isoformat(), "n": sum(len(v) for v in gr.values()), "gruppen": gr,
                    "planer_gelesen": gelesen, "radar_bestanden": radar_best, "radar_waiting": radar_wait,
-                   "review_notizen": hand_review_notizen(_review_notizen_lesen(), ein, ausgeblendet),
-                   "atlas": hand_atlas(*_atlas_konten_lesen(), ein, ausgeblendet, namen)}   # Atlas je Konto (03.12.2026)
+                   "review_notizen": hand_review_notizen(notiz_z, ein, ausgeblendet),
+                   "atlas": hand_atlas_aus_notiz(hand_atlas(*_atlas_konten_lesen(), ein, ausgeblendet, namen), notiz_z, ein, ausgeblendet, namen)}   # Atlas je Konto (03.12.2026)
     except Exception as e:
         print(f"[handarbeit] ⚠️ {type(e).__name__}: {e}", flush=True)
         alt = stand_alt_holen(("handarbeit", schluessel), e)    # Supabase kurz weg (09.10.2026) → letzter guter Stand dieser Sicht
