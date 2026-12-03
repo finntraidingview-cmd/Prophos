@@ -647,10 +647,10 @@ class Helfer:
         else:
             self.io.zeichen(c)
 
-    def _bewegen(self, px, py, t0):
+    def _bewegen(self, px, py, t0, ziehen=False):
         start = self.io.cursor()
         ziel = K.ziel_streuen(px, py, self.bild, self.rnd)
-        for x, y, pause in K.bahn_begrenzen(K.mausbahn(start, ziel, self.rnd), self.bild):
+        for x, y, pause in K.bahn_begrenzen(K.mausbahn(start, ziel, self.rnd, ziehen=ziehen), self.bild):
             self.io.maus_auf(x, y, self.bild)
             self.schlaf(pause * self.hand["tempo"])                    # KT1: Bahn im Tempo der Hand
             self._pruef_waehrend(t0, (x, y))
@@ -869,7 +869,7 @@ class Helfer:
             self.io.knopf("links", True)
             try:
                 self.schlaf(K.klick_haltezeit(self.rnd, self.hand))
-                self._ziel = self._bewegen(px2, py2, t0)
+                self._ziel = self._bewegen(px2, py2, t0, ziehen=True)
                 self.schlaf(K.klick_haltezeit(self.rnd, self.hand))
             finally:
                 self.io.knopf("links", False)                           # nie mit gedrückter Taste aussteigen (auch bei Abbruch mitten im Ziehen)
@@ -1312,32 +1312,66 @@ def statusfenster(helfer, faden):
     w.title("Atlas-Helfer")   # ohne „Prophos“ im Titel: stand das Fenster vorn, hielt die Prophos-Fenster-Regel es für Prophos (Auftrag 90b5aac2, 03.12.2026)
     w.attributes("-topmost", True)
     w.resizable(False, False)
-    # KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“): groß der Zustand
-    # (anzeige_jetzt), darunter ein Satz, bei Mensch-Pause ein Knopf „Weiter“ (setzt nur helfer.weiter_ereignis)
-    # Fenster 0.9.22 (03.12.2026, Finn: „das auch bisschen cleaner und immer aktuell“): weiß statt vollflächig gelb, vorn der Punkt in der
-    # Zustandsfarbe, groß das Wort (pausiert/arbeitet/wartet), darunter in einer Zeile der Grund mit Sekunden, Knopf rechts, Stopp-Hinweis kurz
+    # Fenster 0.9.25 (03.12.2026, Finn: „ist immer irgendwo im Weg, überdeckt Sachen — kleiner“): eine schmale Leiste ohne Rahmen, EINE Zeile
+    # (Punkt · Atlas + Zustand · Grund mit Sekunden · „Weiter“ nur bei Mensch-Pause · ✕ = Stopp), oben in der Bildschirmmitte. Mit der Maus
+    # verschiebbar, der Platz wird gemerkt (fenster_pos.json). Zustand weiter 4×/s frisch aus anzeige_jetzt (KH1).
+    w.overrideredirect(True)
     punkte = {"gelb": "#F2A900", "grau": "#9AA5AD", "gruen": "#1E9E4A", "rot": "#D93025"}
     BG = "#FFFFFF"
-    w.configure(bg=BG, padx=12, pady=9)
-    zeile = tk.Frame(w, bg=BG)
-    zeile.pack(fill="x")
-    punkt = tk.Label(zeile, text="●", font=("Segoe UI", 12), bg=BG)
+    w.configure(bg="#C9CED3", padx=1, pady=1)   # 1 px Rand
+    zeile = tk.Frame(w, bg=BG, padx=7, pady=1)
+    zeile.pack()
+    punkt = tk.Label(zeile, text="●", font=("Segoe UI", 8), bg=BG)
     punkt.pack(side="left")
-    lab = tk.Label(zeile, text="Atlas", font=("Segoe UI Semibold", 11), bg=BG, fg="#111", anchor="w", padx=6)
+    lab = tk.Label(zeile, text="Atlas", font=("Segoe UI Semibold", 8), bg=BG, fg="#111", padx=3)
     lab.pack(side="left")
-    knopf = tk.Button(zeile, text="Weiter", font=("Segoe UI Semibold", 9), command=helfer.weiter_ereignis.set, relief="flat", bd=0,
-                      bg="#111111", fg="#FFFFFF", activebackground="#333333", activeforeground="#FFFFFF", padx=12, pady=2, cursor="hand2")
-    unter = tk.Label(w, text="", font=("Segoe UI", 9), bg=BG, fg="#444", anchor="w", width=44)
-    unter.pack(fill="x", pady=(2, 0))
-    hinweis = tk.Label(w, text=f"Stopp: F12 dreimal oder Fenster schließen · v{K.VERSION}", font=("Segoe UI", 8), bg=BG, fg="#9AA5AD", anchor="w")
-    hinweis.pack(fill="x", pady=(3, 0))
-    w.update_idletasks()
-    w.geometry(f"+{w.winfo_screenwidth() - w.winfo_reqwidth() - 24}+24")
+    unter = tk.Label(zeile, text="", font=("Segoe UI", 8), bg=BG, fg="#555")
+    unter.pack(side="left")
+    schliessen = tk.Label(zeile, text="✕", font=("Segoe UI", 7), bg=BG, fg="#9AA5AD", padx=4, cursor="hand2")
+    schliessen.pack(side="right")
+    knopf = tk.Button(zeile, text="Weiter", font=("Segoe UI Semibold", 7), command=helfer.weiter_ereignis.set, relief="flat", bd=0,
+                      bg="#111111", fg="#FFFFFF", activebackground="#333333", activeforeground="#FFFFFF", padx=6, pady=0, cursor="hand2")
+    pos_datei = os.path.join(HIER, "fenster_pos.json")
+    platz = {"x": None, "y": 2, "zieh": None}
+    try:
+        with open(pos_datei, encoding="utf-8") as f:
+            p_ = json.load(f)
+        if isinstance(p_.get("x"), int) and isinstance(p_.get("y"), int) and 0 <= p_["x"] < w.winfo_screenwidth() - 40 and 0 <= p_["y"] < w.winfo_screenheight() - 20:
+            platz["x"], platz["y"] = p_["x"], p_["y"]
+    except Exception:
+        pass
+
+    def setzen():
+        w.update_idletasks()
+        x = platz["x"] if platz["x"] is not None else (w.winfo_screenwidth() - w.winfo_reqwidth()) // 2   # ohne gemerkten Platz: oben mittig
+        w.geometry(f"+{max(0, min(x, w.winfo_screenwidth() - w.winfo_reqwidth()))}+{platz['y']}")
+
+    def zieh_start(e):
+        platz["zieh"] = (e.x_root - w.winfo_x(), e.y_root - w.winfo_y())
+
+    def zieh(e):
+        if platz["zieh"]:
+            platz["x"], platz["y"] = max(0, e.x_root - platz["zieh"][0]), max(0, e.y_root - platz["zieh"][1])
+            w.geometry(f"+{platz['x']}+{platz['y']}")
+
+    def zieh_ende(_e):
+        if platz["zieh"] and platz["x"] is not None:
+            try:
+                with open(pos_datei, "w", encoding="utf-8") as f:
+                    json.dump({"x": int(platz["x"]), "y": int(platz["y"])}, f)
+            except OSError:
+                pass
+        platz["zieh"] = None
+    for x_ in (zeile, punkt, lab, unter):
+        x_.bind("<Button-1>", zieh_start)
+        x_.bind("<B1-Motion>", zieh)
+        x_.bind("<ButtonRelease-1>", zieh_ende)
+    setzen()
     try:   # KH1 (Gegenblick): Klick auf das Fenster/den Knopf aktiviert es NICHT (WS_EX_NOACTIVATE) — sonst stünde python.exe vorn und jeder
         import ctypes   # folgende Schritt würde als „Shell-Werkzeug vorn“ verweigert
         u32_ = ctypes.windll.user32
         hw = u32_.GetParent(w.winfo_id()) or w.winfo_id()
-        u32_.SetWindowLongW(hw, -20, u32_.GetWindowLongW(hw, -20) | 0x08000000)   # GWL_EXSTYLE |= WS_EX_NOACTIVATE
+        u32_.SetWindowLongW(hw, -20, u32_.GetWindowLongW(hw, -20) | 0x08000000 | 0x00000080)   # GWL_EXSTYLE |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW (kein Taskleisten-Eintrag)
     except Exception:
         pass
 
@@ -1348,18 +1382,24 @@ def statusfenster(helfer, faden):
         except OSError:
             pass
         w.destroy()
+    schliessen.bind("<Button-1>", lambda _e: zu())
+    letzt = {"key": None}
 
     def neu():
         d = helfer.anzeige_jetzt()
         kopf, _, detail = str(d.get("text") or helfer.status).partition(" — ")
         punkt.config(fg=punkte.get(d.get("punkt"), "#9AA5AD"))
-        lab.config(text=("Atlas " + kopf)[:40])
-        unter.config(text=" · ".join(x for x in (detail, str(d.get("unter") or "")) if x)[:90])
+        lab.config(text=("Atlas " + kopf)[:30])
+        unter.config(text=("· " + detail[:60]) if detail else "")
         if d.get("knopf"):
             if not knopf.winfo_ismapped():
-                knopf.pack(side="right")
+                knopf.pack(side="right", padx=(6, 0))
         elif knopf.winfo_ismapped():
             knopf.pack_forget()
+        key = (len(kopf), len(detail), bool(d.get("knopf")))
+        if key != letzt["key"] and not platz["zieh"]:   # Breite hat sich geändert → mittig bzw. am gemerkten Platz halten
+            letzt["key"] = key
+            setzen()
         if not faden.is_alive():
             w.destroy()
             return
