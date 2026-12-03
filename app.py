@@ -23944,7 +23944,11 @@ def ki_sperre_rechnen(z, jetzt, e, pc=""):
         # aber nicht 10 Minuten“. Gemessen: Atlas stand ab T−129 s (Vorlauf + Vorwärmen 75+10 s + Abhol-Rest 15 s). Der Zusatz-Vorlauf und der
         # Nachlauf sind deshalb hart gedeckelt: Echo ≈ 85–100 s vor dem Start (= ab dem ersten echten Handgriff), alle anderen Wege ≈ 30 s;
         # nach dem Start höchstens 20 s. Solange Puls wirklich arbeitet, sperren ohnehin die aktiven Gründe (Signal offen, Claim, Hedge-Vorgang).
-        vor, nach = min(vor, timedelta(seconds=15)), min(nach, timedelta(seconds=20))
+        # Finn 03.12.2026 (konkret): „1 min davor und solange, bis die komplette Order durch ist, auch Justage, TP/SL angepasst — erst dann darf
+        # Atlas wieder“. Davor: mindestens 60 s vor jedem Start (unten: max(60 s, Vorwärmen + Vorlauf)). Danach: Echo wartet auf die Puls-Spur
+        # (Justage, s. u.); TradingView/TopstepX melden ihr Ende 7–32 s nach started_at in order_signale (gemessen 03.12., 10 Starts) — dort
+        # sperrt die Uhr 45 s nach dem Start (vorher 20 s: bei tsv2 mit 32 s zu kurz).
+        vor, nach = min(vor, timedelta(seconds=15)), timedelta(seconds=45)
     if z.get("signale_offen"):
         return f"Puls-/Lese-Auftrag offen ({len(z['signale_offen'])})", None
     if z.get("polar"):
@@ -23975,6 +23979,8 @@ def ki_sperre_rechnen(z, jetzt, e, pc=""):
             if su is not None and (gest is None or su > gest):
                 vorschlag = bool(p.get("auto_plan")) and not p.get("auto_bestaetigt_at")   # unbestätigt: startet nie verspätet von selbst
                 ab = su - timedelta(seconds=ki_vorwaerm_s(p.get("route"), z.get("vorwaerm_s"))) - vor
+                if KI_NUR_AKTIV:
+                    ab = min(ab, su - timedelta(seconds=60))   # Finn 03.12.2026: „konkret 1 min davor“ — auf jedem Weg mindestens 60 s
                 bis = su + (timedelta(seconds=20) if KI_NUR_AKTIV else (nach if vorschlag else timedelta(seconds=KI_UEBERFAELLIG_S)))
                 fenster.append((ab, bis, "Start überfällig — der Tab kann jeden Moment nachholen" if su <= jetzt else
                                 f"Start in {int((su - jetzt).total_seconds())} s ({p.get('route') or '?'})"))
