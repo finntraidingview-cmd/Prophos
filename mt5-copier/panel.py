@@ -5206,10 +5206,10 @@ KI_HELFER_STATUS = "ki_helfer_status.json"   # Helfer → Panel: {version, pid, 
 KI_HELFER_MARKER = "ki_helfer_satz.json"    # W1: zuletzt geschrieben, {sha, version, hash je Datei} — nur ein Satz mit passendem Marker startet
 KI_HELFER_NEU = "_neu"                       # W2: Bereitstellungs-Ordner; eingespielt wird nur, wenn kein Helfer läuft
 KI_HELFER_MUTEX = "Local\\ProphosKiHelfer"   # Einzel-Instanz des Helfers (pc-helfer/ki_helfer.einzeln_sicher)
-KI_HELFER_TAKT_S = (45.0, 90.0)
+KI_HELFER_TAKT_S = (15.0, 30.0)              # Finn 03.12.2026: Helfer-Fenster nach einem Update schneller wieder da (vorher 45–90 s)
 KI_HELFER_ABSTAND_S = (60.0, 150.0)
 KI_HELFER_ABSTAND_DECKEL_S = 1800.0
-KI_HELFER_STARTS_JE_H = 4
+KI_HELFER_STARTS_JE_H = 60                   # Finn 03.12.2026 („quasi unendlich“): vorher 4 — nach mehreren Helfer-Versionen am Tag blieb das Fenster bis zu 1 h weg
 KI_HELFER_BACKEND_ALT_S = 600.0              # ki_helfer_pc älter als 10 min = unklar (nichts ändern)
 KI_HELFER_STATUS_ALT_S = 300.0               # Status-Datei älter = Helfer-Zustand unbekannt
 KI_HELFER = {"lokal_an": False, "backend": None, "backend_at": 0.0, "starts": [], "fehl_n": 0, "naechster": 0.0, "proc": None, "ende": "",

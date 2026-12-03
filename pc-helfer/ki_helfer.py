@@ -519,7 +519,7 @@ class Helfer:
         # ATC1: Atlas-Chrome am PROFIL des Fensters (nie am Tab-Titel) — dann sperrt ein Handels-/Prophos-Tabtitel nicht das ganze Fenster
         hv, pv_ = self._kennung_vorn() if av == "browser_fremd" else (None, "")
         atlas_v = av == "browser_fremd" and K.ist_atlas(pv_, cfg_j)
-        code, g = K.fenster_sperre(tv, pv, cfg_j, av, atlas=atlas_v)
+        code, g = K.fenster_sperre(tv, pv, cfg_j, av, atlas=atlas_v, nur_oeffnen=(aktion or {}).get("typ") == "url_oeffnen")
         az, hz = None, None
         if not code and px is not None:
             tz, pz, az = self.io.fenster_bei(px, py)
@@ -1204,7 +1204,7 @@ def statusfenster(helfer, faden):
         faden.join()
         return
     w = tk.Tk()
-    w.title("Prophos KI-Helfer")
+    w.title("Atlas-Helfer")   # ohne „Prophos“ im Titel: stand das Fenster vorn, hielt die Prophos-Fenster-Regel es für Prophos (Auftrag 90b5aac2, 03.12.2026)
     w.attributes("-topmost", True)
     w.resizable(False, False)
     # KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“): groß der Zustand

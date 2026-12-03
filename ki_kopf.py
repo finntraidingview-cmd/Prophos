@@ -111,6 +111,7 @@ _AKTIONS_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick",
 # aufweitbar: localhost/127.0.0.1/::1 (jeder Port), jede IP, prophos.pages.dev, *.railway.app, *.supabase.co, Fenstertitel „Prophos“
 PROPHOS_HOSTS_HART = ("prophos.pages.dev", "railway.app", "supabase.co")
 RE_PROPHOS_TITEL = re.compile(r"\bprophos\b", re.I)
+HELFER_FENSTER_TITEL = ("Prophos KI-Helfer", "Atlas-Helfer")   # das kleine Statusfenster des Helfers oben rechts — nie „Prophos“
 
 
 def prophos_hart(adresse):
@@ -1067,7 +1068,11 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
         if p_ and any(s in p_ for s in GESPERRTE_PROZESSE):
             return "braucht_finn", f"Prozess {p_[:40]} ist gesperrt (Handel) — dort klickt nur Puls oder Finn"
     # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Seiten und Lokales — hart, vor allem anderen
-    for t_ in (() if atlas_ else (fenster, ziel)):
+    # Finn 03.12.2026 (Aufträge 392a8c68/90b5aac2): Adresse ÖFFNEN geht ins Atlas-Chrome, nicht ins vordere Fenster — Prophos-Tab oder das eigene
+    # Helfer-Fenster vorn hält den Auftrag nicht mehr an (die Adresse selbst prüft prophos_hart gleich darunter weiter)
+    for t_ in (() if atlas_ or typ == "url_oeffnen" else (fenster, ziel)):
+        if t_.strip() in HELFER_FENSTER_TITEL:
+            continue
         if RE_PROPHOS_TITEL.search(t_):
             return "braucht_finn", f"Prophos-Fenster („{t_[:50]}“) — die KI bedient Prophos nie"
     for a_ in (adresse if typ != "url_oeffnen" and not atlas_ui else "", str(aktion.get("text") or "") if typ == "url_oeffnen" else ""):

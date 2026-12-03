@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.9"   # 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.10"   # 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -1479,7 +1479,7 @@ def programm_titel_sperre(titel, prozess, geoeffnet):
     return f"Datei „{teil[:40]}“ wurde nicht vom Helfer aus einem freigegebenen Ordner geöffnet (z. B. wiederhergestellter Tab) — nicht bedienen"
 
 
-def fenster_sperre(titel, prozess, cfg=None, art=None, atlas=False):
+def fenster_sperre(titel, prozess, cfg=None, art=None, atlas=False, nur_oeffnen=False):
     """REIN RECHNEND (KA3e): → (code, grund) oder ('', ''). code: handelsfenster (Handel, Puls-Chrome, fremder/unklarer Browser) ·
     shell (Konsole, Ausführen-Dialog, Explorer) · system (Registry, Task-Manager, Systemsteuerung, Einstellungen, UAC …).
     atlas=True (ATC1, nur für ein normales Chrome-Fenster im Profil „Atlas“): der Fenstertitel ist nur der Titel des aktiven Tabs — Handels- und
@@ -1490,7 +1490,9 @@ def fenster_sperre(titel, prozess, cfg=None, art=None, atlas=False):
     g = handels_fenster("" if atlas else titel, prozess, cfg, art)
     if g:
         return "handelsfenster", g
-    if not atlas and RE_PROPHOS_TITEL.search(str(titel or "")):   # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Tab — nie, nicht freischaltbar
+    # Finn 03.12.2026 (Aufträge 392a8c68/90b5aac2: sofort „braucht dich“, weil der Prophos-Tab bzw. das eigene Helfer-Fenster vorn stand): eine Adresse
+    # ÖFFNEN (nur_oeffnen) klickt nicht in das vordere Fenster, sondern holt das Atlas-Chrome nach vorn — ein Prophos-Titel vorn sperrt das nicht
+    if not atlas and not nur_oeffnen and RE_PROPHOS_TITEL.search(str(titel or "")):   # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Tab — nie, nicht freischaltbar
         return "domain_nicht_erlaubt", f"Prophos-Fenster „{str(titel)[:40]}“ — dort klickt der Helfer nie"
     t, p = str(titel or "").strip().lower(), os_basis(prozess)
     if p in SHELL_PROZESSE or any(re.search(m, t, re.I) for m in SHELL_TITEL_MUSTER):
@@ -1628,7 +1630,7 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
     atlas_vorn = lage.get("art_vorn") == "browser_fremd" and ist_atlas(lage.get("profil_vorn"), cfg)   # ATC1: Profil, nie Titel
     atlas_ziel = atlas_vorn and lage.get("art_ziel") == "browser_fremd" and lage.get("hwnd_ziel") is not None and lage.get("hwnd_ziel") == lage.get("hwnd_vorn")
     for t, p, a, at in (("titel_vorn", "prozess_vorn", "art_vorn", atlas_vorn), ("titel_ziel", "prozess_ziel", "art_ziel", atlas_ziel)):
-        code, g = fenster_sperre(lage.get(t), lage.get(p), cfg, lage.get(a), atlas=at)
+        code, g = fenster_sperre(lage.get(t), lage.get(p), cfg, lage.get(a), atlas=at, nur_oeffnen=typ == "url_oeffnen")
         if code:
             return False, code, g + (" — Handels-Fenster, dort klickt nur Puls oder Finn" if code == "handelsfenster" else "")
     tasten = (aktion or {}).get("tasten")
