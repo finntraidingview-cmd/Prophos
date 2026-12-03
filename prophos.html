@@ -9793,6 +9793,44 @@
   .kia-ab-w::before{content:'';position:absolute;left:0;right:0;top:7px;border-top:2px dashed var(--border)}
   .kia-ab-w span{position:relative;margin-top:-4px;padding:3px 10px;border-radius:999px;background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn);font-size:11.5px;font-weight:600;max-width:150px;white-space:normal;text-align:center;line-height:1.3}
   .kia-ab-leer{color:var(--sub);font-size:13px;padding:20px 0}
+  .kia-ab-kopf .kia-btn{margin-left:auto}
+  .kia-ab-form{margin-top:18px;padding-top:16px;border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 14px}
+  .kia-ab-form label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--sub);min-width:0}
+  .kia-ab-form label.breit{grid-column:1 / -1} .kia-ab-form label.halb{grid-column:span 2}
+  .kia-ab-form label.haken{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--ink);grid-column:1 / -1}
+  .kia-ab-form textarea.kia-input{min-height:84px;resize:vertical;font-family:inherit;line-height:1.45}
+  .kia-ab-form .fuss{grid-column:1 / -1;display:flex;align-items:center;gap:10px} .kia-ab-msg{font-size:12.5px;color:var(--sub)}
+  @media (max-width:760px){ .kia-ab-form{grid-template-columns:minmax(0,1fr)} .kia-ab-form label.halb{grid-column:auto} }
+  /* VERLAUF-POP-UP (Finn 03.12.2026: „Ich will nicht nur so einen hässlichen Text haben. Wenn ich draufdrücke, ein schönes kleines Pop-up, wo ich den
+     kompletten Verlauf sehe, mit dem Diagramm") — Stufen als senkrechter Verlauf: erledigt grün mit Haken + Zeit, aktuell gelb pulsierend, offen grau.
+     Die langen Berichte der einzelnen Läufe liegen zugeklappt darunter. Eigenes Modal (#atv-modal), eigene Verdrahtung. */
+  .atv{max-width:460px;padding:22px 22px 18px}
+  .atv-kopf{display:flex;align-items:flex-start;gap:12px;margin-bottom:14px} .atv-kopf > div{min-width:0;flex:1}
+  .atv-kopf h3{margin:0;font-size:16px;font-weight:650;line-height:1.3} .atv-kopf p{margin:3px 0 0;font-size:12.5px;color:var(--sub)}
+  .atv-stand{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+  .atv-balken{flex:1;height:6px;border-radius:999px;background:var(--surface-tint);overflow:hidden} .atv-balken i{display:block;height:100%;border-radius:999px;background:var(--good)}
+  .atv-stand span{font-size:12px;color:var(--sub);white-space:nowrap}
+  .atv-s{position:relative;display:flex;gap:12px;padding-bottom:18px} .atv-s:last-child{padding-bottom:0}
+  .atv-s::before{content:'';position:absolute;left:13px;top:28px;bottom:0;width:2px;background:var(--border)} .atv-s:last-child::before{display:none}
+  .atv-s.ok::before{background:var(--good)}
+  .atv-p{flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff;background:var(--surface);border:2px solid var(--border);box-sizing:border-box;position:relative}
+  .atv-s.ok .atv-p{background:var(--good);border-color:var(--good)} .atv-s.rot .atv-p{background:var(--danger);border-color:var(--danger)}
+  .atv-s.jetzt .atv-p{border-color:var(--warn);background:var(--warn-bg)}
+  .atv-s.jetzt .atv-p::after{content:'';width:10px;height:10px;border-radius:50%;background:var(--warn);animation:atvPuls 1.6s ease-in-out infinite}
+  @keyframes atvPuls{0%,100%{transform:scale(.7);opacity:.6}50%{transform:scale(1.1);opacity:1}}
+  @media (prefers-reduced-motion:reduce){ .atv-s.jetzt .atv-p::after{animation:none} }
+  .atv-t{min-width:0;flex:1;padding-top:3px} .atv-t b{display:block;font-size:14px;font-weight:600;line-height:1.3} .atv-t small{font-size:12.5px;color:var(--sub)}
+  .atv-s.offen .atv-t b{color:var(--sub);font-weight:500} .atv-s.jetzt .atv-t small{color:var(--warn-ink);font-weight:600} .atv-s.rot .atv-t small{color:var(--danger);font-weight:600}
+  .atv-z{flex:0 0 auto;padding-top:5px;font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .atv-det{margin-top:18px;border-top:1px solid var(--border);padding-top:12px} .atv-det summary{cursor:pointer;font-size:12.5px;color:var(--sub);list-style:none}
+  .atv-det summary::-webkit-details-marker{display:none} .atv-det summary::before{content:'▸ '} .atv-det[open] summary::before{content:'▾ '}
+  .atv-lauf{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--surface-tint);font-size:12.5px;line-height:1.45}
+  .atv-lauf .k{display:flex;gap:8px;align-items:baseline;margin-bottom:3px} .atv-lauf .k b{font-weight:600} .atv-lauf .k span{color:var(--sub);font-size:11.5px;margin-left:auto;white-space:nowrap}
+  .atv-lauf .t{color:var(--ink-2);overflow-wrap:anywhere}
+  /* NAVIGATIONSPUNKT ATLAS (Finn 03.12.2026: „Jede eigene ID soll ihren eigenen Navigationsbereich Atlas haben, wo nur ihre eigenen Aktionen drin sind") */
+  .atl-titel{font-size:14px;font-weight:650;margin:22px 0 12px} .atl-titel:first-child{margin-top:0}
+  .atl-leer{background:var(--surface);border:1px dashed var(--border);border-radius:var(--r-lg);padding:22px;color:var(--sub);font-size:13.5px}
+  #atl-aktionen .kia-id{max-width:980px;margin-bottom:12px}
   @media (max-width:760px){
     .kia-ab-strahl{flex-direction:column;overflow:visible}
     .kia-ab-s{padding:0 0 16px 26px;min-width:0} .kia-ab-s::before{left:6px;right:auto;top:0;bottom:0;width:2px;height:auto} .kia-ab-s:last-child::before{width:2px;height:14px;bottom:auto}
@@ -10308,6 +10346,11 @@
       <button class="sb-link" data-view="mail">
         <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>
         Mail <span class="sb-badge" id="sb-badge-mail" hidden>0</span>
+      </button>
+      <!-- Atlas für jede ID (03.12.2026): nur die eigenen Aktionen + die Abläufe zum Ansehen -->
+      <button class="sb-link" data-view="atlas">
+        <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/></svg>
+        Atlas <span class="sb-badge" id="sb-badge-atlas" hidden>0</span>
       </button>
       <button class="sb-link" data-view="kasse">
         <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6"/><rect x="12" y="8" width="3" height="10"/><rect x="17" y="4" width="3" height="14"/></svg>
@@ -11573,6 +11616,14 @@
       </div>
     </div>
     <!-- KI-AGENT · Zonen je PC (KU2): eigene Verdrahtung kiaZonen*. Offen ist nur, was die Datei am PC UND diese Einstellung erlauben (Schnitt). -->
+    <!-- Atlas-Verlauf je Konto (03.12.2026): Pop-up mit dem Verlauf als Diagramm — geöffnet aus Radar (Atlas-Chip), Atlas-Navigation und Admin → Atlas.
+         Eigene Verdrahtung (atv*), Inhalt nur escaped. -->
+    <div class="kia-modal-bg" id="atv-modal">
+      <div class="kia-modal atv" role="dialog" aria-modal="true" aria-labelledby="atv-titel">
+        <div class="atv-kopf"><div><h3 id="atv-titel">Atlas</h3><p id="atv-sub"></p></div><button type="button" class="kia-mx" id="atv-x" aria-label="Schließen">✕</button></div>
+        <div id="atv-inhalt"></div>
+      </div>
+    </div>
     <div class="kia-modal-bg" id="kia-zonen-modal">
       <div class="kia-modal" role="dialog" aria-labelledby="kia-zonen-titel">
         <div class="kia-mkopf">
@@ -13780,6 +13831,21 @@
         </div>
       </div>
     </div>
+
+    <!-- ATLAS JE ID (Finn 03.12.2026) — eigene Aktionen dieser ID (GET /atlas/meine, der Server gibt nur die eigenen) + Abläufe je Firma zum Ansehen.
+         Ändern geht nur im Admin → Atlas → Abläufe. Eigene Verdrahtung (atl*). -->
+    <section class="view" data-view="atlas">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">Atlas</h1>
+          <p class="view-sub">Was Atlas für diese ID erledigt, wo es gerade steht und worauf gewartet wird.</p>
+        </div>
+      </div>
+      <div class="atl-titel">Meine Aktionen</div>
+      <div id="atl-aktionen"><div class="atl-leer">lädt …</div></div>
+      <div class="atl-titel">So läuft es ab</div>
+      <div id="atl-ablaeufe"></div>
+    </section>
 
     <!-- NOTIZZETTEL — geräteübergreifender Scratchpad (Supabase-synchron) -->
     <section class="view" data-view="notes">
@@ -18374,6 +18440,7 @@
     journal:   ['Journal',   'Trades reflektieren'],
     managed:   ['Manage',    'Topstep-Accounts für andere'],
     notes:     ['Notizzettel', 'Schneller Zettel — geräteübergreifend synchron'],
+    atlas:     ['Atlas', 'Aktionen von Atlas für diese ID'],   // 03.12.2026
     mail:      ['Mail', 'Gmail dieser ID — nur die eigenen Mails'],
     markt:     ['Winning Days', 'NQ & MNQ live · Winning Days des Handelstags'],
     firmen:    ['Accounts je Firma', 'Je ID: was heute noch offen ist'],
@@ -18449,6 +18516,7 @@
     if(name === 'accounts' && typeof window._tvNeuOeffnen === 'function') window._tvNeuOeffnen()   // Neue Konten aus TradingView (29.10.2026)
     if(name === 'news' && typeof newsOnEnterView === 'function') newsOnEnterView()
     if(name === 'mail' && typeof window.mailOnEnter === 'function') window.mailOnEnter()   // Mail-Reiter (16.10.2026)
+    if(name === 'atlas' && typeof window._atlOeffnen === 'function') window._atlOeffnen()   // Atlas je ID (03.12.2026): lädt bei jedem Öffnen, kein Takt
     if((name === 'kasse' || name === 'planer') && typeof kasseOnEnter === 'function') kasseOnEnter()
     if(name === 'wdlive' && typeof window.wdlOnEnter === 'function') window.wdlOnEnter()   // Live Trades (26.09.2026)
     if(name === 'firmen' && typeof window.afOnEnter === 'function') window.afOnEnter()      // Accounts je Firma (27.09.2026)
@@ -45982,7 +46050,7 @@
     if(!kid) return ''
     const a = bstAtlasVon(kid)
     if(!a) return '<span class="wdl-z-atlas"></span>'
-    return `<span class="wdl-z-atlas"><button type="button" class="wdl-bst-atlas art-${escapeHtml(a.art || 'aus')}${_bstAtlasOffen.has(String(kid)) ? ' ist-offen' : ''}" data-wdl-bst-atlas="${escapeHtml(String(kid))}" title="Atlas: ${escapeHtml(a.jetzt || '')} — Klick zeigt den Zeitstrahl">${escapeHtml(a.jetzt || 'Atlas')}</button></span>`
+    return `<span class="wdl-z-atlas"><button type="button" class="wdl-bst-atlas art-${escapeHtml(a.art || 'aus')}${_bstAtlasOffen.has(String(kid)) ? ' ist-offen' : ''}" data-wdl-bst-atlas="${escapeHtml(String(kid))}" title="Atlas: ${escapeHtml(a.jetzt || '')} — Klick zeigt den Verlauf">${escapeHtml(a.jetzt || 'Atlas')}</button></span>`
   }
   function bstAtlasStrahl(kid){
     const a = bstAtlasVon(kid)
@@ -47780,7 +47848,8 @@
     if(ev.target.closest('[data-wdl-bst-notiz-feld]')) return
     // Atlas je Konto (03.12.2026): Klick auf den Stand klappt den Zeitstrahl auf/zu; Klicks IM Zeitstrahl öffnen nichts anderes
     const ba = ev.target.closest('[data-wdl-bst-atlas]')
-    if(ba){ const kid = ba.getAttribute('data-wdl-bst-atlas'); _bstAtlasOffen.has(kid) ? _bstAtlasOffen.delete(kid) : _bstAtlasOffen.add(kid); wdlRender(); return }
+    // Finn 03.12.2026 („nicht nur so einen hässlichen Text … ein schönes kleines Pop-up"): der Chip öffnet das Verlauf-Pop-up statt den Text aufzuklappen
+    if(ba){ const e = bstAtlasVon(ba.getAttribute('data-wdl-bst-atlas')); if(e) window._atlasVerlaufOeffnen?.(e); return }
     if(ev.target.closest('.wdl-bst-strahl')) return
     const bn = ev.target.closest('[data-wdl-bst-notiz]')
     if(bn){ const kid = bn.getAttribute('data-wdl-bst-notiz'); _bstNotizEdit = { kid, uid: bn.getAttribute('data-wdl-bst-notiz-uid') || '', text: bstNotizText(kid) }; wdlRender(); return }
@@ -92352,32 +92421,35 @@
               + (auf ? `<div class="wdl-bst-strahl">${(x.punkte || []).map(p => `<div class="wdl-bst-strahl-p art-${kiaEsc(p.art || 'aus')}"><div class="z">${kiaEsc(zeit(p.at))}</div><div class="w"><b>${kiaEsc(p.titel || '')}</b><small>${kiaEsc(p.status || '')}</small></div>${p.text ? `<div class="t">${kiaEsc(p.text)}</div>` : ''}</div>`).join('')}</div>` : '') }).join('') + '</div>' }).join('')
     }
     el('kia-ids')?.addEventListener('click', ev => { const b = ev.target.closest('[data-kia-id-z]'); if(!b) return
-      const kid = b.getAttribute('data-kia-id-z'); _kiaIdOffen.has(kid) ? _kiaIdOffen.delete(kid) : _kiaIdOffen.add(kid); zeichneIds() })
+      // Finn 03.12.2026: kein aufgeklappter Textblock mehr — der Klick öffnet das Verlauf-Pop-up
+      const e = (((typeof _hand !== 'undefined' && _hand.d) || {}).atlas || {})[b.getAttribute('data-kia-id-z')]; if(e) window._atlasVerlaufOeffnen?.(e) })
     /* ABLÄUFE JE FIRMA (Finn 03.12.2026): je Zeile aus ki_firma_ablauf (über /admin/ki/wissen → ablaeufe) eine Karte — Ziel oben, darunter der Zeitstrahl:
      * Auslöser → Wartezeit → Atlas bei der Firma (Hinweise, kein Skript) → je nach Firma „Firma prüft, KI ordnet die Mail zu" → Atlas liest das neue Konto →
      * Nachfolger in Prophos. Die Stationen nach der ersten Atlas-Aktion folgen der Kette im Backend (ki_nachlauf_rechnen): freigabe 'mail' mit
      * mail_hinweis = KI-Mail-Leser + 1–6 h, sonst sofort Nummer lesen. Reine Anzeige, ändert nichts. */
     function zeichneAblauf(){
-      const ziel = el('kia-ablauf'); if(!ziel) return
-      const dauer = m => m >= 60 ? (Math.round(m / 6) / 10 + ' h').replace('.', ',') : m + ' min'
-      const st = (art, t, u, liste) => ({ art, t, u, liste }), w = t => ({ w: t })
-      const zeilen = ((k.wissen && k.wissen.ablaeufe) || []).filter(r => (r.ereignis || 'bestanden') === 'bestanden')
-      ziel.innerHTML = zeilen.length ? zeilen.map(r => {
-        const mail = r.freigabe === 'mail', ki = mail && !!r.mail_hinweis, lz = r.lesezeichen ? `Lesezeichen „${r.lesezeichen}“` : 'Lesezeichen der Firma'
-        const p = [st('', 'Konto besteht die Challenge', 'Radar → Bestanden → Review'),
-          w(r.warte_text || `${dauer(+r.min_minuten || 0)} – ${dauer(+r.max_minuten || 0)}, gewürfelt`),
-          st('atlas', 'Atlas bei ' + r.firma, `Plus → ${lz}, falls nötig anmelden. Atlas kennt nur das Ziel und die Hinweise — den Weg findet er selbst, auch wenn die Seite sich ändert.`, Array.isArray(r.schritte_kurz) ? r.schritte_kurz : [])]
-        if(mail) p.push(w('etwa 1 Tag'), st('firma', r.firma + ' prüft', ki ? 'Im Radar: „Pending · wartet auf E-Mail“. Eine KI liest das Postfach der ID und ordnet die Freigabe-Mail dem Konto zu.' : 'Im Radar: wartet auf die E-Mail der Firma.'),
-          w(ki ? '1–6 h nach der Mail, gewürfelt' : 'nach der Mail'), st('atlas', 'Atlas liest das neue Konto', ki ? 'Geht bei der Firma rein, aktiviert falls nötig und meldet die volle neue Kontonummer.' : 'Liest die volle neue Kontonummer ab (bis zu 6 Versuche).'))
-        else p.push(w('1–3 min'), st('atlas', 'Atlas liest die neue Kontonummer', 'Steht sie schon beim Hochstufen da, entfällt dieser Schritt. Sonst bis zu 6 Versuche mit wachsendem Abstand.'))
-        p.push(w('sofort'), st('ende', 'Nachfolger in Prophos', 'Neues Konto angelegt (Name nach Regel, Limits vom Vorgänger), Vorgänger im Archiv verknüpft.'))
-        let nr = 0
-        return `<div class="kia-ab"><div class="kia-ab-kopf"><h3>${kiaEsc(r.firma)}</h3><span class="kia-ab-marke ${r.aktiv ? 'an' : 'entwurf'}">${r.aktiv ? 'läuft automatisch' : 'Entwurf · startet noch nicht von selbst'}</span><span class="kia-ab-marke">Auslöser: bestanden</span></div>
-          <div class="kia-ab-ziel"><b>Ziel:</b> ${kiaEsc(r.ziel || 'Das bestandene Konto ist hochgestuft und steht als Nachfolger in Prophos.')}</div>
-          <div class="kia-ab-strahl">${p.map(x => x.w ? `<div class="kia-ab-w"><span>${kiaEsc(x.w)}</span></div>`
-            : `<div class="kia-ab-s ${x.art}"><div class="nr">Schritt ${++nr}</div><div class="t">${kiaEsc(x.t)}</div><div class="u">${kiaEsc(x.u)}</div>${x.liste && x.liste.length ? `<div class="hw">Hinweise</div><ul>${x.liste.map(s => `<li>${kiaEsc(s)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</div></div>` }).join('')
-        : '<div class="kia-ab-leer">Noch kein Ablauf hinterlegt.</div>'
+      const ziel = el('kia-ablauf'); if(!ziel || typeof window._atlasAblaufHtml !== 'function') return
+      if(k.abEdit && ziel.querySelector('[data-kia-ab-form]')) return   // offenes Formular nie unter den Fingern neu zeichnen (der Takt ruft alle paar Sekunden)
+      ziel.innerHTML = window._atlasAblaufHtml((k.wissen && k.wissen.ablaeufe) || [], { aendern: schreibbar(), edit: k.abEdit || '' })
     }
+    // Abläufe pflegen (Finn 03.12.2026: „von der Admin-ID managen") — eigene Verdrahtung am Abläufe-Teil, POST /admin/ki/ablauf (Server: nur _admin_voll)
+    el('kia-ablauf')?.addEventListener('click', async ev => {
+      const e = ev.target.closest('[data-kia-ab-edit]'), x = ev.target.closest('[data-kia-ab-abbruch]'), sp = ev.target.closest('[data-kia-ab-speichern]')
+      if(e){ k.abEdit = e.getAttribute('data-kia-ab-edit'); el('kia-ablauf').innerHTML = ''; zeichneAblauf(); return }
+      if(x){ k.abEdit = ''; el('kia-ablauf').innerHTML = ''; zeichneAblauf(); return }
+      if(!sp) return
+      const f = sp.closest('[data-kia-ab-form]'), msg = f.querySelector('.kia-ab-msg'), [firma, ereignis] = f.getAttribute('data-kia-ab-form').split('|')
+      const v = n => f.querySelector(`[name="${n}"]`)
+      const body = { firma, ereignis, aktiv: v('aktiv').checked, min_minuten: v('min_minuten').value, max_minuten: v('max_minuten').value, warte_text: v('warte_text').value,
+        ziel: v('ziel').value, lesezeichen: v('lesezeichen').value, schritte: v('schritte').value, schritte_kurz: v('schritte_kurz').value.split('\n').map(t => t.trim()).filter(Boolean) }
+      sp.disabled = true; msg.textContent = 'speichert …'
+      try{
+        const r = await tuer('POST', '/admin/ki/ablauf', body)
+        const l = (k.wissen && k.wissen.ablaeufe) || [], i = l.findIndex(z => z.firma === firma && (z.ereignis || 'bestanden') === ereignis)
+        if(i >= 0 && r.ablauf) l[i] = r.ablauf
+        k.abEdit = ''; el('kia-ablauf').innerHTML = ''; zeichneAblauf()
+      }catch(err){ sp.disabled = false; msg.textContent = 'Nicht gespeichert: ' + ((err && err.message) || err) }
+    })
     el('kia-teil')?.addEventListener('click', ev => { const b = ev.target.closest('[data-kia-teil]'); if(!b) return
       const ab = b.getAttribute('data-kia-teil') === 'ablauf'
       el('adm-pane-ki').classList.toggle('zeigt-ablauf', ab)
@@ -92861,6 +92933,111 @@
     // Test-Haken (Stub ohne Login): fn(method, pfad, body) → Antwort-Objekt; zeigt den Reiter + die Pille mit Beispieldaten
     window._kiaStub = fn => { k.stub = typeof fn === 'function' ? fn : null; if(k.stub){ el('adm-pane-ki').hidden = false; window._kiaOeffnen() } }
     window._kia = { atlasLive, liveZustand, zeichnePille }   // Test-Haken
+  })()
+
+  /* ATLAS JE ID + GEMEINSAME ABLAUF-KARTE (Finn 03.12.2026: „Jede eigene ID soll ihren eigenen Navigationsbereich Atlas haben, wo nur ihre eigenen
+   * Aktionen drin sind … Ich will es auch von jeder ID einsehen können. Nur wenn ich Sachen ändern will, geht's nur von der Admin-ID.")
+   * (1) window._atlasAblaufHtml(zeilen, {aendern, edit}) — die Ablauf-Karte je Firma (Ziel + Zeitstrahl aus Stationen und Wartezeiten), benutzt vom
+   *     Admin → Atlas → Abläufe (dort mit „Bearbeiten" + Formular) und hier vom Navigationspunkt (nur ansehen). Die Stationen folgen der Kette im
+   *     Backend (ki_nachlauf_rechnen): start 'mail' = die Firma stößt selbst an und die KI erkennt die Mail; freigabe 'mail' = nach Atlas prüft die Firma.
+   * (2) Navigationspunkt „Atlas": GET /atlas/meine (der Server gibt nur die Aufträge des Logins) — je Konto eine Zeile mit Stand, Klick = Zeitstrahl.
+   * Reine Anzeige, eigene Verdrahtung (#atl-aktionen), lädt bei jedem Öffnen, kein Takt. */
+  ;(() => {
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    const dauer = m => m >= 60 ? (Math.round(m / 6) / 10 + ' h').replace('.', ',') : m + ' min'
+    const zeit = at => { const t = at ? new Date(at) : null; return t && !isNaN(t) ? t.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }) + ' Dubai' : 'jetzt' }
+    window._atlasAblaufHtml = (zeilen, opt) => {
+      opt = opt || {}
+      const st = (art, t, u, liste) => ({ art, t, u, liste }), w = t => ({ w: t })
+      return (zeilen || []).length ? zeilen.map(r => {
+        const er = r.ereignis || 'bestanden', key = r.firma + '|' + er
+        const mail = r.freigabe === 'mail', ki = mail && !!r.mail_hinweis, lz = r.lesezeichen ? `Lesezeichen „${r.lesezeichen}“` : 'Lesezeichen der Firma'
+        const spanne = r.warte_text || `${dauer(+r.min_minuten || 0)} – ${dauer(+r.max_minuten || 0)}, gewürfelt`
+        const hinw = Array.isArray(r.schritte_kurz) ? r.schritte_kurz : []
+        const weg = `Plus → ${lz}, falls nötig anmelden. Atlas kennt nur das Ziel und die Hinweise — den Weg findet er selbst, auch wenn die Seite sich ändert.`
+        const p = [st('', 'Konto besteht', 'Radar → Bestanden → Review')]
+        if(r.start === 'mail') p.push(w('die Firma meldet sich'), st('firma', 'Mail von ' + r.firma, 'Eine KI liest das Postfach der ID und ordnet die Mail dem Konto zu.'), w(spanne), st('atlas', 'Atlas bei ' + r.firma, weg, hinw))
+        else {
+          p.push(w(spanne), st('atlas', 'Atlas bei ' + r.firma, weg, hinw))
+          if(mail) p.push(w('etwa 1 Tag'), st('firma', r.firma + ' prüft', ki ? 'Im Radar: „Pending · wartet auf E-Mail“. Eine KI liest das Postfach der ID und ordnet die Freigabe-Mail dem Konto zu.' : 'Im Radar: wartet auf die E-Mail der Firma.'),
+            w(ki ? '1–6 h nach der Mail, gewürfelt' : 'nach der Mail'), st('atlas', 'Atlas liest das neue Konto', ki ? 'Geht bei der Firma rein, aktiviert falls nötig und meldet die volle neue Kontonummer.' : 'Liest die volle neue Kontonummer ab (bis zu 6 Versuche).'))
+          else p.push(w('1–3 min'), st('atlas', 'Atlas liest die neue Kontonummer', 'Steht sie schon beim Hochstufen da, entfällt dieser Schritt. Sonst bis zu 6 Versuche mit wachsendem Abstand.'))
+        }
+        p.push(w('sofort'), st('ende', 'Nachfolger in Prophos', 'Neues Konto angelegt (Name nach Regel, Limits vom Vorgänger), Vorgänger im Archiv verknüpft.'))
+        let nr = 0
+        const form = opt.aendern && opt.edit === key ? `<div class="kia-ab-form" data-kia-ab-form="${esc(key)}">
+            <label class="haken"><input type="checkbox" name="aktiv"${r.aktiv ? ' checked' : ''}> Läuft automatisch — Atlas startet diesen Ablauf von selbst, sobald ein Konto besteht</label>
+            <label>Warten von (Minuten)<input class="kia-input" name="min_minuten" type="number" min="0" max="20160" value="${esc(r.min_minuten ?? 0)}"></label>
+            <label>Warten bis (Minuten)<input class="kia-input" name="max_minuten" type="number" min="0" max="20160" value="${esc(r.max_minuten ?? 0)}"></label>
+            <label class="halb">Wartezeit in Worten (leer = aus den Minuten)<input class="kia-input" name="warte_text" value="${esc(r.warte_text || '')}"></label>
+            <label class="halb">Ziel<input class="kia-input" name="ziel" value="${esc(r.ziel || '')}"></label>
+            <label class="halb">Lesezeichen im Atlas-Chrome<input class="kia-input" name="lesezeichen" value="${esc(r.lesezeichen || '')}"></label>
+            <label class="breit">Hinweise für die Anzeige (eine Zeile je Hinweis)<textarea class="kia-input" name="schritte_kurz">${esc(hinw.join('\n'))}</textarea></label>
+            <label class="breit">Auftrag an Atlas — Ziel und Hinweise, kein Skript (das liest Atlas wirklich)<textarea class="kia-input" name="schritte" style="min-height:150px">${esc(r.schritte || '')}</textarea></label>
+            <div class="fuss"><button type="button" class="kia-btn kia-btn-p" data-kia-ab-speichern>Speichern</button><button type="button" class="kia-btn kia-btn-g" data-kia-ab-abbruch>Abbrechen</button><span class="kia-ab-msg"></span></div>
+          </div>` : ''
+        return `<div class="kia-ab"><div class="kia-ab-kopf"><h3>${esc(r.firma)}</h3><span class="kia-ab-marke ${r.aktiv ? 'an' : 'entwurf'}">${r.aktiv ? 'läuft automatisch' : 'Entwurf · startet noch nicht von selbst'}</span><span class="kia-ab-marke">Auslöser: ${r.start === 'mail' ? 'Mail der Firma' : 'Konto bestanden'}</span>${opt.aendern && opt.edit !== key ? `<button type="button" class="kia-btn kia-btn-g kia-btn-s" data-kia-ab-edit="${esc(key)}">Bearbeiten</button>` : ''}</div>
+          <div class="kia-ab-ziel"><b>Ziel:</b> ${esc(r.ziel || 'Das bestandene Konto ist hochgestuft und steht als Nachfolger in Prophos.')}</div>
+          <div class="kia-ab-strahl">${p.map(x => x.w ? `<div class="kia-ab-w"><span>${esc(x.w)}</span></div>`
+            : `<div class="kia-ab-s ${x.art}"><div class="nr">Schritt ${++nr}</div><div class="t">${esc(x.t)}</div><div class="u">${esc(x.u)}</div>${x.liste && x.liste.length ? `<div class="hw">Hinweise</div><ul>${x.liste.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</div>${form}</div>` }).join('')
+        : '<div class="kia-ab-leer">Noch kein Ablauf hinterlegt.</div>'
+    }
+    /* VERLAUF-POP-UP (Finn 03.12.2026): window._atlasVerlaufOeffnen(e) — e = Eintrag aus hand_atlas {wer, firma, konto, jetzt, art, stufen, punkte}.
+     * Oben Fortschritt, dann die Stufen als Diagramm; ohne Stufen (einzelner Auftrag ohne Ablauf) stehen die Läufe selbst als Stufen da. */
+    const atv = { bg: document.getElementById('atv-modal') }
+    const atvZu = () => atv.bg && atv.bg.classList.remove('open')
+    window._atlasVerlaufOeffnen = e => {
+      if(!atv.bg || !e) return
+      const artVon = p => p.art === 'ok' ? 'ok' : p.art === 'rot' ? 'rot' : p.art === 'lauf' || p.art === 'pending' ? 'jetzt' : 'offen'
+      const stufen = (e.stufen && e.stufen.length) ? e.stufen : (e.punkte || []).map(p => ({ t: p.titel, art: artVon(p), at: p.at, kurz: p.status }))
+      const fertig = stufen.filter(x => x.art === 'ok').length
+      document.getElementById('atv-titel').textContent = [e.wer, e.firma].filter(Boolean).join(' · ') || 'Atlas'
+      document.getElementById('atv-sub').textContent = [e.konto, e.jetzt].filter(Boolean).join(' — ')
+      const laeufe = (e.punkte || []).filter(p => p.id || p.text)
+      document.getElementById('atv-inhalt').innerHTML =
+        `<div class="atv-stand"><div class="atv-balken"><i style="width:${stufen.length ? Math.round(fertig / stufen.length * 100) : 0}%"></i></div><span>${fertig} von ${stufen.length} erledigt</span></div>`
+        + stufen.map(x => `<div class="atv-s ${esc(x.art || 'offen')}"><div class="atv-p">${x.art === 'ok' ? '✓' : x.art === 'rot' ? '!' : ''}</div><div class="atv-t"><b>${esc(x.t || '')}</b><small>${esc(x.kurz || '')}</small></div>${x.at ? `<div class="atv-z">${esc(zeit(x.at))}</div>` : ''}</div>`).join('')
+        + (laeufe.length ? `<details class="atv-det"><summary>Was Atlas dabei gemeldet hat (${laeufe.length})</summary>${laeufe.map(p => `<div class="atv-lauf"><div class="k"><b>${esc(p.titel || '')}</b><small>${esc(p.status || '')}</small><span>${esc(zeit(p.at))}</span></div>${p.text ? `<div class="t">${esc(p.text)}</div>` : ''}</div>`).join('')}</details>` : '')
+      atv.bg.classList.add('open')
+    }
+    document.getElementById('atv-x')?.addEventListener('click', atvZu)
+    atv.bg?.addEventListener('click', ev => { if(ev.target === atv.bg) atvZu() })
+    document.addEventListener('keydown', ev => { if(ev.key === 'Escape' && atv.bg && atv.bg.classList.contains('open')) atvZu() })
+    // Navigationspunkt „Atlas"
+    const a = { d: null, laedt: false, offen: new Set(), stub: null }
+    const $a = id => document.getElementById(id)
+    function zeichne(){
+      const ziel = $a('atl-aktionen'), abl = $a('atl-ablaeufe'); if(!ziel || !abl) return
+      const d = a.d
+      if(!d){ ziel.innerHTML = `<div class="atl-leer">${a.fehler ? 'Nicht geladen: ' + esc(a.fehler) : 'lädt …'}</div>`; return }
+      const rang = { rot: 0, lauf: 1, pending: 2, ok: 3, aus: 4 }
+      const z = Object.entries(d.aktionen || {}).map(([kid, x]) => Object.assign({ kid }, x)).sort((x, y) => (rang[x.art] ?? 4) - (rang[y.art] ?? 4))
+      const offenN = z.filter(x => (rang[x.art] ?? 4) < 3).length, badge = $a('sb-badge-atlas')
+      if(badge){ badge.hidden = !offenN; badge.textContent = String(offenN) }
+      ziel.innerHTML = z.length ? `<div class="kia-id">` + z.map(x => { const letzter = (x.punkte || []).filter(p => p.at).slice(-1)[0]
+        return `<button type="button" class="kia-id-z" data-atl-z="${esc(x.kid)}" title="Verlauf ansehen"><span class="k"><b>${esc([x.firma, x.konto].filter(Boolean).join(' · ') || 'Konto')}</b><small>${letzter ? 'zuletzt ' + esc(zeit(letzter.at)) : ''}</small></span><span class="wdl-bst-atlas art-${esc(x.art || 'aus')}">${esc(x.jetzt || '')}</span></button>` }).join('') + '</div>'
+        : '<div class="atl-leer">Atlas hat für diese ID noch nichts gemacht. Sobald ein Konto besteht und ein Ablauf dafür läuft, steht die Aktion hier.</div>'
+      abl.innerHTML = window._atlasAblaufHtml(d.ablaeufe || [], { aendern: false })
+    }
+    async function laden(){
+      if(a.laedt) return
+      a.laedt = true
+      try{
+        if(a.stub){ a.d = await a.stub(); a.fehler = '' }
+        else {
+          const { data: { session } } = await supabase.auth.getSession(); const tok = session?.access_token; if(!tok) throw new Error('nicht angemeldet')
+          const r = await fetch(`${WATCHER_HOME}/atlas/meine`, { headers: { 'sb-token': tok }, cache: 'no-store' })
+          const d = await r.json().catch(() => null)
+          if(!r.ok || !d || d.ok === false) throw new Error((d && (d.msg || d.error)) || ('HTTP ' + r.status))
+          a.d = d; a.fehler = ''
+        }
+      }catch(e){ a.fehler = (e && e.message) || String(e) }
+      finally{ a.laedt = false; zeichne() }
+    }
+    $a('atl-aktionen')?.addEventListener('click', ev => { const b = ev.target.closest('[data-atl-z]'); if(!b) return
+      const e = ((a.d && a.d.aktionen) || {})[b.getAttribute('data-atl-z')]; if(e) window._atlasVerlaufOeffnen(e) })
+    window._atlOeffnen = () => { zeichne(); laden() }
+    window._atlStub = fn => { a.stub = typeof fn === 'function' ? fn : null; a.d = null; laden() }   // Test-Haken ohne Login
   })()
 
   // Hook in showDashboard: lade Accounts sobald wir wissen wer eingeloggt ist

@@ -19473,7 +19473,7 @@ def _atlas_konten_lesen():
     try:
         from datetime import timedelta
         seit = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
-        z = _sb_all("ki_auftraege", {"select": "id,account_id,user_id,status,kontext,erstellt_at,updated_at,bericht:ergebnis->>bericht",
+        z = _sb_all("ki_auftraege", {"select": "id,account_id,user_id,status,kontext,erstellt_at,updated_at,bericht:ergebnis->>bericht,nf:ergebnis->nachfolger",
                                      "account_id": "not.is.null", "erstellt_at": f"gte.{seit}", "order": "erstellt_at.asc"}) or []
         ab = {str(r.get("firma") or ""): str(r.get("freigabe") or "") for r in (sb_select("ki_firma_ablauf", {"select": "firma,freigabe"}) or [])}
         try:   # von der KI zugeordnete Freigabe-Mails (ki_mail_urteil) — eigener Punkt im Zeitstrahl; fehlt die Tabelle, schlicht ohne
@@ -19484,6 +19484,46 @@ def _atlas_konten_lesen():
     except Exception as e:
         print(f"[handarbeit] ⚠️ Atlas: {type(e).__name__}", flush=True)
         return [], {}
+
+
+def hand_atlas_stufen(auftr, firma, mail_regel, mail):
+    """REIN RECHNEND (testbar): der Verlauf eines Kontos als feste Stufen fürs Pop-up (Finn 03.12.2026: „nicht nur so einen hässlichen Text … ein schönes
+    kleines Pop-up, wo ich den kompletten Verlauf sehe, mit dem Diagramm"). auftr = [(aufgabe, art, at, nachfolger|None)] in Zeitfolge.
+    → [{t, art: ok|jetzt|rot|offen, at, kurz}] oder [] (kein Ablauf mit Stufen — dann zeigt das Pop-up nur die einzelnen Aufträge)."""
+    start = [x for x in auftr if x[0] in ATLAS_ZEICHNEN]
+    if not start:
+        return []
+
+    def zust(liste, wartet_kurz, dran):
+        ok = [x for x in liste if x[1] == "ok"]
+        if ok:
+            return "ok", ok[-1][2], "erledigt"
+        if liste:
+            a = liste[-1][1]
+            return ("jetzt", liste[-1][2], "Atlas ist dran") if a == "lauf" else ("rot", liste[-1][2], "braucht dich") if a == "rot" else ("offen", None, "abgebrochen")
+        return ("jetzt", None, wartet_kurz) if dran else ("offen", None, "kommt noch")
+
+    s = [{"t": "Konto bestanden", "art": "ok", "at": None, "kurz": "Challenge geschafft"}]
+    a1 = zust(start, "", False)
+    s.append({"t": ATLAS_AUFGABE_NAME.get(start[-1][0], "Atlas bei der Firma"), "art": a1[0], "at": a1[1], "kurz": a1[2]})
+    lesen = [x for x in auftr if x[0] in ("freigabe_aktivieren", "nachfolger_lesen")]
+    if mail_regel:
+        s.append({"t": f"{firma} prüft", "art": "ok", "at": mail.get("mail_datum"), "kurz": "Freigabe-Mail erkannt"} if mail else
+                 {"t": f"{firma} prüft", "art": "jetzt" if a1[0] == "ok" else "offen", "at": None, "kurz": "wartet auf die Freigabe-E-Mail" if a1[0] == "ok" else "kommt noch"})
+        a3 = zust(lesen, "startet 1–6 h nach der Mail", bool(mail))
+        s.append({"t": "Atlas liest das neue Konto", "art": a3[0], "at": a3[1], "kurz": a3[2]})
+    else:
+        a3 = zust(lesen, "wartet auf die neue Kontonummer", a1[0] == "ok")
+        s.append({"t": "Neue Kontonummer lesen", "art": a3[0], "at": a3[1], "kurz": a3[2]})
+    nf = next((x[3] for x in reversed(auftr) if x[3]), None)
+    if nf:
+        for x in s:   # der Nachfolger steht → alles davor ist geschafft, wie auch immer es lief
+            if x["art"] != "ok":
+                x["art"], x["kurz"] = "ok", "erledigt"
+        s.append({"t": "Nachfolger in Prophos", "art": "ok", "at": nf.get("at"), "kurz": f"Konto {str(nf.get('konto') or '')} angelegt".replace("  ", " ")})
+    else:
+        s.append({"t": "Nachfolger in Prophos", "art": "offen", "at": None, "kurz": "kommt noch"})
+    return s
 
 
 def hand_atlas(zeilen, ablauf, ein, ausgeblendet, namen=None):
@@ -19507,12 +19547,14 @@ def hand_atlas(zeilen, ablauf, ein, ausgeblendet, namen=None):
                             "text": str(a.get("bericht") or "")[:600], "id": str(a.get("id") or "")})
         e["jetzt"], e["art"] = f"{titel} · {ATLAS_STATUS_NAME.get(st, st)}", art
         e["_letzter"] = (aufg, st, str(k.get("firma") or ""))
+        e.setdefault("_auftr", []).append((aufg, art, a.get("updated_at") or a.get("erstellt_at"), a.get("nf") if isinstance(a.get("nf"), dict) else None))
     mail_je = {}
     for m in (ablauf or {}).get("_mails") or ():
         mail_je.setdefault(str(m.get("account_id") or ""), m)
     for kid, e in out.items():
         aufg, st, firma = e.pop("_letzter", ("", "", ""))
         m = mail_je.get(kid)
+        e["stufen"] = hand_atlas_stufen(e.pop("_auftr", []), firma, (ablauf or {}).get(firma) == "mail", m)
         if m:   # die KI hat die Freigabe-Mail diesem Konto zugeordnet → Punkt an seiner Stelle in der Zeit; der nächste Auftrag folgt binnen ~2 min
             e["punkte"].append({"at": m.get("mail_datum"), "titel": "Freigabe-E-Mail erkannt", "status": "zugeordnet", "art": "ok",
                                 "text": f"„{str(m.get('betreff') or '')[:160]}“ — {str(m.get('grund') or '')[:240]}", "id": ""})
@@ -25048,7 +25090,7 @@ def atlas_meine():
     try:
         from datetime import timedelta
         seit = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
-        z = _sb_all("ki_auftraege", {"select": "id,account_id,user_id,status,kontext,erstellt_at,updated_at,bericht:ergebnis->>bericht",
+        z = _sb_all("ki_auftraege", {"select": "id,account_id,user_id,status,kontext,erstellt_at,updated_at,bericht:ergebnis->>bericht,nf:ergebnis->nachfolger",
                                      "user_id": f"eq.{uid}", "account_id": "not.is.null", "erstellt_at": f"gte.{seit}", "order": "erstellt_at.asc"}) or []
         abl = sb_select("ki_firma_ablauf", {"select": KI_ABLAUF_ANZEIGE, "order": "firma.asc"}) or []
         ab = {str(r.get("firma") or ""): str(r.get("freigabe") or "") for r in abl}
