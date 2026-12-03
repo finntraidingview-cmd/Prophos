@@ -25461,6 +25461,11 @@ def ki_nachlauf_rechnen(d, jetzt):
                 continue
             if start_mail and any(kk != kid and t_ < str(x.get("updated_at") or "") for t_, kk in gemeldet.get((uid, admin_konto_ext_norm(k)), ())):
                 continue   # dieselbe Nummer hat vorher schon ein anderes Konto der ID bekommen → neu lesen
+            if start_mail and admin_konto_ext_norm(k) in (ext_alle_.get(uid) or {}):
+                # Doppel-Riegel (Finn 03.12.2026: „nicht, dass ein Account hinzugefügt wird, den es schon gibt“): bei Start per Mail ist der Nachfolger
+                # immer ein FRISCHES Konto — eine Nummer, die schon in Prophos steht (z. B. Nachfolger eines anderen Vorgängers), zählt nie → neu lesen.
+                # Der Vorgänger ist nach dem Anlegen archiviert und fällt aus dieser Schleife — kein Dauer-Neulesen.
+                continue
             try:
                 if muster and not re.fullmatch(muster, k):
                     continue   # falsch gelesen (Muster der Firma passt nicht) → zählt nicht, es wird neu gelesen
