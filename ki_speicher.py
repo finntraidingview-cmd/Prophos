@@ -44,6 +44,8 @@ KI_ZONE_STANDARD = ("browser_eigen",)
 def zonen_backend(einst, pc_id):
     """→ Liste der im Backend freigegebenen Zonen dieses PCs: browser_eigen + ki_einstellung.zonen_je_pc[pc_id] (nur bekannte)."""
     z = ((einst or {}).get("zonen_je_pc") or {}).get(str(pc_id or ""), [])
+    # Finn 03.12.2026 („Atlas kann Paint doch alleine öffnen“): programme ist immer offen — der Helfer startet nur seine feste Liste (Editor, Paint)
+    z = list(z if isinstance(z, (list, tuple)) else []) + ["programme"]
     return list(KI_ZONE_STANDARD) + [x for x in KI_ZONEN if x in z and x not in KI_ZONE_STANDARD]
 
 
