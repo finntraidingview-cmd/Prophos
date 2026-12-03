@@ -24,8 +24,12 @@ AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "
                 "installer_starten")   # KB3 Zone 3 (Helfer 0.9.0): Installer-Liste, Fingerabdruck, Ruhe prüft der Helfer
 AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
 # KB1 (02.12.2026, Finn: „keine 20 oder 30 Minuten Puffer … 1 Minute davor, 1 Minute danach“): kurze Fenster um jeden Vorgang statt 45 min Vorlauf.
-# vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 30 s, Obergrenze 1 h.
-KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 60, "nachlauf_sek": 60, "nach_ende_sek": 120, "tagesdeckel_usd": 10.0,
+# vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 10 s (KP1, vorher 30), Obergrenze 1 h.
+# KP1 (03.12.2026, Finn: „einfach die ganze Zeit machen, und wenn Prio 1 kommt, einfach kurz pausieren“): Sekunden statt Minuten. Begründung aus dem Code:
+# der Helfer bekommt ≥ KI_ABHOL_REST_S (15 s, app.py) vor Fensterbeginn keinen Schritt mehr, der Kopf legt ≥ KI_SCHRITT_FENSTER_S (20 s) davor keinen mehr an,
+# der frei-Stand am PC ist ≤ 4 s alt (helfer_kern.FREI_MAX_ALTER_S) — mit vorlauf 20 s ist Atlas' letzte Eingabe ≥ 35 s vor dem Start-Klick fertig. Was
+# danach doch kollidiert, fängt der Helfer lokal vor JEDEM Eingabe-Ereignis (Vorrang-Signal KB2: Puls wartet höchstens 1,5 s, Mausbahn bricht sofort ab).
+KI_EINSTELLUNG_STANDARD = {"an": False, "pcs": [], "vorlauf_sek": 20, "nachlauf_sek": 30, "nach_ende_sek": 120, "tagesdeckel_usd": 10.0,
                            "neustart_vorlauf_min": 30,   # KB1c: Neustart nur ohne Start in den nächsten 30 min (5–240)
                            # KC1 Impulse (Finn 02.12.2026: „Prophos gibt den Impuls“): Quellen Standard AUS, Tages-Deckel je Quelle und gesamt, Wiedervorlage
                            "quellen": [], "impuls_deckel": {"review": 10, "mail": 20, "fehlstart": 5, "payout": 10}, "impuls_deckel_gesamt": 20,
@@ -49,7 +53,7 @@ def zonen_schnitt(helfer, backend):
     h = {str(x).strip().lower() for x in helfer} if isinstance(helfer, (list, tuple)) else set(KI_ZONE_STANDARD)
     b = set(backend or ())
     return [x for x in KI_ZONEN if x in h and x in b]
-KI_SEK_GRENZEN = (30, 3600)
+KI_SEK_GRENZEN = (10, 3600)   # KP1: Untergrenze 10 s (vorher 30)
 KI_SCHRITT_FENSTER_S = 20       # KB1: ein Schritt beginnt nur, wenn das freie Fenster noch mindestens so lange offen ist (warten: + sekunden)
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
 KI_TIPPEN_MAX = 2000
@@ -98,7 +102,7 @@ def _ts(x):
 
 def einstellung_norm(roh):
     """ki_einstellung.wert → {an, pcs, vorlauf_sek, nachlauf_sek, nach_ende_sek, tagesdeckel_usd}. Nur an = echtes true schaltet ein; pcs nur Texte;
-    Sekunden-Werte 30–3600 (kleiner → 30, Unsinn → Standard; das alte start_vorlauf_min zählt nicht mehr), Tagesdeckel 0–1000 $ — sonst Standard."""
+    Sekunden-Werte 10–3600 (kleiner → 10, Unsinn → Standard; das alte start_vorlauf_min zählt nicht mehr), Tagesdeckel 0–1000 $ — sonst Standard."""
     r = roh if isinstance(roh, dict) else {}
     pcs = [str(p).strip() for p in (r.get("pcs") if isinstance(r.get("pcs"), list) else []) if str(p).strip()]
     sek = {}
@@ -330,9 +334,8 @@ def ki_auftrag_naechster(ausser_pcs=None):
         wb = _ts(z.get("wartet_bis"))
         if z.get("status") == "wartet" and wb is not None and wb > jetzt:
             continue
-        frei, _grund, _bis = _f("pc_frei")(z.get("pc_id"))
-        if not frei:
-            continue
+        # KP1 (03.12.2026): Aufträge werden IMMER angenommen und laufen an — kein Ablehnen/Verschieben wegen eines künftigen Starts. Ist der PC gerade
+        # belegt, pausiert der Kopf den Lauf am ersten Schritt (ki_kopf._pausieren) und macht danach weiter; die Sperre bleibt je Schritt (abholen/anlegen).
         try:
             neu = _f("update")("ki_auftraege", {"id": f"eq.{z['id']}", "status": f"eq.{z['status']}"}, {"status": "laeuft", "wartet_bis": None})
         except Exception:
@@ -543,9 +546,46 @@ ki_wissen_start = ki_wissen_schreiben
 
 
 def ki_auftrag_lesen(auftrag_id):
-    """Kopf (W3): → {id, status, wartet_bis, updated_at} | None — der Lauf hört still auf, wenn status ≠ laeuft (Neustart/Aufräumen/Abbrechen)."""
-    z = _f("select")("ki_auftraege", {"select": "id,status,wartet_bis,updated_at", "id": f"eq.{auftrag_id}"}) or []
+    """Kopf (W3): → {id, status, wartet_bis, updated_at, pause} | None — der Lauf hört still auf, wenn status ≠ laeuft (Neustart/Aufräumen/Abbrechen).
+    KP1: pause = ergebnis.pause (der Helfer verlängert/beendet die Mensch-Pause über abholen → ki_helfer_pause)."""
+    z = _f("select")("ki_auftraege", {"select": "id,status,wartet_bis,updated_at,pause:ergebnis->pause", "id": f"eq.{auftrag_id}"}) or []
     return z[0] if z else None
+
+
+# KP1 (03.12.2026, Master/Finn: „es passiert nichts, mir fehlt das Feedback“): Klartext je Pausen-Grund — steht in ergebnis.pause.text
+KI_PAUSE_TEXT = {"mensch": "pausiert — jemand bewegt die Maus", "puls": "pausiert — Puls arbeitet", "pc_nicht_frei": "pausiert — Puls arbeitet",
+                 "gesperrt": "pausiert — Puls arbeitet"}
+
+
+def ki_pause_text(code):
+    return KI_PAUSE_TEXT.get(str(code or ""), "wartet auf den PC")
+
+
+def ki_helfer_pause(pc_id, pause=None, weiter=False):
+    """KP1/KH1 (Helfer von Slave 4, POST /ki/helfer/abholen): pause = {grund: 'mensch', noch_s} → laufender Auftrag des PCs zeigt die Mensch-Pause mit
+    nächstem Versuch (jetzt + noch_s); weiter = True (Finn drückte „Weiter“) → Mensch-Pause sofort beendet, ein wartender Auftrag (wartet_bis) wird sofort
+    wieder fällig. → Zahl der geänderten Aufträge."""
+    zeilen = _f("select")("ki_auftraege", {"select": "id,status,wartet_bis,pause:ergebnis->pause", "pc_id": f"eq.{pc_id}", "status": "in.(laeuft,wartet)",
+                                           "limit": "5"}) or []
+    n = 0
+    for z in zeilen:
+        alt = z.get("pause") if isinstance(z.get("pause"), dict) else {}
+        if weiter:
+            if alt.get("code") == "mensch" and ki_lauf_melden(z["id"], pause=False):
+                n += 1
+            wb = _ts(z.get("wartet_bis"))
+            if z.get("status") == "wartet" and wb is not None and wb > _jetzt():
+                if _f("update")("ki_auftraege", {"id": f"eq.{z['id']}", "status": "eq.wartet"}, {"wartet_bis": _iso(_jetzt())}):
+                    n += 1
+        elif isinstance(pause, dict) and str(pause.get("grund") or "") == "mensch" and z.get("status") == "laeuft":
+            try:
+                noch = max(0.0, min(600.0, float(pause.get("noch_s") or 0)))
+            except (TypeError, ValueError):
+                noch = 0.0
+            if ki_lauf_melden(z["id"], pause={"code": "mensch", "grund": "Mensch am PC (Helfer)",
+                                              "naechster_versuch": _iso(_jetzt() + timedelta(seconds=noch))}):
+                n += 1
+    return n
 
 
 def ki_kosten_heute():
@@ -1055,7 +1095,7 @@ def prophos_fehlstart_foto(auftrag_id, fehlstart_id):
 KI_ABLEHNUNGEN_MAX = 50
 
 
-def ki_lauf_melden(auftrag_id, kosten_usd=None, ablehnung=None):
+def ki_lauf_melden(auftrag_id, kosten_usd=None, ablehnung=None, pause=None):
     """KB1b — Kopf meldet WÄHREND des Laufs (Oberfläche + Tagesdeckel sehen es sofort): kosten_usd = Gesamtkosten des Laufs bisher (ersetzt
     ergebnis.kosten.usd, zählt damit live in ki_kosten_heute), ablehnung = {nr?, regel?, grund, aktion?} → an ergebnis.ablehnungen angehängt (höchstens
     KI_ABLEHNUNGEN_MAX, die neuesten). Nur solange der Auftrag laeuft/wartet. → True, wenn geschrieben."""
@@ -1072,6 +1112,16 @@ def ki_lauf_melden(auftrag_id, kosten_usd=None, ablehnung=None):
         eintrag = {"at": _iso(_jetzt()), "nr": ablehnung.get("nr"), "regel": str(ablehnung.get("regel") or "")[:80] or None,
                    "grund": str(ablehnung.get("grund") or "")[:300], "aktion": ablehnung.get("aktion") if isinstance(ablehnung.get("aktion"), dict) else None}
         erg["ablehnungen"] = (list(erg.get("ablehnungen") or []) + [eintrag])[-KI_ABLEHNUNGEN_MAX:]
+    # KP1: pause = {code, grund, seit?, naechster_versuch?} → ergebnis.pause {code, text, grund, seit, naechster_versuch} (Oberfläche zeigt text + nächsten
+    # Versuch live); seit bleibt bei derselben Pause erhalten. pause = False → Pause vorbei (Feld weg)
+    if isinstance(pause, dict):
+        alt = erg.get("pause") if isinstance(erg.get("pause"), dict) else {}
+        code = str(pause.get("code") or "")[:40]
+        erg["pause"] = {"code": code, "text": ki_pause_text(code), "grund": str(pause.get("grund") or "")[:200],
+                        "seit": (alt.get("seit") if alt.get("code") == code else None) or pause.get("seit") or _iso(_jetzt()),
+                        "naechster_versuch": pause.get("naechster_versuch")}
+    elif pause is False:
+        erg.pop("pause", None)
     n = _f("update")("ki_auftraege", {"id": f"eq.{auftrag_id}", "status": "in.(laeuft,wartet)"}, {"ergebnis": erg}) or []
     return bool(n)
 

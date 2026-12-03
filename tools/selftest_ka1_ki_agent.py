@@ -56,20 +56,21 @@ check(U([{"status": "planned", "start_um": iso(5), "auto_plan": True}]) == "", "
 check(U(signale=[{"id": 1}]) != "" and U(polar=[{"id": 1}]) != "", "laufendes Signal / Polar-Lauf → unruhig")
 # ══ KB1 (02.12.2026, Finn: „1 Minute davor, 1 Minute danach … keine 20 oder 30 Minuten Puffer“): kurze Fenster um jeden Vorgang (app.ki_sperre_rechnen) ══
 E = K.einstellung_norm({})
-check((E["vorlauf_sek"], E["nachlauf_sek"], E["nach_ende_sek"]) == (60, 60, 120) and "start_vorlauf_min" not in E, "KB1: Standard 60 s davor / 60 s danach / 120 s nach Trade-Ende")
-check(K.einstellung_norm({"vorlauf_sek": 10})["vorlauf_sek"] == 30 and K.einstellung_norm({"nachlauf_sek": 99999})["nachlauf_sek"] == 3600
-      and K.einstellung_norm({"vorlauf_sek": "x"})["vorlauf_sek"] == 60 and K.einstellung_norm({"start_vorlauf_min": 45})["vorlauf_sek"] == 60,
-      "KB1: Untergrenze 30 s, Obergrenze 1 h, Unsinn → Standard; die alte 45-min-Untergrenze zählt nicht mehr")
+check((E["vorlauf_sek"], E["nachlauf_sek"], E["nach_ende_sek"]) == (20, 30, 120) and "start_vorlauf_min" not in E, "KP1: Standard 20 s davor / 30 s danach / 120 s nach Trade-Ende")
+check(K.einstellung_norm({"vorlauf_sek": 5})["vorlauf_sek"] == 10 and K.einstellung_norm({"nachlauf_sek": 99999})["nachlauf_sek"] == 3600
+      and K.einstellung_norm({"vorlauf_sek": "x"})["vorlauf_sek"] == 20 and K.einstellung_norm({"start_vorlauf_min": 45})["vorlauf_sek"] == 20,
+      "KP1: Untergrenze 10 s, Obergrenze 1 h, Unsinn → Standard; die alte 45-min-Untergrenze zählt nicht mehr")
 ts = lambda sek: (J + timedelta(seconds=sek)).isoformat()   # noqa: E731
 Z = lambda **kw: app.ki_sperre_rechnen(kw, J, E, "pc-finn01")   # noqa: E731
 check(Z() == ("", J + timedelta(hours=6)), "nichts los → frei, frei_bis = Horizont 6 h")
 g, fb = Z(plaene=[{"status": "planned", "route": "tvv2", "start_um": ts(90)}])
-check(g == "" and fb == J + timedelta(seconds=30), f"Orbit-Start in 90 s → noch frei, frei_bis = 60 s vor dem Start ({fb})")
-check("Start in 50 s" in Z(plaene=[{"status": "planned", "route": "tvv2", "start_um": ts(50)}])[0], "Orbit-Start in 50 s → gesperrt")
-check(Z(plaene=[{"status": "planned", "route": "mt5", "start_um": ts(120)}], vorwaerm_s=75)[0] != "",
-      "Hedge-Vorlauf-Weg: Echo mit Hedge (mt5) in 120 s, Vorwärmen 75 s (+10 Streuung) → erster Handgriff in 35 s → gesperrt")
+check(g == "" and fb == J + timedelta(seconds=70), f"Orbit-Start in 90 s → noch frei, frei_bis = 20 s vor dem Start ({fb})")
+check("Start in 15 s" in Z(plaene=[{"status": "planned", "route": "tvv2", "start_um": ts(15)}])[0] and Z(plaene=[{"status": "planned", "route": "tvv2", "start_um": ts(50)}])[0] == "",
+      "KP1: Orbit-Start in 15 s → gesperrt, in 50 s → noch frei (Vorlauf 20 s)")
+check(Z(plaene=[{"status": "planned", "route": "mt5", "start_um": ts(100)}], vorwaerm_s=75)[0] != "",
+      "Hedge-Vorlauf-Weg: Echo mit Hedge (mt5) in 100 s, Vorwärmen 75 s (+10 Streuung) → erster Handgriff in 15 s → gesperrt")
 g, fb = Z(plaene=[{"status": "planned", "route": "mt5", "start_um": ts(200)}], vorwaerm_s=75)
-check(g == "" and fb == J + timedelta(seconds=55), f"Echo mit Hedge in 200 s → frei bis 60 s vor dem Vorwärmen ({fb})")
+check(g == "" and fb == J + timedelta(seconds=95), f"Echo mit Hedge in 200 s → frei bis 20 s vor dem Vorwärmen ({fb})")
 check(Z(plaene=[{"status": "planned", "route": "mt5v2", "start_um": ts(120)}], vorwaerm_s=75)[0] == "", "Echo V2 (ohne Vorwärmen) in 120 s → frei")
 check(Z(plaene=[{"status": "open", "route": "tvv2", "started_at": ts(-600), "hedge_status": "offen"}])[0] == "",
       "laufender Trade mit offenem Hedge sperrt NICHT (Finn: „da wird ja nichts dran geändert“)")
@@ -79,19 +80,19 @@ check(all("Hedge-Vorgang" in Z(plaene=[{"status": st, "hedge_status": h}])[0] fo
 check("Start läuft" in Z(plaene=[{"status": "planned", "start_um": ts(-30), "start_um_gestartet_at": ts(-30)}])[0]
       and Z(plaene=[{"status": "planned", "start_um": ts(-1500), "start_um_gestartet_at": ts(-1200)}])[0] == "",
       "geclaimt, Start läuft → gesperrt; Claim 20 min alt (hängt) → frei")
-check("Nachlauf" in Z(plaene=[{"status": "open", "started_at": ts(-30)}])[0] and Z(plaene=[{"status": "open", "started_at": ts(-90)}])[0] == "",
-      "Nachlauf: Start vor 30 s fertig → gesperrt, vor 90 s → frei")
-check("überfällig" in Z(plaene=[{"status": "planned", "start_um": ts(-600)}])[0] and Z(plaene=[{"status": "planned", "start_um": ts(-4200)}])[0] == ""
+check("Nachlauf" in Z(plaene=[{"status": "open", "started_at": ts(-20)}])[0] and Z(plaene=[{"status": "open", "started_at": ts(-40)}])[0] == "",
+      "KP1: Nachlauf 30 s: Start vor 20 s fertig → gesperrt, vor 40 s → frei")
+check("überfällig" in Z(plaene=[{"status": "planned", "start_um": ts(-120)}])[0] and Z(plaene=[{"status": "planned", "start_um": ts(-600)}])[0] == ""
       and Z(plaene=[{"status": "planned", "start_um": ts(-120), "auto_plan": True}])[0] == "",
-      "überfällig ungeclaimt (Tab kann nachholen) → gesperrt bis 60 min; unbestätigter Vorschlag nur bis zum Nachlauf")
+      "KP1: überfällig ungeclaimt (Tab kann nachholen) → gesperrt bis 5 min (nicht mehr 60); unbestätigter Vorschlag nur bis zum Nachlauf")
 check("End-Lesung" in Z(plaene=[{"status": "review", "ended_at": ts(-60)}])[0] and Z(plaene=[{"status": "review", "ended_at": ts(-150)}])[0] == "",
       "Lesung nach Trade-Ende: 60 s danach gesperrt, 150 s danach frei")
-check("eben beendet" in Z(signale_ende=[{"updated_at": ts(-30)}])[0] and Z(signale_ende=[{"updated_at": ts(-90)}])[0] == "",
-      "Puls-Auftrag eben beendet: Nachlauf 60 s")
+check("eben beendet" in Z(signale_ende=[{"updated_at": ts(-20)}])[0] and Z(signale_ende=[{"updated_at": ts(-40)}])[0] == "",
+      "KP1: Puls-Auftrag eben beendet: Nachlauf 30 s")
 check(Z(signale_offen=[{"id": 1}])[0] != "" and Z(polar=[{"id": 1}])[0] != "" and Z(doktor=[{"id": 1}])[0] != "", "offener Puls-Auftrag / Polar / Fehlstart-Doktor → gesperrt")
-check("Auto-Close" in Z(zeitfenster=[(J + timedelta(seconds=30), J + timedelta(minutes=20), "Auto-Close vor Market Close")])[0], "Auto-Close in 30 s → gesperrt (Vorlauf)")
+check("Auto-Close" in Z(zeitfenster=[(J + timedelta(seconds=15), J + timedelta(minutes=20), "Auto-Close vor Market Close")])[0], "Auto-Close in 15 s → gesperrt (Vorlauf)")
 g, fb = Z(zeitfenster=[(J + timedelta(minutes=5), J + timedelta(minutes=20), "Auto-Close vor Market Close")])
-check(g == "" and fb == J + timedelta(minutes=4), "Auto-Close in 5 min → frei, frei_bis 1 min davor")
+check(g == "" and fb == J + timedelta(seconds=280), "Auto-Close in 5 min → frei, frei_bis 20 s davor")
 fw = app.ki_tageszeit_fenster(datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc), "Asia/Dubai", "02:30", "05:00")
 check(any(a_ == datetime(2026, 12, 2, 22, 30, tzinfo=timezone.utc) and b_ == datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc) for a_, b_ in fw), "Tageszeit-Fenster in Dubai → UTC")
 fw = app.ki_tageszeit_fenster(J, "Asia/Dubai", "23:30", "00:10")
@@ -101,7 +102,7 @@ check(app.ki_ac_route_passt("mt5v2", ["mt5"]) and not app.ki_ac_route_passt("tvv
 check("wartet" in Z(plaene=[{"status": "open", "hedge_status": "wartet", "hedge_at": ts(-20)}])[0] and Z(plaene=[{"status": "open", "hedge_status": "wartet"}])[0] != ""
       and Z(plaene=[{"status": "open", "hedge_status": "wartet", "hedge_at": ts(-600)}])[0] == "",
       "Hedge „wartet“ (Wiederholung des Öffnens) < 120 s oder ohne Zeit → gesperrt; 10 min alt → frei")
-check(Z(plaene=[{"status": "planned", "start_um": ts(30), "start_um_gestartet_at": ts(-3600)}])[0] != ""
+check(Z(plaene=[{"status": "planned", "start_um": ts(10), "start_um_gestartet_at": ts(-3600)}])[0] != ""
       and Z(plaene=[{"status": "planned", "start_um": ts(-1500), "start_um_gestartet_at": ts(-1200)}])[0] == "",
       "alter Claim: Startzeit danach verlegt → zählt; Startzeit vor dem Claim → frei")
 
@@ -171,6 +172,9 @@ def sel(t, params):
     if o:
         f, r = o.split(",")[0].split(".")
         rows.sort(key=lambda z: (z.get(f) is None, z.get(f)), reverse=(r == "desc"))
+    if "pause:ergebnis->pause" in str(params.get("select")):   # KP1: PostgREST-Pfad nachgebaut
+        for z in rows:
+            z["pause"] = (z.get("ergebnis") or {}).get("pause") if isinstance(z.get("ergebnis"), dict) else None
     if params.get("select") == "usd:ergebnis->kosten->>usd":   # PostgREST-Pfad nachgebaut (Tagesdeckel)
         rows = [{"usd": (((z.get("ergebnis") or {}).get("kosten") or {}).get("usd"))} for z in rows]
     return rows[:int(params.get("limit", 10 ** 6))]
@@ -371,7 +375,7 @@ check(K.aktion_pruefen({"typ": "installer_starten", "name": "MT5", "datei": "C:\
 # Ungültige Aktion legt keinen Schritt an
 n0 = len(DB["ki_schritte"])
 check(K.ki_schritt_anlegen(au["id"], {"typ": "format c:"})["ok"] is False and len(DB["ki_schritte"]) == n0, "ungültige Aktion → kein Schritt")
-# PC wird unfrei mitten im Auftrag (Puls-Auftrag) → frei:false, offener Schritt verworfen, Auftrag wartet
+# PC wird unfrei mitten im Auftrag (Puls-Auftrag) → frei:false, offener Schritt verworfen, Auftrag BLEIBT laeuft (KP1: der Kopf pausiert und macht weiter)
 erg2 = {}
 t2 = threading.Thread(target=lambda: erg2.update(K.ki_schritt_anlegen(au["id"], {"typ": "foto"}, "nachsehen", zeitlimit_s=10, takt_s=0.05)))
 t2.start()
@@ -382,11 +386,14 @@ t2.join(5)
 a_neu = [z for z in DB["ki_auftraege"] if z["id"] == au["id"]][0]
 check(d3["frei"] is False and "Puls" in d3["grund"] and d3["schritt"] is None, f"Puls-Auftrag offen → Helfer frei:false ({d3['grund']})")
 check(erg2.get("status") == "pc_nicht_frei" and erg2.get("ok") is False, "offener Schritt verworfen, Kopf bekommt status pc_nicht_frei")
-check(a_neu["status"] == "wartet" and a_neu["wartet_bis"], "Auftrag geht auf wartet (mit wartet_bis)")
-check(K.ki_auftrag_naechster() is None, "solange unfrei: kein Auftrag für den Kopf")
+check(a_neu["status"] == "laeuft" and not a_neu.get("wartet_bis"), "KP1: Auftrag bleibt laeuft (kein wartet/wartet_bis) — der Kopf pausiert nur")
+check(K.ki_auftrag_naechster() is None, "laufender Auftrag am PC → kein zweiter für den Kopf")
 SIGNALE.clear()
-a_neu["wartet_bis"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
-check((K.ki_auftrag_naechster() or {}).get("id") == au["id"], "PC wieder frei, Wartezeit vorbei → Kopf nimmt den Auftrag wieder")
+# KP1: Auftrag auf einem gerade UNFREIEN PC wird trotzdem angenommen (Kopf pausiert am ersten Schritt)
+a_neu["status"] = "offen"
+SIGNALE.append({"status": "wartet", "created_at": datetime.now(timezone.utc).isoformat()})
+check((K.ki_auftrag_naechster() or {}).get("id") == au["id"], "KP1: PC gerade unfrei (Puls-Auftrag) → Auftrag wird trotzdem angenommen und läuft an")
+SIGNALE.clear()
 # Zeitlimit: Helfer meldet nie
 z = K.ki_schritt_anlegen(au["id"], {"typ": "foto"}, "x", zeitlimit_s=0.2, takt_s=0.05)
 check(z["status"] == "zeitlimit" and DB["ki_schritte"][-1]["status"] == "verworfen", "Helfer meldet nicht → status zeitlimit, Schritt verworfen")
@@ -526,9 +533,9 @@ FAELLE = [("Start (orbit/tv-konto), PC hat ihn geclaimt", {"status": "laeuft", "
           ("Konto-weg-Prüfung (mt5_balance)", {"status": "wartet", "params": {"aktion": "mt5_balance"}}, False),
           ("laufender Auftrag, 3 h alt (hängt?) — im Zweifel nicht frei", {"status": "laeuft", "created_at": vor(3 * 3600)}, False),
           ("wartender Auftrag, 40 min alt — verfallen", {"status": "wartet", "created_at": vor(40 * 60)}, True),
-          ("eben fertig (40 s) — Nachlauf", {"status": "fertig", "updated_at": vor(40)}, False),
-          ("eben mit Fehler beendet (40 s) — Nachlauf", {"status": "fehler", "pc": "pc-finn01", "updated_at": vor(40)}, False),
-          ("fertig vor 100 s — Nachlauf vorbei", {"status": "fertig", "updated_at": vor(100)}, True),
+          ("eben fertig (15 s) — Nachlauf", {"status": "fertig", "updated_at": vor(15)}, False),
+          ("eben mit Fehler beendet (15 s) — Nachlauf", {"status": "fehler", "pc": "pc-finn01", "updated_at": vor(15)}, False),
+          ("fertig vor 60 s — Nachlauf (30 s) vorbei", {"status": "fertig", "updated_at": vor(60)}, True),
           ("Auftrag einer ANDEREN ID, die nicht an diesem PC ist", {"status": "laeuft", "user_id": "dddddddd-0000-4000-8000-000000000004"}, True)]
 for name, sig_, frei_soll in FAELLE:
     SIGNALE[:] = [sig_]
@@ -581,10 +588,10 @@ st_, d_ = abholen()
 check(d_["schritt"] is None and "Fenster schließt" in d_["grund"] and d_["frei_bis"], f"abholen 8 s vor dem nächsten Vorgang → kein Schritt ({d_['grund']})")
 app.ki_pc_frei = _kf
 # Prüfer KA1 W1 (bleibt mit KB1): unbestätigter Auto-Plan zählt wie jeder Start — in 40 s → unfrei, in 30 min → frei
-PLAENE[:] = [{"status": "planned", "start_um": (datetime.now(timezone.utc) + timedelta(seconds=40)).isoformat(), "auto_plan": True}]
+PLAENE[:] = [{"status": "planned", "start_um": (datetime.now(timezone.utc) + timedelta(seconds=12)).isoformat(), "auto_plan": True}]
 DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
 f_ = app.ki_pc_frei("pc-finn01")
-check(f_[0] is False and "Start in" in f_[1], f"W1/KB1: Kette — Auto-Vorschlag in 40 s → unfrei ({f_[1]})")
+check(f_[0] is False and "Start in" in f_[1], f"W1/KB1: Kette — Auto-Vorschlag in 12 s → unfrei ({f_[1]})")
 PLAENE[:] = [{"status": "planned", "start_um": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(), "auto_plan": True}]
 check(app.ki_pc_frei("pc-finn01")[0] is True, "KB1: Start in 30 min → frei (kein 45-min-Puffer mehr)")
 PLAENE.clear()
@@ -1234,6 +1241,29 @@ check(app.ki_impulse_rechnen(DI(doktor=FDK, pcs=[], auftraege=[{"id": "x", "art"
 DB["id_gruppen"], DB["id_gruppe_mitglied"] = [], []
 app._admin_gruppe_cache.update(bis=0.0, daten=None)
 K.einrichten(ids_des_pcs=lambda pc: {"pc-finn01": [UA], "pc-mike02": [UB]}.get(pc, []))
+
+# ══ KP1/KH1 (03.12.2026): Helfer meldet Mensch-Pause / „Weiter“ über abholen → ergebnis.pause des laufenden Auftrags ══
+_kp = {"id": str(uuid.uuid4()), "pc_id": "pc-kp1", "status": "laeuft", "ergebnis": {}, "erstellt_at": datetime.now(timezone.utc).isoformat()}
+_kw = {"id": str(uuid.uuid4()), "pc_id": "pc-kp1", "status": "wartet", "ergebnis": {}, "erstellt_at": _kp["erstellt_at"],
+       "wartet_bis": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}
+DB["ki_auftraege"] += [_kp, _kw]
+app._ki_helfer_pause_uebernehmen("pc-kp1", {"pause": {"grund": "mensch", "noch_s": 12}})
+pz = _kp["ergebnis"].get("pause") or {}
+nv = datetime.fromisoformat(pz.get("naechster_versuch").replace("Z", "+00:00")) if pz.get("naechster_versuch") else None
+check(pz.get("code") == "mensch" and pz.get("text") == "pausiert — jemand bewegt die Maus" and nv and 8 < (nv - datetime.now(timezone.utc)).total_seconds() <= 12
+      and not _kw["ergebnis"].get("pause"), f"KP1: Helfer-Pause mensch → laufender Auftrag zeigt Klartext + nächsten Versuch in ~12 s ({pz})")
+seit0 = pz["seit"]
+app._ki_helfer_pause_uebernehmen("pc-kp1", {"pause": {"grund": "mensch", "noch_s": 13}})
+check(_kp["ergebnis"]["pause"]["naechster_versuch"] == pz["naechster_versuch"], "KP1: kleine Verschiebung (≤ 5 s) schreibt nicht neu")
+app._ki_helfer_pause_uebernehmen("pc-kp1", {"pause": {"grund": "mensch", "noch_s": 40}})
+check(_kp["ergebnis"]["pause"]["naechster_versuch"] != pz["naechster_versuch"] and _kp["ergebnis"]["pause"]["seit"] == seit0,
+      "KP1: neue Eingabe verlängert den nächsten Versuch, „seit“ bleibt")
+app._ki_helfer_pause_uebernehmen("pc-kp1", {"mensch_weiter": True})
+check("pause" not in _kp["ergebnis"] and datetime.fromisoformat(_kw["wartet_bis"].replace("Z", "+00:00")) <= datetime.now(timezone.utc),
+      "KP1: „Weiter“ im Helfer-Fenster → Mensch-Pause sofort weg, wartender Auftrag sofort wieder fällig")
+app._ki_helfer_pause_uebernehmen("pc-kp1", {"pause": "kaputt", "mensch_weiter": "ja"})
+check("pause" not in _kp["ergebnis"], "KP1: unsinnige Felder → nichts geschrieben")
+DB["ki_auftraege"] = [z for z in DB["ki_auftraege"] if z["id"] not in (_kp["id"], _kw["id"])]
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)

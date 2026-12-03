@@ -23876,15 +23876,19 @@ KI_HERZ_MAX_S = 180   # Prüfer KA1 W3: jüngste mt5_live-Zeile des PCs höchste
 #       anderen Wege (mt5v2, tvv2, tsv2, Orbit V3/WD mit Fusion-Hedge) greifen erst zur Startzeit zu (der Fusion-Hedge öffnet im Start-Lauf; eh_tick/
 #       tfh_tick/ah_tick „vorlauf_min 20“ stellen nur die DB-Zeile um, kein Handgriff am PC). Der Konto-Vorflug T−15/T−5 liest nur die MetaTrader5-API
 #       eines schon laufenden Terminals (kein Fenster, kein Klick) und sperrt darum nicht. Bis zum Abschluss des Start-Vorgangs (started_at) gesperrt,
-#       danach nachlauf_sek; überfällig und ungeclaimt: der Tab kann bis 60 min später noch starten (Nachholen) → so lange gesperrt.
+#       danach nachlauf_sek; überfällig und ungeclaimt: KI_UEBERFAELLIG_S (KP1: 5 min statt 60) — ein späteres Nachholen claimt zuerst und sperrt dann wieder.
 #   (b) jeder offene/geclaimte Puls-Auftrag (order_signale laeuft/wartet) + nachlauf_sek nach fertig/fehler; End-Lesung nach Trade-Ende nach_ende_sek.
 #   (c) Vorgänge mit bekannter Uhrzeit: Auto-Close vor Market Close (auto_close_regeln, Standard Echo 23:30–23:50 Dubai — nur wenn ein passender Trade offen
 #       ist), Tages-Neustart des PCs (puls_heim_regel.pc_neustart, ganzes Fenster: der Zeitpunkt darin ist offen), je mit vorlauf_sek/nachlauf_sek.
 #   (d) ein nur LAUFENDER Trade, auch mit offenem Hedge, sperrt NICHT. Ein Hedge-VORGANG (öffnet/schließt/unklar) sperrt.
 # GRENZE: Unvorhersehbares (TP/SL trifft → End-Lesung, Echo schließt den Fusion-Hedge; Selbstheiler, Tab-Neuladen, TV-Konten lesen) sieht das Backend erst
 # spät oder gar nicht — dafür sorgt der gegenseitige Ausschluss am PC (Panel /api/beschaeftigt vor jeder Eingabe, Mutex Local\ProphosKiEingabe, KA3/Slave 3).
-KI_CLAIM_MAX_S = 900                 # geclaimt ohne started_at: so lange gilt der Start als laufend (wie DR1)
-KI_UEBERFAELLIG_S = 3600             # ungeclaimt überfällig: so lange kann der Tab noch nachholen (wie DR1)
+# KP1 (03.12.2026, Finn: „einfach die ganze Zeit machen, und wenn Prio 1 kommt, einfach kurz pausieren“): Sekunden/wenige Minuten statt 15/60 min.
+# Claim: der längste Start-Lauf dauert ~310 s (panel.py UPDATE_LEERLAUF_S) — danach steht started_at oder start_fehler; bis dahin bleibt gesperrt.
+# Überfällig ungeclaimt: holt der Tab später nach, claimt er zuerst (→ Claim-Sperre, ≤ KI_FREI_CACHE_S später sichtbar) und hält lokal Panel-Lock +
+# Vorrang-Signal (KB2) — die 60 min „kann jeden Moment nachholen“ sperrten Atlas für einen Plan, der vielleicht nie mehr startet.
+KI_CLAIM_MAX_S = 330                 # geclaimt ohne started_at: so lange gilt der Start als laufend (vorher 900 wie DR1)
+KI_UEBERFAELLIG_S = 300              # ungeclaimt überfällig: so lange gilt „Tab holt gleich nach“ (vorher 3600)
 KI_FENSTER_HORIZONT_S = 6 * 3600     # so weit voraus wird für frei_bis gelesen
 KI_VORWAERM_STREU_S = 10             # echoVorwaermenTick streut 0–10 s früher
 KI_HEDGE_VORGANG = ("oeffnet", "schliesst", "unklar")
@@ -24075,15 +24079,15 @@ def ki_pc_frei(pc_id, uid=None):
 
 
 def _ki_verwerfen(pc_id, grund):
-    """PC unfrei: offene Schritte der laufenden Aufträge dieses PCs verwerfen, die Aufträge auf wartet (frühestens in KI_WARTET_ERNEUT_S wieder)."""
+    """PC unfrei: offene Schritte der laufenden Aufträge dieses PCs verwerfen. KP1 (03.12.2026): der Auftrag bleibt laeuft — der Kopf pausiert (ki_kopf._pausieren)
+    und setzt am selben Schritt mit neuem Foto fort, sobald der PC wieder frei ist (vorher: Auftrag → wartet, Neubeginn frühestens nach 5 min)."""
     try:
         laufend = sb_select("ki_auftraege", {"select": "id", "pc_id": f"eq.{pc_id}", "status": "eq.laeuft"}) or []
         for a in laufend:
             sb_update("ki_schritte", {"auftrag_id": f"eq.{a['id']}", "status": "in.(wartet_helfer,beim_helfer)"},
                       {"status": "verworfen", "erledigt_at": datetime.now(timezone.utc).isoformat(), "ergebnis": {"ok": False, "grund": f"PC nicht frei: {grund}"[:300]}})
-            ki_speicher.ki_auftrag_status(a["id"], "wartet")
         if laufend:
-            print(f"[ki] {pc_id}: PC nicht frei ({grund}) — {len(laufend)} Auftrag/Aufträge wartet", flush=True)
+            print(f"[ki] {pc_id}: PC nicht frei ({grund}) — {len(laufend)} Auftrag/Aufträge pausiert (offene Schritte verworfen)", flush=True)
     except Exception as e:
         print(f"[ki] ⚠️ verwerfen {pc_id}: {type(e).__name__}", flush=True)
 
@@ -24282,6 +24286,33 @@ def _ki_archiv_info():
     return out
 
 
+_ki_helfer_pause_stand = {}          # KP1: pc_id → (code, nächster Versuch als Unix-Zeit) zuletzt geschrieben — nicht jedes Abholen schreibt in die DB
+
+
+def _ki_helfer_pause_uebernehmen(pc, b):
+    """KP1/KH1 (03.12.2026, Helfer von Slave 4): abholen bringt "pause": {grund: "mensch", noch_s} solange Finn die Maus bewegt, und einmal
+    "mensch_weiter": true nach „Weiter“ im Helfer-Fenster → in den laufenden Auftrag (ergebnis.pause), damit Kopf und Oberfläche es sofort sehen.
+    Geschrieben wird nur bei Änderung (> 5 s Verschiebung); Fehler hier stoppen das Abholen nie."""
+    try:
+        if b.get("mensch_weiter") is True:
+            _ki_helfer_pause_stand.pop(pc, None)
+            ki_speicher.ki_helfer_pause(pc, weiter=True)
+            return
+        p = b.get("pause") if isinstance(b.get("pause"), dict) else None
+        if not p or str(p.get("grund") or "") != "mensch":
+            _ki_helfer_pause_stand.pop(pc, None)
+            return
+        noch = float(p.get("noch_s") or 0)
+        ziel = time.time() + max(0.0, min(600.0, noch))
+        alt = _ki_helfer_pause_stand.get(pc)
+        if alt and alt[0] == "mensch" and abs(alt[1] - ziel) <= 5:
+            return
+        _ki_helfer_pause_stand[pc] = ("mensch", ziel)
+        ki_speicher.ki_helfer_pause(pc, pause={"grund": "mensch", "noch_s": noch})
+    except Exception as e:
+        print(f"[ki] ⚠️ Helfer-Pause {pc}: {type(e).__name__}", flush=True)
+
+
 def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt bleibt ohne app ausführbar (Selbsttest-Lader wie selftest_pc_backend)
     """POST {pc_id, helfer_version, bildschirm:{b,h}} → {frei, grund, frei_bis, schritt: {id, aktion} | null}. Sperre bei JEDEM Ruf; unfrei → offene Schritte
     verworfen, Auftrag wartet."""
@@ -24295,6 +24326,7 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
     bs = b.get("bildschirm") if isinstance(b.get("bildschirm"), dict) else {}
     _ki_helfer[pc] = {"version": str(b.get("helfer_version") or "")[:24], "bildschirm": {k: bs.get(k) for k in ("b", "h") if isinstance(bs.get(k), int)},
                       "at": datetime.now(timezone.utc).isoformat(), "uid": str(wer[0])}
+    _ki_helfer_pause_uebernehmen(pc, b)
     frei, grund, bis = ki_pc_frei(pc, wer[0])
     if not frei:
         _ki_verwerfen(pc, grund)

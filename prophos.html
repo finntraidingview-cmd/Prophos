@@ -92312,7 +92312,10 @@
       const au = ((k.liste && k.liste.auftraege) || []).filter(a => imReiter(a, k.reiter))
         .sort((a, b) => ((rang[a.status] ?? 9) - (rang[b.status] ?? 9)) || String(b.erstellt_at || '').localeCompare(String(a.erstellt_at || '')))
       el('kia-liste').innerHTML = au.map(a => {
-        const st = a.status === 'braucht_finn' ? `<span class="st-b">${STATUS[a.status]}</span>` : a.status === 'fehler' ? `<span class="st-f">${STATUS[a.status]}</span>` : `<span>${kiaEsc(STATUS[a.status] || a.status)}</span>`
+        const st = a.status === 'braucht_finn' ? `<span class="st-b">${STATUS[a.status]}</span>` : a.status === 'fehler' ? `<span class="st-f">${STATUS[a.status]}</span>`
+          // KP1 (03.12.2026): laufender Auftrag in Pause zeigt den Grund + nächsten Versuch statt nur „läuft“ (ergebnis.pause vom Backend)
+          : a.status === 'laeuft' && a.ergebnis && a.ergebnis.pause ? `<span>${kiaEsc((a.ergebnis.pause.text || 'pausiert') + (a.ergebnis.pause.naechster_versuch ? ' · nächster Versuch ' + new Date(a.ergebnis.pause.naechster_versuch).toLocaleTimeString('de-DE', { timeZone: 'Asia/Dubai' }) : ''))}</span>`
+          : `<span>${kiaEsc(STATUS[a.status] || a.status)}</span>`
         return `<div class="kia-au${k.gewaehlt === a.id ? ' aktiv' : ''}" data-aid="${kiaEsc(a.id)}" tabindex="0">
           <span class="kia-punkt ${PUNKT[a.status] || ''}"></span><div class="kia-au-text">${kiaEsc(a.auftrag)}</div>
           <div class="kia-au-meta">${st}<span>· ${kiaEsc(pcAnzeige(a.pc_id, a))}</span><span>· ${kiaEsc(wann(a.erstellt_at))}</span></div>

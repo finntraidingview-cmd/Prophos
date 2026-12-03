@@ -360,7 +360,10 @@ K.KI_KOPF_MAX_SCHRITTE = alt
 check(st == "braucht_finn" and len(sp.schritte) == 3, f"Deckel greift mitten im Stapel ({len(sp.schritte)} Schritte)")
 # Merkzettel mit Stand
 sp = Speicher(unfrei_ab=3)
+sp.ki_pc_fenster = lambda *a_, **k_: {"frei": False}   # KP1: Puls bleibt länger als der Pausen-Deckel → wartet mit Merkzettel
+_alt_pm, _alt_sl, K.KI_KOPF_PAUSE_MAX_S, K._schlafen = K.KI_KOPF_PAUSE_MAX_S, K._schlafen, 0.03, (lambda s_: time.sleep(0.01))
 laufen(auftrag(), sp, Modell([zug(tu("left_click", {"coordinate": [1, 1]}), text="Klick auf Upgrade"), zug(tu("left_click", {"coordinate": [2, 2]}), text="b")]))
+K.KI_KOPF_PAUSE_MAX_S, K._schlafen = _alt_pm, _alt_sl
 check(any("Upgrade" in str(x.get("begruendung")) for x in sp.status["a1"]["merkzettel"]["erledigt"]), "Merkzettel enthält, was schon getan wurde")
 
 # ── Prüfer-Stopp b1ae936e + KA2c ──
@@ -475,11 +478,94 @@ st = laufen(auftrag(), sp, Modell([]))
 K.KI_KOPF_MAX_TOKEN = alt
 check(st == "braucht_finn" and "Token" in sp.status["a1"]["ergebnis"]["bericht"], "Deckel: max. Token → braucht_finn")
 
-# PC wird mitten im Auftrag unfrei → wartet mit Merkzettel
-sp = Speicher(unfrei_ab=3)
+# ══ KP1 (03.12.2026, Finn: „Puls Prio 1, Atlas Prio 2 … kurz pausieren, fertig“): Puls am PC → PAUSE, danach am selben Schritt weiter ══
+K._schlafen = lambda s_: None   # Pausen-Takt ohne echtes Warten
+K.KI_KOPF_MENSCH_PAUSE_S = (0.0, 0.0)
+
+
+class SpPause(Speicher):
+    """Schritt 3 meldet einmal pc_nicht_frei (Puls-Start); ki_pc_fenster ist erst nach `frei_nach` Abfragen wieder frei."""
+    def __init__(self, frei_nach=2, unfrei_schritte=(3,), auftrag_status="laeuft", **kw):
+        super().__init__(**kw)
+        self.frei_nach, self.unfrei_schritte, self.abfragen, self.meldungen, self.a_status = frei_nach, set(unfrei_schritte), 0, [], auftrag_status
+
+    def ki_schritt_anlegen(self, auftrag_id, aktion, begruendung):
+        n = len([x for x in self.schritte if x[0] == auftrag_id]) + 1
+        if n in self.unfrei_schritte:
+            with self.lock:
+                self.ziele.append(aktion.get("ziel_text"))
+                self.schritte.append((auftrag_id, {k: v for k, v in aktion.items() if k != "ziel_text"}, begruendung))
+            return {"status": "pc_nicht_frei"}
+        return super().ki_schritt_anlegen(auftrag_id, aktion, begruendung)
+
+    def ki_pc_fenster(self, pc_id, user_id=None):
+        self.abfragen += 1
+        return {"frei": self.abfragen > self.frei_nach}
+
+    def ki_lauf_melden(self, auftrag_id, kosten_usd=None, ablehnung=None, pause=None):
+        if pause is not None:
+            self.meldungen.append(pause)
+        return True
+
+    def ki_auftrag_lesen(self, aid):
+        return {"status": self.a_status}
+
+
+sp = SpPause()
+m = Modell([zug(tu("left_click", {"coordinate": [1, 1]}), text="a"), zug(tu("left_click", {"coordinate": [2, 2]}), text="b"),
+            zug(tu("fertig", {"bericht": "erledigt"}, toolset=False))])
+st = laufen(auftrag(), sp, m)
+typen = [x[1]["typ"] for x in sp.schritte]
+check(st == "fertig" and sp.status["a1"]["status"] == "fertig", f"KP1: Puls kommt mitten im Auftrag → Pause, danach fertig (nicht wartet) → {st}")
+check(sp.abfragen == 3 and typen[3] == "foto" and "Pause" in sp.schritte[3][2], f"KP1: wartet bis die Sperre frei ist (3 Abfragen), dann neues Foto ({typen})")
+check(len(sp.meldungen) >= 2 and isinstance(sp.meldungen[0], dict) and sp.meldungen[0].get("seit") and sp.meldungen[-1] is False and False not in sp.meldungen[:-1],
+      "KP1: Pause wird gemeldet (Anzeige „pausiert — Puls arbeitet“) und danach wieder gelöscht")
+letzte = m.anfragen[2]["messages"][-1]["content"]
+check(letzte[0].get("is_error") and "Puls" in json.dumps(letzte, ensure_ascii=False) and any(c.get("type") == "image" for c in letzte[0].get("content", [])),
+      "KP1: Modell erfährt die Pause und bekommt das neue Foto — derselbe Auftrag setzt am selben Schritt fort")
+check(sp.meldungen[0].get("code") == "pc_nicht_frei" and sp.meldungen[0].get("naechster_versuch"), "KP1: Pause meldet Code + nächsten Versuch (Oberfläche zeigt ihn live)")
+# Master-Zusatz 03.12.: Mensch am PC → Pause von Sekunden (nicht 5 min wartet); Helfer verlängert über ergebnis.pause.naechster_versuch, „Weiter“ löscht sie
+from datetime import datetime as _dt, timezone as _tz, timedelta as _td   # noqa: E402
+K.KI_KOPF_MENSCH_PAUSE_S = (0.0, 0.0)
+
+
+class SpMensch(SpPause):
+    def __init__(self, folge, **kw):
+        super().__init__(**kw)
+        self.folge, self.lesen_n = list(folge), 0
+
+    def ki_auftrag_lesen(self, aid):
+        self.lesen_n += 1
+        return {"status": "laeuft", "pause": self.folge.pop(0) if self.folge else None}
+
+
+sp = SpMensch([{"code": "mensch", "naechster_versuch": (_dt.now(_tz.utc) + _td(hours=1)).isoformat()}] * 3 + [None])
+sp.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" or len(sp.schritte) > 2 else (sp.schritte.append((aid, ak, b)), {"status": "fehler", "code": "mensch", "fehler": "Mensch am PC"})[1]))(Speicher.ki_schritt_anlegen.__get__(sp))
+st = laufen(auftrag(), sp, Modell([zug(tu("left_click", {"coordinate": [1, 1]}), text="a"), zug(tu("fertig", {"bericht": "ok"}, toolset=False))]))
+check(st == "fertig" and sp.lesen_n >= 4 and not sp.folge and sp.meldungen[0]["code"] == "mensch" and sp.meldungen[-1] is False,
+      f"KP1: Mensch am PC → Pause, Helfer verlängert (3×), „Weiter“ löscht die Pause → derselbe Auftrag läuft weiter ({st}, {sp.lesen_n} Lesungen)")
+import ki_speicher as KS  # noqa: E402
+check(KS.ki_pause_text("mensch") == "pausiert — jemand bewegt die Maus" and KS.ki_pause_text("puls") == "pausiert — Puls arbeitet"
+      and KS.ki_pause_text("frei_alt") == "wartet auf den PC", "KP1: Klartext je Grund (mensch / Puls / sonst wartet auf den PC)")
+# Pause dauert zu lange (Deckel KI_KOPF_PAUSE_MAX_S) → wie früher wartet mit Merkzettel
+alt_max, K.KI_KOPF_PAUSE_MAX_S = K.KI_KOPF_PAUSE_MAX_S, 0.05
+K._schlafen = lambda s_: time.sleep(0.01)
+sp = SpPause(frei_nach=10 ** 6)
 st = laufen(auftrag(), sp, Modell([zug(tu("left_click", {"coordinate": [1, 1]}), text="a"), zug(tu("left_click", {"coordinate": [2, 2]}), text="b")]))
 s = sp.status["a1"]
-check(st == "wartet" and s["wartet_bis"] and s["merkzettel"] and s["merkzettel"]["letzter_schritt"] == 3, "PC mitten im Auftrag unfrei → wartet (Merkzettel, wartet_bis)")
+check(st == "wartet" and s["wartet_bis"] and s["merkzettel"] and s["merkzettel"]["letzter_schritt"] == 3 and sp.meldungen[-1] is False,
+      "KP1: Pause länger als der Deckel → wartet (Merkzettel, wartet_bis), Pause-Anzeige gelöscht")
+K.KI_KOPF_PAUSE_MAX_S = alt_max
+K._schlafen = lambda s_: None
+# Auftrag während der Pause abgebrochen/aufgeräumt → Lauf hört auf, schreibt nichts mehr
+sp = SpPause(frei_nach=10 ** 6)
+sp.ki_auftrag_lesen = lambda aid: {"status": "abgebrochen" if sp.meldungen else "laeuft"}   # Finn bricht ab, während der Lauf pausiert
+st = laufen(auftrag(), sp, Modell([zug(tu("left_click", {"coordinate": [1, 1]}), text="a"), zug(tu("left_click", {"coordinate": [2, 2]}), text="b")]))
+check(st == "verloren" and "a1" not in sp.status and len(sp.schritte) == 3, f"KP1: Auftrag in der Pause abgebrochen → Lauf endet ohne zu schreiben ({st})")
+# Foto nach der Pause wieder gestoppt (Puls schon wieder dran) → neue Pause; endlose Kette gedeckelt → wartet
+sp = SpPause(frei_nach=0, unfrei_schritte=range(3, 100))
+st = laufen(auftrag(), sp, Modell([zug(tu("left_click", {"coordinate": [1, 1]}), text="a"), zug(tu("left_click", {"coordinate": [2, 2]}), text="b")]))
+check(st == "wartet" and len(sp.schritte) == 3 + K.KI_KOPF_PAUSE_FOLGE_MAX, f"KP1: Pausen-Kette gedeckelt ({len(sp.schritte)} Schritte) → wartet")
 # Modell meldet „später“ (FundedNext ~2 Tage)
 st, sp = regel({}, [zug(tu("spaeter", {"grund": "FundedNext braucht ~2 Tage", "minuten": 2880, "merkzettel": "Upgrade am 02.12. angestoßen"}, toolset=False))])
 check(st == "wartet" and sp.status["a1"]["merkzettel"]["text"].startswith("Upgrade"), "spaeter → wartet mit Merkzettel")
@@ -527,12 +613,16 @@ check(K.werkzeug_zu_aktion("scroll", {"scroll_direction": "down", "scroll_amount
       and K.werkzeug_zu_aktion("left_click_drag", {}, 1)[1] and K.werkzeug_zu_aktion("left_click", {"coordinate": [1, 1], "text": "ctrl"}, 1)[1],
       "Abbildung Werkzeug → aktion (Skalierung, scrollen menge ±1–15 wie der KA3-Helfer, seitlich/Zusatztasten → Fehler)")
 # KA3-Schnittstelle: Kürzel des Helfers → Auftragsstatus
-for code, soll in (("mensch", "wartet"), ("puls", "wartet"), ("pc_nicht_frei", "wartet"), ("gesperrt", "wartet"), ("sperrliste", "braucht_finn"),
+# KP1: puls/pc_nicht_frei/gesperrt/mensch → Pause und weiter (Modell bricht hier im zweiten Zug ab)
+for code, soll in (("mensch", "abgebrochen"), ("puls", "abgebrochen"), ("pc_nicht_frei", "abgebrochen"), ("gesperrt", "abgebrochen"), ("sperrliste", "braucht_finn"),
                    ("passwort", "braucht_finn"), ("not_aus", "abgebrochen")):
     sp = Speicher()
     sp.ki_schritt_anlegen = (lambda alt, c: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" else {"status": "fehler", "code": c, "fehler": "vom Helfer"}))(sp.ki_schritt_anlegen, code)
-    st = laufen(auftrag(), sp, Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")]))
-    check(st == soll and (sp.status["a1"]["wartet_bis"] if soll == "wartet" else True), f"Helfer-Code {code} → {soll}")
+    m = Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("abbrechen", {"grund": "x"}, toolset=False))])
+    st = laufen(auftrag(), sp, m)
+    pause = code in K.KI_KOPF_PAUSE_CODES
+    check(st == soll and (sp.status["a1"]["wartet_bis"] if soll == "wartet" else True)
+          and (not pause or (len(m.anfragen) == 2 and sp.schritte[-1][1]["typ"] == "foto")), f"Helfer-Code {code} → {'Pause, weiter' if pause else soll}")
 sp = Speicher()
 sp.ki_schritt_anlegen = (lambda alt: (lambda aid, ak, b: alt(aid, ak, b) if ak["typ"] == "foto" else {"status": "fehler", "code": "fehler", "fehler": "Klick ging daneben"}))(sp.ki_schritt_anlegen)
 m = Modell([zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("abbrechen", {"grund": "x"}, toolset=False))])

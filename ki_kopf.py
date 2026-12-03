@@ -49,6 +49,7 @@ import base64
 import inspect
 import json
 import os
+import random
 import re
 import struct
 import threading
@@ -86,6 +87,15 @@ KI_KOPF_GESAMT = _env_int("KI_KOPF_GESAMT", 3)
 KI_KOPF_TAG_USD = float(os.environ.get("KI_KOPF_TAG_USD") or 10)                 # Prüfer W2: Tagesdeckel Kosten über alle Aufträge (Dubai-Tag)                               # gleichzeitige Aufträge insgesamt
 KI_KOPF_BILD_MAX = _env_int("KI_KOPF_BILD_MAX", 1280)                       # lange Kante der Fotos ans Modell (Doku: ≤ 1280×800 für Web-Apps)
 KI_KOPF_WARTEN_MIN = _env_int("KI_KOPF_WARTEN_MIN", 5)
+# KP1 (03.12.2026, Finn: „Puls quasi Prio 1, Atlas Prio 2 … wird einfach nur gestoppt und ab dann weitergemacht, sobald die Prio-1-Order fertig ist“):
+# Puls/Echo am PC → der Lauf PAUSIERT (Auftrag bleibt laeuft, Anzeige „pausiert — Puls arbeitet“), fragt gestreut alle 4–8 s die Sperre und setzt danach mit
+# neuem Foto am selben Schritt fort. Erst nach KI_KOPF_PAUSE_MAX_S am Stück → wie bisher wartet (Merkzettel). Pausenzeit zählt nicht in KI_KOPF_MAX_MINUTEN.
+KI_KOPF_PAUSE_CODES = ("puls", "pc_nicht_frei", "gesperrt", "frei_alt", "vordergrund_gewechselt", "mensch")
+KI_KOPF_MENSCH_PAUSE_S = (10.0, 20.0)   # Master-Zusatz 03.12.: Mensch am PC → nach 10–20 s (gestreut) neu ansetzen, nicht 5 min
+KI_KOPF_PAUSE_MAX_S = _env_int("KI_KOPF_PAUSE_MAX_S", 1200)
+KI_KOPF_PAUSE_TAKT_S = (4.0, 8.0)
+KI_KOPF_PAUSE_FOLGE_MAX = 60   # Pausen am Stück ohne gelungenes Foto dazwischen → wartet (keine endlose Kette)
+_schlafen = time.sleep   # Selbsttest ersetzt das
 # Prüfer-Stopp 72bb377d Punkt 1 (Master 02.12.2026): harter Probe-Modus — Erlaubnisliste der Aktions-Typen. Standard Version 0/Probe OHNE tippen,
 # taste und rechtsklick; alles andere lehnt der Code vor ki_schritt_anlegen ab (und das Toolset bietet es dem Modell gar nicht an).
 KI_KOPF_AKTIONEN_STANDARD = ("foto", "maus_bewegen", "klick", "doppelklick", "scrollen", "warten", "url_oeffnen")
@@ -1229,6 +1239,15 @@ def _wissen_text(w):
     return (str(w) if w else ""), None
 
 
+def _ts_kopf(x):
+    """KP1: ISO-Zeit → datetime (UTC) | None."""
+    try:
+        t = datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
 def _jetzt():
     return datetime.now(timezone.utc)
 
@@ -1343,12 +1362,93 @@ class _Lauf:
                 return self._ende("braucht_finn", grund + " — auch nach neuem Foto", extra={"regel": grund, "helfer_code": r.get("code")})
             self.unklar += 1
             return "NOCHMAL"
+        code = str((r or {}).get("code") or ("pc_nicht_frei" if (r or {}).get("status") == "pc_nicht_frei" else ""))
+        # KP1: Deckel für Pausen am Stück (Foto nach der Pause wieder gestoppt …) — sonst endlose Kette; danach wie früher wartet
+        self.pause_folge = getattr(self, "pause_folge", 0) + 1 if st == "wartet" and code in KI_KOPF_PAUSE_CODES else 0
+        if st == "wartet" and code in KI_KOPF_PAUSE_CODES and self.pause_folge <= KI_KOPF_PAUSE_FOLGE_MAX:
+            # KP1: pausieren statt beenden — danach neues Foto; der Aufrufer gibt es als „WEITER“ (self.pause_foto) ans Modell
+            p = self._pausieren(grund, code)
+            if p == "weg":
+                return "verloren"   # wie Prüfer W3: Auftrag gehört nicht mehr diesem Lauf — nichts mehr schreiben
+            if p is True:
+                rf = self._schritt({"typ": "foto"}, "Nach der Pause (Puls hatte Vorrang): Lage neu ansehen")
+                st2 = self._helfer_stopp(rf)
+                if st2 is None:
+                    self.pause_folge = 0
+                    self.pause_foto = rf
+                    return "WEITER"
+                return st2
         if st == "wartet":
             stelle = None
             if str(r.get("code") or "") == "handelsfenster" and aktion:
                 stelle = {"aktion": aktion, "fenster": self.lage.get("fenster") or r.get("fenster"), "hinweis": "Hier war ein Handels-Fenster — nicht wiederholen"}
             return self._pc_weg(r, grund, stelle)
         return self._ende(st, grund, extra={"regel": grund, "helfer_code": r.get("code")})
+
+    def _pause_melden(self, pause):
+        f = getattr(self.sp, "ki_lauf_melden", None)
+        if callable(f):
+            try:
+                f(self.a["id"], pause=pause)
+            except Exception:
+                pass
+
+    def _pausieren(self, grund, code=""):
+        """KP1: warten, bis es weitergehen darf → True (weiter: neues Foto) · False (länger als KI_KOPF_PAUSE_MAX_S am Stück → Aufrufer stellt auf wartet)
+        · 'weg' (Auftrag nicht mehr laeuft: abgebrochen/aufgeräumt — nichts mehr schreiben). Atlas wartet nur; er drängt Puls nie (keine Eingabe in der Pause).
+        Puls/Sperre: gestreut alle KI_KOPF_PAUSE_TAKT_S die Sperre fragen (ki_pc_fenster). Mensch am PC (Master-Zusatz 03.12.: vorher 5 min Stillstand):
+        nächster Versuch nach KI_KOPF_MENSCH_PAUSE_S gestreut; meldet der Helfer (KH1) einen eigenen nächsten Versuch oder „Weiter“, gilt der."""
+        t0 = time.monotonic()
+        self.pausen = getattr(self, "pausen", 0) + 1
+        mensch = code == "mensch"
+        grund = str(grund or "")[:200]
+        ziel = _jetzt() + timedelta(seconds=random.uniform(*KI_KOPF_MENSCH_PAUSE_S)) if mensch else None
+        frei_fn = getattr(self.sp, "ki_pc_fenster", None)
+        lesen = getattr(self.sp, "ki_auftrag_lesen", None)
+        erg = False
+        takt = random.uniform(*KI_KOPF_PAUSE_TAKT_S)
+        self._pause_melden({"code": code, "grund": grund, "seit": _jetzt().isoformat(),
+                            "naechster_versuch": (ziel or _jetzt() + timedelta(seconds=takt)).isoformat()})
+        while time.monotonic() - t0 < KI_KOPF_PAUSE_MAX_S:
+            if mensch:
+                rest = (ziel - _jetzt()).total_seconds()
+                _schlafen(max(0.0, min(takt, rest)))
+            else:
+                _schlafen(takt)
+            takt = random.uniform(*KI_KOPF_PAUSE_TAKT_S)
+            stand = None
+            if callable(lesen):
+                try:
+                    stand = lesen(self.a["id"]) or {}
+                except Exception:
+                    stand = None
+            if stand is not None and str(stand.get("status") or "laeuft") != "laeuft":
+                erg = "weg"
+                break
+            if mensch:
+                p = (stand or {}).get("pause") if stand is not None else {"code": "mensch"}
+                if stand is not None and not (isinstance(p, dict) and p.get("code") == "mensch"):
+                    erg = True   # „Weiter“ gedrückt (Backend hat die Mensch-Pause gelöscht)
+                    break
+                nv = _ts_kopf(p.get("naechster_versuch")) if isinstance(p, dict) else None
+                if nv is not None:
+                    ziel = nv   # meldet der Helfer (KH1) die Pause, verlängert/verkürzt er den nächsten Versuch nach der letzten Eingabe
+                if _jetzt() >= ziel:
+                    erg = True
+                    break
+                continue
+            try:
+                frei = bool((frei_fn(self.a.get("pc_id"), self.a.get("user_id")) or {}).get("frei")) if callable(frei_fn) else True
+            except Exception:
+                frei = False
+            if frei:
+                erg = True
+                break
+            self._pause_melden({"code": code, "grund": grund, "naechster_versuch": (_jetzt() + timedelta(seconds=takt)).isoformat()})
+        self.start += time.monotonic() - t0   # Pausenzeit zählt nicht in KI_KOPF_MAX_MINUTEN
+        if erg != "weg":
+            self._pause_melden(False)
+        return erg
 
     def _pc_weg(self, r, grund=None, stelle=None):
         mz = {"letzter_schritt": self.schritte, "stand": "PC war nicht frei", "auftrag": self.a.get("auftrag"),
@@ -1386,9 +1486,13 @@ class _Lauf:
             # erstes Foto
             r = self._schritt({"typ": "foto"}, "Ausgangslage ansehen")
         stopp = None if nur_lesen else self._helfer_stopp(r)
+        if stopp == "WEITER":   # KP1: Pause am ersten Foto — das neue Foto nach der Pause ist die Ausgangslage
+            r, stopp = self.pause_foto, None
         if stopp == "NOCHMAL":
             r = self._schritt({"typ": "foto"}, "Fenster unbekannt — neues Foto")
             stopp = self._helfer_stopp(r)
+            if stopp == "WEITER":
+                r, stopp = self.pause_foto, None
         if stopp:
             return "braucht_finn" if stopp == "NOCHMAL" else stopp
         if not nur_lesen and (r.get("status") != "ok" or not r.get("foto")):
@@ -1568,6 +1672,8 @@ class _Lauf:
                     self.protokoll.append({"nr": self.schritte + 1, "aktion": aktion, "begruendung": begruendung[:300], "status": "unklar: " + grund})
                     rf = self._schritt({"typ": "foto"}, "Angaben fehlten — neues Foto")
                     st_ = self._helfer_stopp(rf)
+                    if st_ == "WEITER":   # KP1
+                        rf, st_ = self.pause_foto, None
                     if st_ and st_ != "NOCHMAL":
                         return st_
                     inhalt_e = [{"type": "text", "text": grund + " — hier ein neues Foto, bitte neu ansetzen."}]
@@ -1605,9 +1711,24 @@ class _Lauf:
                     self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": begruendung[:300], "status": "zurück: " + nav})
                     return self._ende("braucht_finn", nav + " — zurück navigiert, bitte ansehen", extra={"regel": nav})
                 stopp = self._helfer_stopp(r, aktion)
+                if stopp == "WEITER":
+                    # KP1: Puls hatte Vorrang — die Aktion lief nicht oder nur teilweise (Helfer bricht vor/mitten in der Eingabe ab). Nach der Pause
+                    # neues Foto ans Modell; es setzt am selben Schritt neu an.
+                    rf = self.pause_foto
+                    self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": begruendung[:300], "status": "pausiert: Puls hatte Vorrang"})
+                    inhalt_e = [{"type": "text", "text": "Pausiert: Puls/Echo hatte Vorrang am PC — diese Aktion wurde NICHT (oder nur teilweise) ausgeführt. "
+                                                         "Der PC ist wieder frei. Neues Foto — prüfe die Lage und setze an derselben Stelle neu an."}]
+                    if rf.get("foto"):
+                        inhalt_e.append(self._bild_block(rf["foto"]))
+                        self.blind = False
+                    ergebnisse.append({**basis, "is_error": True, "content": inhalt_e})
+                    fehlgeschlagen = True
+                    continue
                 if stopp == "NOCHMAL":
                     rf = self._schritt({"typ": "foto"}, "Fenster unbekannt — neues Foto")
                     st_ = self._helfer_stopp(rf)
+                    if st_ == "WEITER":   # KP1
+                        rf, st_ = self.pause_foto, None
                     if st_:
                         return "braucht_finn" if st_ == "NOCHMAL" else st_
                     inhalt_e = [{"type": "text", "text": "Helfer: Vordergrundfenster nicht feststellbar — nicht ausgeführt. Neues Foto:"}]
