@@ -1292,6 +1292,7 @@ class WindowsIO:
     def adresse(self, arten=("ki_browser",)): return self.W.adresse_browser(arten)
     def browser_fenster(self): return self.W.browser_fenster()
     def bildschirm_gesperrt(self): return self.W.bildschirm_gesperrt()
+    def zwischenablage_text(self): return self.W.zwischenablage_text()   # 0.9.39: fehlte in 0.9.38 (Test 03.12.2026: AttributeError)
     def puls_laeuft(self): return self.W.puls_laeuft(self.mt5_ordner)
     def vorrang_an(self): return self.W.vorrang_an(self.mt5_ordner)
     def eingabe_sperre(self): return self.W.EingabeSperre()
