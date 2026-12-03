@@ -438,11 +438,23 @@ class Helfer:
                 pass
 
     def anzeige_jetzt(self):
-        """KH1: was das Statusfenster gerade zeigt — jedes Mal frisch berechnet (kein Hängenbleiben auf „Weiter in 1 s“)."""
-        if self._weiter_bis > self.uhr():
-            return K.anzeige_zustand(None, weiter_in=self._weiter_bis - self.uhr())
-        return K.anzeige_zustand(self._zustand, self._anz_aktion, self._anz_grund,
-                                 noch_s=(self.mensch_bis - self.uhr()) if self._zustand == "mensch" else None)
+        """KH1: was das Statusfenster gerade zeigt — jedes Mal frisch berechnet (kein Hängenbleiben auf „Weiter in 1 s“).
+        0.9.22 (03.12.2026, Finn: „immer aktuell“): die Sekunden der Mensch-Pause kommen live aus der letzten echten Eingabe — vorher zog nur
+        der Takt (alle 8–15 s) mensch_bis nach, das Fenster stand solange auf „Mensch am PC“ ohne Sekunden. Nur Anzeige, ändert nichts."""
+        jetzt = self.uhr()
+        if self._weiter_bis > jetzt:
+            return K.anzeige_zustand(None, weiter_in=self._weiter_bis - jetzt)
+        noch = None
+        if self._zustand == "mensch":
+            bis = self.mensch_bis
+            try:
+                m = self.io.mensch_at()
+                if m and m > self._mensch_letzt and m > self._weiter_bis:
+                    bis = max(bis, m + sum(K.MENSCH_PAUSE_S) / 2.0)
+            except Exception:
+                pass
+            noch = bis - jetzt
+        return K.anzeige_zustand(self._zustand, self._anz_aktion, self._anz_grund, noch_s=noch)
 
     def _weiter_pruefen(self):
         """KH1: Knopf „Weiter“ gedrückt, während wegen Mensch am PC pausiert ist → nach gestreuter Frist (WEITER_FRIST_S) weitermachen.
@@ -1302,19 +1314,23 @@ def statusfenster(helfer, faden):
     w.resizable(False, False)
     # KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“): groß der Zustand
     # (anzeige_jetzt), darunter ein Satz, bei Mensch-Pause ein Knopf „Weiter“ (setzt nur helfer.weiter_ereignis)
-    farben = {"gelb": "#FFF4C2", "grau": "#ECEFF1", "gruen": "#E8F5E9", "rot": "#FFEBEE"}
-    punkte = {"gelb": "#F9A825", "grau": "#90A4AE", "gruen": "#2E7D32", "rot": "#C62828"}   # Zusatz 03.12.: Punkt vorn wie die Atlas-Pille
-    zeile = tk.Frame(w)
+    # Fenster 0.9.22 (03.12.2026, Finn: „das auch bisschen cleaner und immer aktuell“): weiß statt vollflächig gelb, vorn der Punkt in der
+    # Zustandsfarbe, groß das Wort (pausiert/arbeitet/wartet), darunter in einer Zeile der Grund mit Sekunden, Knopf rechts, Stopp-Hinweis kurz
+    punkte = {"gelb": "#F2A900", "grau": "#9AA5AD", "gruen": "#1E9E4A", "rot": "#D93025"}
+    BG = "#FFFFFF"
+    w.configure(bg=BG, padx=12, pady=9)
+    zeile = tk.Frame(w, bg=BG)
     zeile.pack(fill="x")
-    punkt = tk.Label(zeile, text="●", font=("Segoe UI", 14), padx=8)
+    punkt = tk.Label(zeile, text="●", font=("Segoe UI", 12), bg=BG)
     punkt.pack(side="left")
-    lab = tk.Label(zeile, text="Atlas", font=("Segoe UI", 12, "bold"), pady=6, anchor="w", width=40)
-    lab.pack(side="left", fill="x")
-    unter = tk.Label(w, text="", font=("Segoe UI", 9), padx=12, anchor="w")
-    unter.pack(fill="x")
-    knopf = tk.Button(w, text="Weiter", font=("Segoe UI", 11, "bold"), command=helfer.weiter_ereignis.set)
-    hinweis = tk.Label(w, text="Stopp: Pause oder F12 dreimal schnell · oder dieses Fenster schließen", font=("Segoe UI", 8), fg="#666", padx=12)
-    hinweis.pack(anchor="w")
+    lab = tk.Label(zeile, text="Atlas", font=("Segoe UI Semibold", 11), bg=BG, fg="#111", anchor="w", padx=6)
+    lab.pack(side="left")
+    knopf = tk.Button(zeile, text="Weiter", font=("Segoe UI Semibold", 9), command=helfer.weiter_ereignis.set, relief="flat", bd=0,
+                      bg="#111111", fg="#FFFFFF", activebackground="#333333", activeforeground="#FFFFFF", padx=12, pady=2, cursor="hand2")
+    unter = tk.Label(w, text="", font=("Segoe UI", 9), bg=BG, fg="#444", anchor="w", width=44)
+    unter.pack(fill="x", pady=(2, 0))
+    hinweis = tk.Label(w, text=f"Stopp: F12 dreimal oder Fenster schließen · v{K.VERSION}", font=("Segoe UI", 8), bg=BG, fg="#9AA5AD", anchor="w")
+    hinweis.pack(fill="x", pady=(3, 0))
     w.update_idletasks()
     w.geometry(f"+{w.winfo_screenwidth() - w.winfo_reqwidth() - 24}+24")
     try:   # KH1 (Gegenblick): Klick auf das Fenster/den Knopf aktiviert es NICHT (WS_EX_NOACTIVATE) — sonst stünde python.exe vorn und jeder
@@ -1335,21 +1351,19 @@ def statusfenster(helfer, faden):
 
     def neu():
         d = helfer.anzeige_jetzt()
-        f_ = farben.get(d.get("farbe"), "#ECEFF1")
-        for x in (w, zeile, punkt, lab, unter, hinweis):
-            x.config(bg=f_)
-        punkt.config(fg=punkte.get(d.get("punkt"), "#90A4AE"))
-        lab.config(text=str(d.get("text") or helfer.status)[:70])
-        unter.config(text=str(d.get("unter") or "")[:90])
+        kopf, _, detail = str(d.get("text") or helfer.status).partition(" — ")
+        punkt.config(fg=punkte.get(d.get("punkt"), "#9AA5AD"))
+        lab.config(text=("Atlas " + kopf)[:40])
+        unter.config(text=" · ".join(x for x in (detail, str(d.get("unter") or "")) if x)[:90])
         if d.get("knopf"):
             if not knopf.winfo_ismapped():
-                knopf.pack(anchor="e", padx=12, pady=(4, 0), before=hinweis)
+                knopf.pack(side="right")
         elif knopf.winfo_ismapped():
             knopf.pack_forget()
         if not faden.is_alive():
             w.destroy()
             return
-        w.after(500, neu)
+        w.after(250, neu)   # 4×/s frisch aus anzeige_jetzt — Sekunden laufen sichtbar mit
     w.protocol("WM_DELETE_WINDOW", zu)
     neu()
     w.mainloop()

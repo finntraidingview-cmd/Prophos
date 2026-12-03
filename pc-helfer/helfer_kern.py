@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.21"   # 0.9.21 Mausbahn nach Finns eigener Aufnahme: schneller auf langen Wegen, Anfahr-Phase, Krümmung 4–9 % (03.12.2026); 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.22"   # 0.9.22 Statusfenster cleaner (weiß, Punkt, Knopf rechts) + Sekunden live aus der letzten Eingabe (Finn 03.12.2026); 0.9.21 Mausbahn nach Finns eigener Aufnahme: schneller auf langen Wegen, Anfahr-Phase, Krümmung 4–9 % (03.12.2026); 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -1845,16 +1845,18 @@ def anzeige_zustand(zustand, aktion=None, grund=None, weiter_in=None, noch_s=Non
     g = str(grund or "")
     if weiter_in is not None and weiter_in > 0:
         return {"punkt": "gelb", "text": "pausiert — gleich weiter" + rest(weiter_in), "unter": "Maus bitte jetzt wegnehmen", "knopf": False, "farbe": "gelb"}
+    if zustand == "mensch" and noch_s is not None and noch_s <= 0:   # 0.9.22: Pause abgelaufen, nächster Takt holt gleich ab — kein Knopf mehr nötig
+        return {"punkt": "gelb", "text": "pausiert — macht gleich weiter", "unter": "", "knopf": False, "farbe": "gelb"}
     if zustand == "mensch":
-        return {"punkt": "gelb", "text": "pausiert — Mensch am PC" + rest(noch_s), "unter": "Hier klicken, um weiterzumachen", "knopf": True, "farbe": "gelb"}
+        return {"punkt": "gelb", "text": "pausiert — Mensch am PC" + rest(noch_s), "unter": "", "knopf": True, "farbe": "gelb"}
     if zustand == "gesperrt" and re.search(r"puls|panel", g, re.I):
         m = re.search(r"\(noch [^)]*\)", g)
-        return {"punkt": "gelb", "text": "pausiert — Puls arbeitet" + (" " + m.group(0) if m else ""), "unter": "Puls hat Vorrang — Atlas wartet",
+        return {"punkt": "gelb", "text": "pausiert — Puls arbeitet" + (" " + m.group(0) if m else ""), "unter": "Puls hat Vorrang",
                 "knopf": False, "farbe": "gelb"}
     if zustand == "gesperrt":
         return {"punkt": "gelb", "text": "pausiert — " + (g[:50] or "gesperrt"), "unter": "", "knopf": False, "farbe": "gelb"}
     if zustand == "arbeitet":
-        return {"punkt": "gruen", "text": "arbeitet — " + schritt_klartext(aktion), "unter": "Not-Aus: Pause oder F12 dreimal", "knopf": False, "farbe": "gruen"}
+        return {"punkt": "gruen", "text": "arbeitet — " + schritt_klartext(aktion), "unter": "", "knopf": False, "farbe": "gruen"}
     if zustand == "aus":
         return {"punkt": "grau", "text": "aus — " + (g[:50] or "Not-Aus"), "unter": "", "knopf": False, "farbe": "grau"}
     if zustand == "fehler":
