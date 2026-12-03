@@ -25,8 +25,7 @@ values ('Tradeify CFD', 'bestanden', true, 15, 1440, null,
         || 'Funded-Mails, Breach/Verstoß, Reset, Payout, Tradovate-/Tradeify-Futures-Mails, Werbung.',
         'Phase 2 des bestandenen Kontos steht als Nachfolger in Prophos, mit Zugangsdaten (Login, Passwort, Server).',
         '15 min bis 24 h nach der Mail „Phase 2 Started"',
-        array['Konto besteht Phase 1', 'KI erkennt Mail „Phase 2 Started"', '15 min–24 h warten', 'Tradeify FX: frisches Phase-2-Konto anklicken',
-              'Account Credentials ablesen (Foto)', 'Nachfolger mit Zugang in Prophos'],
+        '["Konto besteht Phase 1", "KI erkennt Mail „Phase 2 Started“", "15 min–24 h warten", "Tradeify FX: frisches Phase-2-Konto anklicken", "Account Credentials ablesen (Foto)", "Nachfolger mit Zugang in Prophos"]'::jsonb,
         'mail')
 on conflict (firma, ereignis) do update set
   aktiv = excluded.aktiv, min_minuten = excluded.min_minuten, max_minuten = excluded.max_minuten, schritte = excluded.schritte, notiz = excluded.notiz,
