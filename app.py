@@ -25048,9 +25048,8 @@ def ki_ablauf_auftrag(a, bez, regel):
             f"Es geht NUR um das Konto mit der Nummer {ext or '?'} — fasse kein anderes Konto an. Erscheint dabei ein Preis, eine Zahlung, eine "
             f"Karten-Abfrage oder etwas anderes als das Hochstufen dieses Kontos: nichts bestätigen, braucht_finn melden. Ist das Konto schon "
             f"hochgestuft oder gibt es den Knopf nicht: nichts tun und genau das melden. Mach nach dem Absenden ein Foto, lies die Bestätigung und, "
-            f"falls schon sichtbar, die neue Funded-Kontonummer ab: dafür beim neuen Konto „View Details“ (oder die Detailansicht) öffnen, damit die "
-            f"Nummer groß und vollständig lesbar ist, und sie zweimal Zeichen für Zeichen lesen. Melde in konto_neu die VOLLE neue Kontonummer "
-            f"(Prophos legt damit den Nachfolger an) — nur wenn du sie sicher und vollständig lesen konntest, sonst konto_neu weglassen (Prophos "
+            f"falls das neue Funded-Konto schon auf dem Foto steht, seine Kontonummer direkt vom Foto ab (nicht zoomen, nichts extra öffnen). Melde in "
+            f"konto_neu die VOLLE neue Kontonummer (Prophos legt damit den Nachfolger an); steht sie noch nicht da, konto_neu weglassen (Prophos "
             f"liest dann später nach). Schließe am Ende nur diesen einen Tab. Melde fertig mit einem kurzen "
             f"Bericht und dem gelernten Weg als nummerierte Schritte.")
 
@@ -25092,9 +25091,9 @@ def ki_ablauf_lese_auftrag(a, bez, regel, versuch):
             f"entstanden ist, und lies seine Kontonummer ab (Versuch {versuch}). Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab "
             f"und dann in der Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht eingeloggt bist: "
             f"einmal ins E-Mail-Feld klicken, den gespeicherten Vorschlag wählen, anmelden. Gehe zur Kontenliste, dort zu den Funded-Konten "
-            f"(bei Lucid: Accounts → LucidFunded). Das neue Konto ist das zuletzt hinzugekommene derselben Größe (Status evtl. noch „Pending“). Öffne "
-            f"seine Detailansicht („View Details“), damit die Nummer groß und vollständig lesbar ist, und lies sie zweimal Zeichen für Zeichen. "
-            f"Melde fertig mit der VOLLEN neuen Kontonummer in konto_neu — nur wenn du sie sicher und vollständig lesen konntest. Gibt es noch kein "
+            f"(bei Lucid: Accounts → LucidFunded). Das neue Konto ist das zuletzt hinzugekommene derselben Größe (Status evtl. noch „Pending“). "
+            f"Finn 03.12.2026: „einfach Foto machen, ablesen, fertig“ — sobald das Konto auf dem Foto steht, lies die Nummer direkt vom Foto ab; "
+            f"nicht zoomen, keine Detailansicht, kein Dropdown. Melde fertig mit der VOLLEN neuen Kontonummer in konto_neu. Gibt es noch kein "
             f"neues Funded-Konto: fertig melden OHNE konto_neu und sagen, was du siehst. Schließe am Ende nur diesen einen Tab.")
 
 
@@ -25155,7 +25154,7 @@ def ki_nachlauf_rechnen(d, jetzt):
         else:
             n = len(lesen)
             letzter = max([t for t in (zeit(x.get("updated_at")) for x in js) if t] or [akt_at])
-            warte = ki_ablauf_warte_min(kid, f"lesen{n}", 4 + 6 * n, 9 + 6 * n)   # gestreut, je Versuch länger (das neue Konto braucht bei Lucid ~5 min)
+            warte = ki_ablauf_warte_min(kid, f"lesen{n}", 1 + 6 * n, 3 + 6 * n)   # gestreut, je Versuch länger; erster Versuch gleich (die Nummer steht schon bei „Pending“ da)
             pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
             if pc and jetzt >= letzter + timedelta(minutes=warte):
                 bez = _ki_bez(a, d.get("namen") or {}, (d.get("gruppen_name") or {}).get((d.get("gruppe") or {}).get(uid)))
