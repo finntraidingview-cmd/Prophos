@@ -1969,7 +1969,14 @@ class _Lauf:
                     fehlgeschlagen = True
                     continue
                 lage_vor = dict(self.lage)
-                r = self._schritt(aktion, begruendung)
+                # Finn 03.12.2026 (Tempo, Auftrag 7334ebdd: jeder Klick zog „warten“ + „foto“ nach, je ~5 s am Helfer): jeder Schritt bringt schon ein
+                # frisches Foto mit — fragt das Modell direkt danach (≤ 3 s) noch einmal „screenshot“, bekommt es dieses Foto, ohne neue Runde am PC
+                zr_ = getattr(self, "_zug_r", None)
+                if aktion["typ"] == "foto" and zr_ and zr_.get("foto") and zr_.get("status") == "ok" and time.monotonic() - getattr(self, "_zug_t", 0.0) <= 3.0:
+                    r = zr_
+                else:
+                    r = self._schritt(aktion, begruendung)
+                self._zug_r, self._zug_t = r, time.monotonic()
                 if aktion["typ"] not in ("foto", "warten", "maus_bewegen"):
                     eingriff = True
                 nav = navigation_pruefen(aktion, lage_vor, self.lage, erlaubt)   # SOLL 2: nach Enter/Klick im Browser neue Adresse prüfen
