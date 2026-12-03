@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 KI_STATUS = ("offen", "laeuft", "wartet", "braucht_finn", "fertig", "fehler", "abgebrochen")
 KI_STATUS_ENDE = ("fertig", "fehler", "abgebrochen")
+KOPF_NEU_GRUND = "Kopf neu gestartet"   # ki_aufraeumen → Schritt verworfen; ki_schritt_anlegen meldet dem alten Kopf dann „kopf_neu“
 KI_SCHRITT_STATUS = ("wartet_helfer", "beim_helfer", "erledigt", "verworfen")
 AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "ziehen", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
                 "programm_starten", "datei",   # KB3 Zone 1 (Helfer 0.7.0): der Helfer prüft Zone, Programm-Liste und Ordner selbst
@@ -454,7 +455,10 @@ def ki_schritt_anlegen(auftrag_id, aktion, begruendung="", zeitlimit_s=KI_SCHRIT
             erg = z.get("ergebnis") if isinstance(z.get("ergebnis"), dict) else {}
             if z.get("status") == "verworfen":
                 g = str(erg.get("grund") or "")
-                st = "pc_nicht_frei" if g.startswith("PC nicht frei") else ("zeitlimit" if g.startswith("Zeitlimit") else "fehler")
+                # 03.12.2026 (Auftrag 6678e4ba, PC von Aurel): beim Railway-Neustart räumt der NEUE Kopf auf (Schritt → verworfen „Kopf neu gestartet“,
+                # Auftrag → wartet), der ALTE lebt noch Sekunden und beendete den Auftrag mit „Erstes Foto fehlt“ → eigener Status, der alte Kopf lässt los
+                st = "kopf_neu" if g == KOPF_NEU_GRUND else (
+                    "pc_nicht_frei" if g.startswith("PC nicht frei") else ("zeitlimit" if g.startswith("Zeitlimit") else "fehler"))
                 return _antwort(st, sid, nr, erg, fehler=g or "verworfen")
             foto = None
             if z.get("foto_pfad"):
@@ -484,7 +488,7 @@ def ki_aufraeumen():
     laufend = _f("select")("ki_auftraege", {"select": "id", "status": "eq.laeuft"}) or []
     for a in laufend:
         _f("update")("ki_schritte", {"auftrag_id": f"eq.{a['id']}", "status": "in.(wartet_helfer,beim_helfer)"},
-                     {"status": "verworfen", "erledigt_at": _iso(jetzt), "ergebnis": {"ok": False, "grund": "Kopf neu gestartet"}})
+                     {"status": "verworfen", "erledigt_at": _iso(jetzt), "ergebnis": {"ok": False, "grund": KOPF_NEU_GRUND}})
         ki_auftrag_status(a["id"], "wartet", wartet_bis=jetzt)
     return len(laufend)
 

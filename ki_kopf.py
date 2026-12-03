@@ -1602,6 +1602,8 @@ class _Lauf:
         if begruendung and "ziel_text" not in aktion:   # KB4: Klartext des Ziels für Protokoll/Oberfläche (ki_speicher reicht ziel_text durch)
             aktion = dict(aktion, ziel_text=ziel_kurz(begruendung))
         r = self.sp.ki_schritt_anlegen(self.a["id"], aktion, RE_MAIL_TEXT.sub("[Mail]", str(begruendung or ""))) or {}   # KL1: Mail nie roh
+        if r.get("status") == "kopf_neu":   # ein neuer Kopf (Railway-Neustart) hat den Auftrag übernommen — dieser Lauf schreibt nichts mehr
+            raise KopfAbgeloest()
         self.schritte += 1
         self.lage = {"fenster": r.get("fenster") or r.get("fenster_titel"), "prozess": r.get("prozess"), "fenster_ziel": r.get("fenster_ziel"),
                      "prozess_ziel": r.get("prozess_ziel"), "fokus": r.get("fokus"), "adresse": r.get("adresse") or r.get("url"),
@@ -2221,6 +2223,11 @@ def _lauf_schluessel(auftrag):
     return pc
 
 
+class KopfAbgeloest(Exception):
+    """03.12.2026 (Auftrag 6678e4ba): der neue Kopf hat beim Start aufgeräumt (Auftrag → wartet) und nimmt ihn gleich wieder auf. Der alte Lauf endet
+    still — ohne Status, sonst stünde der Auftrag auf „fehler · Erstes Foto fehlt“, obwohl nur Railway neu gestartet hat."""
+
+
 def _auftrag_laufen(auftrag, speicher, client_fabrik, modell):
     pc = _lauf_schluessel(auftrag)
     lauf = None
@@ -2228,6 +2235,8 @@ def _auftrag_laufen(auftrag, speicher, client_fabrik, modell):
         lauf = _Lauf(auftrag, speicher, None, modell)
         lauf.cl = client_fabrik()
         lauf.laufen()
+    except KopfAbgeloest:
+        print(f"[ki-kopf] Auftrag {str(auftrag.get('id'))[:8]}: neuer Kopf hat übernommen — alter Lauf endet ohne Status", flush=True)
     except Exception as e:   # API-Absturz, Netz, Speicher: Auftrag → fehler, der Takt lebt weiter (Schlüssel/Inhalte nie ins Log)
         try:
             erg = {"bericht": f"Abbruch: {fehler_kurz(e)}", "fehler": type(e).__name__, "fehler_text": fehler_kurz(e), "fehler_ort": fehler_ort(e)}
