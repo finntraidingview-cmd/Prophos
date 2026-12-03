@@ -128,9 +128,10 @@ Standard ist **aus**. Ohne die Schritte unten verhält sich der PC genau wie vor
 
 **Für Entwickler:** Jede Änderung an `helfer_kern.py`, `windows_io.py`, `schnappschuss.py` oder `ki_helfer.py` braucht eine **neue VERSION** in `helfer_kern.py`. Sonst merkt das Panel den neuen Code nicht als neue Version. Der Selbsttest `tools/selftest_ke1_helfer_autostart.py` schlägt fehl, solange `tools/pc_helfer_satz.json` nicht zum Code passt (nachziehen mit `--satz-nachziehen`).
 
-## 3c. Atlas auf einem weiteren PC einrichten (03.12.2026, zuerst PC von Aurel pc-pw1put)
+## 3c. Atlas auf einem weiteren PC einrichten (03.12.2026, läuft auf PC von Chris pc-c19p2l; am PC von Aurel wieder abgebaut)
 
 Alles geht vom Mac per Lotse (`pc-fernzugriff/mac/pc.sh` und `do.sh`), niemand muss an den PC. Dateien ohne BOM schreiben (`[IO.File]::WriteAllText`).
+Vorher nachsehen, in welchem Ordner das Panel wirklich läuft. Am PC von Chris ist es `C:\mt5-copier\mt5-copier` (das äußere `C:\mt5-copier` ist eine alte Kopie). Dann beide Dateien dort anlegen und in die Helfer-Config zusätzlich `"mt5_ordner": "<dieser Ordner>"` schreiben.
 1. `C:\mt5-copier\ki_vorrang.json` mit `{"vorrang": true}` anlegen. Das Panel liest sie alle 60 s, kein Neustart.
 2. `C:\mt5-copier\pc-helfer\ki_helfer_config.json` mit `{"autostart": true, "zonen": {"tippen": true}}` anlegen.
 3. Chrome-Profil „Atlas“ im normalen Chrome anlegen, ohne Klicks:
@@ -138,9 +139,11 @@ Alles geht vom Mac per Lotse (`pc-fernzugriff/mac/pc.sh` und `do.sh`), niemand m
    - Darin `Preferences` mit `{"profile":{"name":"Atlas","using_default_name":false},"bookmark_bar":{"show_on_all_tabs":true}}`.
    - Darin `Bookmarks` mit den Firmen-Lesezeichen dieser ID (aus den Lesezeichen des normalen Profils übernehmen).
    - Einmal in der Desktop-Sitzung starten: `chrome.exe "--profile-directory=Profile 1" https://www.google.com` (per `do.sh`: PowerShell starten, Zeile tippen).
-   - Prüfen: in `Local State` steht `Profile 1 = Atlas`. Den Dialog „Choose your search engine“ einmal bestätigen (Google → Set as default).
+   - Prüfen: in `Local State` steht `Profile 1 = Atlas`. Den Dialog „Choose your search engine“ einmal bestätigen (Google → Set as default). Öffnet Chrome stattdessen die Profil-Auswahl: dort „Beim Start anzeigen“ ausschalten und die Auswahl schließen.
 4. PC in `ki_einstellung.wert.pcs` aufnehmen. Das Panel holt den Helfer in 1–2 min selbst und startet ihn (`ki_helfer_status.json`, erste Log-Zeile nennt Profil „Atlas“).
 5. **Einziger Handgriff für einen Menschen:** im Atlas-Chrome bei jeder Firma einmal anmelden und das Passwort speichern. Das neue Profil hat keine Logins.
+
+Abbauen: PC aus `ki_einstellung.wert.pcs` nehmen (Helfer stoppt selbst), `ki_vorrang.json` und `pc-helfer` löschen, Profil „Atlas“ in Chromes Profilverwaltung löschen.
 
 ## 4. Sofort stoppen (Not-Aus)
 
