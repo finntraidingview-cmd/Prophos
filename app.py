@@ -25750,6 +25750,14 @@ def _ki_nachlauf_tick(jetzt=None):
                                     "name": ki_nachfolger_name(s["konto"].get("name"), s["nummer"], s["typ"]), "von": "atlas"}
                             if pc_:
                                 par_["pc"] = pc_
+                            # Vorfall 03.12.2026 (1229002): ein noch offener Löschauftrag für denselben Login (alte Instanz eines verworfenen Versuchs)
+                            # hätte die frisch verknüpfte Instanz später gelöscht → vor dem Einrichten zurücknehmen
+                            try:
+                                _sb_anfrage("DELETE", f"{SUPABASE_URL}/rest/v1/echo_loesch_auftraege",
+                                            params={"mt5_login": f"eq.{zg['login']}", "erledigt_am": "is.null"},
+                                            headers=_sb_headers("return=minimal"), timeout=12)
+                            except Exception as ex_l:
+                                print(f"[ki-nachlauf] ⚠️ Löschauftrag {zg['login']} zurücknehmen: {type(ex_l).__name__}", flush=True)
                             sb_insert("order_signale", {"plan_id": f"echo:{nid}", "user_id": uid_, "pc": pc_, "params": par_})
                             sb_update("accounts", {"id": f"eq.{s['konto']['id']}"},
                                       {"review_notiz": f"Atlas: Nachfolger {ki_speicher.nummer_kurz(s['nummer'])} angelegt — Echo wird am PC eingerichtet"})
