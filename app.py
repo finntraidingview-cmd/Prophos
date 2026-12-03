@@ -24131,7 +24131,33 @@ def _ki_foto_hochladen(pfad, roh, mime="image/jpeg"):
     return pfad
 
 
+# Tempo (Finn 03.12.2026: „Foto machen, Analyse, Ausführung … dauert sehr, sehr lange“; Helfer-Log am PC von Chris: Foto 0,16 s, aber Melden bis 2,6 s):
+# das Foto ging beim Melden erst in den Storage (Hochladen) und der Kopf holte es gleich wieder heraus (Herunterladen) — beides mitten im Schritt. Kopf und
+# Melde-Route laufen im selben Prozess (ein Worker, Procfile), deshalb: Bytes hier merken, Hochladen im Hintergrund, der Kopf nimmt die gemerkten Bytes.
+# Der Storage bleibt das Archiv für die Oberfläche; scheitert das Hochladen, fehlt nur das Bild im Atlas-Reiter (steht im Log), der Schritt zählt trotzdem.
+_ki_foto_merk, _ki_foto_merk_lock, KI_FOTO_MERK_MAX = {}, threading.Lock(), 24
+
+
+def _ki_foto_merken(pfad, roh, mime):
+    with _ki_foto_merk_lock:
+        _ki_foto_merk[pfad] = roh
+        while len(_ki_foto_merk) > KI_FOTO_MERK_MAX:
+            _ki_foto_merk.pop(next(iter(_ki_foto_merk)))
+
+    def _hoch():
+        try:
+            _ki_foto_hochladen(pfad, roh, mime)
+        except Exception as e:
+            print(f"[ki] ⚠️ Foto nicht im Storage ({type(e).__name__}): {pfad}", flush=True)
+    threading.Thread(target=_hoch, daemon=True).start()
+    return pfad
+
+
 def _ki_foto_holen(pfad):
+    with _ki_foto_merk_lock:
+        roh = _ki_foto_merk.get(pfad)
+    if roh:
+        return roh
     r = _ki_storage("GET", f"{KI_BUCKET}/{pfad}")
     return r.content if r.status_code == 200 else None
 
@@ -24486,7 +24512,7 @@ def ki_helfer_melden():
             roh = base64.b64decode(str(roh_b64), validate=True)
             if not roh.startswith(kopf):
                 raise ValueError(f"kein {typ.upper()}")
-            pfad = _ki_foto_hochladen(ki_speicher.foto_pfad(pc, au["id"], s["nr"], datetime.now(timezone.utc), typ), roh, mime)
+            pfad = _ki_foto_merken(ki_speicher.foto_pfad(pc, au["id"], s["nr"], datetime.now(timezone.utc), typ), roh, mime)   # Tempo 03.12.2026: Hochladen im Hintergrund
         except Exception as e:
             foto_fehler = f"Foto nicht gespeichert ({type(e).__name__})"
     _zahlen = lambda d: {k: d.get(k) for k in ("b", "h") if isinstance(d.get(k), int)} if isinstance(d, dict) else None   # noqa: E731

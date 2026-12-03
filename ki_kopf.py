@@ -2153,10 +2153,21 @@ def tages_deckel(speicher=None):
     """AL2 (03.12.2026): Tagesdeckel in $ — ki_einstellung.tagesdeckel_usd über speicher.ki_tagesdeckel(); ist KI_KOPF_TAG_USD auf Railway gesetzt, höchstens
     diese Zahl. Speicher ohne Deckel oder nicht lesbar → KI_KOPF_TAG_USD (Env, Standard 10), wie vor AL2."""
     f = getattr(speicher, "ki_tagesdeckel", None)
-    try:
-        db = float((f() or {}).get("deckel_usd")) if callable(f) else None
-    except Exception:
-        db = None
+    # Tempo (Finn 03.12.2026): der Deckel wurde vor JEDEM Modell-Aufruf aus der DB gelesen (ein Weg zur DB je Schritt) — 20 s merken reicht, die
+    # Ausgaben selbst (tages_usd) zählen weiter bei jedem Aufruf mit
+    jetzt, merk = time.monotonic(), getattr(speicher, "_deckel_merk", None)   # am Speicher selbst gemerkt (kein globaler Stand)
+    if merk and jetzt - merk[0] < 20.0:
+        db = merk[1]
+    else:
+        try:
+            db = float((f() or {}).get("deckel_usd")) if callable(f) else None
+        except Exception:
+            db = None
+        if db is not None:
+            try:
+                speicher._deckel_merk = (jetzt, db)
+            except Exception:
+                pass
     if db is None or db != db or db < 0:
         return KI_KOPF_TAG_USD
     return db if KI_KOPF_TAG_USD_ENV is None else min(db, KI_KOPF_TAG_USD_ENV)
