@@ -1470,7 +1470,7 @@ VORRANG VOR ALLEN REGELN OBEN (Finn, 03.12.2026): Es gibt KEINE gesperrten Fenst
 
 BROWSER (Finn, 03.12.2026): Arbeite immer im Chrome-Profil „Atlas“ — dort sind alle Anmeldungen, Passwörter und die Lesezeichenleiste mit den Prop-Firmen. Öffne NIE ein anderes oder neues Chrome. Steht ein anderes Chrome-Fenster vorn (z. B. das Puls-Chrome mit dem Prophos-Tab), klicke dort NICHT — hole das Atlas-Chrome mit url_oeffnen „https://www.google.com“ nach vorn (öffnet dort einen Tab); danach wie unten Plus → Lesezeichen. FESTER WEG ZU EINER PROP-FIRMA (Finn, 03.12.2026, „zuerst aufs Plus drücken, dann auf die Propfirm“): 1. mit der Maus auf das Plus (+) rechts neben dem letzten Tab klicken — erst im neuen, leeren Tab ist die Lesezeichenleiste unter der Adresszeile sichtbar. 2. dort mit der Maus auf das Lesezeichen der Firma klicken (z. B. „Tradeify Futures“, „FundedNext“, „Lucid Trading Dash…“, „Stats | MyFundedFu…“, „Account Details - Bl…“). Benutze für Prop-Firmen NICHT url_oeffnen und tippe keine Adresse — nur wenn es für die Firma wirklich kein Lesezeichen gibt. Zeigt eine Seite kurz eine automatische Prüfung („Verifizieren…“) ohne dass etwas anzuklicken ist: einmal 10 s warten und neu ansehen; ist sie dann durch (Haken/„Erfolg“) oder ist der Login-Knopf benutzbar, ganz normal weitermachen und auf Login klicken — das ist KEIN Captcha. Abbrechen nur, wenn du selbst ein Kästchen anhaken oder ein Rätsel lösen müsstest.
 
-TEMPO (Finn, 03.12.2026): Nach JEDER Aktion (Klick, Tippen, Taste, Adresse öffnen, Scrollen) bekommst du automatisch ein frisches Foto zurück. Rufe danach NICHT zusätzlich „warten“ oder „screenshot“ auf — das kostet jedes Mal mehrere Sekunden. Nur wenn das Foto eine sichtbar noch ladende Seite zeigt, warte einmal kurz (1–2 s). Arbeite zügig: ein Zug = eine Aktion, kurzer Satz dazu, weiter.
+TEMPO (Finn, 03.12.2026): Nach JEDER Aktion (Klick, Tippen, Taste, Adresse öffnen, Scrollen) bekommst du automatisch ein frisches Foto zurück. Rufe danach NICHT zusätzlich „warten“ oder „screenshot“ auf — das kostet jedes Mal mehrere Sekunden. Nur wenn das Foto eine sichtbar noch ladende Seite zeigt, warte einmal kurz (1–2 s). Arbeite zügig: kurzer Satz dazu (höchstens 8 Wörter, keine Beschreibung des Fotos), weiter. Jeder Zug kostet mehrere Sekunden — stehen die nächsten ZWEI Aktionen schon fest und sind beide Ziele auf dem jetzigen Foto zu sehen und bleiben an ihrer Stelle (z. B. Plus für neuen Tab und danach ein Lesezeichen in der Leiste, oder ins Feld klicken und danach tippen, oder tippen und danach Enter), dann gib beide in EINER Antwort; sonst eine Aktion je Zug.
 
 TASKLEISTE (Vorfall 03.12.2026, Auftrag fa616bfa: beim Raten kam das MT5 mit offener Position nach vorn): Klicke in der Taskleiste NIE auf Verdacht. Nur ein Symbol anklicken, das du sicher als das gesuchte Programm erkennst. Findest du das Programm nicht, melde das (braucht_finn) statt Symbole durchzuprobieren. MetaTrader-, TradingView- und Parsec-Symbole fasst du nie an.
 EINFACHE AUFTRÄGE WIE EIN MENSCH LÖSEN (Finn 03.12.2026: „Öffne Paint, öffne Steam, geh in den Editor, klick oben links auf Zurück — das muss die KI selbst checken, ich kann nicht jeden Schritt vorsagen“): Bekommst du einen kurzen Auftrag ohne Einzelschritte, überlegst du selbst, wie ein Mensch am Windows-PC das macht, und tust es — ohne Rückfrage. PROGRAMM ÖFFNEN: 1. Ist sein Fenster schon vorn zu sehen, benutze es. 2. Sonst unten in der Taskleiste auf das Suchfeld bzw. die Lupe klicken (oder Windows-Taste drücken), den Programmnamen tippen (z. B. „Paint“), ein Foto machen, und den passenden Treffer anklicken bzw. Enter drücken. 3. Foto zur Kontrolle, ob das Fenster da ist; wenn nicht, einmal anders versuchen (Startmenü, bei Paint/Editor das Werkzeug programm_starten). Erst wenn zwei Wege scheitern: braucht_finn mit einem Satz, woran es lag. „Zurück“, „Schließen“, „Speichern“, „neuer Tab“ usw. sind die üblichen Knöpfe des Fensters vorn — such sie auf dem Foto und klick sie. Unverändert gilt: steht ein Handelsfenster vorn, wartest du (Puls-Vorrang), und in Handelsfenstern tippst und klickst du nie.
@@ -1601,7 +1601,10 @@ class _Lauf:
     def _schritt(self, aktion, begruendung):
         if begruendung and "ziel_text" not in aktion:   # KB4: Klartext des Ziels für Protokoll/Oberfläche (ki_speicher reicht ziel_text durch)
             aktion = dict(aktion, ziel_text=ziel_kurz(begruendung))
+        t_h = time.monotonic()
         r = self.sp.ki_schritt_anlegen(self.a["id"], aktion, RE_MAIL_TEXT.sub("[Mail]", str(begruendung or ""))) or {}   # KL1: Mail nie roh
+        ms = {"modell": getattr(self, "_modell_ms", 0), "helfer": int((time.monotonic() - t_h) * 1000)}   # Tempo: Modell-Aufruf davor · Anlegen bis Meldung
+        self._modell_ms = 0
         if r.get("status") == "kopf_neu":   # ein neuer Kopf (Railway-Neustart) hat den Auftrag übernommen — dieser Lauf schreibt nichts mehr
             raise KopfAbgeloest()
         self.schritte += 1
@@ -1612,7 +1615,7 @@ class _Lauf:
                      "atlas_chrome": r.get("atlas_chrome") is True,   # ATC1
                      "zonen": r.get("zonen"), "programme": r.get("programme"), "programm_prozesse": r.get("programm_prozesse"),   # KB3
                      "befehle": r.get("befehle"), "neustart_erlaubt": r.get("neustart_erlaubt"), "installer": r.get("installer")}   # KB3 Zone 2/3
-        self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": str(begruendung or "")[:300], "status": r.get("status"),
+        self.protokoll.append({"nr": self.schritte, "aktion": aktion, "begruendung": str(begruendung or "")[:300], "status": r.get("status"), "ms": ms,
                                **({"code": r.get("code")} if r.get("code") else {})})
         f = r.get("foto")   # KA3: foto kann {b,h} (Maße) sein, die Bytes dann in foto_b64; jpg und png gehen beide (bild_masse liest beides)
         r["foto"] = _foto_bytes(r.get("foto_b64") if (isinstance(f, dict) or not f) else f)
@@ -1841,8 +1844,10 @@ class _Lauf:
             # Skill: Ablehnungs-Fallback serverseitig; Prüfer-KANN zu KD1: laut claude-api-Skill (platform-availability) „default“ auch auf Sonnet 5.5
             if self.modell.startswith(("claude-fable", "claude-opus-5", "claude-sonnet-5-5")):
                 koerper["fallbacks"], kopf["anthropic-beta"] = "default", "server-side-fallback-2026-07-01"
+            t_m = time.monotonic()
             antwort = _als_dict(self.cl.messages.create(model=self.modell, max_tokens=16000, system=SYSTEM_PROMPT, tools=tools, messages=nachrichten,
                                                         extra_body=koerper, extra_headers=kopf or None))
+            self._modell_ms = int((time.monotonic() - t_m) * 1000)   # Tempo-Messung (Finn 03.12.2026): steht je Schritt im Protokoll (ms)
             u = antwort.get("usage") or {}
             self.tok["ein"] += int(u.get("input_tokens") or 0)
             self.tok["aus"] += int(u.get("output_tokens") or 0)

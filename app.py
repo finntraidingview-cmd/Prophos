@@ -25281,7 +25281,7 @@ def admin_ki_impulse():
                     "wecken": [{"id": w["id"], "konto": w.get("konto")} for w in erg["wecken"]], "ausgelassen": erg["ausgelassen"][:200]})
 
 
-KI_KOPF_TAKT_S = (15.0, 30.0)   # gestreut (Jitter-Regel)
+KI_KOPF_TAKT_S = (4.0, 8.0)   # gestreut (Jitter-Regel); vorher 15–30 s — ein neuer Auftrag lag so lange, bis der Kopf ihn überhaupt sah (Finn 03.12.2026, Tempo)
 _ki_kopf = {"started": False, "fehler": "", "letztes": None}
 
 

@@ -905,8 +905,12 @@ class Helfer:
             body["ergebnis_text"] = str(self._text)[:3000]   # KB3: Ergebnis von datei auflisten/programm_starten (eigenes Feld, nicht „text“ = Bildschirm)
         if mit_foto:
             try:
-                self.schlaf(K.gestreut(K.NACH_AKTION_S, self.rnd))
+                # Tempo (Finn 03.12.2026 („Foto machen, Analyse, Ausführung … dauert aktuell sehr, sehr lange“; gemessen Auftrag 0292ae24 am PC von Chris: ~7 s je Schritt, ~16 s Anlauf)): nach „foto“ hat sich nichts geändert, nach „warten“ wurde schon gewartet → sofort fotografieren
+                if getattr(self, "_typ_jetzt", "") not in ("foto", "warten"):
+                    self.schlaf(K.gestreut(K.NACH_AKTION_S, self.rnd))
+                t_f = time.monotonic()
                 daten, typ, groesse = self.io.foto(self.bild)
+                self._foto_ms = int((time.monotonic() - t_f) * 1000)
                 self.foto = groesse
                 body.update(foto_b64=base64.b64encode(daten).decode("ascii"), foto_typ=typ, foto=groesse)
             except Exception as e:
@@ -1161,6 +1165,7 @@ class Helfer:
                 self._status("wartet")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
         sid, aktion = schritt.get("id"), schritt.get("aktion") or {}
+        self._typ_jetzt, self._foto_ms, t_s = str(aktion.get("typ") or ""), 0, time.monotonic()   # Tempo-Messung je Schritt (03.12.2026)
         self._hand_fuer(schritt)
         self._status("arbeitet", auftrag=f"{sid} · {aktion.get('typ')}", aktion=aktion)
         ok, code, grund = K.aktion_entscheid(aktion, self.foto, self.cfg)   # KA3e: lokale Erlaubnisliste, dann Form/Tasten
@@ -1184,8 +1189,10 @@ class Helfer:
                         raise Abbruch("puls", "Eingabe-Sperre nicht in 2 s frei (Puls hält sie) — keine Eingabe")
                     self.ausfuehren(aktion)
             self.schritte += 1
-            self.log(f"Schritt {sid} ok: {self._kurz(aktion)}")
+            t_a = time.monotonic()
             self._melden_sicher(sid, True, "", "", True)
+            # Zeiten je Schritt (Finn 03.12.2026, Tempo): Aktion (Prüfungen + Mausbahn) · Melden (Warten vor dem Foto + Foto + Hochladen), davon Foto
+            self.log(f"Schritt {sid} ok: {self._kurz(aktion)} · Zeiten: Aktion {int((t_a - t_s) * 1000)} ms · Melden {int((time.monotonic() - t_a) * 1000)} ms (Foto {self._foto_ms} ms)")
         except Abbruch as a:
             self._loslassen()
             if a.code == "mensch":

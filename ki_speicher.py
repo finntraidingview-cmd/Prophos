@@ -417,7 +417,7 @@ def ki_pc_fenster(pc_id, uid=None):
     return {"frei": bool(frei), "grund": grund, "frei_bis": frei_bis, "rest_s": fenster_rest_s(frei_bis) if frei else 0}
 
 
-def ki_schritt_anlegen(auftrag_id, aktion, begruendung="", zeitlimit_s=KI_SCHRITT_ZEITLIMIT_S, takt_s=1.0):
+def ki_schritt_anlegen(auftrag_id, aktion, begruendung="", zeitlimit_s=KI_SCHRITT_ZEITLIMIT_S, takt_s=0.25):   # Takt 0,25 s statt 1 s (Finn 03.12.2026, Tempo: der Kopf sah die Meldung des Helfers im Schnitt 0,5 s zu spät)
     """Schritt anlegen und warten, bis der Helfer ihn meldet (oder er verworfen wird / das Zeitlimit abläuft). → _antwort(...):
     status ok (Helfer meldet ok) · pc_nicht_frei (verworfen, weil der PC unfrei wurde, oder Auftrag steht auf wartet) · zeitlimit (Helfer meldete nicht →
     Schritt verworfen) · fehler (ungültige Aktion ohne Schritt, Helfer meldet ok:false mit code, Auftrag beendet/abgebrochen). Foto = Bytes NACH der Aktion.
