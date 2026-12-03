@@ -23889,7 +23889,11 @@ KI_HERZ_MAX_S = 180   # Prüfer KA1 W3: jüngste mt5_live-Zeile des PCs höchste
 # Vorrang-Signal (KB2) — die 60 min „kann jeden Moment nachholen“ sperrten Atlas für einen Plan, der vielleicht nie mehr startet.
 KI_CLAIM_MAX_S = 330                 # geclaimt ohne started_at: so lange gilt der Start als laufend (vorher 900 wie DR1)
 KI_UEBERFAELLIG_S = 300              # ungeclaimt überfällig: so lange gilt „Tab holt gleich nach“ (vorher 3600)
-KI_FENSTER_HORIZONT_S = 6 * 3600     # so weit voraus wird für frei_bis gelesen
+# Finn 03.12.2026 („Atlas hält nur still, wenn Puls wirklich eine Aktion ausführt … dieses Warten, überfällig, ist unnötig“): True = es sperren NUR
+# laufende Vorgänge (Puls-/Lese-Auftrag offen, Start geclaimt, Hedge-Vorgang, Polar, Fehlstart-Doktor). Alle Zeit-Fenster drumherum — Vorlauf vor einem
+# Start, „Start überfällig“, Nachlauf, End-Lesung, Auto-Close- und Neustart-Fenster — entfallen. Die ms-Lücke fängt wie bisher der Helfer am PC (Panel-Tür).
+KI_NUR_AKTIV = True
+KI_FENSTER_HORIZONT_S = 6 * 3600    # so weit voraus wird für frei_bis gelesen
 KI_VORWAERM_STREU_S = 10             # echoVorwaermenTick streut 0–10 s früher
 KI_HEDGE_VORGANG = ("oeffnet", "schliesst", "unklar")
 KI_ABHOL_REST_S = 15                 # abholen: bei weniger Restzeit im freien Fenster wird kein Schritt mehr ausgeliefert
@@ -23959,16 +23963,22 @@ def ki_sperre_rechnen(z, jetzt, e, pc=""):
                 return "Start läuft (geclaimt, noch nicht gestartet)", None
             # alter Claim: der Tab claimt nicht neu (Guard start_um_gestartet_at is null) — nur wenn die Startzeit NACH dem Claim verlegt wurde (Prüfer KB1:
             # nachgeplant ohne Claim-Rücksetzung), zählt sie im Zweifel trotzdem
+            if KI_NUR_AKTIV:
+                continue
             if su is not None and (gest is None or su > gest):
                 vorschlag = bool(p.get("auto_plan")) and not p.get("auto_bestaetigt_at")   # unbestätigt: startet nie verspätet von selbst
                 ab = su - timedelta(seconds=ki_vorwaerm_s(p.get("route"), z.get("vorwaerm_s"))) - vor
                 bis = su + (nach if vorschlag else timedelta(seconds=KI_UEBERFAELLIG_S))
                 fenster.append((ab, bis, "Start überfällig — der Tab kann jeden Moment nachholen" if su <= jetzt else
                                 f"Start in {int((su - jetzt).total_seconds())} s ({p.get('route') or '?'})"))
+        if KI_NUR_AKTIV:
+            continue
         if sa is not None:
             fenster.append((sa - vor, sa + nach, f"Start eben fertig (Nachlauf {int(nach.total_seconds())} s)"))
         if en is not None:
             fenster.append((en, en + ende_s, f"Trade eben beendet — End-Lesung ({int(ende_s.total_seconds())} s)"))
+    if KI_NUR_AKTIV:
+        return "", jetzt + timedelta(seconds=KI_FENSTER_HORIZONT_S)
     for s in z.get("signale_ende") or ():
         u = _ap_ts(s.get("updated_at"))
         if u is not None:

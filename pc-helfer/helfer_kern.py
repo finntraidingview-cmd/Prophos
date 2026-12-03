@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.8"   # 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.9"   # 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -25,7 +25,7 @@ NACH_AKTION_S = (0.4, 1.2)              # nach jeder Aktion kurz warten, dann Fo
 FREI_MAX_ALTER_S = 4.0                  # frei-Stand vom Backend höchstens so alt
 FREI_TIPPEN_MAX_S = 20.0                # W2: ein tippen-Schritt endet spätestens so lange nach der Freigabe
 MENSCH_PAUSE_S = (5.0, 10.0)            # Mensch am PC → so lange nach der LETZTEN Eingabe nichts tun (Finn 03.12.2026: „nur 5 oder 10 Sekunden“, vorher 3–5 min — Atlas stand ewig)
-PULS_NACHLAUF_S = (20.0, 60.0)          # KB2: nach einem Puls-/Echo-Lauf (Vorrang-Signal oder Panel belegt) so lange nichts tun (lokal einstellbar)
+PULS_NACHLAUF_S = (2.0, 4.0)            # Finn 03.12.2026: „sobald Puls fertig ist: zack, wieder Atlas“ (vorher 20–60 s) — KB2: nach einem Puls-/Echo-Lauf (Vorrang-Signal oder Panel belegt) so lange nichts tun (lokal einstellbar)
 HANDLAUF_SPERRE_S = 15 * 60.0           # wie order_bot.HANDLAUF_SPERRE_S
 
 FOTO_MAX_BREITE = 1280                  # Foto für den Kopf: höchstens so breit
@@ -1384,7 +1384,7 @@ def nachlauf_lesen(roh):
         a, b = float(roh[0]), float(roh[1])
     except (TypeError, ValueError, IndexError, KeyError):
         return PULS_NACHLAUF_S
-    return (a, b) if 5.0 <= a <= b <= 300.0 else PULS_NACHLAUF_S
+    return (a, b) if 1.0 <= a <= b <= 300.0 else PULS_NACHLAUF_S
 
 
 def erlaubte_aktionen_lesen(roh):

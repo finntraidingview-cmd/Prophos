@@ -226,7 +226,7 @@ Auch mit offenem Profil gilt: Prophos (der Kopf) kann enger sein — er bietet n
   - Vor jedem Lauf mit echten Eingaben setzt Puls/Echo das Signal „ich komme“. Gemeint sind TradingView-/TopstepX-Läufe, Lesungen, Neuladen, MT5-Orders, Echo-Tippen und Polar.
   - Puls wartet dann höchstens 1,5 s, bis der Helfer seine Eingabe losgelassen hat, und läuft danach in jedem Fall los. Ein Trade wird so nie verhindert.
   - Der Helfer prüft das Signal vor jedem einzelnen Bahnpunkt, jeder Taste und jedem Zeichen und lässt sofort los.
-  - Danach wartet er einen Nachlauf von 20–60 s, einstellbar über `puls_nachlauf_s` in `ki_helfer_config.json`.
+  - Danach wartet er einen Nachlauf von 2–4 s, einstellbar über `puls_nachlauf_s` in `ki_helfer_config.json`.
   - Holt Puls sein Fenster nach vorn, lässt der Helfer ebenfalls los. Er stellt danach nichts wieder her.
   - Ohne laufenden Helfer verhält sich das Panel wie vorher.
 - **Passwortfelder in Chrome** sind nur über UI Automation erkennbar (comtypes, kommt mit pywinauto). Ohne das tippt der Helfer nur mit dem ausdrücklichen „kein Passwortfeld“ vom Kopf, der das Foto sieht.
