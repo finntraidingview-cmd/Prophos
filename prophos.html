@@ -65948,7 +65948,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2426'
+  const OS_TAB_BUILD = '2026-09-22.2427'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92166,8 +92166,12 @@
       }, 60)
     })
     // Pille außerhalb des Reiters: nur Status + Liste, 20–30 s gestreut, nur Admin-IDs und sichtbare Seite; 401/403 → 10 min Ruhe
+    // Prüfer KD3: „offen“ heißt sichtbar — k.offen bleibt beim Wechsel in eine andere Ansicht stehen (switchView ruft _kiaSchliessen nicht), dann fror die Pille ein.
+    // Nach Logout / Wechsel auf eine Nicht-Admin-ID die Pille sofort verstecken, sonst blieb der letzte Atlas-Zustand im fremden Dashboard stehen.
+    const reiterSichtbar = () => { const pane = el('adm-pane-ki'); return !!(k.offen && pane && !pane.hidden && pane.offsetParent) }
     async function pilleTakt(){
-      if(k.offen || k.pilleLaeuft || document.hidden || !currentUserId || !pilleErlaubt() || Date.now() < k.pilleBis) return
+      if(!k.stub && (!currentUserId || !pilleErlaubt())){ const b = el('tb-atlas'); if(b && !b.hidden){ b.hidden = true; b.dataset.key = '' } return }
+      if(reiterSichtbar() || k.pilleLaeuft || document.hidden || Date.now() < k.pilleBis) return
       k.pilleLaeuft = true
       try{
         const [liste, status] = await Promise.all([tuer('GET', '/admin/ki/auftraege'), tuer('GET', '/admin/ki/status')])
