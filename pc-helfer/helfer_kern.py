@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.20"   # 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.21"   # 0.9.21 Mausbahn nach Finns eigener Aufnahme: schneller auf langen Wegen, Anfahr-Phase, Krümmung 4–9 % (03.12.2026); 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -312,12 +312,15 @@ def bahn_dauer(strecke, rnd=None):
     """REIN RECHNEND: Dauer einer Bewegung in s — wächst mit der Strecke (Fitts-ähnlich), gestreut."""
     r = rnd or random
     d = max(0.0, float(strecke))
-    return (0.18 + 0.11 * math.log2(1 + d / 30.0)) * r.uniform(0.85, 1.25)
+    # 0.9.21 (Finns Maus-Aufnahme 50867636, 03.12.2026, 28 freie Bewegungen am PC pc-2zc2we): gemessen Dauer ≈ 0,166 + 0,057·log2(1 + d/30),
+    # Streuung ×0,55–1,4 (vorher 0,18 + 0,11·log2, ×0,85–1,25 — auf langen Wegen ~60 % langsamer als Finn)
+    return (0.166 + 0.057 * math.log2(1 + d / 30.0)) * r.uniform(0.6, 1.4)
 
 
-def _glatt(t, k):
-    """Weg-Anteil zur Zeit t (0…1): erst schnell, vor dem Ziel langsamer (ease-out mit Stärke k)."""
-    return 1 - (1 - t) ** k
+def _glatt(t, k, p=1.0):
+    """Weg-Anteil zur Zeit t (0…1): anfahren (p > 1), dann schnell, vor dem Ziel langsamer (Stärke k). p = 1 ist der alte reine Auslauf.
+    0.9.21 nach Finns Aufnahme: Tempo-Spitze bei ~37 % der Zeit (Mitte 25–46 %), zur halben Zeit ~70 % des Wegs."""
+    return 1 - (1 - t ** p) ** k
 
 
 def mausbahn(start, ziel, rnd=None, takt_s=0.011):
@@ -331,17 +334,17 @@ def mausbahn(start, ziel, rnd=None, takt_s=0.011):
     if d < 1.0:
         return [(int(x1), int(y1), r.uniform(0.01, 0.03))]
     nx, ny = -dy / d, dx / d                                          # Senkrechte zur Strecke
-    bogen = d * r.uniform(0.04, 0.16) * r.choice((-1, 1))
+    bogen = d * r.uniform(0.05, 0.19) * r.choice((-1, 1))                 # 0.9.21: Finns Bahnen weichen in der Mitte 4–9 % der Strecke ab (Median 6 %)
     c1 = (x0 + dx * r.uniform(0.2, 0.4) + nx * bogen * r.uniform(0.6, 1.2), y0 + dy * r.uniform(0.2, 0.4) + ny * bogen * r.uniform(0.6, 1.2))
     c2 = (x0 + dx * r.uniform(0.6, 0.8) + nx * bogen * r.uniform(0.2, 0.7), y0 + dy * r.uniform(0.6, 0.8) + ny * bogen * r.uniform(0.2, 0.7))
     dauer = bahn_dauer(d, r)
     n = max(6, int(dauer / takt_s))
-    k = r.uniform(2.2, 3.2)
+    k, anf = r.uniform(2.2, 3.0), r.uniform(1.3, 1.8)                  # 0.9.21: mit Anfahr-Phase (s. _glatt)
     stopp_bei = r.uniform(0.35, 0.75) if (d > 250 and r.random() < 0.35) else None
     punkte = []
     letzt = None
     for i in range(1, n + 1):
-        t = _glatt(i / n, k)
+        t = _glatt(i / n, k, anf)
         u = 1 - t
         bx = u ** 3 * x0 + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t ** 3 * x1
         by = u ** 3 * y0 + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t ** 3 * y1
