@@ -1078,3 +1078,43 @@ class Wache:
             self.haken_tick = lii.dwTime                                # Start: Stand übernehmen
             return False
         return K.haken_tot(lii.dwTime, self.haken_tick)
+
+
+# ── Zwischenablage lesen (Finn 03.12.2026: „Atlas kopiert alles und holt das Kopierte zurück nach Prophos") ───────────────
+# Vorfall 03.12.2026 Tradeify CFD 1229002/1228501: Passwort vom Foto abgelesen → zweimal falsch („Invalid account"). Kopieren (Strg+C) und den Text
+# hier lesen ist buchstabengenau. Nur LESEN — nie in die Zwischenablage schreiben, nie einfügen.
+u32.OpenClipboard.argtypes = [wt.HWND]
+u32.OpenClipboard.restype = wt.BOOL
+u32.CloseClipboard.restype = wt.BOOL
+u32.GetClipboardData.argtypes = [wt.UINT]
+u32.GetClipboardData.restype = wt.HANDLE
+u32.IsClipboardFormatAvailable.argtypes = [wt.UINT]
+u32.IsClipboardFormatAvailable.restype = wt.BOOL
+k32.GlobalLock.argtypes = [wt.HGLOBAL]
+k32.GlobalLock.restype = ctypes.c_void_p
+k32.GlobalUnlock.argtypes = [wt.HGLOBAL]
+
+
+def zwischenablage_text():
+    """Text der Windows-Zwischenablage (CF_UNICODETEXT) oder "" — höchstens 2000 Zeichen. Belegt (anderes Programm hält sie) → 5 Versuche."""
+    for _ in range(5):
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.1)
+    else:
+        return ""
+    try:
+        if not u32.IsClipboardFormatAvailable(13):                     # CF_UNICODETEXT
+            return ""
+        h = u32.GetClipboardData(13)
+        if not h:
+            return ""
+        p = k32.GlobalLock(h)
+        if not p:
+            return ""
+        try:
+            return ctypes.wstring_at(p)[:2000]
+        finally:
+            k32.GlobalUnlock(h)
+    finally:
+        u32.CloseClipboard()

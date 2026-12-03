@@ -535,7 +535,7 @@ class Helfer:
         l = {"frei": self.frei, "frei_grund": self.frei_grund, "frei_at": self.frei_at, "not_aus": bool(self.not_aus()),
              "gesperrt_bildschirm": self.io.bildschirm_gesperrt(), "mensch_bis": self.mensch_bis}
         typ = (aktion or {}).get("typ")
-        if typ not in ("foto", "warten"):
+        if typ not in ("foto", "warten", "zwischenablage"):
             l["puls_laeuft"], l["puls_grund"] = self._puls_laeuft()
             l["titel_vorn"], l["prozess_vorn"], l["art_vorn"] = self.io.fenster_vorn()
             if l["art_vorn"] == "browser_fremd":   # KA5: Fenster-Kennung, Profil und Adresse des aktiven Tabs im normalen Chrome
@@ -679,8 +679,11 @@ class Helfer:
         self._akt_typ = typ                                             # KL1: für Prüfungen ohne aktion (Klick, Rad) — Typ des laufenden Schritts
         self._ziel, self._text = None, ""
         # KB2: Vordergrund zu Beginn merken — url_oeffnen/programm_starten bringen absichtlich ein neues Fenster nach vorn, dort kein Vergleich
-        self._vorn_h = 0 if typ in ("foto", "warten", "url_oeffnen", "programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren") else self.io.vorn_hwnd()
+        self._vorn_h = 0 if typ in ("foto", "warten", "zwischenablage", "url_oeffnen", "programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren") else self.io.vorn_hwnd()
         if typ == "foto":
+            return
+        if typ == "zwischenablage":   # 0.9.38 (Finn 03.12.2026): nur lesen — Atlas hat vorher selbst markiert + Strg+C gedrückt
+            self._text = self.io.zwischenablage_text() or "(Zwischenablage leer — erst markieren und Strg+C)"
             return
         if typ == "warten":
             ende = t0 + float(aktion["sekunden"])
@@ -1198,7 +1201,7 @@ class Helfer:
                 self._status("mensch")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S if code in ("mensch", "puls", "bildschirm_gesperrt") else K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
         try:
-            if aktion.get("typ") in ("foto", "warten", "befehl_ausfuehren", "datei", "installer_starten"):   # keine Eingaben → ohne Eingabe-Sperre (Gegenblick Wichtig 4)
+            if aktion.get("typ") in ("foto", "warten", "zwischenablage", "befehl_ausfuehren", "datei", "installer_starten"):   # keine Eingaben → ohne Eingabe-Sperre (Gegenblick Wichtig 4)
                 self.ausfuehren(aktion)
             else:
                 with self.io.eingabe_sperre() as sp:
