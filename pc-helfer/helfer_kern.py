@@ -1561,6 +1561,46 @@ def status_zeile(zustand, auftrag=None, grund=None):
     return "KI-Helfer: wartet"
 
 
+# ── KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“) ──
+WEITER_FRIST_S = (3.0, 5.0)             # nach „Weiter“: so lange Zeit, die Maus wegzunehmen (gestreut), Bewegungen darin zählen nicht
+
+
+def schritt_klartext(aktion):
+    """REIN RECHNEND: Schritt für Finn in Klartext — nie getippter Text, nie Koordinaten."""
+    a = aktion if isinstance(aktion, dict) else {}
+    t = str(a.get("typ") or "")
+    namen = {"klick": "klickt", "doppelklick": "doppelklickt", "rechtsklick": "Rechtsklick", "maus_bewegen": "bewegt die Maus",
+             "scrollen": "scrollt", "foto": "schaut auf den Bildschirm", "warten": "wartet kurz", "url_oeffnen": "öffnet eine Seite",
+             "programm_starten": "startet ein Programm", "datei": "Datei-Aktion", "befehl_ausfuehren": "führt einen Befehl aus",
+             "installer_starten": "startet ein Setup", "pc_neustart": "Neustart", "pc_herunterfahren": "fährt herunter"}
+    if t == "tippen":
+        return f"tippt ({len(str(a.get('text') or ''))} Zeichen)"
+    if t == "taste":
+        return "drückt " + str(a.get("tasten") or "eine Taste")[:30]
+    return namen.get(t, t or "…")
+
+
+def anzeige_zustand(zustand, aktion=None, grund=None, weiter_in=None):
+    """REIN RECHNEND (KH1): was das kleine Fenster oben rechts zeigt → {text, unter, knopf, farbe}. knopf nur bei Pause wegen Mensch am PC
+    (Puls hat Vorrang — dort KEIN Knopf). weiter_in: Sekunden bis zum Weitermachen nach „Weiter“."""
+    if weiter_in is not None and weiter_in > 0:
+        return {"text": f"Weiter in {int(weiter_in + 0.999)} s", "unter": "Maus jetzt bitte loslassen/wegnehmen", "knopf": False, "farbe": "gelb"}
+    g = str(grund or "")
+    if zustand == "mensch":
+        return {"text": "Pausiert — jemand bewegt die Maus", "unter": "Hier klicken, um weiterzumachen", "knopf": True, "farbe": "gelb"}
+    if zustand == "gesperrt" and re.search(r"puls|panel", g, re.I):
+        return {"text": "Pausiert — Puls arbeitet", "unter": "Atlas wartet, bis Puls fertig ist", "knopf": False, "farbe": "grau"}
+    if zustand == "gesperrt":
+        return {"text": "Pausiert", "unter": g[:60] or "gesperrt", "knopf": False, "farbe": "grau"}
+    if zustand == "arbeitet":
+        return {"text": "Arbeitet: " + schritt_klartext(aktion), "unter": "Not-Aus: Pause oder F12 dreimal", "knopf": False, "farbe": "blau"}
+    if zustand == "aus":
+        return {"text": "Gestoppt", "unter": g[:60] or "Not-Aus", "knopf": False, "farbe": "rot"}
+    if zustand == "fehler":
+        return {"text": "Backend nicht erreichbar", "unter": g[:60], "knopf": False, "farbe": "rot"}
+    return {"text": "Atlas wartet", "unter": "bereit für den nächsten Schritt", "knopf": False, "farbe": "grau"}
+
+
 # ── PNG ohne Zusatzpakete (wie order_bot.fehlerfoto_png) ─────────────────────
 def skalieren_bgra(bgra, w, h, ziel_w, ziel_h):
     """REIN RECHNEND: BGRA (oben→unten) → RGB in Zielgröße, nächster Nachbar."""

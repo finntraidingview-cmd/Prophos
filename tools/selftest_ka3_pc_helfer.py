@@ -1802,6 +1802,79 @@ def t_z3_auflagen():
           "Auflage (1): Profil dashboards und ANLEITUNG warnen — bis zum KB2b-Fix nicht an Handels-PCs")
 
 
+def t_kh1_weiter():
+    """KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“)."""
+    a = K.anzeige_zustand("mensch")
+    p_ = K.anzeige_zustand("gesperrt", grund="Puls/Panel: Plan läuft")
+    w_ = K.anzeige_zustand("arbeitet", {"typ": "tippen", "text": "geheim123"})
+    c_ = K.anzeige_zustand(None, weiter_in=3.2)
+    check(a["knopf"] is True and a["text"] == "Pausiert — jemand bewegt die Maus" and "weiterzumachen" in a["unter"]
+          and p_["knopf"] is False and p_["text"] == "Pausiert — Puls arbeitet"
+          and w_["text"] == "Arbeitet: tippt (9 Zeichen)" and "geheim" not in str(w_) and c_["text"] == "Weiter in 4 s" and c_["knopf"] is False
+          and K.anzeige_zustand("aus", grund="Not-Aus-Taste")["text"] == "Gestoppt" and K.schritt_klartext({"typ": "klick", "x": 5, "y": 6}) == "klickt",
+          "KH1: Anzeige — Mensch-Pause mit Knopf, Puls-Pause ohne Knopf, Arbeitet in Klartext (nie getippter Text), Countdown nach Weiter")
+    q = open(os.path.join(HIER, "..", "pc-helfer", "ki_helfer.py"), encoding="utf-8").read()
+    sf = q[q.index("def statusfenster(helfer, faden):"):q.index("def main(")]
+    check('"-topmost", True' in sf and "command=helfer.weiter_ereignis.set" in sf and "0x08000000" in sf and "helfer.anzeige_jetzt()" in sf
+          and "SendInput" not in sf and "class StatusFenster" not in open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read(),
+          "KH1: EIN Statusfenster (das bestehende) mit Weiter-Knopf, nimmt keinen Fokus (WS_EX_NOACTIVATE), Knopf setzt nur ein Ereignis")
+    ordner = tempfile.mkdtemp(prefix="kh1-")
+    try:
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "klick", "x": 640, "y": 360}}])
+        port = att.starten()
+
+        h, io, log = helfer_bauen(att, port, ordner)
+        # Mensch am PC → Pause (Takt 1 holt keinen Schritt, weil mensch_bis gilt)
+        io._mensch_at = io.uhr()
+        h._mensch_nachziehen()
+        pause_bis = h.mensch_bis
+        check(pause_bis - io.uhr() >= K.MENSCH_PAUSE_S[0], "KH1: Mensch am PC → lange Pause (Ausgangslage)")
+        # Weiter ohne Pause wird ignoriert
+        h2 = KH.Helfer(io, h.netz, "pc-test01", dict(h.cfg_lokal), log.append, ordner, uhr=io.uhr, schlaf=io.uhr.schlaf)
+        h2.weiter_ereignis.set()
+        check(h2._weiter_pruefen() is False and not h2.weiter_ereignis.is_set(), "KH1: „Weiter“ ohne Mensch-Pause → ignoriert")
+        # Weiter gedrückt: Frist 3–5 s, Klick + Maus-Wegnehmen in der Frist zählen nicht, dann Abholen mit mensch_weiter, Schritt läuft
+        h._status("mensch")
+        check(h.anzeige_jetzt()["knopf"] is True, "KH1: Fenster zeigt bei Mensch-Pause den Weiter-Knopf")
+        h.weiter_ereignis.set()
+        t_klick = io.uhr()
+        ok_w = h._weiter_pruefen()
+        frist = h._weiter_bis - t_klick
+        io._mensch_at = io.uhr() + 1.0                     # Finn nimmt die Maus weg (innerhalb der Frist)
+        io.uhr.t += 1.5
+        h._mensch_nachziehen()
+        cd_ = h.anzeige_jetzt()
+        check(ok_w and K.WEITER_FRIST_S[0] <= frist <= K.WEITER_FRIST_S[1] and h.mensch_bis == h._weiter_bis and cd_["text"].startswith("Weiter in ")
+              and cd_["knopf"] is False,
+              f"KH1: Weiter → Frist {frist:.1f} s; Mausbewegung in der Frist verlängert die Pause nicht")
+        io.uhr.t = h._weiter_bis + 0.01
+        h.lauf(max_takte=3)
+        abf = [x for x in att.abfragen]
+        check(any(x.get("mensch_weiter") is True for x in abf) and len(att.meldungen) == 2 and all(m["ok"] for m in att.meldungen)
+              and [e for e in io.ereignisse if e[0] == "knopf"] == [("knopf", "links", True), ("knopf", "links", False)],
+              f"KH1: nach der Frist meldet der Helfer mensch_weiter beim Abholen und arbeitet weiter ({[sorted(x) for x in abf]})")
+        check(sum(1 for x in abf if x.get("mensch_weiter")) == 1, "KH1: mensch_weiter genau einmal gemeldet")
+        # Nach der Frist zählt ein Mensch wieder voll
+        io._mensch_at = io.uhr() + 0.5
+        io.uhr.t += 1.0
+        h._mensch_nachziehen()
+        check(h.mensch_bis > io.uhr() + K.MENSCH_PAUSE_S[0] - 2, "KH1: nach der Frist gilt die Mensch-Erkennung wieder voll")
+        h._status("mensch")
+        check(h.anzeige_jetzt()["knopf"] is True and not h.anzeige_jetzt()["text"].startswith("Weiter in"),
+              "KH1: nach der Frist kein hängender Countdown — erneute Mensch-Pause zeigt wieder den Knopf")
+        h._status("arbeitet", auftrag="s9 · klick", aktion={"typ": "klick", "x": 1, "y": 1})
+        check(h.anzeige_jetzt()["text"] == "Arbeitet: klickt", "KH1: Fenster zeigt „Arbeitet: …“ beim Schritt")
+        # Leerlauf: Puls arbeitet UND Mensch-Pause → Puls hat Vorrang, kein Knopf
+        h.mensch_bis = io.uhr() + 100
+        h._puls_laeuft = lambda: (True, "Plan läuft")
+        h.takt()
+        check(h.anzeige_jetzt()["text"] == "Pausiert — Puls arbeitet" and h.anzeige_jetzt()["knopf"] is False,
+              "KH1: Puls arbeitet + Mensch-Pause → „Pausiert — Puls arbeitet“ ohne Knopf")
+        att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
 def t_kt1_wie_puls():
     """KT1 (03.12.2026, Finn: „genau wie ein Puls, genau gleich“): Takte = Formeln aus order_bot.py, Tastenplan wie eine echte Tastatur,
     Helfer tippt mit Haltezeit je Zeichen und klickt mit Zögern/Haltezeit der Hand."""
@@ -1944,6 +2017,7 @@ if __name__ == "__main__":
     t_z3_auflagen()
     t_kb2d_helfer()
     t_kt1_wie_puls()
+    t_kh1_weiter()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

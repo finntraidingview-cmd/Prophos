@@ -341,6 +341,9 @@ class Helfer:
         self.bild = None
         self.mensch_bis = 0.0
         self._mensch_letzt = 0.0
+        self._weiter_bis, self._weiter_melden = 0.0, False   # KH1: „Weiter“ im Statusfenster — Frist zum Maus-Wegnehmen, Meldung ans Backend
+        self.weiter_ereignis = threading.Event()             # KH1: setzt der Knopf im Statusfenster (Fenster-Thread), abgeholt in _weiter_pruefen
+        self._zustand, self._anz_aktion, self._anz_grund = "wartet", None, None
         self.status = K.status_zeile("wartet")
         self.stop_grund = None
         self._knopf_unten = None
@@ -379,8 +382,9 @@ class Helfer:
             pass
 
     # Zustand
-    def _status(self, zustand, auftrag=None, grund=None):
+    def _status(self, zustand, auftrag=None, grund=None, aktion=None):
         z = K.status_zeile(zustand, auftrag, grund)
+        self._zustand, self._anz_aktion, self._anz_grund = zustand, aktion, grund   # KH1: Grundlage für anzeige_jetzt
         if z != self.status:
             self.status = z
             self.log(z)
@@ -388,6 +392,28 @@ class Helfer:
                 self.io.konsolen_titel(z)
             except Exception:
                 pass
+
+    def anzeige_jetzt(self):
+        """KH1: was das Statusfenster gerade zeigt — jedes Mal frisch berechnet (kein Hängenbleiben auf „Weiter in 1 s“)."""
+        if self._weiter_bis > self.uhr():
+            return K.anzeige_zustand(None, weiter_in=self._weiter_bis - self.uhr())
+        return K.anzeige_zustand(self._zustand, self._anz_aktion, self._anz_grund)
+
+    def _weiter_pruefen(self):
+        """KH1: Knopf „Weiter“ gedrückt, während wegen Mensch am PC pausiert ist → nach gestreuter Frist (WEITER_FRIST_S) weitermachen.
+        Eingaben bis zum Ende der Frist (der Klick selbst, Maus wegnehmen) zählen nicht als Mensch; danach gilt die Erkennung wieder voll.
+        Beim nächsten Abholen meldet der Helfer mensch_weiter: true. Gedrückt ohne Mensch-Pause → ignoriert. → True, wenn übernommen."""
+        if not self.weiter_ereignis.is_set():
+            return False
+        self.weiter_ereignis.clear()
+        if not (self.mensch_bis > self.uhr()):
+            return False
+        self._weiter_bis = self.uhr() + K.gestreut(K.WEITER_FRIST_S, self.rnd)
+        self.mensch_bis = self._weiter_bis
+        self._mensch_letzt = max(self._mensch_letzt, self.io.mensch_at() or 0.0)
+        self._weiter_melden = True
+        self.log("Weiter gedrückt — Pause endet nach kurzer Frist")
+        return True
 
     def not_aus(self):
         if self.io.not_aus():
@@ -431,6 +457,9 @@ class Helfer:
     def _mensch_nachziehen(self):
         """Jede neue echte Eingabe am PC verlängert die Pause: mensch_bis = letzte Eingabe + gestreute Pause (je Eingabe einmal gewürfelt)."""
         m = self.io.mensch_at()
+        if m and m > self._mensch_letzt and m <= self._weiter_bis:      # KH1: in der Weiter-Frist (Klick, Maus wegnehmen) kein Mensch
+            self._mensch_letzt = m
+            return
         if m and m > self._mensch_letzt:
             self._mensch_letzt = m
             self.mensch_bis = max(self.mensch_bis, m + K.gestreut(K.MENSCH_PAUSE_S, self.rnd))
@@ -921,8 +950,13 @@ class Helfer:
         self.status_schreiben()
         self.bild = self.io.bildschirm()
         try:
-            antwort = self.netz.post("/ki/helfer/abholen", {"pc_id": self.pc_id, "helfer_version": K.VERSION,
-                                                           "bildschirm": {"b": self.bild["b"], "h": self.bild["h"]}})
+            body_a = {"pc_id": self.pc_id, "helfer_version": K.VERSION, "bildschirm": {"b": self.bild["b"], "h": self.bild["h"]}}
+            if self._weiter_melden:                                     # KH1: Finn hat „Weiter“ gedrückt — Backend soll die Mensch-Pause beenden
+                body_a["mensch_weiter"] = True
+            elif self.mensch_bis > self.uhr():                          # KH1: Pause wegen Mensch am PC, Sekunden bis zum Weitermachen
+                body_a["pause"] = {"grund": "mensch", "noch_s": round(self.mensch_bis - self.uhr())}
+            antwort = self.netz.post("/ki/helfer/abholen", body_a)
+            self._weiter_melden = False
         except Exception as e:
             self._zonen_setzen(None)   # (a) Backend nicht erreichbar → nur browser_eigen
             self._status("fehler", grund=str(e))
@@ -937,19 +971,22 @@ class Helfer:
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
         if not schritt:
             self._mensch_nachziehen()
-            if self.mensch_bis > self.uhr():
+            # KA3c-Auflage 3a: im Leerlauf sichtbar „gesperrt“, solange Puls/Panel arbeitet (Panel-Tür). KH1 (Gegenblick): Puls VOR Mensch —
+            # bei Puls hat Puls Vorrang, dort kein „Weiter“-Knopf
+            try:
+                laeuft, grund = self._puls_laeuft()
+            except Exception as e:
+                laeuft, grund = True, f"nicht prüfbar ({type(e).__name__})"
+            if laeuft:
+                self._status("gesperrt", grund="Puls/Panel: " + str(grund or "")[:50])
+            elif self.mensch_bis > self.uhr():
                 self._status("mensch")
             else:
-                # KA3c-Auflage 3a: im Leerlauf sichtbar „gesperrt“, solange Puls/Panel arbeitet (Panel-Tür) — zum Belegen bei der Probe
-                try:
-                    laeuft, grund = self._puls_laeuft()
-                except Exception as e:
-                    laeuft, grund = True, f"nicht prüfbar ({type(e).__name__})"
-                self._status("gesperrt", grund="Puls/Panel: " + str(grund or "")[:50]) if laeuft else self._status("wartet")
+                self._status("wartet")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
         sid, aktion = schritt.get("id"), schritt.get("aktion") or {}
         self._hand_fuer(schritt)
-        self._status("arbeitet", auftrag=f"{sid} · {aktion.get('typ')}")
+        self._status("arbeitet", auftrag=f"{sid} · {aktion.get('typ')}", aktion=aktion)
         ok, code, grund = K.aktion_entscheid(aktion, self.foto, self.cfg)   # KA3e: lokale Erlaubnisliste, dann Form/Tasten
         if not ok:
             self.log(f"Schritt {sid} verweigert ({code}): {grund}")
@@ -1025,6 +1062,8 @@ class Helfer:
                 self.schlaf(min(0.5, max(0.0, ende - self.uhr())))
                 if self.not_aus():
                     break
+                if self._weiter_pruefen():                              # KH1: nach der Frist gleich abholen (nicht erst nach 8–15 s)
+                    ende = self._weiter_bis
         return None
 
 
@@ -1037,6 +1076,7 @@ class WindowsIO:
         self.wache = W.Wache()
         self.wache.starten()
         W.ki_mutex_anlegen()                                            # KB2: Mutex existiert ab jetzt = „es gibt einen Helfer“ (für Puls/Echo)
+
 
     def bildschirm(self): return self.W.bildschirm()
     def foto(self, bild): return self.W.foto(bild)
@@ -1073,6 +1113,7 @@ class WindowsIO:
     def konsolen_titel(self, t): self.W.konsolen_titel(t)
 
 
+
 def einzeln_sicher():
     """Nur ein Helfer je PC (benannte Sperre). → Handle oder None, wenn schon einer läuft."""
     import ctypes
@@ -1094,12 +1135,25 @@ def statusfenster(helfer, faden):
     w.title("Prophos KI-Helfer")
     w.attributes("-topmost", True)
     w.resizable(False, False)
-    lab = tk.Label(w, text=helfer.status, font=("Segoe UI", 10), padx=12, pady=6, anchor="w", width=58)
-    lab.pack()
-    tk.Label(w, text="Stopp: Pause oder F12 dreimal schnell · oder dieses Fenster schließen", font=("Segoe UI", 8), fg="#666",
-             padx=12).pack(anchor="w")
+    # KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“): groß der Zustand
+    # (anzeige_jetzt), darunter ein Satz, bei Mensch-Pause ein Knopf „Weiter“ (setzt nur helfer.weiter_ereignis)
+    farben = {"gelb": "#FFF4C2", "grau": "#ECEFF1", "blau": "#E3F2FD", "rot": "#FFEBEE"}
+    lab = tk.Label(w, text="Atlas", font=("Segoe UI", 12, "bold"), padx=12, pady=6, anchor="w", width=44)
+    lab.pack(fill="x")
+    unter = tk.Label(w, text="", font=("Segoe UI", 9), padx=12, anchor="w")
+    unter.pack(fill="x")
+    knopf = tk.Button(w, text="Weiter", font=("Segoe UI", 11, "bold"), command=helfer.weiter_ereignis.set)
+    hinweis = tk.Label(w, text="Stopp: Pause oder F12 dreimal schnell · oder dieses Fenster schließen", font=("Segoe UI", 8), fg="#666", padx=12)
+    hinweis.pack(anchor="w")
     w.update_idletasks()
     w.geometry(f"+{w.winfo_screenwidth() - w.winfo_reqwidth() - 24}+24")
+    try:   # KH1 (Gegenblick): Klick auf das Fenster/den Knopf aktiviert es NICHT (WS_EX_NOACTIVATE) — sonst stünde python.exe vorn und jeder
+        import ctypes   # folgende Schritt würde als „Shell-Werkzeug vorn“ verweigert
+        u32_ = ctypes.windll.user32
+        hw = u32_.GetParent(w.winfo_id()) or w.winfo_id()
+        u32_.SetWindowLongW(hw, -20, u32_.GetWindowLongW(hw, -20) | 0x08000000)   # GWL_EXSTYLE |= WS_EX_NOACTIVATE
+    except Exception:
+        pass
 
     def zu():
         try:
@@ -1110,7 +1164,17 @@ def statusfenster(helfer, faden):
         w.destroy()
 
     def neu():
-        lab.config(text=helfer.status)
+        d = helfer.anzeige_jetzt()
+        f_ = farben.get(d.get("farbe"), "#ECEFF1")
+        for x in (w, lab, unter, hinweis):
+            x.config(bg=f_)
+        lab.config(text=str(d.get("text") or helfer.status)[:70])
+        unter.config(text=str(d.get("unter") or "")[:90])
+        if d.get("knopf"):
+            if not knopf.winfo_ismapped():
+                knopf.pack(anchor="e", padx=12, pady=(4, 0), before=hinweis)
+        elif knopf.winfo_ismapped():
+            knopf.pack_forget()
         if not faden.is_alive():
             w.destroy()
             return
