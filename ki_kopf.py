@@ -80,8 +80,10 @@ KI_KOPF_LESEN_MAX_USD = float(os.environ.get("KI_KOPF_LESEN_MAX_USD") or 0.5)   
 FEHLSTART_ART = "fehlstart_ansehen"
 BEFUND_ARTEN = ("code", "einstellung", "handgriff", "firma", "unklar")
 BEFUND_SICHERHEIT = ("hoch", "mittel", "niedrig")   # Gegenblick KD1: Modell-Aufrufe je nur_lesen-Auftrag
-KI_KOPF_MAX_SCHRITTE = _env_int("KI_KOPF_MAX_SCHRITTE", 40)
-KI_KOPF_MAX_MINUTEN = _env_int("KI_KOPF_MAX_MINUTEN", 20)
+# Finn 03.12.2026 (Auftrag 7095ef17: Login geschafft, drei CFD-Konten gefunden, dann „Deckel erreicht: höchstens 40 Schritte“ — nichts gelernt, weil
+# Wissen nur bei „fertig“ entsteht): warten und Foto zählen je als Schritt, 40 reichen für keinen echten Ablauf. Jetzt 200 Schritte / 45 min.
+KI_KOPF_MAX_SCHRITTE = _env_int("KI_KOPF_MAX_SCHRITTE", 200)
+KI_KOPF_MAX_MINUTEN = _env_int("KI_KOPF_MAX_MINUTEN", 45)
 KI_KOPF_MAX_TOKEN = _env_int("KI_KOPF_MAX_TOKEN", 1_500_000)
 KI_KOPF_GESAMT = _env_int("KI_KOPF_GESAMT", 3)
 KI_KOPF_TAG_USD = float(os.environ.get("KI_KOPF_TAG_USD") or 10)                 # Prüfer W2: Tagesdeckel Kosten über alle Aufträge (Dubai-Tag)
