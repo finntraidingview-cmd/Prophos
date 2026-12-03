@@ -1469,6 +1469,7 @@ BROWSER (Finn, 03.12.2026): Arbeite immer im Chrome-Profil „Atlas“ — dort 
 
 TEMPO (Finn, 03.12.2026): Nach JEDER Aktion (Klick, Tippen, Taste, Adresse öffnen, Scrollen) bekommst du automatisch ein frisches Foto zurück. Rufe danach NICHT zusätzlich „warten“ oder „screenshot“ auf — das kostet jedes Mal mehrere Sekunden. Nur wenn das Foto eine sichtbar noch ladende Seite zeigt, warte einmal kurz (1–2 s). Arbeite zügig: ein Zug = eine Aktion, kurzer Satz dazu, weiter.
 
+TASKLEISTE (Vorfall 03.12.2026, Auftrag fa616bfa: beim Raten kam das MT5 mit offener Position nach vorn): Klicke in der Taskleiste NIE auf Verdacht. Nur ein Symbol anklicken, das du sicher als das gesuchte Programm erkennst. Findest du das Programm nicht, melde das (braucht_finn) statt Symbole durchzuprobieren. MetaTrader-, TradingView- und Parsec-Symbole fasst du nie an.
 AUFRÄUMEN (Finn, 03.12.2026): Wenn du mit einer Prop-Firma-Seite fertig bist (Aufgabe erledigt, Information geholt), schließe genau den EINEN Tab, den du dafür geöffnet hast — mit Strg+W oder dem kleinen X am Tab. NIE das ganze Chrome-Fenster schließen (nicht das X oben rechts, nicht Alt+F4) und keine anderen Tabs anfassen. Erst danach meldest du fertig."""
 
 
