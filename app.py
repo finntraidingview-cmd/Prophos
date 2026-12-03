@@ -25445,6 +25445,11 @@ def ki_nachlauf_rechnen(d, jetzt):
         regel = next((r for r in d.get("regeln") or () if str(r.get("firma") or "").strip().lower() == str(a.get("firm") or "").strip().lower()
                       and (r.get("ereignis") or "bestanden") == "bestanden"), {})
         start_mail = str(regel.get("start") or "") == "mail"
+        # nur_typ (Finn 03.12.2026: „gerade nur Tradeify Phase 1 → Phase 2 … Funded müssen wir erst später noch mal an“): die Firmen-Zeile gilt nur für
+        # diese Kontoarten; leer/null = alle. Ein bestandenes Phase-2-Konto läuft dann NICHT in die Kette (würde auf eine nie passende Mail warten).
+        nur_ = regel.get("nur_typ")
+        if isinstance(nur_, list) and nur_ and a.get("account_type") not in nur_:
+            continue
         if start_mail:   # Start per Mail: kein Atlas-Schritt vorher — die Kette beginnt mit dem Bestehen, nur solange die Firmen-Zeile aktiv ist
             if regel.get("aktiv") is not True or jetzt - ziel > timedelta(days=KI_NACHLAUF_MAIL_TAGE):
                 continue
