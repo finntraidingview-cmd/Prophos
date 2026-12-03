@@ -19518,13 +19518,13 @@ def hand_atlas(zeilen, ablauf, ein, ausgeblendet, namen=None):
                                 "text": f"„{str(m.get('betreff') or '')[:160]}“ — {str(m.get('grund') or '')[:240]}", "id": ""})
             e["punkte"].sort(key=lambda p: str(p.get("at") or "9"))
             if st == "fertig" and aufg in ATLAS_ZEICHNEN:
-                e["jetzt"], e["art"] = "E-Mail da · Aktivierung startet", "lauf"
+                e["jetzt"], e["art"] = "E-Mail da · Atlas geht in 1–6 h rein", "lauf"
             continue
         if st == "fertig" and aufg in ATLAS_ZEICHNEN:
             mail = (ablauf or {}).get(firma) == "mail"
             w = f"Wartet auf die Freigabe-E-Mail von {firma}" if mail else "Wartet auf die neue Kontonummer"
             e["punkte"].append({"at": None, "titel": w, "status": "Pending", "art": "pending",
-                                "text": "Prophos liest das Postfach der ID mit. Sobald die Mail da ist, aktiviert Atlas das Konto bei der Firma und legt es in Prophos an." if mail else "", "id": ""})
+                                "text": "Prophos liest das Postfach der ID mit, eine KI ordnet die Mail dem Konto zu. 1–6 Stunden danach geht Atlas bei der Firma rein, liest das neue Konto und legt es als Nachfolger an." if mail else "", "id": ""})
             e["jetzt"], e["art"] = "Pending · " + ("wartet auf E-Mail" if mail else "wartet auf Nummer"), "pending"
     return out
 
@@ -25244,9 +25244,14 @@ def ki_nachlauf_rechnen(d, jetzt):
         mb = str(regel.get("mail_hinweis") or "").strip()
         frei = [x for x in js if x["kontext"].get("aufgabe") == "freigabe_aktivieren"]
         if mail_noetig and mb:   # die KI hat eine Mail diesem Konto als Freigabe zugeordnet (ki_mail_urteil) — eine Werbe-Mail der Firma zählt nicht
-            mail_da = any(str(u_.get("account_id")) == kid and u_.get("freigabe") and (zeit(u_.get("mail_datum")) or ziel) > akt_at for u_ in d.get("urteile") or ())
+            mz = [zeit(u_.get("mail_datum")) or jetzt for u_ in d.get("urteile") or ()
+                  if str(u_.get("account_id")) == kid and u_.get("freigabe") and (zeit(u_.get("mail_datum")) or ziel) > akt_at]
+            mail_da = bool(mz)
             if not mail_da and not frei:
                 out.append({"art": "mail_pruefen", "konto": a, "seit": akt_at, "regel": regel, "marke": marke})
+            # Finn 03.12.2026: „innerhalb von 1 bis 6 Stunden, nachdem die E-Mail da ist, loggst du dich dort ein und liest das neue Konto aus" — gestreut je Konto
+            if mail_da and not frei and jetzt < min(mz) + timedelta(minutes=ki_ablauf_warte_min(kid, "freigabe", 60, 360)):
+                continue
         if mail_noetig and mb and mail_da and not frei:
             pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
             if pc:
