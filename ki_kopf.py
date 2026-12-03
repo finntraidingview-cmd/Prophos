@@ -504,7 +504,7 @@ def konto_kurz(roh):
 
 # Finn 03.12.2026 („die Aktion ist erst beendet, wenn der Account in Prophos steht“): bei diesen zwei Aufgaben braucht Prophos die GANZE neue Nummer,
 # um den Nachfolger anzulegen (accounts.external_id) — nur hier, überall sonst bleibt es bei „…1234“ (KC2).
-KONTO_VOLL_AUFGABEN = ("funded_aktivieren", "nachfolger_lesen")
+KONTO_VOLL_AUFGABEN = ("funded_aktivieren", "nachfolger_lesen", "freigabe_aktivieren")   # freigabe_aktivieren (03.12.2026): Aktivierung nach der Freigabe-Mail
 
 
 def konto_voll(roh):
