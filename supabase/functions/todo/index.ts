@@ -228,6 +228,9 @@ Deno.serve(async (req) => {
         const up = await sb.from("todo_eintraege").update({ hoch: an }).eq("id", t.id);
         if (up.error) return antwort({ fehler: /hoch/.test(up.error.message) ? "Priorität noch nicht verfügbar" : up.error.message }, 500);
         await system(an ? "hat als hohe Priorität markiert" : "hat die hohe Priorität entfernt");
+        // Finn 03.12.2026: „wenn ich als hohe Priorität flagge, dass er das dann auch direkt sieht" — nur beim Anschalten, nur bei
+        // offenen To-dos, an die jeweils andere Person. Nachfassen danach über „🔔 Erinnern" (a = erinnern, meldet „Wichtig: Erinnerung …").
+        if (an && !t.erledigt_at) p = await push(R, anderer, `Wichtig: ${wer} hat als hohe Priorität markiert`, t.text, t.id);
       }
     } else if (b.a === "gelesen") {
       const t = await todo(); if (t) await gelesen(t.id, wer);
