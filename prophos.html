@@ -9679,6 +9679,8 @@
   .kia-kopf .kia-rechts{margin-left:auto;display:flex;gap:8px;align-items:center}
   .kia-icon{border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:6px 10px;cursor:pointer;font-size:13px;color:var(--sub);font-family:inherit}
   .kia-icon:hover{color:var(--ink)}
+  .kia-icon.dreht{animation:kiaDreh .8s linear infinite;cursor:progress}   /* ↻ lädt gerade (Finn 03.12.2026: „passiert nix“) */
+  @keyframes kiaDreh{to{transform:rotate(360deg)}}
   .kia-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 14px;border-radius:8px;font-size:13px;font-weight:500;border:1px solid transparent;cursor:pointer;font-family:inherit;white-space:nowrap}
   .kia-btn-p{background:var(--violet);color:#fff}
   .kia-btn-p:hover{background:var(--violet-dark)} .kia-btn-p:disabled{opacity:.5;cursor:not-allowed}
@@ -92047,21 +92049,29 @@
     const fotoOk = u => typeof u === 'string' && (/^https:\/\//.test(u) || (!!k.stub && /^data:image\//.test(u)))
 
     /* ── Laden ── */
-    async function laden(mitImpulsen){
-      if(k.laedt) return
+    // ↻ SICHTBAR (Finn 03.12.2026: „↻ im Atlas-Reiter — passiert nix“, half erst Seite neu laden): lief gerade ein Laden, wurde der Klick still
+    // verworfen und der Stand sah gleich aus. Jetzt: Klick während eines Ladens → danach noch einmal frisch; Knopf dreht, Stand „aktualisiert HH:MM:SS“.
+    async function laden(mitImpulsen, vonHand){
+      if(k.laedt){ if(vonHand) k.nochmal = true; return }
       k.laedt = true
+      const knopf = el('kia-laden')
+      if(vonHand && knopf){ knopf.classList.add('dreht'); knopf.disabled = true; el('kia-stand').textContent = 'aktualisiert …' }
       try{
         const [liste, wissen, status] = await Promise.all([tuer('GET', '/admin/ki/auftraege'), tuer('GET', '/admin/ki/wissen'), tuer('GET', '/admin/ki/status')])
         k.liste = liste; k.wissen = wissen; k.status = status
         await liveDetails()
-        el('kia-stand').textContent = 'Stand ' + uhrKurz(new Date().toISOString()) + ' Dubai' + (k.stub ? ' · Beispieldaten' : '')
+        el('kia-stand').textContent = 'aktualisiert ' + uhr(new Date().toISOString()) + ' Dubai' + (k.stub ? ' · Beispieldaten' : '')
         zeichnePille(); zeichneZustand(); zeichnePcs(); zeichneNeuPcs(); zeichneReiter(); zeichneListe(); zeichneWissen()
         if(k.gewaehlt) await detailLaden(k.gewaehlt, false)
         else { const l = (liste.auftraege || []).find(a => a.status === 'laeuft'); if(l) await waehlen(l.id, false) }
       }catch(e){
         el('kia-stand').textContent = 'Nicht geladen: ' + ((e && e.message) || e)
-      }finally{ k.laedt = false }
+      }finally{
+        k.laedt = false
+        if(knopf){ knopf.classList.remove('dreht'); knopf.disabled = false }
+      }
       if(mitImpulsen) impulseLaden()
+      if(k.nochmal){ k.nochmal = false; laden(false, true) }
     }
 
     /* ── LIVE-ZUSTAND (KD2b): eine Rechnung für Kopf-Pille und PC-Kacheln ──
@@ -92536,7 +92546,7 @@
       if(!n){ n = document.createElement('div'); n.id = 'kia-toast'; n.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:13px;z-index:500;max-width:90vw;display:none'; document.body.appendChild(n) }
       n.textContent = t; n.style.display = 'block'; clearTimeout(toastUhr); toastUhr = setTimeout(() => { n.style.display = 'none' }, 2600)
     }
-    el('kia-laden')?.addEventListener('click', () => laden(true))
+    el('kia-laden')?.addEventListener('click', () => laden(true, true))
     // Live-Takt bei offenem Reiter: Status + Liste + Schritte je PC, 8–12 s gestreut; zeichnet Pille, Live-Teil der Kacheln und bei neuen Schritten das Protokoll
     async function liveTakt(){
       if(k.laedt) return
