@@ -524,6 +524,8 @@ class Helfer:
                     g = K.handel_vorrang(tz, pz, self._cfg_jetzt(), az)
                 if g:
                     raise Abbruch("puls", g + " — Puls/Echo hat Vorrang, nichts geklickt/getippt")
+                if K.falsches_chrome(av) or (px is not None and K.falsches_chrome(az)):   # 0.9.16: Leerlauf-Puls-Chrome — nicht hineinklicken, aber auch nicht warten
+                    raise Abbruch("falsches_chrome", K.FALSCHES_CHROME_TEXT)
             return
         tv, pv, av = self.io.fenster_vorn()
         if not str(tv or "").strip() and not str(pv or "").strip():
