@@ -65963,7 +65963,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2434'
+  const OS_TAB_BUILD = '2026-09-22.2435'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92155,9 +92155,13 @@
       // Atlas führt aus. Läuft ein Schritt beim Helfer (wartet_helfer/beim_helfer), ist der PC dran; sonst denkt gerade die KI über den nächsten nach
       if(au && au.status === 'laeuft' && p.frei){
         const beimPc = s && (s.status === 'wartet_helfer' || s.status === 'beim_helfer'), foto = beimPc && s.aktion && s.aktion.typ === 'foto'
-        if(!beimPc) return { art: 'arbeitet', titel: 'KI wertet aus', was: s ? `entscheidet Schritt ${s.nr}` : 'sieht sich den Bildschirm an', grund: '' }
-        if(foto) return { art: 'arbeitet', titel: 'Atlas macht ein Foto', was: `Schritt ${s.nr} · geht danach an die KI`, grund: '' }
-        return { art: 'arbeitet', titel: 'Atlas führt aus', was: `Schritt ${s.nr} · ${jetztText(s.aktion, s.begruendung)}`, grund: '' }
+        // 03.12.2026 (Finn: „immer live, welches Modell gerade klickt“): Modell des Auftrags im Titel (kontext.modell, sonst Standard Sonnet 5.5)
+        const voll = ((k.liste && k.liste.auftraege) || []).find(x => x.id === au.id) || au
+        const mRoh = String((voll.kontext && voll.kontext.modell) || (voll.ergebnis && voll.ergebnis.modell) || 'claude-sonnet-5-5').replace(/^claude-/, '')
+        const mo = ' · ' + mRoh.replace(/^([a-z]+)-(\d+)-(\d+)$/, (_, n, a1, b1) => n[0].toUpperCase() + n.slice(1) + ' ' + a1 + '.' + b1)
+        if(!beimPc) return { art: 'arbeitet', titel: 'KI wertet aus' + mo, was: s ? `entscheidet Schritt ${s.nr}` : 'sieht sich den Bildschirm an', grund: '' }
+        if(foto) return { art: 'arbeitet', titel: 'Atlas macht ein Foto' + mo, was: `Schritt ${s.nr} · geht danach an die KI`, grund: '' }
+        return { art: 'arbeitet', titel: 'Atlas führt aus' + mo, was: `Schritt ${s.nr} · ${jetztText(s.aktion, s.begruendung)}`, grund: '' }
       }
       if(au && (au.status === 'wartet' || au.status === 'laeuft')) return { art: 'pausiert', titel: 'Pausiert · ' + kurzGrund(p), was: s ? `Macht danach mit Schritt ${s.nr} weiter` : 'Macht danach weiter', grund: '' }
       if(au && au.status === 'braucht_finn') return { art: 'braucht', titel: 'Braucht dich', was: kurzProblem(au), grund: '' }
