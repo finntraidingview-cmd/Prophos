@@ -1522,6 +1522,12 @@ class _Lauf:
         else:
             self.modell = modell or (KI_KOPF_MODELL_LESEN if self.nur_lesen else KI_KOPF_MODELL)
             self.effort = KI_KOPF_EFFORT_LESEN if self.nur_lesen else KI_KOPF_EFFORT
+            # Finn 03.12.2026 („Wollen wir mal das Modell wechseln und gucken, welches am schnellsten ist“): je Auftrag wählbar über kontext.modell
+            # (nur bekannte Modelle aus PREISE) und kontext.effort — ohne Angabe bleibt es beim Standard
+            if not modell and self.kontext.get("modell") in PREISE:
+                self.modell = self.kontext["modell"]
+            if self.kontext.get("effort") in ("low", "medium", "high"):
+                self.effort = self.kontext["effort"]
         self.bilder_n, self.foto_ids, self.fotos_gelesen = 0, set(), []   # KF1-Auflagen (2)/(4)
         self.tok = {"ein": 0, "aus": 0, "cache_schreib": 0, "cache_lesen": 0}
         self.schritte, self.start, self.faktor, self.lage, self.protokoll, self.bild_bytes = 0, time.monotonic(), 1.0, {}, [], 0
