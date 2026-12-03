@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.6"   # ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.7"   # AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -708,8 +708,7 @@ def fremd_adresse_pruefen(adresse, erlaubte_domains, typ=None, atlas=False):
     if g:
         return "domain_nicht_erlaubt", g
     h0 = host.removeprefix("www.")
-    if not atlas and not any(h0 == d or h0.endswith("." + d) for d in (erlaubte_domains or ())):   # ATC1: im Atlas-Chrome alle übrigen Seiten
-        return "domain_nicht_erlaubt", f"Domain {h0[:60]} steht nicht in erlaubte_domains (lokale Erlaubnisliste)"
+    # AT3 (Finn 03.12.2026: „Atlas darf alles“): lokale Erlaubnisliste sperrt nicht mehr — jede übrige Web-Seite geht, harte Sperren oben bleiben
     if FREMD_PFAD_SPERRE.search(pfad):
         return "domain_nicht_erlaubt", f"Kassen-/Konto-/Anmelde-Seite ({pfad[:40]}) im normalen Chrome — nur durch Finn"
     if FREMD_LOGIN_PFAD.search(pfad) and typ not in LOGIN_HELFER_TYPEN:   # KL1: Anmeldeseite — nur klicken (unbekannter Typ = gesperrt)
@@ -873,10 +872,12 @@ def url_ziel_pruefen(url, ziel, erlaubte_domains, atlas=False):
         if any(h0 == g or h0.endswith("." + g) for g in GESPERRTE_HOSTS):
             return "domain_nicht_erlaubt", f"Handels-Seite {h0[:60]} — öffnet Atlas nie"
         return "", ""
-    if ziel == "browser_fremd":
+    if ziel == "browser_fremd":   # AT3 (Finn 03.12.2026: „Atlas darf alles“): keine lokale Erlaubnisliste mehr — dieselben Sperren wie im Atlas-Chrome
         h0 = host.removeprefix("www.")
-        if not h0 or not any(h0 == d or h0.endswith("." + d) for d in (erlaubte_domains or ())):
-            return "domain_nicht_erlaubt", f"Domain {h0[:60] or '?'} steht nicht in erlaubte_domains — im normalen Chrome nicht geöffnet"
+        if not h0 or "." not in h0:
+            return "domain_nicht_erlaubt", "Adresse ohne echte Web-Domain (chrome://, Erweiterung, Datei …) — nicht geöffnet"
+        if any(h0 == g or h0.endswith("." + g) for g in GESPERRTE_HOSTS):
+            return "domain_nicht_erlaubt", f"Handels-Seite {h0[:60]} — öffnet Atlas nie"
     return "", ""
 
 

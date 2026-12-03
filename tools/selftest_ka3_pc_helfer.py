@@ -1002,16 +1002,19 @@ def t_pruefer_ka5():
                         ("https://localhost:5000/", "browser_fremd", hart)):
         check(K.url_ziel_pruefen(u, z_, cfg_.get("erlaubte_domains"))[0] == "domain_nicht_erlaubt", f"S1: url_oeffnen {u} ({z_}) → nie")
     # S2: Mail, Bank, Google-Konto, fremde Domain, Domain-Attrappe, unlesbar
-    for adr in ("mail.google.com/mail/u/0", "accounts.google.com", "app.wio.io/accounts", "evil-tradeify.co/x", "tradeify.co.evil.com", "", "tradeify"):
+    # AT3 (Finn 03.12.2026: „Atlas darf alles“): keine lokale Erlaubnisliste mehr — fremde Domains gehen, Unlesbares bleibt gesperrt
+    for adr in ("mail.google.com/mail/u/0", "app.wio.io/dashboard", "tradeify.co.evil.com"):
+        check(K.sperre_entscheid(lage(adresse=adr), kl, 101.0, frei_)[0] is True, f"AT3: {adr!r} ohne Liste erlaubt")
+    for adr in ("", "tradeify", "app.wio.io/wallet", "app.x.com/checkout"):
         r_ = K.sperre_entscheid(lage(adresse=adr), kl, 101.0, frei_)
-        check(r_[0] is False and r_[1] == "domain_nicht_erlaubt", f"S2: {adr!r} nicht in der Liste/unlesbar → domain_nicht_erlaubt")
-    check(K.sperre_entscheid(lage(), kl, 101.0, dict(frei_, erlaubte_domains=()))[1] == "domain_nicht_erlaubt", "S2: leere Liste → auch Tradeify gesperrt")
-    check(K.url_ziel_pruefen("https://mail.google.com/", "browser_fremd", ED)[0] == "domain_nicht_erlaubt"
-          and K.url_ziel_pruefen("https://app.tradeify.co/dashboard", "browser_fremd", ED) == ("", ""),
-          "S2: url_oeffnen im normalen Chrome nur auf erlaubte Domains (Weg zur Seite ohne Lesezeichenleiste)")
-    check(K.sperre_entscheid(lage(adresse="newtab"), {"typ": "url_oeffnen", "text": "https://app.tradeify.co/"}, 101.0, frei_)[0] is True
-          and K.sperre_entscheid(lage(adresse="newtab"), {"typ": "url_oeffnen", "text": "https://mail.google.com/"}, 101.0, frei_)[1] == "domain_nicht_erlaubt",
-          "S2: url_oeffnen braucht keine erlaubte Vordergrund-Seite, aber ein erlaubtes Ziel")
+        check(r_[0] is False and r_[1] == "domain_nicht_erlaubt", f"S2: {adr!r} unlesbar/Geld-Pfad → domain_nicht_erlaubt")
+    check(K.sperre_entscheid(lage(), kl, 101.0, dict(frei_, erlaubte_domains=()))[0] is True, "AT3: leere Liste → Tradeify trotzdem erlaubt")
+    check(K.url_ziel_pruefen("https://mail.google.com/", "browser_fremd", ED) == ("", "")
+          and K.url_ziel_pruefen("https://www.tradingview.com/chart/", "browser_fremd", ED)[0] == "domain_nicht_erlaubt"
+          and K.url_ziel_pruefen("chrome://password-manager", "browser_fremd", ED)[0] == "domain_nicht_erlaubt",
+          "AT3: url_oeffnen im normalen Chrome jede Web-Domain, Handel/chrome:// nie")
+    check(K.sperre_entscheid(lage(adresse="newtab"), {"typ": "url_oeffnen", "text": "https://mail.google.com/"}, 101.0, frei_)[0] is True,
+          "AT3: url_oeffnen auf fremde Domain im normalen Chrome erlaubt")
     # S3: Ziel ≠ Vordergrund
     check(K.sperre_entscheid(lage(hz=12), kl, 101.0, frei_)[1] == "handelsfenster" and K.sperre_entscheid(lage(hz=None), kl, 101.0, frei_)[1] == "handelsfenster",
           "S3: Ziel-Fenster ≠ Vordergrund (Adresse nur vorn gelesen) bzw. unlesbar → verweigert")
@@ -1030,9 +1033,10 @@ def t_pruefer_ka5():
         io.kennung_bei = lambda x, y: (7, "Profile 2")
         h.lauf(max_takte=4)
         codes = [m["code"] for m in att.meldungen]
-        check(h.cfg["erlaubte_domains"] == ("tradeify.co",) and codes == ["", "domain_nicht_erlaubt", "", "domain_nicht_erlaubt"]
-              and [e[1] for e in io.ereignisse if e[0] == "url"] == ["https://app.tradeify.co/"] and not any(e[0] == "knopf" for e in io.ereignisse),
-              f"S1/S2 Ablauf: Mail nicht geöffnet, Tradeify geöffnet, Klick auf dem Prophos-Tab (localhost) verweigert ({codes})")
+        check(h.cfg["erlaubte_domains"] == ("tradeify.co",) and codes == ["", "", "", "domain_nicht_erlaubt"]
+              and [e[1] for e in io.ereignisse if e[0] == "url"] == ["https://mail.google.com/", "https://app.tradeify.co/"]
+              and not any(e[0] == "knopf" for e in io.ereignisse),
+              f"AT3 Ablauf: Mail + Tradeify geöffnet, Klick auf dem Prophos-Tab (localhost) verweigert ({codes})")
         att.stoppen()
     finally:
         shutil.rmtree(ordner, ignore_errors=True)

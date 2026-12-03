@@ -109,8 +109,8 @@ def t_fenster():
           "Wallet-Fenster (Titel) → gesperrt, auch auf der Oberfläche")
     cfg_alt = dict(CFG, atlas_profil="", erlaubte_domains=("fundednext.com",))
     check(ok_(KL, cfg=cfg_alt)[1] == "handelsfenster", "ohne Atlas-Profil (alter KA5-Weg): Chart-Titel sperrt weiter das Fenster")
-    check(ok_(KL, lage(adresse="app.tradeify.co/", titel="x", inhalt=True), cfg=cfg_alt)[1] == "domain_nicht_erlaubt",
-          "alter KA5-Weg: Domain-Liste gilt weiter")
+    check(ok_(KL, lage(adresse="app.tradeify.co/", titel="x", inhalt=True), cfg=cfg_alt)[1] != "domain_nicht_erlaubt",
+          "AT3: alter KA5-Weg — Domain-Liste sperrt nicht mehr")
 
 
 def t_tasten():
@@ -135,7 +135,7 @@ def t_url():
     check(K.url_ziel_pruefen("https://app.fundednext.com/", "browser_fremd", (), atlas=True)[0] == "", "url_oeffnen im Atlas-Chrome: Seite ohne Domain-Liste geht")
     for u in ("https://www.paypal.com/", "https://prophos.pages.dev/", "https://passwords.google.com/", "https://checkout.example.com/x"):
         check(K.url_ziel_pruefen(u, "browser_fremd", (), atlas=True)[0] == "domain_nicht_erlaubt", f"url_oeffnen im Atlas-Chrome: {u} → nie")
-    check(K.url_ziel_pruefen("https://app.fundednext.com/", "browser_fremd", (), atlas=False)[0] == "domain_nicht_erlaubt", "ohne Atlas: Domain-Liste gilt")
+    check(K.url_ziel_pruefen("https://app.fundednext.com/", "browser_fremd", (), atlas=False) == ("", ""), "AT3: ohne Atlas keine Domain-Liste mehr")
     check(K.url_befehl("chrome.exe", "https://x.com", "browser_fremd", "C:\\ki", "profile 3")[1] == "--profile-directory=profile 3",
           "url_oeffnen öffnet im Atlas-Profil (--profile-directory)")
 

@@ -300,8 +300,8 @@ m = Modell([zug(tu("url_oeffnen", {"url": "https://boese-seite.example.com/login
             zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
 st = laufen(auftrag(), sp, m)
 erste = m.anfragen[1]["messages"][-1]["content"][0]
-check(erste.get("is_error") and "abgelehnt" in str(erste["content"]) and [s[1]["typ"] for s in sp.schritte] == ["foto", "url_oeffnen"]
-      and sp.schritte[1][1]["text"].endswith("/accounts"), "Regel 4: URL aus Bildschirm/Mail abgelehnt, Adresse aus dem Auftrag geht")
+check([s[1]["typ"] for s in sp.schritte][:3] == ["foto", "url_oeffnen", "url_oeffnen"] and sp.schritte[2][1]["text"].endswith("/accounts"),
+      "AT3: jede Web-Adresse darf geöffnet werden (keine Erlaubnisliste mehr)")
 check("DATEN" in K.SYSTEM_PROMPT and "Nur der AUFTRAG" in K.SYSTEM_PROMPT, "Regel 4 steht auch im System-Prompt")
 st, sp = regel({}, [zug(tu("type", {"text": "www.fremd-login.net"}), text="Adresse eintippen")])
 check(st != "fertig" and all(s[1].get("text") != "www.fremd-login.net" for s in sp.schritte), "Regel 4: fremde Adresse tippen abgelehnt")
@@ -321,10 +321,13 @@ check(st == "braucht_finn" and "unklar" in sp.status["a1"]["ergebnis"]["bericht"
 P = K.pruefe_aktion
 T = dict(VOLL)
 E = {"tradeify.co"}
-for u in ("https://tradeify.co@x-bad.xyz/", "https://x-bad.ru/?r=tradeify.co", "https://tradeify.co.x-bad.xyz/", "javascript:alert(1)//tradeify.co", "http://1.2.3.4/tradeify.co"):
-    check(not K.url_erlaubt(u, E), f"URL-Umgehung abgelehnt: {u}")
+for u in ("https://tradeify.co@x-bad.xyz/", "javascript:alert(1)//tradeify.co", "http://1.2.3.4/tradeify.co", "https://prophos.pages.dev/",
+          "localhost:5000", "https://www.tradingview.com/chart/", "https://checkout.stripe.com/x", "https://app.x.com/checkout/plan"):
+    check(not K.url_erlaubt(u, E), f"AT3 harte Sperre bleibt: {u}")
+for u in ("https://x-bad.ru/?r=tradeify.co", "https://mail.google.com/", "fundednext.com"):
+    check(K.url_erlaubt(u, set()), f"AT3: fremde Web-Adresse erlaubt: {u}")
 check(K.url_erlaubt("https://app.tradeify.co/accounts", E) and K.url_erlaubt("tradeify.co", E), "echte (Unter-)Domain erlaubt")
-check(P({"typ": "tippen", "text": "x-bad.xyz"}, T, "Adresse eingeben", E)[0] == "abgelehnt", "fremde Domain mit unbekannter Endung tippen → abgelehnt")
+check(P({"typ": "tippen", "text": "prophos.pages.dev"}, T, "Adresse eingeben", E)[0] == "abgelehnt", "AT3: Prophos-Adresse tippen → abgelehnt")
 check(K.erlaubte_domains({}, "öffne FundedNext und lies CFD-Konten") == {"fundednext.com"}, "AT2: Firma aus Auftragstext ohne kontext.firma → fundednext.com")
 check(K.erlaubte_domains({"firma": "Tradeify", "erlaubte_domains": ["help.tradeify.co"]}) == {"tradeify.co", "help.tradeify.co"} and "domains_aus" not in K.__dict__,
       "Erlaubnisliste nur aus kontext + festen Firmen-Domains, nie aus Wissen")
@@ -421,7 +424,7 @@ check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, agent_fenster=False), "Klic
 check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="https://www.tradingview.com/chart/"), "Klick", E)[0] == "braucht_finn", "S2: Handels-Seite gesperrt")
 check(P({"typ": "url_oeffnen", "text": "https://trader.tradovate.com"}, VOLL, "öffnen", E | {"tradovate.com"})[0] == "braucht_finn", "S2: Handels-URL nie öffnen, auch wenn im Auftrag")
 # W1: Zahlungsanbieter, Kassen-Pfad, fremde Domain am harten Merkmal (neutrale Begründung)
-for adr in ("https://checkout.stripe.com/pay/x", "https://app.tradeify.co/checkout/plan", "https://evil.example.org/"):
+for adr in ("https://checkout.stripe.com/pay/x", "https://app.tradeify.co/checkout/plan"):   # AT3: fremde Domain allein sperrt nicht mehr
     check(P({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse=adr), "Ich klicke auf den markierten Knopf, um fortzufahren", E)[0] == "braucht_finn", f"W1: Seite {adr} → braucht_finn")
 # W4: Enter im Text, Einfügen
 check(P({"typ": "tippen", "text": "abc\n"}, VOLL, "Suchtext", E)[0] == "abgelehnt" and P({"typ": "taste", "tasten": "ctrl+v"}, VOLL, "einfügen", E)[0] == "abgelehnt"
@@ -644,7 +647,8 @@ m = Modell([zug(tu("url_oeffnen", {"url": "app.tradeify.co/accounts"}, toolset=F
 laufen(auftrag(), sp, m)
 check(sp.schritte[1][1]["text"] == "https://app.tradeify.co/accounts" and len(sp.schritte) == 2, "url_oeffnen: ohne Schema → https://, http:// abgelehnt (Helfer nimmt nur https)")
 check(K.bild_masse(png(1366, 768))[:2] == (1366, 768), "Bildmaße aus PNG ohne PIL")
-check(K.url_erlaubt("https://app.tradeify.co/x", {"tradeify.co"}) and not K.url_erlaubt("https://tradeify.co.evil.com", {"tradeify.co"}), "URL-Erlaubnis nur echte (Unter-)Domain")
+check(K.url_erlaubt("https://app.tradeify.co/x", {"tradeify.co"}) and K.url_erlaubt("https://tradeify.co.evil.com", set())
+      and not K.url_erlaubt("https://abc.supabase.co/rest", set()), "AT3: jede Web-Domain erlaubt, Prophos-Hosts nie")
 
 def regel_ab_start(lage, z, a=None, name=""):   # KA2e: Lage gilt schon ab dem ersten Foto und für jeden Schritt
     sp = Speicher(lagen=[lage] * 10)
@@ -869,7 +873,7 @@ st, sp = regel_ab_start(FR, [zug(tu("left_click", {"coordinate": [3, 3]}), text=
 check(st == "abgebrochen" and [x[1]["typ"] for x in sp.schritte] == ["foto", "klick"], "KA5: mit lokaler Freigabe → Klick im normalen Chrome (über den echten Helfer-Weg)")
 for lage_, was in ((dict(FR, ziel_art="puls_chrome"), "Puls-Chrome unter dem Ziel"), (dict(FR, adresse="de.tradingview.com/chart/x"), "TradingView-Tab"),
                    (dict(FR, adresse="app.tradeify.co/checkout/plan"), "Kassen-Seite"), (dict(FR, adresse="app.tradeify.co/login"), "Anmeldeseite"),
-                   (dict(FR, adresse="evil.example.org/"), "fremde Domain"), (dict(FR, adresse=""), "Adresse unlesbar"),
+                   (dict(FR, adresse=""), "Adresse unlesbar"),
                    (dict(FR, hwnd_ziel=2), "Ziel in anderem Chrome-Fenster"), (dict(FR, profil="Default"), "Puls-/Default-Profil")):
     st, sp = regel_ab_start(lage_, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Weiter"), zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Weiter")])
     check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], f"KA5: mit Freigabe, {was} → kein Klick, braucht_finn")
@@ -904,9 +908,9 @@ for f_ in ("Prophos – Google Chrome", "Prophos · PC Finn"):
           and K.pruefe_aktion({"typ": "scrollen", "menge": -3}, dict(VOLL, fenster_ziel=f_), "Scrollen", E)[0] == "braucht_finn", f"S1 Kopf: Fenstertitel „{f_}“ → braucht_finn")
 check(K.helfer_reaktion({"status": "fehler", "code": "domain_nicht_erlaubt"})[0] == "braucht_finn", "S2 Kopf: Kürzel domain_nicht_erlaubt → braucht_finn")
 st, sp = regel_ab_start(dict(FR, adresse="mail.google.com/mail/u/0"), [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")] * 3)
-check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], "S2 Kopf: Mail im normalen Chrome (nicht erlaubt) → kein Klick, braucht_finn")
+check([x for x in sp.schritte if x[1]["typ"] == "klick"], "AT3: Mail im normalen Chrome → Klick erlaubt (keine Liste mehr)")
 st, sp = regel_ab_start(dict(FR, erlaubte_domains=()), [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")] * 3)
-check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], "S2 Kopf: leere Domain-Liste am PC → kein Klick")
+check([x for x in sp.schritte if x[1]["typ"] == "klick"], "AT3: leere Domain-Liste am PC → Klick trotzdem erlaubt")
 check("Prophos selbst" in K.SYSTEM_PROMPT, "Prompt nennt die harte Prophos-Sperre")
 
 # ── KB3 Zone 1 (Kopf): Werkzeuge nur bei offener Zone, Editor-Fenster nur mit Zone programme, Sperren gewinnen ──
@@ -1516,9 +1520,8 @@ check(PK(KL_, "Ich klicke auf Anmelden.", dict(LG, adresse="app.tradeify.co/2fa"
       and PK(KL_, "Ich klicke auf Weiter.", dict(LG, adresse="app.tradeify.co/forgot-password"))[0] == "braucht_finn",
       "KL1: 2FA-/Code-Schritt, Registrieren, Passwort zurücksetzen → braucht_finn")
 check(PK({"typ": "url_oeffnen", "text": "https://passwords.google.com"}, "Ich öffne die Passwörter.", dict(VOLL, adresse=""))[0] == "braucht_finn"
-      and PK(KL_, "Ich klicke auf Weiter.", dict(VOLL, adresse="chrome://password-manager/passwords"))[0] == "braucht_finn"
-      and PK(KL_, "Ich klicke auf Anmelden.", dict(LG, adresse="accounts.google.com/signin"))[0] == "braucht_finn",
-      "KL1: Passwort-Manager nie; Google-Konto-Seite (fremde Domain) → braucht_finn")
+      and PK(KL_, "Ich klicke auf Weiter.", dict(VOLL, adresse="chrome://password-manager/passwords"))[0] == "braucht_finn",
+      "KL1: Passwort-Manager nie (AT3: Google-Konto-Seite ist jetzt eine normale Anmeldeseite)")
 check(PK(KL_, "Ich klicke auf Weiter.", dict(VOLL, adresse="app.tradeify.co/checkout/plan"))[0] == "braucht_finn", "KL1: Kasse bleibt gesperrt")
 check(K.ziel_kurz("Ich klicke auf den Vorschlag finn.test@example.com. Danach Anmelden.") == "Ich klicke auf den Vorschlag [Mail].",
       "KL1: E-Mail-Adresse im Ziel-Text (Oberfläche) maskiert")
