@@ -25120,7 +25120,12 @@ def atlas_meine():
         seit = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
         z = _sb_all("ki_auftraege", {"select": "id,account_id,user_id,status,kontext,erstellt_at,updated_at,bericht:ergebnis->>bericht,nf:ergebnis->nachfolger",
                                      "user_id": f"eq.{uid}", "account_id": "not.is.null", "erstellt_at": f"gte.{seit}", "order": "erstellt_at.asc"}) or []
-        abl = sb_select("ki_firma_ablauf", {"select": KI_ABLAUF_ANZEIGE, "order": "firma.asc"}) or []
+        # Finn 03.12.2026 („nichts mit Bearbeiten"): die volle Admin-ID pflegt die Abläufe auch hier — nur sie bekommt den Auftragstext und „aendern"
+        try:
+            darf = _admin_voll()[1] is None
+        except Exception:
+            darf = False
+        abl = sb_select("ki_firma_ablauf", {"select": KI_ABLAUF_ANZEIGE + (",schritte" if darf else ""), "order": "firma.asc"}) or []
         ab = {str(r.get("firma") or ""): str(r.get("freigabe") or "") for r in abl}
         try:
             ab["_mails"] = sb_select("ki_mail_urteil", {"select": "account_id,betreff,grund,mail_datum", "user_id": f"eq.{uid}", "freigabe": "eq.true",
@@ -25136,7 +25141,7 @@ def atlas_meine():
                     e["firma"], e["konto"] = str(a.get("firm") or e.get("firma") or ""), str(a.get("name") or e.get("konto") or "")
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
-    return jsonify({"ok": True, "aktionen": akt, "ablaeufe": abl})
+    return jsonify({"ok": True, "aktionen": akt, "ablaeufe": abl, "aendern": darf})
 
 
 def ki_ablauf_aenderung(b):

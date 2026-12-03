@@ -9770,37 +9770,42 @@
      Stationen und Wartezeiten dazwischen. Reine Anzeige aus ki_firma_ablauf. */
   #adm-pane-ki.zeigt-ablauf > :not(.kia-kopf):not(#kia-ablauf){display:none}
   #adm-pane-ki:not(.zeigt-ablauf) > #kia-ablauf{display:none}
-  .kia-ab{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow-card);padding:20px 22px;margin-bottom:16px;min-width:0}
-  .kia-ab-kopf{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-  .kia-ab-kopf h3{margin:0;font-size:17px;font-weight:650}
-  .kia-ab-marke{font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--border);color:var(--sub)}
-  .kia-ab-marke.an{color:var(--good);border-color:var(--good)} .kia-ab-marke.entwurf{color:var(--warn-ink);border-color:var(--warn);background:var(--warn-bg)}
-  .kia-ab-ziel{margin:8px 0 18px;font-size:13.5px;color:var(--ink-2);max-width:860px} .kia-ab-ziel b{color:var(--ink);font-weight:600}
-  .kia-ab-strahl{display:flex;align-items:stretch;overflow-x:auto;padding-bottom:6px}
-  .kia-ab-s{position:relative;flex:1 1 0;min-width:150px;padding:22px 14px 0 0}
-  .kia-ab-s::before{content:'';position:absolute;left:0;right:0;top:7px;height:2px;background:var(--border)}
-  .kia-ab-s:last-child::before{right:auto;width:14px}
-  .kia-ab-s::after{content:'';position:absolute;left:0;top:1px;width:14px;height:14px;border-radius:50%;background:var(--sub);box-shadow:0 0 0 3px var(--surface)}
-  .kia-ab-s.atlas::after{background:var(--violet)} .kia-ab-s.ende::after{background:var(--good)}
-  .kia-ab-s.firma::after{background:var(--surface);border:2px solid var(--warn);box-sizing:border-box}
-  .kia-ab-s .nr{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
-  .kia-ab-s .t{font-size:14px;font-weight:600;margin:2px 0 3px;line-height:1.25}
-  .kia-ab-s .u{font-size:12.5px;color:var(--ink-2);line-height:1.4}
-  /* Hinweise statt Schritt-Liste (Finn 03.12.2026: kein Skript — Atlas bekommt Ziel + Hinweise und findet den Weg selbst) */
-  .kia-ab-s .hw{margin-top:10px;font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
-  .kia-ab-s ul{margin:4px 0 0;padding-left:16px;font-size:12.5px;color:var(--ink-2);line-height:1.5}
-  .kia-ab-w{position:relative;flex:0 0 auto;min-width:0;padding:0 8px;display:flex;align-items:flex-start;justify-content:center}
-  .kia-ab-w::before{content:'';position:absolute;left:0;right:0;top:7px;border-top:2px dashed var(--border)}
-  .kia-ab-w span{position:relative;margin-top:-4px;padding:3px 10px;border-radius:999px;background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn);font-size:11.5px;font-weight:600;max-width:150px;white-space:normal;text-align:center;line-height:1.3}
+  /* ATLAS-ABLÄUFE ALS EINSTELLUNGEN (Finn 03.12.2026: „komplett hässlich, man erkennt gar nichts, nichts mit Bearbeiten, hat nichts mit den Settings
+     zu tun" → Aufbau wie Einstellungen Challenge-Planer: eine Gruppe, drei Karten — Firmen | Ablauf | Werte. Klassen .ats-*, JS window._atlasAblauf). */
+  .ats{background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow-card);padding:16px 18px;min-width:0}
+  .ats-kopf{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .ats-kopf .t{font-size:18px;font-weight:600;letter-spacing:-.01em} .ats-kopf .s{font-size:12px;color:var(--sub)} .ats-kopf .kurz{margin-left:auto;font-size:12px;color:var(--sub)}
+  .ats-grid{display:grid;grid-template-columns:minmax(0,.75fr) minmax(0,1.15fr) minmax(0,1.2fr);gap:14px;align-items:stretch}
+  @media (max-width:1180px){ .ats-grid{grid-template-columns:minmax(0,1fr)} }
+  .ats-karte{background:var(--surface-tint);border-radius:14px;padding:16px 18px;min-width:0;display:flex;flex-direction:column}
+  .ats-karte h4{font-size:14.5px;font-weight:600;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;line-height:1.3}
+  .ats-karte h4 .h4sub{display:block;font-size:11.5px;font-weight:400;color:var(--sub);margin-top:2px}
+  .ats-karte h4 .k4{display:inline-flex;align-items:center;gap:8px;flex:none} .ats-msg{font-size:12px;font-weight:400;color:var(--sub)} .ats-msg.ok{color:var(--good)} .ats-msg.fehler{color:var(--danger)}
+  .ats-firma{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;margin-bottom:4px;border:1px solid transparent;border-radius:10px;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+  .ats-firma:hover{background:var(--surface)} .ats-firma.on{background:var(--surface);border-color:var(--violet)}
+  .ats-firma b{flex:1;min-width:0;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ats-pille{flex:none;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--sub) 14%,transparent);color:var(--sub);white-space:nowrap}
+  .ats-pille.an{background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good)} .ats-pille.entwurf{background:var(--warn-bg);color:var(--warn-ink)}
+  .ats-fuss{margin-top:auto;padding-top:10px;font-size:11.5px;color:var(--sub);line-height:1.45}
+  .ats-ziel{font-size:13px;color:var(--ink-2);line-height:1.45;margin-bottom:16px} .ats-ziel b{display:block;font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--sub);margin-bottom:3px}
+  .ats-s{display:flex;align-items:flex-start;gap:12px}
+  .ats-s .p{flex:0 0 24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;background:var(--sub)}
+  .ats-s.atlas .p{background:var(--violet)} .ats-s.ende .p{background:var(--good)} .ats-s.firma .p{background:var(--warn)}
+  .ats-s .x{flex:1;min-width:0;padding-top:2px} .ats-s .x b{display:block;font-size:13.5px;font-weight:600;line-height:1.3} .ats-s .x small{display:block;font-size:12px;color:var(--sub);line-height:1.4;margin-top:1px}
+  .ats-s em{flex:none;font-style:normal;font-size:11px;color:var(--sub);padding-top:4px;white-space:nowrap}
+  .ats-w{margin:4px 0 4px 11px;padding:7px 0 7px 23px;border-left:2px dashed var(--border)}
+  .ats-w span{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--warn-bg);color:var(--warn-ink);font-size:11.5px;font-weight:600;line-height:1.35}
+  .ats-schalter{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 0 12px;font-size:13px;cursor:pointer} .ats-schalter small{display:block;font-size:11.5px;color:var(--sub);margin-top:1px}
+  .ats-schalter input{flex:none;width:17px;height:17px;accent-color:var(--violet)}
+  .ats-felder{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-bottom:12px} .ats-felder:last-child{margin-bottom:0}
+  .ats-feld{min-width:0} .ats-feld.breit{grid-column:1 / -1}
+  .ats-feld label{display:block;font-size:11.5px;color:var(--sub);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ats-feld .kia-input{width:100%;box-sizing:border-box;height:32px;padding:0 9px;font-size:13px}
+  .ats-feld textarea.kia-input{height:auto;min-height:92px;padding:8px 9px;resize:vertical;font-family:inherit;line-height:1.45}
+  .ats-wert{font-size:13px;min-height:32px;display:flex;align-items:center;color:var(--ink)}
+  .ats-abschnitt{font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--sub);margin:2px 0 8px;padding-top:12px;border-top:1px solid var(--border)}
+  .ats-hinw{margin:0 0 12px;padding-left:16px;font-size:12.5px;color:var(--ink-2);line-height:1.55}
   .kia-ab-leer{color:var(--sub);font-size:13px;padding:20px 0}
-  .kia-ab-kopf .kia-btn{margin-left:auto}
-  .kia-ab-form{margin-top:18px;padding-top:16px;border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 14px}
-  .kia-ab-form label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--sub);min-width:0}
-  .kia-ab-form label.breit{grid-column:1 / -1} .kia-ab-form label.halb{grid-column:span 2}
-  .kia-ab-form label.haken{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--ink);grid-column:1 / -1}
-  .kia-ab-form textarea.kia-input{min-height:84px;resize:vertical;font-family:inherit;line-height:1.45}
-  .kia-ab-form .fuss{grid-column:1 / -1;display:flex;align-items:center;gap:10px} .kia-ab-msg{font-size:12.5px;color:var(--sub)}
-  @media (max-width:760px){ .kia-ab-form{grid-template-columns:minmax(0,1fr)} .kia-ab-form label.halb{grid-column:auto} }
   /* VERLAUF-POP-UP (Finn 03.12.2026: „Ich will nicht nur so einen hässlichen Text haben. Wenn ich draufdrücke, ein schönes kleines Pop-up, wo ich den
      kompletten Verlauf sehe, mit dem Diagramm") — Stufen als senkrechter Verlauf: erledigt grün mit Haken + Zeit, aktuell gelb pulsierend, offen grau.
      Die langen Berichte der einzelnen Läufe liegen zugeklappt darunter. Eigenes Modal (#atv-modal), eigene Verdrahtung. */
@@ -9828,13 +9833,36 @@
   .atv-lauf .k{display:flex;gap:8px;align-items:baseline;margin-bottom:3px} .atv-lauf .k b{font-weight:600} .atv-lauf .k span{color:var(--sub);font-size:11.5px;margin-left:auto;white-space:nowrap}
   .atv-lauf .t{color:var(--ink-2);overflow-wrap:anywhere}
   /* NAVIGATIONSPUNKT ATLAS (Finn 03.12.2026: „Jede eigene ID soll ihren eigenen Navigationsbereich Atlas haben, wo nur ihre eigenen Aktionen drin sind") */
-  .atl-titel{font-size:14px;font-weight:650;margin:22px 0 12px} .atl-titel:first-child{margin-top:0}
+  .atl-titel{font-size:14px;font-weight:650;margin:26px 0 12px} .atl-titel:first-child{margin-top:0}
   .atl-leer{background:var(--surface);border:1px dashed var(--border);border-radius:var(--r-lg);padding:22px;color:var(--sub);font-size:13.5px}
-  #atl-aktionen .kia-id{max-width:980px;margin-bottom:12px}
-  @media (max-width:760px){
-    .kia-ab-strahl{flex-direction:column;overflow:visible}
-    .kia-ab-s{padding:0 0 16px 26px;min-width:0} .kia-ab-s::before{left:6px;right:auto;top:0;bottom:0;width:2px;height:auto} .kia-ab-s:last-child::before{width:2px;height:14px;bottom:auto}
-    .kia-ab-w{justify-content:flex-start;padding:0 0 16px 26px} .kia-ab-w::before{left:6px;right:auto;top:0;bottom:0;border-top:0;border-left:2px dashed var(--border)} .kia-ab-w span{margin-top:0}
+  /* MEINE AKTIONEN (Finn 03.12.2026: „Welche sind ongoing, bei welchen warte ich auf einen Trigger, welche wurden erledigt? Keine cleanen Spalten,
+     nichts" → vier Zähler als Filter + eine Tabelle mit festen Spalten, nach Stand gruppiert). */
+  .atl-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+  .atl-kpi{display:flex;flex-direction:column;gap:3px;padding:14px 16px;border:1px solid var(--border);border-radius:14px;background:var(--surface);box-shadow:var(--shadow-card);font:inherit;color:inherit;text-align:left;cursor:pointer;min-width:0}
+  .atl-kpi:hover{border-color:color-mix(in srgb,var(--violet) 50%,var(--border))} .atl-kpi.on{border-color:var(--violet);box-shadow:0 0 0 1px var(--violet)}
+  .atl-kpi .n{font-size:24px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums} .atl-kpi.null .n{color:var(--sub)}
+  .atl-kpi .l{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .atl-kpi .l::before, .atl-gr::before{content:'';flex:0 0 8px;width:8px;height:8px;border-radius:50%;background:var(--sub)}
+  .atl-kpi.lauf .l::before, .atl-gr.lauf::before{background:var(--violet)} .atl-kpi.wartet .l::before, .atl-gr.wartet::before{background:var(--warn)}
+  .atl-kpi.rot .l::before, .atl-gr.rot::before{background:var(--danger)} .atl-kpi.ok .l::before, .atl-gr.ok::before{background:var(--good)}
+  .atl-tab{border:1px solid var(--border);border-radius:16px;background:var(--surface);box-shadow:var(--shadow-card);overflow:hidden}
+  .atl-z{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,.9fr) minmax(0,1.3fr) 112px minmax(0,1fr) 128px 132px;gap:16px;align-items:center;width:100%;padding:11px 18px;border:0;border-top:1px solid var(--border);background:none;font:inherit;font-size:13px;color:inherit;text-align:left;box-sizing:border-box}
+  button.atl-z{cursor:pointer} button.atl-z:hover{background:var(--surface-tint)}
+  .atl-z > *{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .atl-z.kopf{border-top:0;padding-top:10px;padding-bottom:10px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--sub)}
+  .atl-z .c-konto{font-weight:600} .atl-z .c-firma, .atl-z .c-zeit, .atl-z .c-auf{color:var(--ink-2)} .atl-z .c-zeit{font-variant-numeric:tabular-nums;text-align:right}
+  .atl-z.kopf .c-zeit{text-align:right}
+  .atl-gr{display:flex;align-items:center;gap:8px;padding:8px 18px;border-top:1px solid var(--border);background:var(--surface-tint);font-size:12px;font-weight:600;color:var(--ink-2)}
+  .atl-gr span{font-weight:400;color:var(--sub)}
+  .atl-st{display:inline-block;font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:color-mix(in srgb,var(--sub) 14%,transparent);color:var(--sub)}
+  .atl-st.lauf{background:color-mix(in srgb,var(--violet) 18%,transparent);color:color-mix(in srgb,var(--violet) 65%,var(--ink))} .atl-st.wartet{background:var(--warn-bg);color:var(--warn-ink)}
+  .atl-st.rot{background:color-mix(in srgb,var(--danger) 14%,transparent);color:var(--danger)} .atl-st.ok{background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good)}
+  .atl-fs{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+  .atl-fs i{flex:1;height:6px;border-radius:999px;background:var(--surface-tint);overflow:hidden} .atl-fs i b{display:block;height:100%;border-radius:999px;background:var(--good)}
+  @media (max-width:980px){
+    .atl-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .atl-z{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px} .atl-z.kopf, .atl-z .c-firma, .atl-z .c-fs, .atl-z .c-zeit{display:none}
+    .atl-z .c-akt, .atl-z .c-auf{grid-column:1 / -1;font-size:12px;color:var(--sub)} .atl-z .c-st{grid-row:1;grid-column:2}
   }
   .kia-pcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
   .kia-pc{border:1px solid var(--border);border-radius:var(--r-md);padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--surface);box-shadow:var(--shadow-card);min-width:0}
@@ -13843,7 +13871,7 @@
       </div>
       <div class="atl-titel">Meine Aktionen</div>
       <div id="atl-aktionen"><div class="atl-leer">lädt …</div></div>
-      <div class="atl-titel">So läuft es ab</div>
+      <div class="atl-titel">So arbeitet Atlas je Firma</div>
       <div id="atl-ablaeufe"></div>
     </section>
 
@@ -92429,28 +92457,10 @@
      * Nachfolger in Prophos. Die Stationen nach der ersten Atlas-Aktion folgen der Kette im Backend (ki_nachlauf_rechnen): freigabe 'mail' mit
      * mail_hinweis = KI-Mail-Leser + 1–6 h, sonst sofort Nummer lesen. Reine Anzeige, ändert nichts. */
     function zeichneAblauf(){
-      const ziel = el('kia-ablauf'); if(!ziel || typeof window._atlasAblaufHtml !== 'function') return
-      if(k.abEdit && ziel.querySelector('[data-kia-ab-form]')) return   // offenes Formular nie unter den Fingern neu zeichnen (der Takt ruft alle paar Sekunden)
-      ziel.innerHTML = window._atlasAblaufHtml((k.wissen && k.wissen.ablaeufe) || [], { aendern: schreibbar(), edit: k.abEdit || '' })
+      const ziel = el('kia-ablauf'); if(!ziel || typeof window._atlasAblauf !== 'function') return
+      // Finn 03.12.2026: derselbe Einstellungs-Kasten wie im Navigationspunkt (Felder direkt, „Speichern" in der Karte); POST /admin/ki/ablauf (Server: nur _admin_voll)
+      window._atlasAblauf(ziel, { zeilen: (k.wissen && k.wissen.ablaeufe) || [], aendern: schreibbar(), speichern: async body => (await tuer('POST', '/admin/ki/ablauf', body)).ablauf })
     }
-    // Abläufe pflegen (Finn 03.12.2026: „von der Admin-ID managen") — eigene Verdrahtung am Abläufe-Teil, POST /admin/ki/ablauf (Server: nur _admin_voll)
-    el('kia-ablauf')?.addEventListener('click', async ev => {
-      const e = ev.target.closest('[data-kia-ab-edit]'), x = ev.target.closest('[data-kia-ab-abbruch]'), sp = ev.target.closest('[data-kia-ab-speichern]')
-      if(e){ k.abEdit = e.getAttribute('data-kia-ab-edit'); el('kia-ablauf').innerHTML = ''; zeichneAblauf(); return }
-      if(x){ k.abEdit = ''; el('kia-ablauf').innerHTML = ''; zeichneAblauf(); return }
-      if(!sp) return
-      const f = sp.closest('[data-kia-ab-form]'), msg = f.querySelector('.kia-ab-msg'), [firma, ereignis] = f.getAttribute('data-kia-ab-form').split('|')
-      const v = n => f.querySelector(`[name="${n}"]`)
-      const body = { firma, ereignis, aktiv: v('aktiv').checked, min_minuten: v('min_minuten').value, max_minuten: v('max_minuten').value, warte_text: v('warte_text').value,
-        ziel: v('ziel').value, lesezeichen: v('lesezeichen').value, schritte: v('schritte').value, schritte_kurz: v('schritte_kurz').value.split('\n').map(t => t.trim()).filter(Boolean) }
-      sp.disabled = true; msg.textContent = 'speichert …'
-      try{
-        const r = await tuer('POST', '/admin/ki/ablauf', body)
-        const l = (k.wissen && k.wissen.ablaeufe) || [], i = l.findIndex(z => z.firma === firma && (z.ereignis || 'bestanden') === ereignis)
-        if(i >= 0 && r.ablauf) l[i] = r.ablauf
-        k.abEdit = ''; el('kia-ablauf').innerHTML = ''; zeichneAblauf()
-      }catch(err){ sp.disabled = false; msg.textContent = 'Nicht gespeichert: ' + ((err && err.message) || err) }
-    })
     el('kia-teil')?.addEventListener('click', ev => { const b = ev.target.closest('[data-kia-teil]'); if(!b) return
       const ab = b.getAttribute('data-kia-teil') === 'ablauf'
       el('adm-pane-ki').classList.toggle('zeigt-ablauf', ab)
@@ -92938,50 +92948,97 @@
 
   /* ATLAS JE ID + GEMEINSAME ABLAUF-KARTE (Finn 03.12.2026: „Jede eigene ID soll ihren eigenen Navigationsbereich Atlas haben, wo nur ihre eigenen
    * Aktionen drin sind … Ich will es auch von jeder ID einsehen können. Nur wenn ich Sachen ändern will, geht's nur von der Admin-ID.")
-   * (1) window._atlasAblaufHtml(zeilen, {aendern, edit}) — die Ablauf-Karte je Firma (Ziel + Zeitstrahl aus Stationen und Wartezeiten), benutzt vom
-   *     Admin → Atlas → Abläufe (dort mit „Bearbeiten" + Formular) und hier vom Navigationspunkt (nur ansehen). Die Stationen folgen der Kette im
-   *     Backend (ki_nachlauf_rechnen): start 'mail' = die Firma stößt selbst an und die KI erkennt die Mail; freigabe 'mail' = nach Atlas prüft die Firma.
-   * (2) Navigationspunkt „Atlas": GET /atlas/meine (der Server gibt nur die Aufträge des Logins) — je Konto eine Zeile mit Stand, Klick = Zeitstrahl.
+   * (1) window._atlasAblauf(box, {zeilen, aendern, speichern}) — die Abläufe als Einstellungs-Kasten (Firmen | Ablauf | Werte), benutzt vom
+   *     Admin → Atlas → Abläufe und vom Navigationspunkt; Felder nur für die Admin-ID, sonst Werte zum Ansehen.
+   * (2) Navigationspunkt „Atlas": GET /atlas/meine (der Server gibt nur die Aufträge des Logins) — Zähler + Tabelle nach Stand, Klick = Verlauf-Pop-up.
    * Reine Anzeige, eigene Verdrahtung (#atl-aktionen), lädt bei jedem Öffnen, kein Takt. */
   ;(() => {
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
     const dauer = m => m >= 60 ? (Math.round(m / 6) / 10 + ' h').replace('.', ',') : m + ' min'
     const zeit = at => { const t = at ? new Date(at) : null; return t && !isNaN(t) ? t.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }) + ' Dubai' : 'jetzt' }
-    window._atlasAblaufHtml = (zeilen, opt) => {
-      opt = opt || {}
-      const st = (art, t, u, liste) => ({ art, t, u, liste }), w = t => ({ w: t })
-      return (zeilen || []).length ? zeilen.map(r => {
-        const er = r.ereignis || 'bestanden', key = r.firma + '|' + er
-        const mail = r.freigabe === 'mail', ki = mail && !!r.mail_hinweis, lz = r.lesezeichen ? `Lesezeichen „${r.lesezeichen}“` : 'Lesezeichen der Firma'
-        const spanne = r.warte_text || `${dauer(+r.min_minuten || 0)} – ${dauer(+r.max_minuten || 0)}, gewürfelt`
-        const hinw = Array.isArray(r.schritte_kurz) ? r.schritte_kurz : []
-        const weg = `Plus → ${lz}, falls nötig anmelden. Atlas kennt nur das Ziel und die Hinweise — den Weg findet er selbst, auch wenn die Seite sich ändert.`
-        const p = [st('', 'Konto besteht', 'Radar → Bestanden → Review')]
-        if(r.start === 'mail') p.push(w('die Firma meldet sich'), st('firma', 'Mail von ' + r.firma, 'Eine KI liest das Postfach der ID und ordnet die Mail dem Konto zu.'), w(spanne), st('atlas', 'Atlas bei ' + r.firma, weg, hinw))
-        else {
-          p.push(w(spanne), st('atlas', 'Atlas bei ' + r.firma, weg, hinw))
-          if(mail) p.push(w('etwa 1 Tag'), st('firma', r.firma + ' prüft', ki ? 'Im Radar: „Pending · wartet auf E-Mail“. Eine KI liest das Postfach der ID und ordnet die Freigabe-Mail dem Konto zu.' : 'Im Radar: wartet auf die E-Mail der Firma.'),
-            w(ki ? '1–6 h nach der Mail, gewürfelt' : 'nach der Mail'), st('atlas', 'Atlas liest das neue Konto', ki ? 'Geht bei der Firma rein, aktiviert falls nötig und meldet die volle neue Kontonummer.' : 'Liest die volle neue Kontonummer ab (bis zu 6 Versuche).'))
-          else p.push(w('1–3 min'), st('atlas', 'Atlas liest die neue Kontonummer', 'Steht sie schon beim Hochstufen da, entfällt dieser Schritt. Sonst bis zu 6 Versuche mit wachsendem Abstand.'))
-        }
-        p.push(w('sofort'), st('ende', 'Nachfolger in Prophos', 'Neues Konto angelegt (Name nach Regel, Limits vom Vorgänger), Vorgänger im Archiv verknüpft.'))
-        let nr = 0
-        const form = opt.aendern && opt.edit === key ? `<div class="kia-ab-form" data-kia-ab-form="${esc(key)}">
-            <label class="haken"><input type="checkbox" name="aktiv"${r.aktiv ? ' checked' : ''}> Läuft automatisch — Atlas startet diesen Ablauf von selbst, sobald ein Konto besteht</label>
-            <label>Warten von (Minuten)<input class="kia-input" name="min_minuten" type="number" min="0" max="20160" value="${esc(r.min_minuten ?? 0)}"></label>
-            <label>Warten bis (Minuten)<input class="kia-input" name="max_minuten" type="number" min="0" max="20160" value="${esc(r.max_minuten ?? 0)}"></label>
-            <label class="halb">Wartezeit in Worten (leer = aus den Minuten)<input class="kia-input" name="warte_text" value="${esc(r.warte_text || '')}"></label>
-            <label class="halb">Ziel<input class="kia-input" name="ziel" value="${esc(r.ziel || '')}"></label>
-            <label class="halb">Lesezeichen im Atlas-Chrome<input class="kia-input" name="lesezeichen" value="${esc(r.lesezeichen || '')}"></label>
-            <label class="breit">Hinweise für die Anzeige (eine Zeile je Hinweis)<textarea class="kia-input" name="schritte_kurz">${esc(hinw.join('\n'))}</textarea></label>
-            <label class="breit">Auftrag an Atlas — Ziel und Hinweise, kein Skript (das liest Atlas wirklich)<textarea class="kia-input" name="schritte" style="min-height:150px">${esc(r.schritte || '')}</textarea></label>
-            <div class="fuss"><button type="button" class="kia-btn kia-btn-p" data-kia-ab-speichern>Speichern</button><button type="button" class="kia-btn kia-btn-g" data-kia-ab-abbruch>Abbrechen</button><span class="kia-ab-msg"></span></div>
-          </div>` : ''
-        return `<div class="kia-ab"><div class="kia-ab-kopf"><h3>${esc(r.firma)}</h3><span class="kia-ab-marke ${r.aktiv ? 'an' : 'entwurf'}">${r.aktiv ? 'läuft automatisch' : 'Entwurf · startet noch nicht von selbst'}</span><span class="kia-ab-marke">Auslöser: ${r.start === 'mail' ? 'Mail der Firma' : 'Konto bestanden'}</span>${opt.aendern && opt.edit !== key ? `<button type="button" class="kia-btn kia-btn-g kia-btn-s" data-kia-ab-edit="${esc(key)}">Bearbeiten</button>` : ''}</div>
-          <div class="kia-ab-ziel"><b>Ziel:</b> ${esc(r.ziel || 'Das bestandene Konto ist hochgestuft und steht als Nachfolger in Prophos.')}</div>
-          <div class="kia-ab-strahl">${p.map(x => x.w ? `<div class="kia-ab-w"><span>${esc(x.w)}</span></div>`
-            : `<div class="kia-ab-s ${x.art}"><div class="nr">Schritt ${++nr}</div><div class="t">${esc(x.t)}</div><div class="u">${esc(x.u)}</div>${x.liste && x.liste.length ? `<div class="hw">Hinweise</div><ul>${x.liste.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</div>${form}</div>` }).join('')
-        : '<div class="kia-ab-leer">Noch kein Ablauf hinterlegt.</div>'
+    /* ABLÄUFE ALS EINSTELLUNGEN (Finn 03.12.2026: „komplett hässlich … nichts mit Bearbeiten, hat nichts mit den Settings zu tun") — Aufbau wie
+     * Einstellungen Challenge-Planer: links die Firmen, Mitte der Ablauf als senkrechter Strahl (Station → Wartezeit → Station), rechts die Werte.
+     * Die Admin-ID tippt direkt in die Felder und speichert; alle anderen sehen dieselben Karten als Werte („nur ansehen").
+     * window._atlasAblauf(box, {zeilen, aendern, speichern(body) → neue Zeile}, zwang) — gewählte Firma + Meldung hängen am Kasten, Verdrahtung je Kasten
+     * einmal. Offene Eingaben werden nie unter den Fingern neu gezeichnet (der Admin-Takt ruft alle paar Sekunden). Die Stationen folgen der Kette im
+     * Backend (ki_nachlauf_rechnen): start 'mail' = die Firma stößt an; freigabe 'mail' = nach Atlas prüft die Firma, eine KI ordnet die Mail zu. */
+    const abKey = r => r.firma + '|' + (r.ereignis || 'bestanden')
+    const abWert = e => e.type === 'checkbox' ? (e.checked ? '1' : '0') : e.value
+    const abOffen = box => [...box.querySelectorAll('[data-ab-alt]')].some(e => abWert(e) !== e.dataset.abAlt) || (box.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))
+    const abSpanne = r => r.warte_text || `${dauer(+r.min_minuten || 0)} – ${dauer(+r.max_minuten || 0)}, gewürfelt`
+    function abStationen(r){
+      const st = (art, t, u) => ({ art, t, u }), w = t => ({ w: t }), mail = r.freigabe === 'mail', ki = mail && !!r.mail_hinweis
+      const bei = st('atlas', 'Atlas bei ' + r.firma, `Öffnet ${r.lesezeichen ? '„' + r.lesezeichen + '“' : 'das Lesezeichen der Firma'} und erledigt das Ziel — den Weg findet er selbst.`)
+      const p = [st('', 'Konto besteht', 'Radar → Bestanden → Review')]
+      if(r.start === 'mail') p.push(w('bis die Firma sich meldet'), st('firma', 'Mail von ' + r.firma, 'Eine KI liest das Postfach der ID und ordnet die Mail dem Konto zu.'), w(abSpanne(r)), bei)
+      else {
+        p.push(w(abSpanne(r)), bei)
+        if(mail) p.push(w('etwa 1 Tag'), st('firma', r.firma + ' prüft', ki ? 'Eine KI liest das Postfach der ID und ordnet die Freigabe-Mail dem Konto zu.' : 'Wartet auf die E-Mail der Firma.'),
+          w(ki ? '1–6 h nach der Mail, gewürfelt' : 'nach der Mail'), st('atlas', 'Atlas liest das neue Konto', 'Aktiviert falls nötig und meldet die volle neue Kontonummer.'))
+        else p.push(w('1–3 min'), st('atlas', 'Atlas liest die neue Kontonummer', 'Entfällt, wenn sie schon beim Hochstufen dasteht.'))
+      }
+      p.push(w('sofort'), st('ende', 'Nachfolger in Prophos', 'Neues Konto angelegt, Vorgänger im Archiv verknüpft.'))
+      return p
+    }
+    function abHtml(zeilen, zs, aendern){
+      if(!(zeilen || []).length) return '<div class="kia-ab-leer">Noch kein Ablauf hinterlegt.</div>'
+      const r = zeilen.find(x => abKey(x) === zs.wahl) || zeilen[0]; zs.wahl = abKey(r)
+      const hinw = Array.isArray(r.schritte_kurz) ? r.schritte_kurz : [], an = zeilen.filter(x => x.aktiv).length
+      const wer = { '': 'Auslöser', atlas: 'Atlas', firma: 'Firma', ende: 'Prophos' }
+      const alt = v => ` data-ab-alt="${esc(v)}"`
+      const feld = (label, inhalt, kl) => `<div class="ats-feld${kl ? ' ' + kl : ''}"><label>${label}</label>${inhalt}</div>`
+      const ein = (name, v, zahl) => `<input class="kia-input" name="${name}"${zahl ? ' type="number" min="0" max="20160"' : ''} value="${esc(v)}"${alt(v)}>`
+      const txt = (name, v, h) => `<textarea class="kia-input" name="${name}"${h ? ` style="min-height:${h}px"` : ''}${alt(v)}>${esc(v)}</textarea>`
+      const wert = v => `<div class="ats-wert">${esc(v === '' || v == null ? '—' : v)}</div>`
+      const ausl = r.start === 'mail' ? 'Mail der Firma' : 'Konto bestanden'
+      let nr = 0
+      const werte = aendern
+        ? `<label class="ats-schalter"><span>Läuft automatisch<small>Atlas startet von selbst, sobald ein Konto besteht</small></span><input type="checkbox" name="aktiv"${r.aktiv ? ' checked' : ''}${alt(r.aktiv ? '1' : '0')}></label>
+           <div class="ats-felder">${feld('Warten von (Minuten)', ein('min_minuten', String(r.min_minuten ?? 0), true))}${feld('Warten bis (Minuten)', ein('max_minuten', String(r.max_minuten ?? 0), true))}
+             ${feld('Wartezeit in Worten <small>(leer = aus den Minuten)</small>', ein('warte_text', r.warte_text || ''), 'breit')}
+             ${feld('Auslöser', wert(ausl))}${feld('Lesezeichen im Atlas-Chrome', ein('lesezeichen', r.lesezeichen || ''))}</div>
+           <div class="ats-abschnitt">Ziel &amp; Hinweise</div>
+           <div class="ats-felder">${feld('Ziel', txt('ziel', r.ziel || '', 62), 'breit')}${feld('Hinweise (eine Zeile je Hinweis)', txt('schritte_kurz', hinw.join('\n')), 'breit')}
+             ${typeof r.schritte === 'string' ? feld('Auftrag an Atlas — Ziel und Hinweise, kein Skript', txt('schritte', r.schritte, 150), 'breit') : ''}</div>`
+        : `<div class="ats-felder">${feld('Startet', wert(r.aktiv ? 'automatisch' : 'noch nicht von selbst'))}${feld('Auslöser', wert(ausl))}
+             ${feld('Wartezeit vor Atlas', wert(abSpanne(r)))}${feld('Lesezeichen', wert(r.lesezeichen || ''))}</div>
+           <div class="ats-abschnitt">Hinweise für Atlas</div>
+           ${hinw.length ? `<ul class="ats-hinw">${hinw.map(h => `<li>${esc(h)}</li>`).join('')}</ul>` : '<div class="ats-fuss" style="margin:0;padding:0">keine</div>'}`
+      return `<div class="ats" data-ab-form="${esc(zs.wahl)}"><div class="ats-kopf"><span class="t">Einstellungen</span><span class="s">· Atlas-Abläufe${aendern ? '' : ' · nur ansehen'}</span><span class="kurz">${zeilen.length} ${zeilen.length === 1 ? 'Firma' : 'Firmen'} · ${an} automatisch</span></div>
+        <div class="ats-grid">
+          <div class="ats-karte"><h4><span>Firmen<span class="h4sub">Ablauf je Prop-Firma</span></span></h4>
+            ${zeilen.map(x => `<button type="button" class="ats-firma${abKey(x) === zs.wahl ? ' on' : ''}" data-ab-wahl="${esc(abKey(x))}"><b>${esc(x.firma)}</b><span class="ats-pille ${x.aktiv ? 'an' : 'entwurf'}">${x.aktiv ? 'automatisch' : 'Entwurf'}</span></button>`).join('')}
+            <div class="ats-fuss">${aendern ? 'Atlas bekommt je Firma nur Ziel und Hinweise — kein Skript.' : 'Ändern kann nur die Admin-ID.'}</div></div>
+          <div class="ats-karte"><h4><span>Ablauf · ${esc(r.firma)}<span class="h4sub">von „bestanden“ bis zum Nachfolger</span></span></h4>
+            <div class="ats-ziel"><b>Ziel</b>${esc(r.ziel || 'Das bestandene Konto ist hochgestuft und steht als Nachfolger in Prophos.')}</div>
+            ${abStationen(r).map(x => x.w ? `<div class="ats-w"><span>${esc(x.w)}</span></div>` : `<div class="ats-s ${x.art}"><div class="p">${++nr}</div><div class="x"><b>${esc(x.t)}</b><small>${esc(x.u)}</small></div><em>${wer[x.art] || ''}</em></div>`).join('')}</div>
+          <div class="ats-karte"><h4><span>Werte · ${esc(r.firma)}<span class="h4sub">Start, Wartezeit, Ziel, Hinweise</span></span>${aendern ? `<span class="k4"><span class="ats-msg ${zs.msgArt || ''}">${esc(zs.msg || '')}</span><button type="button" class="kia-btn kia-btn-p kia-btn-s" data-ab-speichern>Speichern</button></span>` : ''}</h4>
+            ${werte}</div>
+        </div></div>`
+    }
+    window._atlasAblauf = (box, opt, zwang) => {
+      if(!box) return
+      const zs = box._ab || (box._ab = { wahl: '', msg: '', msgArt: '' })
+      zs.opt = opt || zs.opt || {}
+      if(!zs.verdrahtet){ zs.verdrahtet = true
+        box.addEventListener('click', async ev => {
+          const wl = ev.target.closest('[data-ab-wahl]'), sp = ev.target.closest('[data-ab-speichern]'), o = zs.opt
+          if(wl){ zs.wahl = wl.getAttribute('data-ab-wahl'); zs.msg = ''; window._atlasAblauf(box, o, true); return }
+          if(!sp || !o.aendern || typeof o.speichern !== 'function') return
+          const f = sp.closest('[data-ab-form]'), msg = f.querySelector('.ats-msg'), [firma, ereignis] = f.getAttribute('data-ab-form').split('|'), v = n => f.querySelector(`[name="${n}"]`)
+          const body = { firma, ereignis, aktiv: v('aktiv').checked, min_minuten: v('min_minuten').value, max_minuten: v('max_minuten').value, warte_text: v('warte_text').value,
+            ziel: v('ziel').value, lesezeichen: v('lesezeichen').value, schritte_kurz: v('schritte_kurz').value.split('\n').map(t => t.trim()).filter(Boolean) }
+          if(v('schritte')) body.schritte = v('schritte').value
+          sp.disabled = true; msg.className = 'ats-msg'; msg.textContent = 'speichert …'
+          try{
+            const neu = await o.speichern(body), l = o.zeilen || [], i = l.findIndex(z => abKey(z) === firma + '|' + ereignis)
+            if(i >= 0 && neu) l[i] = neu
+            zs.msg = 'Gespeichert ✓'; zs.msgArt = 'ok'; window._atlasAblauf(box, o, true)
+          }catch(err){ sp.disabled = false; msg.className = 'ats-msg fehler'; msg.textContent = 'Nicht gespeichert: ' + ((err && err.message) || err) }
+        })
+      }
+      if(!zwang && box.querySelector('.ats') && abOffen(box)) return
+      box.innerHTML = abHtml(zs.opt.zeilen || [], zs, !!zs.opt.aendern)
     }
     /* VERLAUF-POP-UP (Finn 03.12.2026): window._atlasVerlaufOeffnen(e) — e = Eintrag aus hand_atlas {wer, firma, konto, jetzt, art, stufen, punkte}.
      * Oben Fortschritt, dann die Stufen als Diagramm; ohne Stufen (einzelner Auftrag ohne Ablauf) stehen die Läufe selbst als Stufen da. */
@@ -93005,20 +93062,40 @@
     atv.bg?.addEventListener('click', ev => { if(ev.target === atv.bg) atvZu() })
     document.addEventListener('keydown', ev => { if(ev.key === 'Escape' && atv.bg && atv.bg.classList.contains('open')) atvZu() })
     // Navigationspunkt „Atlas"
-    const a = { d: null, laedt: false, offen: new Set(), stub: null }
+    const a = { d: null, laedt: false, filter: '', stub: null }
     const $a = id => document.getElementById(id)
     function zeichne(){
       const ziel = $a('atl-aktionen'), abl = $a('atl-ablaeufe'); if(!ziel || !abl) return
       const d = a.d
       if(!d){ ziel.innerHTML = `<div class="atl-leer">${a.fehler ? 'Nicht geladen: ' + esc(a.fehler) : 'lädt …'}</div>`; return }
-      const rang = { rot: 0, lauf: 1, pending: 2, ok: 3, aus: 4 }
-      const z = Object.entries(d.aktionen || {}).map(([kid, x]) => Object.assign({ kid }, x)).sort((x, y) => (rang[x.art] ?? 4) - (rang[y.art] ?? 4))
-      const offenN = z.filter(x => (rang[x.art] ?? 4) < 3).length, badge = $a('sb-badge-atlas')
+      // Finn 03.12.2026: „Welche sind ongoing, bei welchen warte ich auf einen Trigger, welche wurden erledigt?" → vier Gruppen, feste Spalten
+      const GR = [['lauf', 'Läuft gerade', 'läuft'], ['wartet', 'Wartet auf Auslöser', 'wartet'], ['rot', 'Braucht dich', 'braucht dich'], ['ok', 'Erledigt', 'erledigt']]
+      const grVon = x => x.art === 'lauf' ? 'lauf' : x.art === 'pending' ? 'wartet' : x.art === 'rot' ? 'rot' : 'ok'
+      const z = Object.entries(d.aktionen || {}).map(([kid, x]) => Object.assign({ kid, gr: grVon(x) }, x))
+      const n = g => z.filter(x => x.gr === g).length, offenN = z.length - n('ok'), badge = $a('sb-badge-atlas')
       if(badge){ badge.hidden = !offenN; badge.textContent = String(offenN) }
-      ziel.innerHTML = z.length ? `<div class="kia-id">` + z.map(x => { const letzter = (x.punkte || []).filter(p => p.at).slice(-1)[0]
-        return `<button type="button" class="kia-id-z" data-atl-z="${esc(x.kid)}" title="Verlauf ansehen"><span class="k"><b>${esc([x.firma, x.konto].filter(Boolean).join(' · ') || 'Konto')}</b><small>${letzter ? 'zuletzt ' + esc(zeit(letzter.at)) : ''}</small></span><span class="wdl-bst-atlas art-${esc(x.art || 'aus')}">${esc(x.jetzt || '')}</span></button>` }).join('') + '</div>'
-        : '<div class="atl-leer">Atlas hat für diese ID noch nichts gemacht. Sobald ein Konto besteht und ein Ablauf dafür läuft, steht die Aktion hier.</div>'
-      abl.innerHTML = window._atlasAblaufHtml(d.ablaeufe || [], { aendern: false })
+      if(a.filter && !n(a.filter)) a.filter = ''
+      const zeile = x => {
+        const st = x.stufen || [], fertig = st.filter(s => s.art === 'ok').length, akt = st.find(s => s.art === 'jetzt' || s.art === 'rot') || [...st].reverse().find(s => s.art === 'ok')
+        const teile = String(x.jetzt || '').split(' · '), letzter = (x.punkte || []).filter(p => p.at).slice(-1)[0]
+        const auf = x.gr === 'wartet' ? (/E-Mail/.test(x.jetzt) ? 'E-Mail der Firma' : /Nummer/.test(x.jetzt) ? 'neue Kontonummer' : (teile[1] || '').replace(/^wartet auf /, '')) : x.gr === 'lauf' && /^E-Mail da/.test(x.jetzt) ? 'Start in 1–6 h' : x.gr === 'rot' ? 'dich' : '—'
+        return `<button type="button" class="atl-z" data-atl-z="${esc(x.kid)}" title="Verlauf ansehen"><span class="c-konto">${esc(x.konto || 'Konto')}</span><span class="c-firma">${esc(x.firma || '—')}</span><span class="c-akt">${esc(akt ? akt.t : teile[0])}</span>
+          <span class="c-st"><span class="atl-st ${x.gr}">${GR.find(g => g[0] === x.gr)[2]}</span></span><span class="c-auf">${esc(auf)}</span>
+          <span class="c-fs">${st.length ? `<span class="atl-fs"><i><b style="width:${Math.round(fertig / st.length * 100)}%"></b></i>${fertig}/${st.length}</span>` : ''}</span><span class="c-zeit">${letzter ? esc(zeit(letzter.at).replace(' Dubai', '')) : '—'}</span></button>` }
+      const reihen = ['rot', 'lauf', 'wartet', 'ok'].filter(g => (!a.filter || a.filter === g) && n(g)).map(g => `<div class="atl-gr ${g}">${GR.find(x => x[0] === g)[1]} <span>${n(g)}</span></div>` + z.filter(x => x.gr === g).map(zeile).join('')).join('')
+      ziel.innerHTML = `<div class="atl-kpis">${GR.map(g => `<button type="button" class="atl-kpi ${g[0]}${a.filter === g[0] ? ' on' : ''}${n(g[0]) ? '' : ' null'}" data-atl-filter="${g[0]}"><span class="n">${n(g[0])}</span><span class="l">${g[1]}</span></button>`).join('')}</div>`
+        + (z.length ? `<div class="atl-tab"><div class="atl-z kopf"><span>Konto</span><span>Firma</span><span>Aktion</span><span>Stand</span><span>Wartet auf</span><span>Fortschritt</span><span class="c-zeit">Zuletzt (Dubai)</span></div>${reihen}</div>`
+          : '<div class="atl-leer">Atlas hat für diese ID noch nichts gemacht. Sobald ein Konto besteht und ein Ablauf dafür läuft, steht die Aktion hier.</div>')
+      window._atlasAblauf(abl, { zeilen: d.ablaeufe || [], aendern: d.aendern === true, speichern: ablSpeichern })
+    }
+    // Speichern aus dem Navigationspunkt: derselbe Endpunkt wie im Admin (Server prüft die Admin-ID, „aendern" kommt aus GET /atlas/meine)
+    async function ablSpeichern(body){
+      if(a.stub) return Object.assign({}, (a.d.ablaeufe || []).find(r => r.firma === body.firma) || {}, body, { min_minuten: +body.min_minuten, max_minuten: +body.max_minuten })
+      const { data: { session } } = await supabase.auth.getSession(); const tok = session?.access_token; if(!tok) throw new Error('nicht angemeldet')
+      const r = await fetch(`${WATCHER_HOME}/admin/ki/ablauf`, { method: 'POST', headers: { 'sb-token': tok, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const d = await r.json().catch(() => ({}))
+      if(!r.ok || d.ok === false) throw new Error(d.msg || d.error || ('HTTP ' + r.status))
+      return d.ablauf
     }
     async function laden(){
       if(a.laedt) return
@@ -93035,7 +93112,9 @@
       }catch(e){ a.fehler = (e && e.message) || String(e) }
       finally{ a.laedt = false; zeichne() }
     }
-    $a('atl-aktionen')?.addEventListener('click', ev => { const b = ev.target.closest('[data-atl-z]'); if(!b) return
+    $a('atl-aktionen')?.addEventListener('click', ev => { const fl = ev.target.closest('[data-atl-filter]')
+      if(fl){ const g = fl.getAttribute('data-atl-filter'); a.filter = a.filter === g ? '' : g; zeichne(); return }   // Zähler = Filter, zweiter Klick = alle
+      const b = ev.target.closest('[data-atl-z]'); if(!b) return
       const e = ((a.d && a.d.aktionen) || {})[b.getAttribute('data-atl-z')]; if(e) window._atlasVerlaufOeffnen(e) })
     window._atlOeffnen = () => { zeichne(); laden() }
     window._atlStub = fn => { a.stub = typeof fn === 'function' ? fn : null; a.d = null; laden() }   // Test-Haken ohne Login
