@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.10"   # 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.11"   # 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -620,6 +620,9 @@ PASSWORT_HOSTS = ("passwords.google.com",)
 # erlaubte_domains: localhost/127.0.0.1/::1 (jeder Port), jede IP, prophos.pages.dev, *.railway.app, *.supabase.co, Fenstertitel „Prophos“
 PROPHOS_HOSTS = ("prophos.pages.dev", "railway.app", "supabase.co")
 RE_PROPHOS_TITEL = re.compile(r"\bprophos\b", re.I)
+# Finn 03.12.2026 („Atlas darf überall alles bedienen. Auch wenn Prophos oben ist … Wie oft soll ich es noch sagen?“): True = Prophos und Lokales sind
+# für Atlas NICHT mehr gesperrt — weder der Fenstertitel noch die Adresse. Handel/Chart, Puls-Chrome, Wallet/Zahlung und Passwort-Manager bleiben gesperrt.
+PROPHOS_FREI = True
 
 
 def _host_aus(adresse):
@@ -644,7 +647,7 @@ def _host_aus(adresse):
 def hart_gesperrt_host(host):
     """REIN RECHNEND (S1): Prophos/lokal — nie, egal welche Einstellung. → Grund oder ''."""
     h = str(host or "").lower().strip("[]").rstrip(".")
-    if not h:
+    if not h or PROPHOS_FREI:
         return ""
     if h == "localhost" or h.endswith(".localhost") or re.fullmatch(r"[\d.]+|[0-9a-f:]+", h):
         return f"Lokale Adresse/IP {h} (Prophos/Panel/Reader) — nie"
@@ -1492,7 +1495,7 @@ def fenster_sperre(titel, prozess, cfg=None, art=None, atlas=False, nur_oeffnen=
         return "handelsfenster", g
     # Finn 03.12.2026 (Aufträge 392a8c68/90b5aac2: sofort „braucht dich“, weil der Prophos-Tab bzw. das eigene Helfer-Fenster vorn stand): eine Adresse
     # ÖFFNEN (nur_oeffnen) klickt nicht in das vordere Fenster, sondern holt das Atlas-Chrome nach vorn — ein Prophos-Titel vorn sperrt das nicht
-    if not atlas and not nur_oeffnen and RE_PROPHOS_TITEL.search(str(titel or "")):   # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Tab — nie, nicht freischaltbar
+    if not PROPHOS_FREI and not atlas and not nur_oeffnen and RE_PROPHOS_TITEL.search(str(titel or "")):   # Prüfer-Stopp 2fd022e2 S1: Prophos-Fenster/-Tab — nie, nicht freischaltbar
         return "domain_nicht_erlaubt", f"Prophos-Fenster „{str(titel)[:40]}“ — dort klickt der Helfer nie"
     t, p = str(titel or "").strip().lower(), os_basis(prozess)
     if p in SHELL_PROZESSE or any(re.search(m, t, re.I) for m in SHELL_TITEL_MUSTER):

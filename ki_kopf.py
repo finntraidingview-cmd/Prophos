@@ -111,6 +111,9 @@ _AKTIONS_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick",
 # aufweitbar: localhost/127.0.0.1/::1 (jeder Port), jede IP, prophos.pages.dev, *.railway.app, *.supabase.co, Fenstertitel „Prophos“
 PROPHOS_HOSTS_HART = ("prophos.pages.dev", "railway.app", "supabase.co")
 RE_PROPHOS_TITEL = re.compile(r"\bprophos\b", re.I)
+# Finn 03.12.2026 („Atlas darf überall alles bedienen. Auch wenn Prophos oben ist … Wie oft soll ich es noch sagen?“): True = Prophos und Lokales sind
+# für Atlas NICHT mehr gesperrt — weder der Fenstertitel noch die Adresse. Handel/Chart, Puls-Chrome, Wallet/Zahlung und Passwort-Manager bleiben gesperrt.
+PROPHOS_FREI = True
 HELFER_FENSTER_TITEL = ("Prophos KI-Helfer", "Atlas-Helfer")   # das kleine Statusfenster des Helfers oben rechts — nie „Prophos“
 
 
@@ -118,7 +121,7 @@ def prophos_hart(adresse):
     """REIN (Selbsttest): Adresse/URL zeigt auf Prophos oder etwas Lokales → Grund oder ''. Liest auch Adressen ohne Schema und mit Port."""
     from urllib.parse import urlsplit
     t_ = str(adresse or "").strip()
-    if not t_:
+    if not t_ or PROPHOS_FREI:
         return ""
     try:
         h = (urlsplit(t_ if "://" in t_ else "https://" + t_).hostname or "").lower().strip("[]").rstrip(".")
@@ -1073,7 +1076,7 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     for t_ in (() if atlas_ or typ == "url_oeffnen" else (fenster, ziel)):
         if t_.strip() in HELFER_FENSTER_TITEL:
             continue
-        if RE_PROPHOS_TITEL.search(t_):
+        if not PROPHOS_FREI and RE_PROPHOS_TITEL.search(t_):
             return "braucht_finn", f"Prophos-Fenster („{t_[:50]}“) — die KI bedient Prophos nie"
     for a_ in (adresse if typ != "url_oeffnen" and not atlas_ui else "", str(aktion.get("text") or "") if typ == "url_oeffnen" else ""):
         g_ = prophos_hart(a_)
