@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.12"   # 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.13"   # 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -763,6 +763,10 @@ def browser_freigabe_bauen(erlaubte_roh, chrome_profil_roh, mt5_cfg, profile):
     # tv_chrome_profil leer = der UIA-Rückfallweg des Puls nutzt „Default“ (order_bot) → „Default“ gehört zu tabu. KA5c: freigebbar nur BEDINGT
     # (puls_bedingung): wenn das Puls-Chrome als eigener Prozess mit eigenem Datenordner läuft bzw. am PC bestätigt ist — geprüft vor jeder Eingabe.
     tabu = (tv_eigen or {"default"}) | tv_reader
+    # Finn 03.12.2026 (Auftrag 6e1c3148: FundedNext ging im leeren KI-Chrome auf — „Immer im gleichen Chrome bleiben … das, wo Atlas heißt“): gibt es
+    # das Chrome-Profil „Atlas“, arbeitet Atlas IMMER dort (Logins, Lesezeichen), auch ohne lokale Freigabe — Adresse öffnen = neuer Tab in diesem Chrome
+    if ATLAS_FREI and atlas_profil_finden(profile, tabu):
+        erlaubte = tuple(dict.fromkeys(tuple(erlaubte) + ("browser_fremd",)))
     if "browser_fremd" not in erlaubte:
         return erlaubte, "", tabu, ""
     atlas = atlas_profil_finden(profile, tabu)   # ATC1: Finns Profil „Atlas“ geht vor chrome_profil (dort darf Atlas alles außer den Sperren)
@@ -966,6 +970,8 @@ def cfg_effektiv(cfg_lokal, backend_liste, probe):
     """REIN RECHNEND: Einstellung des PCs → wirksame Einstellung: zonen geschnitten, Zonen-Aktionen und normales Chrome nur bei wirksamer Zone."""
     c = dict(cfg_lokal or {})
     eff = zonen_effektiv(c.get("zonen") or STANDARD_ZONEN, backend_liste, probe)
+    if ATLAS_FREI and c.get("atlas_profil"):   # Finn 03.12.2026: Profil „Atlas“ da → normales Chrome ist offen, ohne lokalen Zonen-Schalter
+        eff = tuple(dict.fromkeys(tuple(eff) + ("browser_normal",)))
     weg = {a for z, akts in ZONE_AKTIONEN.items() if z not in eff for a in akts}
     c["zonen"] = eff
     c["erlaubte_aktionen"] = tuple(a for a in (c.get("erlaubte_aktionen") or STANDARD_ERLAUBT) if a not in weg)

@@ -24796,6 +24796,35 @@ def admin_ki_auftrag_abbrechen(aid):
     return jsonify({"ok": bool(z), "msg": "" if z else "Auftrag schon beendet oder nicht gefunden"})
 
 
+def admin_ki_auftrag_weiter(aid):
+    """POST → {ok, auftrag}: denselben Auftrag noch einmal starten (Finn 03.12.2026: „bei ‚Braucht dich‘ einmal ‚Weiter‘ drücken“ — vorher musste er
+    das jedes Mal im Chat sagen). Legt eine frische Zeile mit gleichem PC/Text/Kontext an (status offen) und beendet die alte, damit „Braucht dich“
+    verschwindet. Nur für stehende Aufträge (braucht_finn, fehler, abgebrochen, fertig) — ein laufender wird nicht verdoppelt."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", str(aid)):
+        return jsonify({"ok": False, "msg": "id ungültig"}), 400
+    try:
+        alt = (sb_select("ki_auftraege", {"select": "id,pc_id,art,auftrag,status,kontext,user_id,account_id", "id": f"eq.{aid}"}) or [None])[0]
+        if not alt:
+            return jsonify({"ok": False, "msg": "Auftrag nicht gefunden"}), 404
+        if alt.get("status") in ("offen", "laeuft", "wartet"):
+            return jsonify({"ok": False, "msg": "Auftrag läuft noch — nichts neu gestartet"}), 409
+        kontext = dict(alt.get("kontext") or {})
+        kontext["weiter_von"] = str(aid)
+        zeile = {k: alt.get(k) for k in ("pc_id", "art", "auftrag", "user_id", "account_id") if alt.get(k) is not None}
+        zeile.update(status="offen", kontext=kontext)
+        neu = sb_insert("ki_auftraege", zeile)
+        if alt.get("status") == "braucht_finn":
+            ki_speicher.ki_auftrag_status(aid, "abgebrochen", ergebnis={"grund": "mit „Weiter“ neu gestartet"})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht gestartet ({type(e).__name__})"}), 502
+    return jsonify({"ok": True, "auftrag": neu})
+
+
 def admin_ki_wissen():
     """GET → {ok, vorschlaege, freigegeben, kosten_heute} (Prüfung KA2, 02.12.2026: der Kopf schreibt gelerntes Wissen nur als Vorschlag; „Finn + Pascal“
     gibt frei oder verwirft — erst Freigegebenes liest der Kopf)."""
@@ -61922,6 +61951,7 @@ def _ki_registrieren():
                                 ("/admin/ki/auftrag", admin_ki_auftrag_neu, ["POST", "OPTIONS"]), ("/admin/ki/auftraege", admin_ki_auftraege, ["GET", "OPTIONS"]),
                                 ("/admin/ki/auftrag/<aid>", admin_ki_auftrag, ["GET", "OPTIONS"]),
                                 ("/admin/ki/auftrag/<aid>/abbrechen", admin_ki_auftrag_abbrechen, ["POST", "OPTIONS"]),
+                                ("/admin/ki/auftrag/<aid>/weiter", admin_ki_auftrag_weiter, ["POST", "OPTIONS"]),
                                 # Prüfung KA2 (02.12.2026): Wissen-Vorschläge freigeben/verwerfen, nur Admin
                                 ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
                                 ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC

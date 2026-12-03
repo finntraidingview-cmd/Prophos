@@ -92325,6 +92325,20 @@
     el('kia-liste')?.addEventListener('click', ev => { const z = ev.target.closest('.kia-au'); if(z) waehlen(z.dataset.aid, true) })
     el('kia-liste')?.addEventListener('keydown', ev => { if(ev.key === 'Enter'){ const z = ev.target.closest('.kia-au'); if(z) waehlen(z.dataset.aid, true) } })
     let abbruchUhr = null
+    // Finn 03.12.2026: „bei ‚Braucht dich‘ einmal ‚Weiter‘ drücken“ — startet denselben Auftrag frisch (POST …/weiter), statt es im Chat sagen zu müssen
+    let weiterLaeuft = false
+    async function weiter(aid){
+      if(weiterLaeuft) return
+      weiterLaeuft = true
+      try{
+        const r = await tuer('POST', `/admin/ki/auftrag/${encodeURIComponent(aid)}/weiter`)
+        toast(r.ok ? 'Atlas macht weiter' : (r.msg || 'Nicht gestartet'))
+        await laden(false)
+        if(r.ok && r.auftrag && r.auftrag.id) waehlen(r.auftrag.id, true)
+      }catch(e){ toast('Nicht gestartet: ' + ((e && e.message) || e)) }
+      weiterLaeuft = false
+    }
+
     async function abbrechen(aid){   // zwei Klicks: der erste fragt nach (verfällt nach 4 s)
       if(k.abbruchSicher !== aid){
         k.abbruchSicher = aid; zeichneProtokoll()
@@ -92410,6 +92424,7 @@
       }).join('')
       el('kia-prot').innerHTML = `
         <div class="kia-prot-kopf"><div class="t">${kiaEsc(a.auftrag)}<div class="kia-prot-meta">${meta.map(kiaEsc).join(' · ')}</div></div>
+          ${['braucht_finn', 'fehler', 'abgebrochen'].includes(a.status) ? `<button type="button" class="kia-btn kia-btn-p kia-btn-s" id="kia-weiter">${a.status === 'braucht_finn' ? 'Weiter' : 'Nochmal starten'}</button>` : ''}
           ${laeuftNoch ? `<button type="button" class="kia-btn kia-btn-g kia-btn-s kia-btn-weg${sicher ? ' sicher' : ''}" id="kia-abbrechen">${sicher ? 'Wirklich abbrechen?' : 'Abbrechen'}</button>` : ''}</div>
         ${kasten}
         ${folge ? `<div class="kia-folge">${folge}</div>` : ''}
@@ -92417,6 +92432,7 @@
     }
     el('kia-prot')?.addEventListener('click', ev => {
       if(ev.target.closest('#kia-abbrechen')) return abbrechen(k.detail.auftrag.id)
+      if(ev.target.closest('#kia-weiter')) return weiter(k.detail.auftrag.id)
       const b = ev.target.closest('[data-gross]'); if(b) grossOeffnen(Number(b.dataset.gross), b.dataset.w)
     })
 
