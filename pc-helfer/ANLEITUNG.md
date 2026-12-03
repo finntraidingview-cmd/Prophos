@@ -93,7 +93,7 @@ Ohne Aufsicht darf der Helfer erst laufen, wenn der gegenseitige Ausschluss mit 
 | KI-Helfer: wartet | kein Auftrag, fragt alle 8–15 s nach |
 | KI-Helfer: arbeitet an Auftrag … | führt gerade einen Schritt aus |
 | KI-Helfer: gesperrt (…) | Prophos lässt ihn nicht (z. B. Trade läuft) |
-| KI-Helfer: Pause — Mensch am PC | du warst an Maus/Tastatur, er wartet 3–5 min |
+| KI-Helfer: Pause — Mensch am PC | du warst an Maus/Tastatur, er wartet 5–10 s nach deiner letzten Eingabe |
 | KI-Helfer: Backend nicht erreichbar | Internet weg oder Prophos-Tür noch nicht da |
 | KI-Helfer: gestoppt (…) | Not-Aus |
 

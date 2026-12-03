@@ -475,7 +475,7 @@ def t_protokoll():
         io = FakeIO(None)
         io.mensch_bei_schritt = 5
         h, io, log = helfer_bauen(att, port, ordner, io)
-        h.lauf(max_takte=3)
+        h.lauf(max_takte=2)                                 # 2 Takte: seit 03.12.2026 dauert die Pause nur 5–10 s, ein dritter Takt (Leerlauf 8–15 s) läge schon dahinter
         m = att.meldungen
         check(len(m) >= 2 and m[1]["ok"] is False and m[1]["code"] == "mensch" and not any(e[0] == "knopf" for e in io.ereignisse),
               "Mensch während der Bewegung → Abbruch, kein Klick, Meldung code mensch")

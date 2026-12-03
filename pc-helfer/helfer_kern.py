@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.7"   # AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.8"   # 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -24,7 +24,7 @@ ABHOLEN_FEHLER_S = (20.0, 60.0)         # Backend nicht erreichbar → länger w
 NACH_AKTION_S = (0.4, 1.2)              # nach jeder Aktion kurz warten, dann Foto
 FREI_MAX_ALTER_S = 4.0                  # frei-Stand vom Backend höchstens so alt
 FREI_TIPPEN_MAX_S = 20.0                # W2: ein tippen-Schritt endet spätestens so lange nach der Freigabe
-MENSCH_PAUSE_S = (180.0, 300.0)         # Mensch am PC → so lange nichts tun
+MENSCH_PAUSE_S = (5.0, 10.0)            # Mensch am PC → so lange nach der LETZTEN Eingabe nichts tun (Finn 03.12.2026: „nur 5 oder 10 Sekunden“, vorher 3–5 min — Atlas stand ewig)
 PULS_NACHLAUF_S = (20.0, 60.0)          # KB2: nach einem Puls-/Echo-Lauf (Vorrang-Signal oder Panel belegt) so lange nichts tun (lokal einstellbar)
 HANDLAUF_SPERRE_S = 15 * 60.0           # wie order_bot.HANDLAUF_SPERRE_S
 
