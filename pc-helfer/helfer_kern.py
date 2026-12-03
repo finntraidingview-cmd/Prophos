@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.5"   # ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.6"   # ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -838,6 +838,12 @@ def fremd_fenster_pruefen(lage, cfg, mit_adresse=True, typ=None, tasten=None):
             return "", ""
         # Gegenblick ATC1 3: aktiver Tab Prophos/lokal (PC-Tab mit Bot/Neulade-Wächter) — auch die Oberfläche nicht (Tab-X, Neu laden, Zurück,
         # Fenster schließen); weg davon nur mit Strg+Tab / Strg+T
+        # ATC1b (Finn-Foto 03.12. 09:55: MetaMask-Seitenleiste mit Guthaben offen): mehrere sichtbare Inhalte im Fenster (Seitenleiste einer
+        # Erweiterung, geteilte Ansicht) → der Fokus kann in der Seitenleiste liegen, die gelesene Adresse ist die des Tabs — nie tippen/Tasten.
+        # Zahl unlesbar (None) → ebenso gesperrt; 0 = keine Inhalts-Fenster gefunden (wie inhalt_bei None) → Adresse entscheidet
+        if typ in ("tippen", "taste") and (lage.get("inhalte_vorn") is None or lage.get("inhalte_vorn") > 1):
+            return "domain_nicht_erlaubt", ("Seitenleiste/geteilte Ansicht offen (z. B. MetaMask) — Atlas tippt dort nichts; bitte Seitenleiste schließen"
+                                            if lage.get("inhalte_vorn") else "Zahl der Seiten-Inhalte nicht lesbar — Tippen im Zweifel gesperrt")
         if lage.get("inhalt_ziel") == "mehrdeutig" and typ in ATLAS_UI_TYPEN:
             return "domain_nicht_erlaubt", "Geteilte Ansicht/Seitenleiste: Klickpunkt gehört evtl. nicht zum gelesenen Tab — im Zweifel gesperrt"
         h_ = _host_aus(lage.get("adresse_vorn"))[0]

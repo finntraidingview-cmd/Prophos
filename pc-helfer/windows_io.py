@@ -325,6 +325,28 @@ def passwort_rechtecke(px, py):
         return None
 
 
+def inhalte_vorn():
+    """ATC1b: wie viele sichtbare Seiten-Inhalte (Chrome_RenderWidgetHostHWND) hat das Vordergrundfenster? 1 = nur der Tab; >1 = Seitenleiste/geteilte
+    Ansicht; 0 = keine gefunden; None = nicht lesbar."""
+    try:
+        r = u32.GetForegroundWindow()
+        if not r:
+            return None
+        n = [0]
+        WNDENUM = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+        def je(c, _):
+            if _klasse(c) == "Chrome_RenderWidgetHostHWND" and u32.IsWindowVisible(c):
+                rc = wt.RECT()
+                if u32.GetWindowRect(c, ctypes.byref(rc)) and rc.right > rc.left and rc.bottom > rc.top:
+                    n[0] += 1
+            return True
+        u32.EnumChildWindows(r, WNDENUM(je), 0)
+        return n[0]
+    except Exception:
+        return None
+
+
 def inhalt_bei(px, py):
     """ATC1: liegt der Punkt im Seiten-Inhalt (Chrome_RenderWidgetHostHWND) des Chrome-Fensters unter ihm? → True · False (Fenster hat sichtbaren Inhalt,
     der Punkt liegt daneben: Tab-Leiste, Lesezeichen-Leiste, Knöpfe) · None (kein Inhalt gefunden/unlesbar — zählt wie Inhalt, fail-closed)."""

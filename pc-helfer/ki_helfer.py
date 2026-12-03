@@ -500,6 +500,8 @@ class Helfer:
                 except (ValueError, KeyError):
                     pass
             if typ in ("tippen", "taste"):
+                if l.get("art_vorn") == "browser_fremd":
+                    l["inhalte_vorn"] = self._inhalte_vorn()             # ATC1b: Seitenleiste (MetaMask) offen?
                 l["passwortfeld"] = self.io.passwortfeld()
                 l["fokus"] = self.io.fokus_art()
         return l
@@ -533,6 +535,7 @@ class Helfer:
                                                "hwnd_ziel": hz,
                                                "popup_besitzer": self._popup_besitzer(px, py) if px is not None else None,
                                                "inhalt_ziel": self._inhalt_bei(px, py) if (px is not None and atlas_v) else None,
+                                               "inhalte_vorn": self._inhalte_vorn() if (atlas_v and typ_ in ("tippen", "taste")) else None,
                                                "passwort_nahe": self._passwort_nahe(px, py) if (px is not None and K.login_klick(adr_, typ_)) else None,
                                                "adresse_vorn": adr_}, self.cfg, mit_adresse=fremd_adresse,
                                               typ=typ_,   # KL1: Anmeldeseite nur für Klicks
@@ -935,6 +938,14 @@ class Helfer:
         except Exception:
             return None, ""
 
+    def _inhalte_vorn(self):
+        """ATC1b: Zahl sichtbarer Seiten-Inhalte im Vordergrundfenster; Fehler/fehlt → None (Tippen dann gesperrt)."""
+        f = getattr(self.io, "inhalte_vorn", None)
+        try:
+            return f() if callable(f) else None
+        except Exception:
+            return None
+
     def _passwort_nahe(self, px, py):
         """Prüfer-Folgepunkt KL1: Klick in/neben einem Passwortfeld (UIA)? True/False, None = nicht lesbar (zählt wie True)."""
         f = getattr(self.io, "passwort_rechtecke", None)
@@ -1167,6 +1178,7 @@ class WindowsIO:
     def kennung_bei(self, x, y): return self.W.kennung_bei(x, y)
     def popup_besitzer_bei(self, x, y): return self.W.popup_besitzer_bei(x, y)
     def inhalt_bei(self, x, y): return self.W.inhalt_bei(x, y)
+    def inhalte_vorn(self): return self.W.inhalte_vorn()
     def passwort_rechtecke(self, x, y): return self.W.passwort_rechtecke(x, y)
     def mensch_at(self): return self.wache.mensch_at
     def not_aus(self): return self.wache.not_aus

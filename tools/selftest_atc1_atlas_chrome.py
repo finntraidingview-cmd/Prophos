@@ -37,7 +37,7 @@ def lage(adresse=TV, titel=TV_TITEL, hz=11, inhalt=False, profil="Profile 3", po
     return {"frei": True, "frei_at": 100.0, "titel_vorn": titel, "prozess_vorn": "chrome.exe", "art_vorn": art,
             "titel_ziel": titel, "prozess_ziel": "chrome.exe", "art_ziel": art, "adresse_vorn": adresse, "hwnd_vorn": 11, "hwnd_ziel": hz,
             "profil_vorn": profil, "popup_besitzer": popup, "inhalt_ziel": inhalt, "fokus": "edit", "passwortfeld": False,
-            "passwort_nahe": False}   # Standard: UIA fand kein Passwortfeld am Klickpunkt (Riegel eigens in t_passwort_riegel)
+            "passwort_nahe": False, "inhalte_vorn": 1}   # Standard: ein sichtbarer Inhalt (keine Seitenleiste);: UIA fand kein Passwortfeld am Klickpunkt (Riegel eigens in t_passwort_riegel)
 
 
 def ok_(a, l=None, cfg=CFG):
@@ -162,6 +162,7 @@ class _IO:
     def kennung_bei(self, x, y): return self.hz, self.profil
     def popup_besitzer_bei(self, x, y): return None
     def inhalt_bei(self, x, y): return self.inhalt
+    def inhalte_vorn(self): return getattr(self, "n_inhalte", 1)
     def adresse(self, arten): return self.adr
     def browser_fenster(self): return [("puls_chrome", "chrome.exe", "x")]
     def passwortfeld(self): return False
@@ -255,6 +256,28 @@ def t_gegenblick():
           and not K.atlas_taste("ctrl+shift+t"), "Gegenblick 5: Strg+Umschalt+T (geschlossenen Tab zurück) ist keine Atlas-Taste")
 
 
+def t_seitenleiste():
+    """ATC1b (Finn-Foto 09:55: MetaMask-Seitenleiste mit Guthaben im Atlas-Chrome offen)."""
+    FN = lage(adresse="app.fundednext.com/dashboard", titel="FundedNext", inhalt=True)
+    T = {"typ": "tippen", "text": "abc"}
+    check(ok_(T, FN)[0] is True, "eine Ansicht: Tippen auf FundedNext erlaubt")
+    check(ok_(T, dict(FN, inhalte_vorn=2))[1] == "domain_nicht_erlaubt" and "MetaMask" in ok_(T, dict(FN, inhalte_vorn=2))[2],
+          "Seitenleiste offen → Tippen gesperrt (Fokus könnte in MetaMask liegen)")
+    check(ok_({"typ": "taste", "tasten": "enter"}, dict(FN, inhalte_vorn=2))[1] == "domain_nicht_erlaubt", "Seitenleiste offen → Enter gesperrt")
+    check(ok_(T, dict(FN, inhalte_vorn=None))[1] == "domain_nicht_erlaubt", "Zahl der Inhalte unlesbar → Tippen gesperrt")
+    check(ok_({"typ": "taste", "tasten": "ctrl+tab"}, dict(FN, inhalte_vorn=2))[0] is True, "Seitenleiste offen → Strg+Tab geht weiter")
+    check(ok_(KL, dict(FN, inhalt_ziel="mehrdeutig"))[1] == "domain_nicht_erlaubt", "Seitenleiste offen → Klick in Tab oder Seitenleiste gesperrt")
+    check(ok_(KL, dict(FN, inhalt_ziel=False))[0] is True, "Seitenleiste offen → Lesezeichen-/Tab-Leiste bleibt klickbar")
+    io = _IO(titel="FundedNext", adresse="app.fundednext.com/dashboard", inhalt=True)
+    io.n_inhalte = 2
+    check(_vor_eingabe(io, T, None, None) == "domain_nicht_erlaubt", "Helfer vor jedem Zeichen: Seitenleiste offen → abgebrochen")
+    io.n_inhalte = 1
+    check(_vor_eingabe(io, T, None, None) == "", "Helfer vor jedem Zeichen: keine Seitenleiste → frei")
+    q = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+    iv = q[q.index("def inhalte_vorn"):q.index("def inhalt_bei")]
+    check("GetForegroundWindow" in iv and "Chrome_RenderWidgetHostHWND" in iv and "IsWindowVisible" in iv, "windows_io.inhalte_vorn zählt sichtbare Inhalte")
+
+
 def t_kopf():
     NC = {"fenster": TV_TITEL, "prozess": "chrome.exe", "fenster_ziel": TV_TITEL, "prozess_ziel": "chrome.exe", "fokus": "edit", "adresse": "https://" + TV,
           "agent_fenster": False, "fenster_art": "browser_fremd", "ziel_art": "browser_fremd", "browser_erlaubt": True, "atlas_chrome": True}
@@ -299,6 +322,7 @@ if __name__ == "__main__":
     t_helfer_vor_jeder_eingabe()
     t_passwort_riegel()
     t_gegenblick()
+    t_seitenleiste()
     t_kopf()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
