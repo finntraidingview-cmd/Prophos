@@ -23979,6 +23979,13 @@ def ki_sperre_rechnen(z, jetzt, e, pc=""):
                 fenster.append((ab, bis, "Start überfällig — der Tab kann jeden Moment nachholen" if su <= jetzt else
                                 f"Start in {int((su - jetzt).total_seconds())} s ({p.get('route') or '?'})"))
         if sa is not None:   # direkt nach dem Start setzt Echo/Puls noch SL/TP — dieser Nachlauf bleibt auch mit KI_NUR_AKTIV
+            # Finn 03.12.2026 (Plan 7bf8b8ac, Echo): „Start eben fertig“ kam, während die Justage (TP am echten Fill nachziehen) noch lief —
+            # started_at steht schon beim Öffnen der Position (16 s), die Puls-Spur erst nach dem Nachziehen (30 s). Echo läuft ohne order_signale,
+            # also sperrt hier sonst nur die Uhr. Darum: Echo-Start gilt erst als fertig, wenn die Puls-Spur DIESES Starts da ist (höchstens 180 s).
+            sp_ = _ap_ts(p.get("spur_at"))
+            if (KI_NUR_AKTIV and str(p.get("route") or "") == "mt5" and st in ("open", "review") and 0 <= (jetzt - sa).total_seconds() < 180
+                    and (sp_ is None or sp_ < sa - timedelta(seconds=60))):
+                return "Order läuft noch — Justage am Fill", None
             fenster.append((sa - vor, sa + nach, f"Start eben fertig (Nachlauf {int(nach.total_seconds())} s)"))
         if en is not None and not KI_NUR_AKTIV:
             fenster.append((en, en + ende_s, f"Trade eben beendet — End-Lesung ({int(ende_s.total_seconds())} s)"))
@@ -24031,7 +24038,8 @@ def ki_pc_unruhe(pc_id, uid, e, jetzt):
     ende += sb_select("order_signale", {"select": "updated_at", "status": "in.(fertig,fehler)", "user_id": u, "updated_at": f"gte.{iso(-nach_s)}", "limit": "5"}) or []
     # (a)/(d) Pläne: geplante Starts im Horizont (auch überfällige bis 90 min), laufende/geprüfte (nur ihr Hedge-VORGANG sperrt), eben gestartete/beendete
     sel = ("user_id,status,route,start_um,start_um_gestartet_at,started_at,ended_at,auto_plan,auto_bestaetigt_at,"
-           "hedge_status:mt5_baseline->hedge->>status,hedge_pc:mt5_baseline->hedge->>pc,hedge_at:mt5_baseline->hedge->>at")
+           "hedge_status:mt5_baseline->hedge->>status,hedge_pc:mt5_baseline->hedge->>pc,hedge_at:mt5_baseline->hedge->>at,"
+           "spur_at:mt5_baseline->puls_spur->>at")
     hv = "in.(" + ",".join(KI_HEDGE_VORGANG + ("wartet",)) + ")"
     # Prüfer KB1: getrennte Abfragen — viele Überprüfen-Pläne dürfen die anstehenden Starts nicht abschneiden (limit)
     plaene = list(sb_select("trade_plans", {"select": sel, "user_id": u, "status": "eq.planned", "start_um": f"gte.{iso(-5400)}", "order": "start_um.asc",
