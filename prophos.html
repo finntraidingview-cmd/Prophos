@@ -9793,6 +9793,14 @@
   .kia-befund .l{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.05em;grid-column:1/-1;margin-bottom:2px}
   .kia-befund .k{color:var(--sub);font-size:12px} .kia-befund .v{overflow-wrap:anywhere;color:var(--ink-2)}
   .kia-folge{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:12px;scroll-snap-type:x proximity}
+  /* Zeitstrahl je Konto (Finn 03.12.2026: „jeder Account ist eine eigene Task mit Zeitstrahl“): alle Aufträge desselben Kontos als Kette */
+  .kia-strahl{display:flex;gap:0;overflow-x:auto;margin-bottom:12px;padding-bottom:4px}
+  .kia-strahl-p{position:relative;flex:0 0 auto;min-width:118px;padding:14px 14px 0 0;border:0;background:none;text-align:left;font:inherit;color:inherit;cursor:pointer}
+  .kia-strahl-p::before{content:'';position:absolute;left:0;right:0;top:5px;height:2px;background:var(--border)}
+  .kia-strahl-p::after{content:'';position:absolute;left:0;top:1px;width:10px;height:10px;border-radius:50%;background:var(--sub);box-shadow:0 0 0 2px var(--surface)}
+  .kia-strahl-p.ok::after{background:var(--success)} .kia-strahl-p.rot::after{background:var(--danger)} .kia-strahl-p.lauf::after{background:var(--violet)}
+  .kia-strahl-p.hier .w{font-weight:600} .kia-strahl-p.ende{cursor:default}
+  .kia-strahl-p .z{font-size:11px;color:var(--sub)} .kia-strahl-p .w{font-size:12.5px;line-height:1.3} .kia-strahl-p .s{font-size:11px;color:var(--sub)}
   .kia-bild{position:relative;flex:0 0 150px;border-radius:8px;overflow:hidden;border:1px solid var(--border);cursor:zoom-in;background:var(--surface-tint);padding:0;scroll-snap-align:start}
   .kia-bild img{display:block;width:100%;height:auto}
   .kia-bild .nr{position:absolute;left:5px;top:5px;font-size:10.5px;font-weight:600;background:rgba(16,24,40,.75);color:#fff;border-radius:6px;padding:1px 6px}
@@ -65963,7 +65971,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2435'
+  const OS_TAB_BUILD = '2026-09-22.2436'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92489,6 +92497,25 @@
         const zeile = (t, v) => v == null || v === '' ? '' : `<span class="k">${t}</span><span class="v">${kiaEsc(typeof v === 'number' ? Math.round(v * 100) + ' %' : v)}</span>`
         kasten += `<div class="kia-befund"><div class="l">Befund von Atlas</div>${zeile('Gesehen', bf.gesehen)}${zeile('Ursache', bf.ursache)}${zeile('Vorschlag', bf.vorschlag)}${zeile('Art', BEFUND_ART[bf.art] || bf.art)}${zeile('Sicherheit', bf.sicherheit)}</div>`
       }
+      // Zeitstrahl je Konto: alle Aufträge mit derselben kontext.account_id (älteste links), Klick öffnet den Auftrag mit seinen Fotos;
+      // am Ende „Nachfolger angelegt“ (ergebnis.nachfolger schreibt der Nachlauf im Backend) bzw. „wartet …“, solange die Kette offen ist
+      const kontoId = a.kontext && a.kontext.account_id
+      let strahl = ''
+      if(kontoId){
+        const AUFG = { funded_aktivieren: 'Aktivieren', nachfolger_lesen: 'Nummer lesen', nachfolger_lesen_alt: 'Nummer lesen', challenge_bestanden: 'Nachsehen' }
+        const kette = ((k.liste && k.liste.auftraege) || []).filter(x => x.kontext && x.kontext.account_id === kontoId)
+          .sort((x, y) => String(x.erstellt_at || '').localeCompare(String(y.erstellt_at || '')))
+        if(!kette.some(x => x.id === a.id)) kette.push(a)
+        const punkte = kette.map(x => {
+          const kl = x.status === 'fertig' ? 'ok' : ['fehler', 'braucht_finn'].includes(x.status) ? 'rot' : AKTIV.includes(x.status) ? 'lauf' : ''
+          return `<button type="button" class="kia-strahl-p ${kl}${x.id === a.id ? ' hier' : ''}" data-strahl="${kiaEsc(x.id)}"><div class="z num">${kiaEsc(uhrKurz(x.erstellt_at))}</div><div class="w">${kiaEsc(AUFG[x.kontext.aufgabe] || x.art || 'Auftrag')}</div><div class="s">${kiaEsc(STATUS[x.status] || x.status)}</div></button>`
+        })
+        const nf = kette.map(x => x.ergebnis && x.ergebnis.nachfolger).find(Boolean)
+        const offen = kette.some(x => x.kontext.aufgabe === 'funded_aktivieren' && x.status === 'fertig')
+        if(nf) punkte.push(`<div class="kia-strahl-p ok ende"><div class="z num">${kiaEsc(uhrKurz(nf.at))}</div><div class="w">Nachfolger ${kiaEsc(nf.konto || '')} in Prophos</div><div class="s">Aktion beendet</div></div>`)
+        else if(offen && !kette.some(x => AKTIV.includes(x.status))) punkte.push('<div class="kia-strahl-p ende"><div class="z">&nbsp;</div><div class="w">Wartet auf die neue Nummer</div><div class="s">Stand steht im Radar</div></div>')
+        if(punkte.length > 1 || nf) strahl = `<div class="kia-strahl">${punkte.join('')}</div>`
+      }
       const folge = liste.map((s, i) => {
         const b = folgenBild(liste, i); if(!b) return ''
         const jetzt = s.status === 'beim_helfer' || s.status === 'wartet_helfer'
@@ -92511,11 +92538,13 @@
         <div class="kia-prot-kopf"><div class="t">${kiaEsc(a.auftrag)}<div class="kia-prot-meta">${meta.map(kiaEsc).join(' · ')}</div></div>
           ${['braucht_finn', 'fehler', 'abgebrochen'].includes(a.status) ? `<button type="button" class="kia-btn kia-btn-p kia-btn-s" id="kia-weiter">${a.status === 'braucht_finn' ? 'Weiter' : 'Nochmal starten'}</button>` : ''}
           ${laeuftNoch ? `<button type="button" class="kia-btn kia-btn-g kia-btn-s kia-btn-weg${sicher ? ' sicher' : ''}" id="kia-abbrechen">${sicher ? 'Wirklich abbrechen?' : 'Abbrechen'}</button>` : ''}</div>
+        ${strahl}
         ${kasten}
         ${folge ? `<div class="kia-folge">${folge}</div>` : ''}
         <div class="kia-schritte">${zeilen || '<div class="kia-leer">Noch keine Schritte.</div>'}</div>`
     }
     el('kia-prot')?.addEventListener('click', ev => {
+      const sp = ev.target.closest('[data-strahl]'); if(sp){ if(sp.dataset.strahl !== k.gewaehlt) waehlen(sp.dataset.strahl, false); return }
       if(ev.target.closest('#kia-abbrechen')) return abbrechen(k.detail.auftrag.id)
       if(ev.target.closest('#kia-weiter')) return weiter(k.detail.auftrag.id)
       const b = ev.target.closest('[data-gross]'); if(b) grossOeffnen(Number(b.dataset.gross), b.dataset.w)

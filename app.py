@@ -25121,7 +25121,7 @@ def ki_nachlauf_rechnen(d, jetzt):
         akt_at = max(zeit(x.get("updated_at")) or ziel for x in akt)
         regel = next((r for r in d.get("regeln") or () if str(r.get("firma") or "").strip().lower() == str(a.get("firm") or "").strip().lower()
                       and (r.get("ereignis") or "bestanden") == "bestanden"), {})
-        muster, ext_alt, nummer = str(regel.get("nummer_muster") or "").strip(), admin_konto_ext_norm(a.get("external_id")), None
+        muster, ext_alt, nummer, quelle_a = str(regel.get("nummer_muster") or "").strip(), admin_konto_ext_norm(a.get("external_id")), None, None
         for x in sorted((x for x in js if x.get("status") == "fertig"), key=lambda x: str(x.get("updated_at") or ""), reverse=True):
             k = str((x.get("ergebnis") if isinstance(x.get("ergebnis"), dict) else {}).get("konto_neu_voll") or "").strip()
             if not k or admin_konto_ext_norm(k) == ext_alt:
@@ -25131,11 +25131,12 @@ def ki_nachlauf_rechnen(d, jetzt):
                     continue   # falsch gelesen (Muster der Firma passt nicht) → zählt nicht, es wird neu gelesen
             except re.error:
                 pass
-            nummer = k
+            nummer, quelle_a = k, x
             break
         if nummer:
             da = ((d.get("ext_alle") or {}).get(uid) or {}).get(admin_konto_ext_norm(nummer))
-            out.append({"art": "verknuepfen" if da else "anlegen", "konto": a, "nummer": nummer, "typ": typ_neu, "nachfolger_id": da})
+            out.append({"art": "verknuepfen" if da else "anlegen", "konto": a, "nummer": nummer, "typ": typ_neu, "nachfolger_id": da,
+                        "quelle_auftrag": {"id": quelle_a.get("id"), "ergebnis": quelle_a.get("ergebnis")}})
             continue
         wann = (akt_at + timedelta(hours=4)).strftime("%d.%m. %H:%M")
         lesen = [x for x in js if x["kontext"].get("aufgabe") == "nachfolger_lesen"]
@@ -25251,7 +25252,15 @@ def _ki_nachlauf_tick(jetzt=None):
         for s in ki_nachlauf_rechnen(d, jetzt):
             try:
                 if s["art"] in ("anlegen", "verknuepfen"):
-                    _ki_nachfolger_anlegen(s["konto"], s["nummer"], s["typ"], jetzt, nachfolger_id=s.get("nachfolger_id"))
+                    nid = _ki_nachfolger_anlegen(s["konto"], s["nummer"], s["typ"], jetzt, nachfolger_id=s.get("nachfolger_id"))
+                    qa = s.get("quelle_auftrag") or {}
+                    if qa.get("id"):   # Zeitstrahl im Atlas-Reiter (Finn 03.12.2026): der Auftrag, der die Nummer brachte, trägt das Ende der Kette
+                        try:
+                            sb_update("ki_auftraege", {"id": f"eq.{qa['id']}"},
+                                      {"ergebnis": dict(qa.get("ergebnis") if isinstance(qa.get("ergebnis"), dict) else {},
+                                                        nachfolger={"id": nid, "konto": ki_speicher.nummer_kurz(s["nummer"]), "at": jetzt.isoformat()})})
+                        except Exception as ex:
+                            print(f"[ki-nachlauf] ⚠️ Zeitstrahl-Marke: {type(ex).__name__}", flush=True)
                 elif s["art"] == "lesen":
                     sb_insert("ki_auftraege", s["zeile"])
                 elif s["art"] == "notiz":
