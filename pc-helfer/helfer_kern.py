@@ -181,6 +181,94 @@ def norm_absolut(px, py, bild):
     return max(0, min(65535, nx)), max(0, min(65535, ny))
 
 
+# ── KT1 (03.12.2026, Finn: „genau den gleichen Weg … wie echt getippt werden, genau wie ein Puls, genau gleich“): Hand + Takte wie Puls ──
+# Dieselben Formeln wie mt5-copier/order_bot.py (maus_hand, tipp_takt, tasten_takt, klick_haltezeit, doppelklick_abstand, klick_zoegern) — hier
+# als eigene Kopie, weil der Helfer order_bot.py nicht lädt. Eine Hand je Auftrag (bzw. nach HAND_NEU_NACH_S Pause neu gewürfelt).
+HAND_NEU_NACH_S = 600
+
+
+def hand_wuerfeln(rnd=None):
+    """REIN RECHNEND (wie order_bot.maus_hand): tempo 0,75–1,35, zug_x/zug_y −0,3…0,3, streu 0,6–1,4, kurve 0,5–1,6, pause 0,8–1,5,
+    zoegern 0,08–0,3, ueber 0,2–0,45, zittern 0,6–1,5."""
+    r = rnd or random
+    return {"tempo": r.uniform(0.75, 1.35), "zug_x": r.uniform(-0.3, 0.3), "zug_y": r.uniform(-0.3, 0.3),
+            "streu": r.uniform(0.6, 1.4), "kurve": r.uniform(0.5, 1.6), "pause": r.uniform(0.8, 1.5),
+            "zoegern": r.uniform(0.08, 0.3), "ueber": r.uniform(0.2, 0.45), "zittern": r.uniform(0.6, 1.5)}
+
+
+def tipp_takt(n, rnd=None, hand=None):
+    """REIN RECHNEND (wie order_bot.tipp_takt): Abstand nach jedem von n Zeichen — 50–200 ms × Tempo (0,7–1,4 je Wort × Hand), in rund
+    12 % ein Stocken (+0,2–0,45 s). → Liste der Länge n."""
+    r = rnd or random
+    h = hand or hand_wuerfeln(r)
+    tempo = r.uniform(0.7, 1.4) * h["tempo"]
+    return [r.uniform(0.05, 0.2) * tempo + (r.uniform(0.2, 0.45) if r.random() < 0.12 else 0.0) for _ in range(max(0, int(n)))]
+
+
+def tasten_takt(n, rnd=None, hand=None):
+    """REIN RECHNEND (wie order_bot.tasten_takt): je Tasten-Ereignis (haltezeit, abstand) — Haltezeit 30–110 ms × Hand-Tempo, Abstand
+    20–90 ms × Tempo des Ausdrucks, in rund 8 % ein Stocken (+0,1–0,3 s). → Liste der Länge n."""
+    r = rnd or random
+    h = hand or hand_wuerfeln(r)
+    tempo = r.uniform(0.8, 1.3) * h["tempo"]
+    return [(r.uniform(0.03, 0.11) * h["tempo"], r.uniform(0.02, 0.09) * tempo + (r.uniform(0.1, 0.3) if r.random() < 0.08 else 0.0))
+            for _ in range(max(0, int(n)))]
+
+
+def klick_haltezeit(rnd=None, hand=None):
+    """REIN RECHNEND (wie order_bot.klick_haltezeit): Maustaste unten 40–100 ms × Hand-Tempo, in rund 6 % zäher (+30–90 ms)."""
+    r = rnd or random
+    h = hand or hand_wuerfeln(r)
+    d = r.uniform(0.04, 0.1) * h["tempo"]
+    return d + (r.uniform(0.03, 0.09) if r.random() < 0.06 else 0.0)
+
+
+def doppelklick_abstand(rnd=None, hand=None):
+    """REIN RECHNEND (wie order_bot.doppelklick_abstand): 70–150 ms × Hand-Tempo, höchstens 0,25 s."""
+    r = rnd or random
+    h = hand or hand_wuerfeln(r)
+    return min(0.25, r.uniform(0.07, 0.15) * h["tempo"])
+
+
+def klick_zoegern(rnd=None, hand=None):
+    """REIN RECHNEND (wie order_bot.klick_zoegern, dort (minimum, streuung) für _warte): angekommen, kurz stehen, dann drücken —
+    40 ms × Tempo + 0…(100–300 ms × Tempo), in rund 8 % länger (+0,2–0,5 s). → Sekunden."""
+    r = rnd or random
+    h = hand or hand_wuerfeln(r)
+    minimum = 0.04 * h["tempo"]
+    streu = r.uniform(0.1, 0.3) * h["tempo"]
+    if r.random() < 0.08:
+        minimum += r.uniform(0.2, 0.5)
+    return minimum + r.uniform(0.0, streu)
+
+
+# VkKeyScan: niederes Byte = Tastencode, höheres = Umschalter (1 Shift, 2 Strg, 4 Alt; 8/16/32 Sonderfälle). AltGr = Strg+Alt.
+VK_LSHIFT, VK_LCONTROL, VK_RMENU = 0xA0, 0xA2, 0xA5
+
+
+def zeichen_plan(vkscan, caps_an=False, ist_buchstabe=False, tote_taste=False):
+    """REIN RECHNEND (KT1): Ergebnis von VkKeyScanExW → (vk, [umschalter-vk …]) wie eine echte Tastatur, oder None (dann Unicode-Paket wie
+    bisher). Nur ohne Umschalter oder mit Shift. Gegenblick KT1: AltGr-Zeichen (Strg+Alt: @ € { } [ ] \\ | ~ µ auf deutsch) → None, denn
+    echtes Strg+Alt würde globale Kürzel auslösen und die Strg+Alt-Sperre des Tasten-Wegs (taste_sperrgrund) umgehen; tote Tasten (^ ´ `,
+    MAPVK_VK_TO_CHAR Bit 31) → None, sie würden sich mit dem nächsten Zeichen verbinden. Feststelltaste an + ist_buchstabe (nur Buchstaben mit
+    eindeutiger Groß-/Kleinform) → Shift umgedreht."""
+    try:
+        v = int(vkscan)
+    except (TypeError, ValueError):
+        return None
+    if v < 0 or v == 0xFFFF or v & 0xFF in (0, 0xFF):
+        return None
+    vk, st = v & 0xFF, (v >> 8) & 0xFF
+    if st & ~0x07:
+        return None
+    shift, strg, alt = bool(st & 1), bool(st & 2), bool(st & 4)
+    if strg or alt or tote_taste:                                      # Strg/Alt/AltGr oder tote Taste: kein Tastenweg (s. o.)
+        return None
+    if caps_an and ist_buchstabe:
+        shift = not shift
+    return vk, ([VK_LSHIFT] if shift else [])
+
+
 # ── Mausbahn ────────────────────────────────────────────────────────────────
 def ziel_streuen(px, py, bild, rnd=None, max_px=3):
     """REIN RECHNEND: Ziel nicht exakt auf die Knopfmitte — wenige Pixel gestreut (näher an der Mitte häufiger), im Bildschirm."""

@@ -33,6 +33,8 @@ class Attrappe:
                 s = self.schritte.pop(0)
                 self._n += 1
                 schritt = {"id": s.get("id") or f"s{self._n}", "aktion": s.get("aktion") or {}}
+                if s.get("auftrag_id"):   # KT1: wie ein künftiges Backend, das die Auftrags-ID mitgibt (Hand je Auftrag)
+                    schritt["auftrag_id"] = s["auftrag_id"]
                 self.abgeholt.append(schritt)
                 return {"frei": True, "grund": "", "schritt": schritt}
             if pfad == "/ki/helfer/melden":

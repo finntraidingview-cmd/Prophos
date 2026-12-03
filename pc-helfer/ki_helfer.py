@@ -334,6 +334,8 @@ class Helfer:
         self.cfg_lokal = cfg   # (a) lokale Einstellung; wirksam ist self.cfg = Schnittmenge mit zonen_backend (bis zur ersten Antwort nur browser_eigen)
         self.cfg = K.cfg_effektiv(cfg, None, cfg.get("probe_ohne_backend"))
         self.uhr, self.schlaf, self.rnd = uhr, schlaf, rnd or random.Random()
+        # KT1 (03.12.2026): eine „Hand“ wie bei Puls — Tempo, Haltezeiten, Zögern gewürfelt, je Auftrag fest (nach Pause neu)
+        self.hand, self._hand_auftrag, self._hand_zuletzt = K.hand_wuerfeln(self.rnd), None, self.uhr()
         self.frei, self.frei_grund, self.frei_at = False, "noch nicht gefragt", None
         self.foto = None                              # {b, h} des zuletzt gelieferten Fotos
         self.bild = None
@@ -507,17 +509,38 @@ class Helfer:
         if self._mensch_seit(t0) or (soll is not None and K.mensch_erkannt(soll, self.io.cursor())):
             raise Abbruch("mensch", "Mensch am PC — Aktion abgebrochen")
 
+    def _hand_fuer(self, schritt):
+        """KT1: neue Hand für einen neuen Auftrag (auftrag_id im Schritt, falls Prophos sie mitgibt) oder nach HAND_NEU_NACH_S ohne Schritt."""
+        aid = (schritt or {}).get("auftrag_id")
+        if (aid and aid != self._hand_auftrag) or self.uhr() - self._hand_zuletzt > K.HAND_NEU_NACH_S:
+            self.hand = K.hand_wuerfeln(self.rnd)
+        self._hand_auftrag, self._hand_zuletzt = aid or self._hand_auftrag, self.uhr()
+
+    def _zeichen(self, c, halte, mod_abstand):
+        """KT1: io.zeichen mit Haltezeit, wenn das io sie annimmt (windows_io); ältere/Test-io bekommen nur das Zeichen."""
+        if getattr(self, "_zeichen_mit_takt", None) is None:
+            try:
+                import inspect
+                self._zeichen_mit_takt = "halte" in inspect.signature(self.io.zeichen).parameters
+            except (TypeError, ValueError):
+                self._zeichen_mit_takt = False
+        if self._zeichen_mit_takt:
+            self.io.zeichen(c, halte=halte, mod_abstand=mod_abstand)
+        else:
+            self.io.zeichen(c)
+
     def _bewegen(self, px, py, t0):
         start = self.io.cursor()
         ziel = K.ziel_streuen(px, py, self.bild, self.rnd)
         for x, y, pause in K.bahn_begrenzen(K.mausbahn(start, ziel, self.rnd), self.bild):
             self.io.maus_auf(x, y, self.bild)
-            self.schlaf(pause)
+            self.schlaf(pause * self.hand["tempo"])                    # KT1: Bahn im Tempo der Hand
             self._pruef_waehrend(t0, (x, y))
         return ziel
 
     def _klick(self, art, t0, doppelt=False):
-        self.schlaf(self.rnd.uniform(0.06, 0.18))                       # kurze Pause vor dem Klick
+        # KT1: Takt wie Puls — angekommen, zögern (klick_zoegern), Taste klick_haltezeit unten, Doppelklick mit doppelklick_abstand
+        self.schlaf(K.klick_zoegern(self.rnd, self.hand))
         self._pruef_waehrend(t0)
         self._handels_pruefen(*self.io.cursor())                        # Fenster unter der echten Mausposition, jetzt
         for i in range(2 if doppelt else 1):
@@ -525,11 +548,11 @@ class Helfer:
                 self._handels_pruefen(*self.io.cursor())                # auch vor dem zweiten Klick eines Doppelklicks
             self._knopf_unten = art
             self.io.knopf(art, True)
-            self.schlaf(self.rnd.uniform(0.05, 0.12))
+            self.schlaf(K.klick_haltezeit(self.rnd, self.hand))
             self.io.knopf(art, False)
             self._knopf_unten = None
             if doppelt and i == 0:
-                self.schlaf(self.rnd.uniform(0.08, 0.14))
+                self.schlaf(K.doppelklick_abstand(self.rnd, self.hand))
 
     def ausfuehren(self, aktion):
         typ, t0 = aktion["typ"], self.uhr()
@@ -647,14 +670,17 @@ class Helfer:
             self._text = datei_ausfuehren(aktion, self.cfg.get("datei_wurzeln"), (self.cfg.get("mt5_ordner") or r"C:\mt5-copier",))
             return
         if typ == "tippen":
-            for i, c in enumerate(aktion["text"]):
+            # KT1: Takt der Hand wie Puls (tipp_takt je Zeichen, tasten_takt für Haltezeit/Umschalter) — Prüfungen je Zeichen unverändert
+            text_t = str(aktion["text"])
+            abst, halt = K.tipp_takt(len(text_t), self.rnd, self.hand), K.tasten_takt(len(text_t), self.rnd, self.hand)
+            for i, c in enumerate(text_t):
                 self._pruef_waehrend(t0)
                 # vor JEDEM Zeichen: Puls/Panel + Fenster; das Passwortfeld beim ersten und dann alle 8 Zeichen (UI Automation ist teurer)
                 self._handels_pruefen(aktion=aktion, passwort=(i % 8 == 0))
                 if self.uhr() - (self.frei_at or 0) > K.FREI_TIPPEN_MAX_S:
                     raise Abbruch("frei_alt", f"Tippen dauert länger als {K.FREI_TIPPEN_MAX_S:g} s seit der Freigabe — Rest in einem neuen Schritt")
-                self.io.zeichen(c)
-                self.schlaf(self.rnd.uniform(0.04, 0.16) + (self.rnd.uniform(0.15, 0.4) if self.rnd.random() < 0.06 else 0))
+                self._zeichen(c, halt[i][0], halt[i][1])
+                self.schlaf(abst[i])
             return
         if typ == "taste":
             # KA3e: tasten als Folge („ctrl+a Delete“) oder Liste (eine Kombination), menge = Wiederholungen — jede Kombination und jede
@@ -668,18 +694,19 @@ class Helfer:
                     vks = [K.VK[m] for m in mods] + [K.VK[haupt]]
                     einzeln = dict(aktion, tasten=kombi)
                     gedrueckt = []
+                    takt_k = K.tasten_takt(len(vks), self.rnd, self.hand)   # KT1: Haltezeit/Abstand wie Puls (_tasten_gestreut)
                     try:
-                        for vk in vks:
+                        for j, vk in enumerate(vks):
                             self._pruef_waehrend(t0)
                             self._handels_pruefen(aktion=einzeln, passwort=K.taste_schreibt(einzeln))   # vor JEDER Taste
                             self.io.taste_unten_oben(vk, True)
                             gedrueckt.append(vk)
-                            self.schlaf(self.rnd.uniform(0.03, 0.08))
+                            self.schlaf(takt_k[j][0] if j == len(vks) - 1 else takt_k[j][1])
                     finally:
                         for vk in reversed(gedrueckt):
                             self.io.taste_unten_oben(vk, False)
-                            self.schlaf(self.rnd.uniform(0.02, 0.06))
-                    self.schlaf(self.rnd.uniform(0.08, 0.2))
+                            self.schlaf(self.rnd.uniform(0.02, 0.06) * self.hand["tempo"])
+                    self.schlaf(takt_k[-1][1] + self.rnd.uniform(0.05, 0.15))
             return
         if typ == "scrollen" and aktion.get("x") is None and aktion.get("y") is None:
             self._scrollen(aktion, t0)                                  # ohne x/y: an der Mausposition (wie ki_speicher)
@@ -921,6 +948,7 @@ class Helfer:
                 self._status("gesperrt", grund="Puls/Panel: " + str(grund or "")[:50]) if laeuft else self._status("wartet")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
         sid, aktion = schritt.get("id"), schritt.get("aktion") or {}
+        self._hand_fuer(schritt)
         self._status("arbeitet", auftrag=f"{sid} · {aktion.get('typ')}")
         ok, code, grund = K.aktion_entscheid(aktion, self.foto, self.cfg)   # KA3e: lokale Erlaubnisliste, dann Form/Tasten
         if not ok:
@@ -1031,7 +1059,7 @@ class WindowsIO:
     def maus_auf(self, x, y, bild): self.W.maus_auf(x, y, bild)
     def knopf(self, art, unten): self.W.knopf(art, unten)
     def taste_unten_oben(self, vk, unten): self.W.taste_unten_oben(vk, unten)
-    def zeichen(self, c): self.W.zeichen(c)
+    def zeichen(self, c, halte=None, mod_abstand=None): self.W.zeichen(c, halte=halte, mod_abstand=mod_abstand)
     def rad(self, m): self.W.rad(m)
     def url_oeffnen(self, u, ziel="ki_browser", profil=""): self.W.url_oeffnen(u, ziel, profil)
     def programm_starten(self, befehl): self.W.programm_starten(befehl)

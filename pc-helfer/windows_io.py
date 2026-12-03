@@ -602,13 +602,75 @@ def maus_auf(px, py, bild):
     _senden(_maus(M_MOVE | M_ABS | M_VDESK, nx, ny))
 
 
+# KT1 (03.12.2026): Tasten wie eine echte Tastatur — Tastencode UND Scancode, Erweitert-Bit für Pfeile/Pos1/Ende/Entf/Einfg/Bild/rechte Alt/Strg
+# (wie pywinauto im Puls-Weg). Vorher nur der Tastencode ohne Scancode.
+K_EXT = 0x0001
+_VK_ERWEITERT = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0xA3, 0xA5, 0x5B, 0x5C, 0x6F, 0x90}
+u32.MapVirtualKeyW.argtypes = [wt.UINT, wt.UINT]
+u32.MapVirtualKeyW.restype = wt.UINT
+u32.MapVirtualKeyExW.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p]
+u32.MapVirtualKeyExW.restype = wt.UINT
+u32.VkKeyScanExW.argtypes = [wt.WCHAR, ctypes.c_void_p]
+u32.VkKeyScanExW.restype = ctypes.c_short
+u32.GetKeyboardLayout.argtypes = [wt.DWORD]
+u32.GetKeyboardLayout.restype = ctypes.c_void_p
+u32.GetKeyState.argtypes = [ctypes.c_int]
+u32.GetKeyState.restype = ctypes.c_short
+
+
+def _taste_ev(vk, unten):
+    flags = (0 if unten else K_UP) | (K_EXT if vk in _VK_ERWEITERT else 0)
+    return _taste(vk=vk, scan=u32.MapVirtualKeyW(vk, 0) & 0xFF, flags=flags)
+
+
 def taste_unten_oben(vk, unten):
-    _senden(_taste(vk=vk, flags=0 if unten else K_UP))
+    _senden(_taste_ev(vk, unten))
 
 
-def zeichen(c):
+def zeichen_plan(c):
+    """KT1: Tastenplan für ein Zeichen auf dem Tastatur-Layout des Fensters vorn → (vk, [umschalter]) oder None (helfer_kern.zeichen_plan)."""
+    if len(c) != 1 or ord(c) > 0xFFFF:                                 # Gegenblick: außerhalb BMP (Emoji) → Unicode-Ersatzpaar wie bisher
+        return None
+    hwnd = u32.GetForegroundWindow()
+    tid = u32.GetWindowThreadProcessId(hwnd, None) if hwnd else 0
+    hkl = u32.GetKeyboardLayout(tid)
+    caps = bool(u32.GetKeyState(0x14) & 1)
+    v = int(u32.VkKeyScanExW(c, hkl))                                 # c_short: -1 = keine Taste → None
+    tot = v >= 0 and bool(u32.MapVirtualKeyExW(v & 0xFF, 2, hkl) & 0x80000000)   # Gegenblick: tote Taste (^ ´ `) → Unicode
+    buchstabe = c.isalpha() and c.lower() != c.upper() and len(c.upper()) == 1 and len(c.lower()) == 1   # ß/µ: keine eindeutige Großform
+    return K.zeichen_plan(v, caps, buchstabe, tot)
+
+
+def zeichen(c, halte=None, mod_abstand=None):
+    """KT1 (03.12.2026, „genau wie ein Puls“): ein Zeichen wie auf einer echten Tastatur — Umschalter (Shift/AltGr) drücken, Taste drücken,
+    halte Sekunden unten lassen, loslassen, Umschalter lösen (Tastencode + Scancode). Nur wenn das Layout keine Taste dafür hat (Emoji,
+    fremde Schrift): Unicode-Paket wie bisher, aber auch mit Haltezeit. halte/mod_abstand kommen gewürfelt vom Helfer (helfer_kern-Takte);
+    ohne Angabe 30–110 ms bzw. 20–60 ms."""
+    import random as _r
+    h = float(halte) if halte is not None else _r.uniform(0.03, 0.11)
+    m = float(mod_abstand) if mod_abstand is not None else _r.uniform(0.02, 0.06)
     if c == "\n":
-        _senden(_taste(vk=0x0D), _taste(vk=0x0D, flags=K_UP))
+        _senden(_taste_ev(0x0D, True))
+        time.sleep(h)
+        _senden(_taste_ev(0x0D, False))
+        return
+    plan = zeichen_plan(c)
+    if plan:
+        vk, mods = plan
+        gedrueckt = []
+        try:
+            for mv in mods:
+                _senden(_taste_ev(mv, True))
+                gedrueckt.append(mv)
+                time.sleep(m)
+            _senden(_taste_ev(vk, True))
+            gedrueckt.append(vk)
+            time.sleep(h)
+        finally:                                                        # nie eine Taste unten hängen lassen
+            for gv in reversed(gedrueckt):
+                _senden(_taste_ev(gv, False))
+                if gv != vk:
+                    time.sleep(m * 0.6)
         return
     code = ord(c)
     if code > 0xFFFF:                                                   # außerhalb BMP: Ersatzpaar
@@ -617,7 +679,9 @@ def zeichen(c):
     else:
         teile = (code,)
     for t in teile:
-        _senden(_taste(scan=t, flags=K_UNICODE), _taste(scan=t, flags=K_UNICODE | K_UP))
+        _senden(_taste(scan=t, flags=K_UNICODE))
+        time.sleep(h)                                                   # KT1: auch hier Haltezeit statt Drücken+Loslassen im selben Paket
+        _senden(_taste(scan=t, flags=K_UNICODE | K_UP))
 
 
 def knopf(art, unten):

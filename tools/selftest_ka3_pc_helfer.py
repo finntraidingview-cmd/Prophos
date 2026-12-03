@@ -1802,6 +1802,90 @@ def t_z3_auflagen():
           "Auflage (1): Profil dashboards und ANLEITUNG warnen — bis zum KB2b-Fix nicht an Handels-PCs")
 
 
+def t_kt1_wie_puls():
+    """KT1 (03.12.2026, Finn: „genau wie ein Puls, genau gleich“): Takte = Formeln aus order_bot.py, Tastenplan wie eine echte Tastatur,
+    Helfer tippt mit Haltezeit je Zeichen und klickt mit Zögern/Haltezeit der Hand."""
+    sys.path.insert(0, os.path.join(HIER, "..", "mt5-copier"))
+    try:
+        import order_bot as OB
+    except Exception as e:   # noqa: BLE001
+        OB = None
+        check(False, f"KT1: order_bot.py als Vorlage nicht ladbar ({type(e).__name__})")
+    if OB:
+        gleich = True
+        for s in range(40):
+            h = OB.maus_hand(random.Random(1000 + s))
+            gleich &= K.hand_wuerfeln(random.Random(1000 + s)) == h
+            gleich &= K.tipp_takt(12, random.Random(s), h) == OB.tipp_takt(12, random.Random(s), h)
+            gleich &= K.tasten_takt(5, random.Random(s), h) == OB.tasten_takt(5, random.Random(s), h)
+            gleich &= K.klick_haltezeit(random.Random(s), h) == OB.klick_haltezeit(random.Random(s), h)
+            gleich &= K.doppelklick_abstand(random.Random(s), h) == OB.doppelklick_abstand(random.Random(s), h)
+            r1, r2 = random.Random(s), random.Random(s)
+            mi, st = OB.klick_zoegern(r1, h)
+            gleich &= abs(K.klick_zoegern(r2, h) - (mi + r1.uniform(0.0, st))) < 1e-12
+        check(gleich, "KT1: Hand, Tipp-Takt, Tasten-Takt, Klick-Haltezeit, Doppelklick-Abstand, Zögern — bit-gleich mit order_bot.py (40 Würfe)")
+    S, C, A = K.VK_LSHIFT, K.VK_LCONTROL, K.VK_RMENU
+    check(K.zeichen_plan(0x0041) == (0x41, []) and K.zeichen_plan(0x0141) == (0x41, [S]) and K.zeichen_plan(0x0651) is None
+          and K.zeichen_plan(0x00DC, tote_taste=True) is None and C and A
+          and K.zeichen_plan(-1) is None and K.zeichen_plan(0x0241) is None and K.zeichen_plan(0x0441) is None and K.zeichen_plan(0x0841) is None
+          and K.zeichen_plan(0x0041, caps_an=True, ist_buchstabe=True) == (0x41, [S]) and K.zeichen_plan(0x0141, caps_an=True, ist_buchstabe=True) == (0x41, [])
+          and K.zeichen_plan(0x0031, caps_an=True, ist_buchstabe=False) == (0x31, []) and K.zeichen_plan("x") is None,
+          "KT1: Tastenplan wie Tastatur — a, Shift+A; AltGr (@ deutsch), tote Taste (^), keine Taste → None (Unicode, Strg+Alt-Sperre bleibt); Strg/Alt allein nie; Feststelltaste")
+    q = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+    z = q[q.index("def zeichen(c, halte=None, mod_abstand=None):"):q.index("def knopf(")]
+    check("plan = zeichen_plan(c)" in z and "finally:" in z and "_taste_ev(gv, False)" in z and z.index("if plan:") < z.index("K_UNICODE")
+          and "time.sleep(h)" in z and "MapVirtualKeyW(vk, 0)" in q and "K_EXT if vk in _VK_ERWEITERT" in q
+          and "ord(c) > 0xFFFF" in q and "& 0x80000000" in q and "len(c.upper()) == 1" in q,
+          "KT1 windows_io: Zeichen über Tastencode+Scancode mit Haltezeit, Umschalter im finally gelöst, Unicode nur als Rückfall")
+    # Ablauf: Tippen/Klicken/Doppelklick mit den Takten der Hand; neue Hand je Auftrag
+    ordner = tempfile.mkdtemp(prefix="kt1-")
+    try:
+        att = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}, "auftrag_id": "A1"}, {"aktion": {"typ": "tippen", "text": "Hallo@1"}, "auftrag_id": "A1"},
+                                        {"aktion": {"typ": "klick", "x": 640, "y": 360}, "auftrag_id": "A1"},
+                                        {"aktion": {"typ": "doppelklick", "x": 600, "y": 300}, "auftrag_id": "A2"}])
+        port = att.starten()
+
+        class IOT(FakeIO):
+            def zeichen(self, c, halte=None, mod_abstand=None):
+                self.ereignisse.append(("zeichen", c, halte, mod_abstand, self.uhr()))
+            def knopf(self, art, unten):
+                self.ereignisse.append(("knopf", art, unten, self.uhr()))
+        io = IOT(Uhr())
+        h, io, log = helfer_bauen(att, port, ordner, io=io)
+        schlaefe = []
+        alt_s = h.schlaf
+        h.schlaf = lambda s_: (schlaefe.append(float(s_)), alt_s(s_))[1]
+        haende = []
+        alt_hf = h._hand_fuer
+        h._hand_fuer = lambda sch: (alt_hf(sch), haende.append(dict(h.hand)))[0]
+        h.lauf(max_takte=6)
+        zch = [e for e in io.ereignisse if e[0] == "zeichen"]
+        hd = haende[1] if len(haende) > 1 else {"tempo": 1.0}
+        check(len(att.meldungen) == 4 and all(m["ok"] for m in att.meldungen) and "".join(e[1] for e in zch) == "Hallo@1"
+              and all(e[2] is not None and 0.03 * 0.75 - 1e-9 <= e[2] <= 0.11 * 1.35 + 1e-9 for e in zch)
+              and all(e[3] is not None and 0.02 * 0.6 - 1e-9 <= e[3] <= 0.09 * 1.3 * 1.35 + 0.3 + 1e-9 for e in zch),
+              f"KT1: tippen je Zeichen mit Haltezeit/Umschalter-Abstand der Hand ({[round(e[2] or 0, 3) for e in zch]})")
+        abst = [b[4] - a[4] for a, b in zip(zch, zch[1:])]
+        check(abst and all(0.05 * 0.7 * 0.75 - 1e-9 <= d <= 0.2 * 1.4 * 1.35 + 0.45 + 1e-6 for d in abst),
+              f"KT1: Abstand zwischen Zeichen im Tipp-Takt von Puls (50–200 ms × Tempo, Stocker) ({[round(d, 3) for d in abst]})")
+        kn = [e for e in io.ereignisse if e[0] == "knopf"]
+        halte_k = [kn[i + 1][3] - kn[i][3] for i in range(0, len(kn), 2)]
+        check(len(kn) == 6 and all(0.04 * 0.75 - 1e-9 <= d <= 0.1 * 1.35 + 0.09 + 1e-9 for d in halte_k)
+              and 0.07 * 0.75 - 1e-9 <= kn[4][3] - kn[3][3] <= 0.25 + 1e-9,
+              f"KT1: Klick-Haltezeit und Doppelklick-Abstand wie Puls ({[round(d, 3) for d in halte_k]}, {round(kn[4][3] - kn[3][3], 3)})")
+        check(len(haende) == 4 and haende[0] == haende[1] == haende[2] and haende[3] != haende[2],
+              "KT1: eine Hand je Auftrag (A1 gleich, A2 neu gewürfelt)")
+        h0 = dict(h.hand)
+        h._hand_fuer({})
+        gleich_kurz = h.hand == h0
+        io.uhr.t += K.HAND_NEU_NACH_S + 1
+        h._hand_fuer({})
+        check(gleich_kurz and h.hand != h0, "KT1: ohne Auftrags-ID (heutiges Backend) neue Hand erst nach HAND_NEU_NACH_S Pause")
+        att.stoppen()
+    finally:
+        shutil.rmtree(ordner, ignore_errors=True)
+
+
 def t_kb2d_helfer():
     """KB2d: ohne ki_vorrang.json {"vorrang": true} (Puls sähe den Helfer nicht) macht der Helfer keine einzige Eingabe."""
     ordner = tempfile.mkdtemp(prefix="kb2d-")
@@ -1859,6 +1943,7 @@ if __name__ == "__main__":
     t_kb3_zone3()
     t_z3_auflagen()
     t_kb2d_helfer()
+    t_kt1_wie_puls()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)
