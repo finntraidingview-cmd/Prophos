@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo · Atlas-Badge</title>
+<!-- Demo (Finn 03.12.2026): das Atlas-Statusfenster überdeckt immer etwas (Taskleiste) — Entwurf als kleines rundes Badge,
+     das man hinzieht, wo es nicht stört. Erst Demo, nach OK in pc-helfer/ki_helfer.py (statusfenster). Nichts hier ist verdrahtet. -->
+<style>
+  :root{
+    --bg:#0f1420; --panel:#171d2b; --line:#262e40; --ink:#e8ecf3; --sub:#8b95a8;
+    --gruen:#1E9E4A; --gelb:#F2A900; --rot:#D93025; --grau:#9AA5AD; --blau:#3b82f6; --violett:#8b5cf6;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1060px;margin:0 auto;padding:20px 16px 40px}
+  h1{font-size:18px;margin:0 0 4px}
+  p.lead{margin:0 0 16px;color:var(--sub)}
+  .knoepfe{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+  .knoepfe button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 11px;font:inherit;cursor:pointer}
+  .knoepfe button.an{border-color:var(--blau);box-shadow:0 0 0 1px var(--blau) inset}
+  /* nachgestellter Windows-Bildschirm */
+  .pc{position:relative;height:440px;border:1px solid var(--line);border-radius:10px;overflow:hidden;
+      background:linear-gradient(135deg,#1c2a44,#0e1626);user-select:none;touch-action:none}
+  .fenster{position:absolute;left:6%;top:9%;width:62%;height:66%;background:#f4f5f7;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.4);overflow:hidden}
+  .fenster .titel{height:26px;background:#e3e6ea;color:#333;font-size:12px;padding:5px 10px}
+  .fenster .inhalt{padding:14px;color:#667;font-size:12px}
+  .task{position:absolute;left:0;right:0;bottom:0;height:40px;background:rgba(20,24,34,.92);border-top:1px solid #2b3345;display:flex;align-items:center;gap:6px;padding:0 10px}
+  .task i{width:26px;height:26px;border-radius:5px;background:#2a3348;display:block}
+  .task .uhr{margin-left:auto;color:#c9d1e0;font-size:11px;text-align:right;line-height:1.2}
+  /* DAS BADGE */
+  .badge{position:absolute;right:14px;top:150px;display:flex;align-items:center;cursor:grab;filter:drop-shadow(0 3px 8px rgba(0,0,0,.45))}
+  .badge.zieht{cursor:grabbing}
+  .kreis{position:relative;width:40px;height:40px;border-radius:50%;background:#fff;display:grid;place-items:center;font-size:19px;
+         border:3px solid var(--farbe,var(--grau));flex:none;z-index:2}
+  .kreis::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--farbe,transparent);opacity:0}
+  .badge.aktiv .kreis::after{animation:puls 1.4s ease-out infinite}
+  @keyframes puls{0%{opacity:.7;transform:scale(.85)}100%{opacity:0;transform:scale(1.25)}}
+  @media (prefers-reduced-motion:reduce){.badge.aktiv .kreis::after{animation:none;opacity:.5}}
+  .wer{position:absolute;right:-3px;bottom:-3px;width:17px;height:17px;border-radius:50%;background:#111;color:#fff;font-size:10px;
+       display:grid;place-items:center;border:2px solid #fff;z-index:3}
+  .fahne{display:flex;align-items:center;gap:8px;background:#fff;color:#111;height:34px;border-radius:17px;padding:0 10px 0 28px;margin-left:-22px;
+         max-width:0;opacity:0;overflow:hidden;white-space:nowrap;transition:max-width .18s ease,opacity .12s ease;font-size:12px;z-index:1}
+  .badge.links .fahne{order:-1;margin-left:0;margin-right:-22px;padding:0 28px 0 10px}
+  .badge:hover .fahne,.badge.offen .fahne{max-width:360px;opacity:1}
+  .fahne b{font-weight:600}
+  .fahne span{color:#566}
+  .fahne button{border:0;border-radius:9px;font:600 11px "Segoe UI",sans-serif;padding:3px 8px;cursor:pointer}
+  .fahne .weiter{background:#111;color:#fff}
+  .fahne .stopp{background:transparent;color:#9AA5AD;padding:3px 2px}
+  .hinweis{margin-top:12px;color:var(--sub);font-size:12.5px}
+  table{border-collapse:collapse;margin-top:14px;width:100%;font-size:13px}
+  td,th{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left}
+  th{color:var(--sub);font-weight:500}
+  td.e{font-size:17px;width:44px}
+  .p{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Atlas-Badge · Entwurf</h1>
+  <p class="lead">Statt der Leiste: ein 40-px-Kreis. Mit der Maus dorthin ziehen, wo er nicht stört — der Platz wird gemerkt. Drüberfahren zeigt, was gerade passiert.</p>
+
+  <div class="knoepfe" id="knoepfe"></div>
+
+  <div class="pc" id="pc">
+    <div class="fenster"><div class="titel">Paint</div><div class="inhalt">Beispiel-Fenster — das Badge liegt immer oben, nimmt aber kaum Platz.</div></div>
+    <div class="task"><i></i><i></i><i></i><i></i><i></i><div class="uhr">12:46<br>03.12.2026</div></div>
+
+    <div class="badge" id="badge">
+      <div class="kreis" id="kreis"><span id="emoji">💤</span><div class="wer" id="wer" title="wer ist gerade dran">A</div></div>
+      <div class="fahne">
+        <b id="kopf">Atlas</b><span id="detail"></span>
+        <button class="weiter" id="weiter" hidden>Weiter</button>
+        <button class="stopp" title="Atlas stoppen">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <p class="hinweis">Probier es: Badge ziehen (auch an den linken Rand — die Fahne klappt dann zur anderen Seite) · drüberfahren · oben die Zustände durchschalten.</p>
+
+  <table>
+    <tr><th></th><th>Zustand</th><th>Ring</th><th>Wer ist dran (kleiner Punkt)</th></tr>
+    <tr><td class="e">💤</td><td>Leerlauf — kein Auftrag</td><td><span class="p" style="background:var(--grau)"></span>grau, ruhig</td><td>A · Atlas</td></tr>
+    <tr><td class="e">📸</td><td>Atlas macht ein Foto</td><td><span class="p" style="background:var(--gruen)"></span>grün, pulsiert</td><td>A · Atlas</td></tr>
+    <tr><td class="e">🧠</td><td>KI wertet aus</td><td><span class="p" style="background:var(--violett)"></span>violett, pulsiert</td><td>A · Atlas</td></tr>
+    <tr><td class="e">👆</td><td>Atlas führt aus (klickt, tippt)</td><td><span class="p" style="background:var(--gruen)"></span>grün, pulsiert</td><td>A · Atlas</td></tr>
+    <tr><td class="e">⚡</td><td>Pausiert — Puls/Echo arbeitet</td><td><span class="p" style="background:var(--blau)"></span>blau, ruhig</td><td>P · Puls</td></tr>
+    <tr><td class="e">🧑</td><td>Pausiert — Mensch am PC, Sekunden laufen</td><td><span class="p" style="background:var(--gelb)"></span>gelb, ruhig</td><td>M · Mensch</td></tr>
+    <tr><td class="e">🙋</td><td>Braucht dich</td><td><span class="p" style="background:var(--gelb)"></span>gelb, pulsiert</td><td>M · Mensch</td></tr>
+    <tr><td class="e">⛔</td><td>Gestoppt / Fehler</td><td><span class="p" style="background:var(--rot)"></span>rot, ruhig</td><td>A · Atlas</td></tr>
+  </table>
+</div>
+
+<script>
+// Zustände wie im Helfer (anzeige_jetzt: punkt + „Kopf — Detail" + knopf) — hier nur zum Durchschalten
+const Z = [
+  { id:'leer',   name:'Leerlauf',        e:'💤', f:'--grau',    aktiv:false, wer:'A', kopf:'Atlas',            detail:'wartet auf einen Auftrag' },
+  { id:'foto',   name:'Foto',            e:'📸', f:'--gruen',   aktiv:true,  wer:'A', kopf:'Atlas macht ein Foto', detail:'Schritt 4' },
+  { id:'ki',     name:'KI wertet aus',   e:'🧠', f:'--violett', aktiv:true,  wer:'A', kopf:'KI wertet aus',    detail:'Sonnet · 0,06 $ bisher' },
+  { id:'tut',    name:'Führt aus',       e:'👆', f:'--gruen',   aktiv:true,  wer:'A', kopf:'Atlas führt aus',  detail:'Linie ziehen in Paint' },
+  { id:'puls',   name:'Puls arbeitet',   e:'⚡', f:'--blau',    aktiv:false, wer:'P', kopf:'Pausiert',         detail:'Puls arbeitet · weiter in ~40 s' },
+  { id:'mensch', name:'Mensch am PC',    e:'🧑', f:'--gelb',    aktiv:false, wer:'M', kopf:'Pausiert',         detail:'Mensch am PC · weiter in 7 s', weiter:true },
+  { id:'frage',  name:'Braucht dich',    e:'🙋', f:'--gelb',    aktiv:true,  wer:'M', kopf:'Braucht dich',     detail:'Login-Vorschlag fehlt', weiter:true },
+  { id:'stopp',  name:'Gestoppt',        e:'⛔', f:'--rot',     aktiv:false, wer:'A', kopf:'Gestoppt',         detail:'F12 dreimal · neu starten' },
+];
+const $ = id => document.getElementById(id);
+const badge = $('badge'), pc = $('pc');
+function setze(z){
+  $('emoji').textContent = z.e;
+  $('kreis').style.setProperty('--farbe', `var(${z.f})`);
+  badge.classList.toggle('aktiv', z.aktiv);
+  $('wer').textContent = z.wer;
+  $('kopf').textContent = z.kopf;
+  $('detail').textContent = z.detail ? '· ' + z.detail : '';
+  $('weiter').hidden = !z.weiter;
+  for (const b of $('knoepfe').children) b.classList.toggle('an', b.dataset.id === z.id);
+}
+for (const z of Z){
+  const b = document.createElement('button'); b.textContent = z.e + ' ' + z.name; b.dataset.id = z.id;
+  b.addEventListener('click', () => setze(z)); $('knoepfe').appendChild(b);
+}
+setze(Z[3]);
+
+// Ziehen: Platz merken (im Helfer: fenster_pos.json), Fahne klappt zur freien Seite
+let zieh = null;
+badge.addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return;
+  const r = badge.getBoundingClientRect(), k = $('kreis').getBoundingClientRect();
+  zieh = { dx: e.clientX - k.left, dy: e.clientY - k.top }; badge.classList.add('zieht'); badge.setPointerCapture(e.pointerId);
+});
+badge.addEventListener('pointermove', e => {
+  if (!zieh) return;
+  const p = pc.getBoundingClientRect();
+  const x = Math.max(4, Math.min(p.width - 44, e.clientX - p.left - zieh.dx));
+  const y = Math.max(4, Math.min(p.height - 44, e.clientY - p.top - zieh.dy));
+  const links = x > p.width / 2;            // Kreis in der rechten Hälfte → Fahne nach links
+  badge.classList.toggle('links', links);
+  badge.style.top = y + 'px';
+  if (links){ badge.style.left = 'auto'; badge.style.right = (p.width - x - 40) + 'px'; }
+  else { badge.style.right = 'auto'; badge.style.left = x + 'px'; }
+});
+badge.addEventListener('pointerup', () => { zieh = null; badge.classList.remove('zieht'); });
+badge.classList.add('links');               // Start: rechter Rand, Fahne nach links
+</script>
+</body>
+</html>
