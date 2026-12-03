@@ -906,11 +906,24 @@ class Helfer:
         if mit_foto:
             try:
                 # Tempo (Finn 03.12.2026 („Foto machen, Analyse, Ausführung … dauert aktuell sehr, sehr lange“; gemessen Auftrag 0292ae24 am PC von Chris: ~7 s je Schritt, ~16 s Anlauf)): nach „foto“ hat sich nichts geändert, nach „warten“ wurde schon gewartet → sofort fotografieren
-                if getattr(self, "_typ_jetzt", "") not in ("foto", "warten"):
+                ruhig = getattr(self, "_typ_jetzt", "") not in ("foto", "warten")
+                if ruhig:
                     self.schlaf(K.gestreut(K.NACH_AKTION_S, self.rnd))
                 t_f = time.monotonic()
                 daten, typ, groesse = self.io.foto(self.bild)
                 self._foto_ms = int((time.monotonic() - t_f) * 1000)
+                # Tempo (Finn 03.12.2026; Auftrag 6c86e43b am PC von Chris: 6 von 18 Schritten waren reines „warten“ der KI, weil das Foto vor der
+                # fertigen Seite kam — jedes kostet 2–3 s plus einen ganzen Zug): der Helfer wartet selbst, bis zwei Fotos hintereinander gleich sind
+                # (Seite steht), höchstens RUHE_MAX_S. Ein Foto kostet ~0,16 s. Dauer-Animationen laufen in die Obergrenze.
+                if ruhig:
+                    ende = time.monotonic() + K.gestreut(K.RUHE_MAX_S, self.rnd)
+                    while time.monotonic() < ende:
+                        self.schlaf(K.gestreut(K.RUHE_TAKT_S, self.rnd))
+                        d2, typ2, g2 = self.io.foto(self.bild)
+                        gleich = d2 == daten
+                        daten, typ, groesse = d2, typ2, g2
+                        if gleich:
+                            break
                 self.foto = groesse
                 body.update(foto_b64=base64.b64encode(daten).decode("ascii"), foto_typ=typ, foto=groesse)
             except Exception as e:
