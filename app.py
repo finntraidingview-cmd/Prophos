@@ -25104,7 +25104,7 @@ def admin_ki_wissen():
 # „Jede eigene ID soll ihren eigenen Navigationsbereich Atlas haben, wo nur ihre eigenen Aktionen drin sind. … In den Settings unter Admin möchte ich
 # diesen Atlas-Planer haben, wo ich von jeder Aktion diesen Zeitplan von der Admin-ID managen kann. Ich will es auch von jeder ID einsehen können.
 # Nur wenn ich Sachen ändern will, geht's nur von der Admin-ID."
-KI_ABLAUF_ANZEIGE = "firma,ereignis,aktiv,min_minuten,max_minuten,lesezeichen,freigabe,start,ziel,warte_text,schritte_kurz,mail_hinweis"
+KI_ABLAUF_ANZEIGE = "firma,ereignis,aktiv,min_minuten,max_minuten,lesezeichen,freigabe,start,zugang,ziel,warte_text,schritte_kurz,mail_hinweis"
 
 
 def atlas_meine():
@@ -25146,6 +25146,8 @@ def ki_ablauf_aenderung(b):
     f = {}
     if "aktiv" in b:
         f["aktiv"] = b.get("aktiv") is True
+    if "zugang" in b:   # Finn 03.12.2026: je Firma schaltbar — Atlas holt Login/Passwort/Server des neuen Kontos, Prophos richtet Echo ein
+        f["zugang"] = b.get("zugang") is True
     for k in ("min_minuten", "max_minuten"):
         if k in b:
             try:
@@ -25337,6 +25339,22 @@ def ki_nachfolger_name(alt_name, ext_neu, typ_neu):
     return f"{kopf}{' ' if kopf else ''}→ {KI_PHASE_NAME.get(typ_neu, '')}{(' · ' + zus) if zus else ''}".strip()
 
 
+# EINHEITLICH für alle CFD-Firmen (Finn 03.12.2026: „sobald wir die Kontodaten haben, können wir immer den Account anlegen, weil es ja viele, viele
+# Propfirms geben wird, wo wir so arbeiten müssen“): Schalter ki_firma_ablauf.zugang (Start per Mail schließt ihn ein). Dann holt Atlas beim neuen Konto
+# Login/Passwort/Server per Kopieren (Helfer 0.9.38+ zwischenablage), Prophos trägt sie beim Nachfolger ein (accounts.cred_*) und schickt mt5_provision
+# an den PC der ID (Echo). Vorfall 03.12.2026: zwei vom Foto abgelesene Passwörter falsch → nur noch kopieren. Als Ziel formuliert, nicht als Klickfolge.
+KI_ZUGANG_TEXT = ("ZUGANGSDATEN: Öffne beim neuen Konto seine Zugangsdaten (Login bzw. Account ID, Passwort, Server — heißt je nach Firma z. B. "
+                  "„Account Credentials“, „Credentials“, „Login Details“; das Passwort ggf. über das Augen-Symbol aufdecken). ZIEL: alle drei Werte "
+                  "buchstabengenau melden — per KOPIEREN (Kopier-Symbol daneben oder markieren + Strg+C, danach zwischenablage_lesen und den Text WÖRTLICH "
+                  "übernehmen), nie vom Foto abschreiben; geht Kopieren nicht: braucht_finn. Nie zoomen, nichts einfügen (kein Strg+V), Passwort nirgends "
+                  "eintippen. Melde fertig mit der VOLLEN Kontonummer in konto_neu und in zugang: login, passwort, server.")
+
+
+def ki_mit_zugang(regel):
+    """REIN: holt Atlas bei dieser Firmen-Kette die Zugangsdaten des neuen Kontos? Schalter zugang oder Start per Mail."""
+    return (regel or {}).get("zugang") is True or str((regel or {}).get("start") or "") == "mail"
+
+
 def ki_ablauf_lese_auftrag(a, bez, regel, versuch, bekannt=None):
     """REIN: Auftragstext „neue Kontonummer des Nachfolgers bei der Firma ablesen“ — nur ansehen, volle Nummer melden."""
     ext = str(a.get("external_id") or "").strip()
@@ -25353,16 +25371,8 @@ def ki_ablauf_lese_auftrag(a, bez, regel, versuch, bekannt=None):
                 f"eingeloggt bist: einmal ins E-Mail-Feld klicken, den gespeicherten Vorschlag wählen, anmelden. Gehe zur Kontenliste. Gesucht ist ein "
                 f"frisches {stufe}-Konto derselben Größe, das NOCH NICHT in Prophos steht — welches der frischen es ist, ist egal (Finn 03.12.2026: „es "
                 f"sind drei frische, dann einfach die drei frischen hinzufügen“). Diese Nummern stehen schon in Prophos und sind es NICHT: "
-                f"{', '.join(bekannt or []) or '—'}. Klicke dieses Konto an und öffne seine Zugangsdaten („Account Credentials“: Account ID, Password, "
-                f"Server; das Passwort über das Augen-Symbol sichtbar machen). KOPIEREN statt ablesen (Finn 03.12.2026 nach zwei falsch abgelesenen "
-                f"Passwörtern: „Atlas kann ja alles markieren … alles kopiert … dann klappt's eigentlich immer“): für JEDEN Wert einzeln — Passwort, "
-                f"Account ID, Server — das Kopier-Symbol daneben klicken (falls es eins gibt) oder den Wert per Doppelklick bzw. Ziehen markieren, Strg+C "
-                f"drücken und sofort zwischenablage_lesen aufrufen; den Text aus dem Ergebnis WÖRTLICH übernehmen (Leerzeichen am Rand weg). Prüfe am Foto, "
-                f"dass das Ergebnis zum Feld passt. NIE ZOOMEN — kein Strg+Plus, kein Mausrad-Zoom, kein Chrome-Menü (Finn 03.12.2026: "
-                f"„Ich will nicht, dass rangezoomt wird“). Nur wenn Kopieren gar nicht geht: Zeichen für Zeichen vom Foto ablesen und das im Bericht sagen. "
-                f"Melde fertig mit der VOLLEN Account ID in konto_neu und in zugang: login, "
-                f"passwort, server. Füge nichts ein (kein Strg+V) und tippe das Passwort nirgends ein. Gibt es kein frisches Konto: fertig melden OHNE konto_neu und sagen, was du siehst. "
-                f"Schließe am Ende nur diesen einen Tab.")
+                f"{', '.join(bekannt or []) or '—'}. Klicke dieses Konto an. " + KI_ZUGANG_TEXT + " Gibt es kein frisches Konto: fertig melden OHNE "
+                f"konto_neu und sagen, was du siehst. Schließe am Ende nur diesen einen Tab.")
     return (f"NUR ANSEHEN — nichts kaufen, nichts hochstufen, nichts zurücksetzen, keine Auszahlung, keine Einstellungen ändern, kein Formular absenden. "
             f"Das Konto {bez} (alte Kontonummer {ext or '?'}) wurde bei {firma} zum Funded-Konto hochgestuft. Finde das NEUE Funded-Konto, das dadurch "
             f"entstanden ist, und lies seine Kontonummer ab (Versuch {versuch}). Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab "
@@ -25370,8 +25380,9 @@ def ki_ablauf_lese_auftrag(a, bez, regel, versuch, bekannt=None):
             f"einmal ins E-Mail-Feld klicken, den gespeicherten Vorschlag wählen, anmelden. Gehe zur Kontenliste, dort zu den Funded-Konten "
             f"(bei Lucid: Accounts → LucidFunded). Das neue Konto ist das zuletzt hinzugekommene derselben Größe (Status evtl. noch „Pending“). "
             f"Finn 03.12.2026: „einfach Foto machen, ablesen, fertig“ — sobald das Konto auf dem Foto steht, lies die Nummer direkt vom Foto ab; "
-            f"nicht zoomen, keine Detailansicht, kein Dropdown. Melde fertig mit der VOLLEN neuen Kontonummer in konto_neu. Gibt es noch kein "
-            f"neues Funded-Konto: fertig melden OHNE konto_neu und sagen, was du siehst. Schließe am Ende nur diesen einen Tab.")
+            f"nicht zoomen, keine Detailansicht, kein Dropdown. "
+            + (f"Dann das Konto anklicken. {KI_ZUGANG_TEXT} " if ki_mit_zugang(regel) else "Melde fertig mit der VOLLEN neuen Kontonummer in konto_neu. ")
+            + f"Gibt es noch kein neues Funded-Konto: fertig melden OHNE konto_neu und sagen, was du siehst. Schließe am Ende nur diesen einen Tab.")
 
 
 def ki_ablauf_freigabe_auftrag(a, bez, regel):
@@ -25510,7 +25521,7 @@ def ki_nachlauf_rechnen(d, jetzt):
                                                       "auftrag": ki_ablauf_lese_auftrag(a, bez, regel, n + 1, bekannt=bekannt),
                                                       "kontext": {"quelle": "aktivieren", "anlass": anlass, "account_id": kid, "firma": a.get("firm"),
                                                                   "aufgabe": "nachfolger_lesen", "konto": bez, "versuch": n + 1,
-                                                                  **({"zugang_lesen": True} if start_mail else {})}}})
+                                                                  **({"zugang_lesen": True} if ki_mit_zugang(regel) else {})}}})
                 if start_mail:
                     lese_belegt.add(uid)
             notiz = f"Atlas: {was} {wann} — wartet auf die neue Kontonummer (Versuch {n + 1} von {KI_NACHLAUF_VERSUCHE})"

@@ -96836,6 +96836,16 @@
       }
     }catch(_){ /* Tabelle fehlt/offline — still bleiben */ }
   }
+  // Löschaufträge IMMER am PC-Tab abarbeiten (03.12.2026, Tradeify CFD bei Chris: sechs Aufträge seit 08:29 offen — der Guard lief nur in mtcLoad,
+  // und das pollt nur bei offener Echo-Ansicht bzw. MT5-Plan; die PC-Tabs stehen woanders → alte Instanzen blieben, eine mit falschem Passwort wurde
+  // beim nächsten „Echo einrichten" wiederverwendet). Eigener Takt nur am PC mit Panel (MT5_LOCAL), höchstens alle 2 min (Drossel im Guard).
+  setInterval(async () => {
+    try{
+      if(typeof MT5_LOCAL === 'undefined' || !MT5_LOCAL || Date.now() < _echoLoesch.next) return
+      const d = await mtcApi('instances')
+      if(d && !d.copier_offline && !d._httpFail) await echoLoeschGuard(d)
+    }catch(_){}
+  }, 60 * 1000)
   let mtcLastRender = null
 
   // Poll nur, wenn die View sichtbar ist oder ein Copier-Modal offen — die
