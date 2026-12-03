@@ -463,5 +463,152 @@ check(alt(_ina_tf) is None, "Modell: alte Regel gibt bei Ina keine Vorgabe (Ursa
 _erw = {14 * 60 + 38: "sell", 16 * 60 + 18: "buy", 15 * 60 + 25: "buy", 6 * 60 + 15: "buy"}
 check(all(naechster(_ina_tf, t) == r for t, r in _erw.items()), f"Modell: neue Regel = nächster Tradeify-Plan ({[(t, naechster(_ina_tf, t)) for t in _erw]})")
 
+# ══ G) XH10b (03.12.2026, Slave 7): eine Richtung je ID × Tag über ALLE Firmen — sql/2026-12-03_xh10b_eine_richtung_je_id.sql ══
+# DB-Verhalten belegt sql/2026-12-03_xh10b_probe.sql (Rollback). Hier: (1) ohne '*' bitgleich zu XH5/XH10a/XH11b (Text-Vergleich ohne
+# Kommentare/Leerraum), (2) Prüfer-MUSS 1–3 zu 76dd00ac an den Textstellen, (3) Modell der Stufen gegen die Probe-Fälle.
+def _sql_datei(name):
+    return open(os.path.join(WURZEL, "sql", name), encoding="utf-8").read()
+
+
+def _fn(sql, kopf, ende=None):
+    i = sql.index(kopf)
+    if ende:
+        return sql[i:sql.index(ende, i) + len(ende)]
+    m = re.compile(r"\nend \$\w*\$;").search(sql, i)
+    return sql[i:m.end()]
+
+
+def _norm(t):
+    """Kommentare (-- bis Zeilenende, außerhalb von '…'), Dollar-Tags und Leerraum vereinheitlichen."""
+    out, i, im_str = [], 0, False
+    while i < len(t):
+        c = t[i]
+        if c == "'":
+            im_str = not im_str
+        elif not im_str and t.startswith("--", i):
+            j = t.find("\n", i)
+            i = len(t) if j < 0 else j
+            continue
+        out.append(c)
+        i += 1
+    t = re.sub(r"\$\w*\$", "$$", "".join(out))
+    return re.sub(r"\s+", " ", t).strip()
+
+
+_xb = _sql_datei("2026-12-03_xh10b_eine_richtung_je_id.sql")
+_x11 = _sql_datei("2026-12-03_xh11b_verbund_naechster_partner.sql")
+_x5 = _sql_datei("2026-12-03_xh5_firmen_verbund.sql")
+_x10 = _sql_datei("2026-12-03_xh10a_verbund_tradeify.sql")
+check("select 'Alle Firmen je ID', array['*'], false," in _xb and "where not exists (select 1 from public.firmen_verbund where name = 'Alle Firmen je ID')" in _xb,
+      "XH10b: '*'-Zeile AUS angelegt, idempotent")
+check("raise exception" not in _xb.lower().replace("raise exception 'probe", "") and "commit" not in _xb.lower().split("-- ═══ kontrolle")[0],
+      "XH10b: Datei ohne raise/commit (läuft als eine Migration)")
+# (1) bitgleich ohne '*': a00 ab der XH11b-Zeile, a01 ab der Verbund-Abfrage, Riegel/Lock/Claim nur mit den erwarteten Ergänzungen
+_tr_b = _fn(_xb, "create or replace function public.trade_plans_verbund_richtung()")
+_tr_11 = _fn(_x11, "create or replace function public.trade_plans_verbund_richtung()")
+_cut = "if tg_op = 'UPDATE' and new.richtung is distinct from old.richtung and coalesce(array_length(public.prophos_gegen_firmen(new.master_firm), 1), 0) > 1"
+_tb, _t11 = _norm(_tr_b), _norm(_tr_11)
+check(_cut in _tb and _cut in _t11 and _tb[_tb.index(_cut):].replace("XH10b trade_plans_verbund_richtung", "XH11b trade_plans_verbund_richtung")
+      == _t11[_t11.index(_cut):], "XH10b bitgleich: a00 ohne '*' = XH11b (ab Hand-Marke bis Ende)")
+check(_tb.index("alle := public.prophos_verbund_alle(new.user_id);") < _tb.index(_cut) and "return new; end if; if tg_op = 'UPDATE' and new.richtung is distinct" in _tb,
+      "XH10b: '*'-Zweig steht vor XH11b und endet immer mit return")
+_gr_b, _gr_11 = _norm(_fn(_xb, "create or replace function public.trade_plans_verbund_richtung_gruppe()")), \
+    _norm(_fn(_x11, "create or replace function public.trade_plans_verbund_richtung_gruppe()"))
+_g_cut = "loop select richtung into m.richtung from public.trade_plans where id = m.id;"
+check(_gr_b[_gr_b.index(_g_cut):].replace("XH10b ", "XH11b ") == _gr_11[_gr_11.index(_g_cut):]
+      and "from public.firmen_verbund v where v.an and not ('*' = any (v.firmen)) order by v.id limit 1;" in _gr_b
+      and "and (public.prophos_verbund_alle(p.user_id)).id is null" in _gr_b, "XH10b bitgleich: a01 ohne '*' = XH11b ('*'-Zeile kein Firmen-Verbund)")
+_fk_b = _norm(_fn(_xb, "create or replace function public.prophos_gegenrichtung_frei_konto("))
+_fk_5 = _norm(_fn(_x5, "create or replace function public.prophos_gegenrichtung_frei_konto("))
+_fk_rueck = (_fk_b.replace("public.prophos_gegen_key(p_firma, p_user)", "public.prophos_gegen_key(p_firma)")
+             .replace("public.prophos_gegen_firmen(p_firma, p_user)", "public.prophos_gegen_firmen(p_firma)")
+             .replace("('*' = any (kset) or public.prophos_firma_key(p.master_firm) = any (kset))", "public.prophos_firma_key(p.master_firm) = any (kset)")
+             .replace("select f.seit, f.konto_name, f.symbol, f.menge, f.firma_key from", "select f.seit, f.konto_name, f.symbol, f.menge from")
+             .replace("(''*'' = any ($2) or f.firma_key = any ($2))", "f.firma_key = any ($2)")
+             .replace(" || case when '*' = any (kset) then jsonb_build_object('hand_firma', h.firma_key) else '{}'::jsonb end;", ";")
+             .replace("|| case when '*' = any (kset) then coalesce(' bei ' || h.firma_key, '') else '' end ", "")
+             .replace("case when '*' = any (kset) then ' [eine Richtung je ID: ' || k || ']' when array_length(kset, 1) > 1",
+                      "case when array_length(kset, 1) > 1"))
+check(_fk_rueck == _fk_5, "XH10b bitgleich: Riegel frei_konto = XH5 bis auf '*' (kset ['*'] nur mit eingeschalteter '*'-Zeile)")
+_gh_b = _norm(_fn(_xb, "create or replace function public.trade_plans_gegenhedge()"))
+_gh_10 = _norm(_fn(_x10, "create or replace function public.trade_plans_gegenhedge()"))
+_gh_rueck = (_gh_b.replace(" alle public.firmen_verbund;", "")
+             .replace("alle := public.prophos_verbund_alle(new.user_id); ", "")
+             .replace(" or (alle.id is not null and hart->>'art' = 'hand' and hart->>'hand_firma' is not null"
+                      " and public.prophos_firma_key(hart->>'hand_firma') is distinct from k)", "")
+             .replace("(k = any (array(select public.prophos_firma_key(y) from unnest(v.firmen) y)) or v.id = alle.id)",
+                      "k = any (array(select public.prophos_firma_key(y) from unnest(v.firmen) y))"))
+check(_gh_rueck == _gh_10, "XH10b bitgleich: Claim-Trigger = XH10a-Fix 2 bis auf vb (Hand andere Firma nur mit '*') und max_roll_min der '*'-Zeile")
+_lk_b = _norm(_fn(_xb, "create or replace function public.trade_plans_gegen_verbund_lock()"))
+check("v := coalesce(alle.name || ':' || new.user_id::text, public.prophos_gegen_key(new.master_firm));" in _lk_b
+      and "'prophos_gegen_verbund:' || v" in _lk_b, "XH10b: Lock je ID nur mit '*', sonst Verbund-Name wie XH5")
+# (2) MUSS 1–3
+_dreh = _fn(_xb, "create or replace function public.prophos_plan_drehbar(", "$$;")
+check(all(x in _dreh for x in ("Winning-Day-Farmer|Funded-Planer|Striking Apex", "wd_recoverer", "richtung_geschuetzt",
+                                "hand_werte_at is null", "richtung_hand", "<> 'tsv2'", "p_vorrang"))
+      and "!~ 'Pump Trade 2'" not in _dreh,
+      "MUSS 1: eine Definition „drehbar“ — WD/Funded-Planer/Striking/Pump T2 (Zufallsrichtung) drehbar; Recoverer, Topstep, Hand, geschützt, Vorrang fest")
+check(_xb.count("public.prophos_plan_drehbar(") >= 6, "MUSS 1: Trigger, Ausrichten und Tagesrichtung benutzen dieselbe Funktion")
+check("create trigger trade_plans_a02_tagesrichtung_nachziehen after update of richtung, start_um, status, start_um_gestartet_at or delete" in _xb
+      and "perform public.prophos_tagesrichtung_ausrichten(m.user_id, m.tag" in _xb
+      and "select public.prophos_tagesrichtung_ausrichten(null, null, 'einschalten');" in _xb,
+      "MUSS 2: Ausrichten beim Einschalten, nach jedem Planer-Insert und nach Richtung/Start/Status/Claim/Löschen (Review-Fund 1)")
+_a02 = _fn(_xb, "create or replace function public.trade_plans_tagesrichtung_nachziehen()")
+check("pg_trigger_depth() > 1" in _a02 and "t_alt is distinct from t_neu" in _a02 and "tg_op = 'DELETE'" in _a02,
+      "a02: nur oberste Ebene, alter und neuer Tag, auch beim Löschen")
+_a00 = _fn(_xb, "create or replace function public.trade_plans_verbund_richtung()")
+_a00_alle = _a00[:_a00.index("bis hier XH10b")]
+check("new.hedge_freigabe_at := null;" in _a00_alle and "hedge_freigabe_at = null," in _fn(_xb, "create or replace function public.prophos_tagesrichtung_ausrichten("),
+      "Review-Fund 3: Drehung setzt die Hedge-Freigabe zurück (a00 + Ausrichten)")
+check("jsonb_build_object('richtung_hand'," in _a00_alle, "Review-Fund 5: erlaubte Drehung von außen bleibt als Hand-Richtung stehen (wie XH11c)")
+check("hart->>'hand_firma' is not null" in _fn(_xb, "create or replace function public.trade_plans_gegenhedge()"),
+      "Review-Fund 7: Hand-Position ohne Firma zählt nicht als Verbund-Sperre")
+_tri = _fn(_xb, "create or replace function public.prophos_id_tagesrichtung(")
+check("fremd_positionen" in _tri and "p.status = 'open'" in _tri and "prophos_plan_gelesen" in _tri and "tag <= heute + 1" in _tri,
+      "MUSS 3: Anker Stufe 1 = laufend inkl. Hand-Positionen und ungelesenem review, zur Planungszeit (Übernacht für morgen)")
+check("and not (p.status = 'planned' and (p.hand_werte_at is not null or coalesce(p.mt5_baseline->'richtung_hand'->>'nach', '') = p.richtung))" in _tri,
+      "Hand-Ausnahme: nur ein GEPLANTER Hand-Plan gibt dem Tag keine Richtung vor; gestartete zählen (Review-Fund 4)")
+for _f in ("prophos_verbund_alle(uuid)", "prophos_gegen_firmen(text, uuid)", "prophos_gegen_key(text, uuid)", "prophos_tagesrichtung_ausrichten(uuid, date, text)"):
+    check(f"revoke all on function public.{_f} from public, anon, authenticated;" in _xb, f"Rechte: {_f} nicht per RPC")
+
+
+# (3) Modell der Stufen (Spiegel prophos_id_tagesrichtung) gegen die Probe-Fälle
+def tagesrichtung(plaene, eigen=None, laufend=()):
+    """plaene: dicts {r, t, fest, ungehedgt, hand, vorrang}; eigen = (r, t, ungehedgt) oder None; laufend: [(r, seit)]."""
+    if laufend:
+        return sorted(laufend, key=lambda x: -x[1])[0][0], 1
+    fest = [p for p in plaene if p["fest"] and not p["hand"]]
+    if fest:
+        t0 = eigen[1] if eigen else 0
+        return sorted(fest, key=lambda p: (not p["vorrang"], abs(p["t"] - t0), p["t"]))[0]["r"], 2
+    for st in (3, 4):
+        kand = [p for p in plaene if not p["fest"] and (st == 4 or p["ungehedgt"])]
+        if eigen and (st == 4 or eigen[2]):
+            kand = kand + [{"r": eigen[0], "t": eigen[1]}]
+        if kand:
+            return sorted(kand, key=lambda p: p["t"])[0]["r"], st
+    return None, None
+
+
+def P(r, t, fest=False, ungehedgt=False, hand=False, vorrang=False):
+    return {"r": r, "t": t, "fest": fest or hand or vorrang, "ungehedgt": ungehedgt, "hand": hand, "vorrang": vorrang}
+
+
+ftmo = P("buy", 600)
+check(tagesrichtung([], ("buy", 600, False)) == ("buy", 4), "Modell: erster Plan des Tags bleibt (FTMO buy)")
+check(tagesrichtung([ftmo], ("sell", 720, True)) == ("sell", 3), "Modell: ungehedgter Lucid sell folgt NICHT dem gehedgten FTMO")
+check(tagesrichtung([P("sell", 720, ungehedgt=True)], ("buy", 600, False)) == ("sell", 3), "Modell: FTMO wird beim Ausrichten sell (ungehedgt zuerst)")
+check(tagesrichtung([P("sell", 600), P("sell", 720, ungehedgt=True)], ("buy", 900, False)) == ("sell", 3), "Modell: WD-Farmer FNF buy → sell")
+check(tagesrichtung([P("sell", 600), P("sell", 720, ungehedgt=True), P("buy", 1080, hand=True)], ("sell", 600, False)) == ("sell", 3),
+      "Modell: Hand-Plan Apex buy zieht den Tag nicht um")
+check(tagesrichtung([P("buy", 540, vorrang=True)], ("sell", 660, False)) == ("buy", 2), "Modell: Vorrang Tradeify gibt den ganzen Tag vor")
+check(tagesrichtung([P("buy", 540, fest=True), P("sell", 1200, fest=True)], ("buy", 1150, False)) == ("sell", 2),
+      "Modell: gemischte feste Pläne → zeitlich nächster (wie XH11b)")
+check(tagesrichtung([P("buy", 600)], ("buy", 1200, False), laufend=[("sell", -10)]) == ("sell", 1), "Modell: laufende Position gibt die Richtung vor")
+_probe = _sql_datei("2026-12-03_xh10b_probe.sql")
+check("raise exception 'PROBE" in _probe and ":uid" in _probe and "set an = false" in _probe and "set an = true" in _probe
+      and "extract(isodow from d) > 5" in _probe,
+      "Probe-Datei: AUS und AN, endet mit raise (Rollback), ohne echte ID")
+
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)
