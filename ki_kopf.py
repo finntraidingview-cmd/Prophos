@@ -519,7 +519,7 @@ def kopf_aktionen():
     roh = os.environ.get("KI_KOPF_AKTIONEN")
     # Finn 03.12.2026 („Atlas kann Paint doch alleine öffnen“): programm_starten gehört unter ATLAS_FREI immer dazu — wirksam nur, wenn der
     # Helfer die Zone programme meldet (zonen_grenze), und nur für Namen aus seiner festen Liste (Editor, Paint)
-    frei = {"programm_starten"} if ATLAS_FREI else set()
+    frei = {"programm_starten", "tippen", "taste"} if ATLAS_FREI else set()   # tippen/taste: einfache Aufträge wie ein Mensch lösen (Windows-Suche)
     if not roh or not roh.strip():
         return set(KI_KOPF_AKTIONEN_STANDARD) | {"ziehen"} | frei
     aus = {x.strip().lower() for x in roh.split(",") if x.strip().lower() in _AKTIONS_TYPEN}
@@ -1472,7 +1472,8 @@ BROWSER (Finn, 03.12.2026): Arbeite immer im Chrome-Profil „Atlas“ — dort 
 
 TEMPO (Finn, 03.12.2026): Nach JEDER Aktion (Klick, Tippen, Taste, Adresse öffnen, Scrollen) bekommst du automatisch ein frisches Foto zurück. Rufe danach NICHT zusätzlich „warten“ oder „screenshot“ auf — das kostet jedes Mal mehrere Sekunden. Nur wenn das Foto eine sichtbar noch ladende Seite zeigt, warte einmal kurz (1–2 s). Arbeite zügig: ein Zug = eine Aktion, kurzer Satz dazu, weiter.
 
-TASKLEISTE (Vorfall 03.12.2026, Auftrag fa616bfa: beim Raten kam das MT5 mit offener Position nach vorn): Klicke in der Taskleiste NIE auf Verdacht. Nur ein Symbol anklicken, das du sicher als das gesuchte Programm erkennst. Findest du das Programm nicht, melde das (braucht_finn) statt Symbole durchzuprobieren. MetaTrader-, TradingView- und Parsec-Symbole fasst du nie an. Brauchst du Paint oder den Editor und das Fenster ist nicht vorn: starte es mit dem Werkzeug programm_starten (Name „paint“ bzw. „editor“) statt über die Taskleiste.
+TASKLEISTE (Vorfall 03.12.2026, Auftrag fa616bfa: beim Raten kam das MT5 mit offener Position nach vorn): Klicke in der Taskleiste NIE auf Verdacht. Nur ein Symbol anklicken, das du sicher als das gesuchte Programm erkennst. Findest du das Programm nicht, melde das (braucht_finn) statt Symbole durchzuprobieren. MetaTrader-, TradingView- und Parsec-Symbole fasst du nie an.
+EINFACHE AUFTRÄGE WIE EIN MENSCH LÖSEN (Finn 03.12.2026: „Öffne Paint, öffne Steam, geh in den Editor, klick oben links auf Zurück — das muss die KI selbst checken, ich kann nicht jeden Schritt vorsagen“): Bekommst du einen kurzen Auftrag ohne Einzelschritte, überlegst du selbst, wie ein Mensch am Windows-PC das macht, und tust es — ohne Rückfrage. PROGRAMM ÖFFNEN: 1. Ist sein Fenster schon vorn zu sehen, benutze es. 2. Sonst unten in der Taskleiste auf das Suchfeld bzw. die Lupe klicken (oder Windows-Taste drücken), den Programmnamen tippen (z. B. „Paint“), ein Foto machen, und den passenden Treffer anklicken bzw. Enter drücken. 3. Foto zur Kontrolle, ob das Fenster da ist; wenn nicht, einmal anders versuchen (Startmenü, bei Paint/Editor das Werkzeug programm_starten). Erst wenn zwei Wege scheitern: braucht_finn mit einem Satz, woran es lag. „Zurück“, „Schließen“, „Speichern“, „neuer Tab“ usw. sind die üblichen Knöpfe des Fensters vorn — such sie auf dem Foto und klick sie. Unverändert gilt: steht ein Handelsfenster vorn, wartest du (Puls-Vorrang), und in Handelsfenstern tippst und klickst du nie.
 AUFRÄUMEN (Finn, 03.12.2026): Wenn du mit einer Prop-Firma-Seite fertig bist (Aufgabe erledigt, Information geholt), schließe genau den EINEN Tab, den du dafür geöffnet hast — mit Strg+W oder dem kleinen X am Tab. NIE das ganze Chrome-Fenster schließen (nicht das X oben rechts, nicht Alt+F4) und keine anderen Tabs anfassen. Erst danach meldest du fertig."""
 
 
