@@ -181,6 +181,11 @@
   .push .p-icon{width:38px;height:38px;border-radius:9px;background:var(--violet);display:grid;place-items:center;color:#fff;flex:none}
   .push b{display:block;font-size:13px} .push span{font-size:13px;color:var(--ink-2);display:block}
   .push em{font-style:normal;font-size:11px;color:var(--sub);display:block;margin-top:3px}
+  /* Erinnern-Knopf mit Sofort-Rückmeldung (03.12.2026): Glocke klingelt beim Klick, danach „✓ Erinnert" */
+  .btn.klingelt{background:#f5a524;color:#1a1305;opacity:1} .btn.klingelt .glocke{display:inline-block;transform-origin:50% 10%;animation:glocke .5s ease-in-out infinite}
+  .btn.erinnert{background:#22c55e;color:#04170b}
+  @keyframes glocke{0%,100%{transform:rotate(0)}25%{transform:rotate(-22deg)}75%{transform:rotate(22deg)}}
+  @media (prefers-reduced-motion:reduce){ .btn.klingelt .glocke{animation:none} }
   .toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--surface);padding:10px 16px;
     border-radius:999px;font-size:13px;font-weight:600;opacity:0;pointer-events:none;transition:all .3s var(--m-spring);z-index:41;white-space:nowrap}
   .toast.auf{opacity:1;transform:translate(-50%,0)}
@@ -572,6 +577,7 @@ $('neu-ok').addEventListener('click', async () => {
 
 /* ---------- Detail + Chat ---------- */
 let DET = null, FRAGE = false;
+const ERINNERT = {};   // id → 'klingelt' | 'erinnert' (Sofort-Rückmeldung am Erinnern-Knopf, 03.12.2026)
 function detailAuf(id){
   const t = S.todos.find(x => x.id === id); if (!t) return;
   DET = id; FRAGE = false; $('det-eingabe').value = ''; $('det-eingabe').placeholder = 'Nachricht …';
@@ -596,7 +602,7 @@ function detailZeichnen(nachUnten){
     ${t.audio ? `<div style="margin-top:10px">${tonKnopf(t.audio, t.dauer)}</div>` : ''}
     <div class="d-akt">
       <button class="btn ${t.erledigt_am ? '' : 'gut'}" data-akt="haken">${t.erledigt_am ? 'Wieder öffnen' : '✓ Abhaken'}</button>
-      ${!t.erledigt_am && t.fuer !== S.ich ? `<button class="btn" data-akt="erinnern">🔔 Erinnern</button>` : `<button class="btn still" data-akt="loeschen">Löschen</button>`}
+      ${!t.erledigt_am && t.fuer !== S.ich ? `<button class="btn${ERINNERT[t.id] ? ' ' + ERINNERT[t.id] : ''}" data-akt="erinnern"${ERINNERT[t.id] === 'klingelt' ? ' disabled' : ''}><span class="glocke">${ERINNERT[t.id] === 'erinnert' ? '✓' : '🔔'}</span> ${ERINNERT[t.id] === 'klingelt' ? 'Erinnerung geht raus …' : ERINNERT[t.id] === 'erinnert' ? 'Erinnert' : 'Erinnern'}</button>` : `<button class="btn still" data-akt="loeschen">Löschen</button>`}
     </div>
     ${!t.erledigt_am && t.fuer !== S.ich ? `<div style="text-align:right"><button class="btn still" style="height:32px;font-size:12px" data-akt="loeschen">Löschen</button></div>` : ''}
     <div class="label">Chat</div>
@@ -615,7 +621,19 @@ $('det-leib').addEventListener('click', e => {
   const id = DET;
   if (b.dataset.akt === 'haken') abhaken(id);
   if (b.dataset.akt === 'flag') flaggen(id);   // TD1
-  if (b.dataset.akt === 'erinnern'){ b.disabled = true; tun('erinnern', { id }); }
+  // Sofort-Rückmeldung (Finn 03.12.2026: „Da passiert gar nichts, wenn ich draufdrücke. Ich warte immer ewig") — die Glocke klingelt im selben Moment,
+  // der Knopf sagt „Erinnerung geht raus …", nach der Antwort „✓ Erinnert" (6 s) bzw. bei Fehler wieder „Erinnern". Stand in ERINNERT, damit das
+  // Neuzeichnen alle 15 s ihn nicht verliert.
+  if (b.dataset.akt === 'erinnern' && ERINNERT[id] !== 'klingelt'){
+    const setz = z => { z ? ERINNERT[id] = z : delete ERINNERT[id]; if (DET === id) detailZeichnen(); };
+    setz('klingelt');
+    try { navigator.vibrate && navigator.vibrate(30); } catch(_){}
+    tun('erinnern', { id }).then(j => {
+      if (j){ const t = S.todos.find(x => x.id === id); if (t) t.erinnert_am = Date.now(); }
+      setz(j ? 'erinnert' : '');
+      if (j) setTimeout(() => { if (ERINNERT[id] === 'erinnert') setz(''); }, 6000);
+    });
+  }
   if (b.dataset.akt === 'loeschen' && confirm('To-do wirklich löschen?')){
     S.todos = S.todos.filter(x => x.id !== id); SIG = ''; detailZu(); zeichnen(); tun('loeschen', { id });
   }
