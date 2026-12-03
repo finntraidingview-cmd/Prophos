@@ -700,6 +700,14 @@ def cursor():
     return p.x, p.y
 
 
+def maustaste_unten():
+    """0.9.20 Maus-Aufnahme: ist die linke Maustaste gerade gedrückt? (GetAsyncKeyState VK_LBUTTON, nur Lesen)"""
+    try:
+        return bool(u32.GetAsyncKeyState(0x01) & 0x8000)
+    except Exception:
+        return False
+
+
 def maus_auf(px, py, bild):
     nx, ny = K.norm_absolut(px, py, bild)
     _senden(_maus(M_MOVE | M_ABS | M_VDESK, nx, ny))

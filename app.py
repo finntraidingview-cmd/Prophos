@@ -24348,6 +24348,11 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
     _ki_helfer[pc] = {"version": str(b.get("helfer_version") or "")[:24], "bildschirm": {k: bs.get(k) for k in ("b", "h") if isinstance(bs.get(k), int)},
                       "at": datetime.now(timezone.utc).isoformat(), "uid": str(wer[0])}
     _ki_helfer_pause_uebernehmen(pc, b)
+    # Maus-Aufnahme (Finn 03.12.2026): Wunsch aus dem Atlas-Reiter genau einmal an den Helfer geben — geht vor allem anderen (nur Mitlesen, keine Eingabe)
+    mw = _ki_maus_wunsch.pop(pc, None)
+    if mw and mw[0] > time.time():
+        return jsonify({"frei": False, "grund": "Maus-Aufnahme läuft", "frei_bis": None, "schritt": None, "maus_aufnahme": mw[1],
+                        "zonen_backend": _ki_zonen_backend(pc)})
     frei, grund, bis = ki_pc_frei(pc, wer[0])
     if not frei:
         _ki_verwerfen(pc, grund)
@@ -24376,6 +24381,68 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
         return jsonify({"frei": False, "grund": f"Schritt nicht lesbar ({type(e).__name__})", "frei_bis": None, "schritt": None}), 502
     # Finn 03.12.2026: auftrag_laeuft — der Helfer zeigt oben rechts „arbeitet“, solange ein Auftrag läuft, auch wenn der Kopf gerade denkt
     return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": None, "auftrag_laeuft": bool(laufend)}, **nf))
+
+
+_ki_maus_wunsch = {}                # pc_id → (gültig bis time.time(), sekunden) — „Maus aufnehmen“ aus dem Atlas-Reiter, einmalig
+
+
+def ki_helfer_maus():
+    """POST {pc_id, sekunden, bildschirm, punkte:[[t_ms,x,y,taste],…]} → {ok}. Der Helfer lädt die mitgelesene Mausbahn des Menschen hoch
+    (Finn 03.12.2026: „ich möchte selber Linien zeichnen … daraus ein eigenes Muster“). Höchstens 20.000 Punkte / 2 MB."""
+    if request.content_length is None or request.content_length > 2_000_000:
+        return jsonify({"ok": False, "msg": "Körper fehlt/zu groß"}), 413
+    b = request.get_json(silent=True) or {}
+    pc = str(b.get("pc_id") or "").strip()
+    wer, err = _ki_helfer_zugang(pc)
+    if err:
+        return err
+    roh = b.get("punkte") if isinstance(b.get("punkte"), list) else []
+    punkte = []
+    for p in roh[:20000]:
+        try:
+            punkte.append([int(p[0]), int(p[1]), int(p[2]), 1 if p[3] else 0])
+        except (TypeError, ValueError, IndexError):
+            continue
+    if len(punkte) < 5:
+        return jsonify({"ok": False, "msg": "keine Punkte"}), 400
+    bs = b.get("bildschirm") if isinstance(b.get("bildschirm"), dict) else {}
+    try:
+        sek = float(b.get("sekunden") or 0)
+    except (TypeError, ValueError):
+        sek = 0.0
+    try:
+        sb_insert("ki_maus_aufnahmen", {"pc_id": pc, "user_id": str(wer[0]), "sekunden": sek, "anzahl": len(punkte),
+                                        "bildschirm": {k: bs.get(k) for k in ("b", "h") if isinstance(bs.get(k), int)}, "punkte": punkte})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht gespeichert ({type(e).__name__})"}), 502
+    return jsonify({"ok": True, "anzahl": len(punkte)})
+
+
+def admin_ki_maus_aufnahme():
+    """POST {pc_id, sekunden?} → {ok}: der Helfer dieses PCs nimmt beim nächsten Abholen (≤ ~15 s) die Mausbahn auf. GET ?pc_id= → letzte Aufnahme
+    (ohne Punkte) — damit der Reiter „angekommen“ zeigen kann."""
+    if request.method == "OPTIONS":
+        return "", 200
+    err = _ki_admin()
+    if err:
+        return err
+    if request.method == "GET":
+        pc = str(request.args.get("pc_id") or "").strip()
+        try:
+            z = sb_select("ki_maus_aufnahmen", {"select": "id,pc_id,sekunden,anzahl,erstellt_at", "pc_id": f"eq.{pc}", "order": "erstellt_at.desc", "limit": "1"}) or []
+        except Exception as e:
+            return jsonify({"ok": False, "msg": type(e).__name__}), 502
+        return jsonify({"ok": True, "letzte": z[0] if z else None, "wartet": pc in _ki_maus_wunsch})
+    b = request.get_json(silent=True) or {}
+    pc = str(b.get("pc_id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", pc):
+        return jsonify({"ok": False, "msg": "pc_id ungültig"}), 400
+    try:
+        sek = max(10.0, min(120.0, float(b.get("sekunden") or 60)))
+    except (TypeError, ValueError):
+        sek = 60.0
+    _ki_maus_wunsch[pc] = (time.time() + 180, sek)
+    return jsonify({"ok": True, "pc_id": pc, "sekunden": sek})
 
 
 def ki_helfer_melden():
@@ -61964,6 +62031,8 @@ def _ki_registrieren():
                                 ("/admin/ki/auftrag/<aid>", admin_ki_auftrag, ["GET", "OPTIONS"]),
                                 ("/admin/ki/auftrag/<aid>/abbrechen", admin_ki_auftrag_abbrechen, ["POST", "OPTIONS"]),
                                 ("/admin/ki/auftrag/<aid>/weiter", admin_ki_auftrag_weiter, ["POST", "OPTIONS"]),
+                                ("/ki/helfer/maus", ki_helfer_maus, ["POST"]),   # Maus-Aufnahme des Menschen (Helfer 0.9.20)
+                                ("/admin/ki/maus-aufnahme", admin_ki_maus_aufnahme, ["GET", "POST", "OPTIONS"]),
                                 # Prüfung KA2 (02.12.2026): Wissen-Vorschläge freigeben/verwerfen, nur Admin
                                 ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
                                 ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC

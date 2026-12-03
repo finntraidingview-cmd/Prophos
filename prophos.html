@@ -15097,6 +15097,7 @@
               <select class="kia-input" id="kia-neu-pc" aria-label="Wo arbeitet Atlas?"></select>
               <input class="kia-input" id="kia-neu-text" placeholder="Was soll Atlas tun? z. B. „Bei FundingPips das Konto …4471 auf Phase 2 upgraden“" aria-label="Aufgabe">
               <button type="submit" class="kia-btn kia-btn-p" id="kia-neu-senden">Auftrag geben</button>
+              <button type="button" class="kia-btn kia-btn-g" id="kia-maus" title="Der Helfer liest 60 s lang deine echte Mausbahn am gewählten PC mit — zeichne dabei in Paint">Maus aufnehmen</button>
             </form>
             <div class="kia-neu-msg" id="kia-neu-msg"></div>
           </section>
@@ -92281,6 +92282,28 @@
       if(k.neuPc != null && [...sel.options].some(o => o.value === k.neuPc)) sel.value = k.neuPc   // nur eine bewusste Wahl merken, sonst erster PC
     }
     el('kia-neu-pc')?.addEventListener('change', () => { k.neuPc = el('kia-neu-pc').value })
+    // Maus aufnehmen (Finn 03.12.2026: „ich möchte selber Linien zeichnen … daraus ein eigenes Muster“): eigener Knopf, eigener Handler —
+    // der Helfer des gewählten PCs liest 60 s die echte Mausbahn mit und lädt sie hoch; hier nur anstoßen und nachsehen, ob sie ankam.
+    el('kia-maus')?.addEventListener('click', async () => {
+      const pc = el('kia-neu-pc').value, msg = el('kia-neu-msg'), kn = el('kia-maus')
+      if(!pc){ msg.textContent = 'Bitte oben einen PC wählen.'; return }
+      kn.disabled = true
+      try{
+        const vor = await tuer('GET', '/admin/ki/maus-aufnahme?pc_id=' + encodeURIComponent(pc)).catch(() => ({}))
+        const alt = vor && vor.letzte ? vor.letzte.id : null
+        const r = await tuer('POST', '/admin/ki/maus-aufnahme', { pc_id: pc, sekunden: 60 })
+        if(!r.ok){ msg.textContent = r.msg || 'Aufnahme nicht gestartet.'; return }
+        msg.textContent = 'Aufnahme startet in wenigen Sekunden — sobald oben rechts „nimmt deine Maus auf“ steht, 60 s in Paint zeichnen und klicken.'
+        for(let i = 0; i < 30; i++){   // bis ~2,5 min nachsehen, ob die Aufnahme angekommen ist
+          await new Promise(z => setTimeout(z, 5000))
+          const s = await tuer('GET', '/admin/ki/maus-aufnahme?pc_id=' + encodeURIComponent(pc)).catch(() => null)
+          if(s && s.letzte && s.letzte.id !== alt){ msg.textContent = `Aufnahme angekommen: ${s.letzte.anzahl} Punkte.`; toast('Maus-Aufnahme angekommen'); return }
+        }
+        msg.textContent = 'Keine Aufnahme angekommen — läuft der Atlas-Helfer am PC?'
+      }catch(e){ msg.textContent = 'Aufnahme nicht gestartet: ' + ((e && e.message) || e) }
+      finally{ kn.disabled = false }
+    })
+
     el('kia-neu')?.addEventListener('submit', async ev => {
       ev.preventDefault()
       const text = el('kia-neu-text').value.trim(), pc = el('kia-neu-pc').value

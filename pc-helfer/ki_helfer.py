@@ -387,6 +387,45 @@ class Helfer:
             pass
 
     # Zustand
+    def _maus_aufnehmen(self, sekunden):
+        """0.9.20 (Finn 03.12.2026: „ich möchte selber Linien zeichnen … daraus ein eigenes Muster“): die echte Mausbahn des Menschen mitlesen
+        (Zeit ms, x, y, linke Taste) und ans Backend schicken. Reines Lesen — der Helfer gibt in dieser Zeit selbst keine Eingabe."""
+        try:
+            dauer = max(5.0, min(120.0, float(sekunden)))
+        except (TypeError, ValueError):
+            dauer = 60.0
+        t0, punkte, letzter, n_status = time.monotonic(), [], None, -1
+        while True:
+            t = time.monotonic() - t0
+            if t >= dauer:
+                break
+            rest = int(dauer - t)
+            if rest // 5 != n_status:                                   # Fenster oben rechts alle 5 s nachziehen
+                n_status = rest // 5
+                self._status("arbeitet", auftrag=f"nimmt deine Maus auf — zeichne in Paint (noch {rest} s)")
+                try:
+                    self.status_schreiben()
+                except Exception:
+                    pass
+            try:
+                x, y = self.io.cursor()
+                k = 1 if self.io.maustaste_unten() else 0
+            except Exception:
+                break
+            p = (x, y, k)
+            if p != letzter:                                            # Stillstand nicht speichern (Zeit steckt im nächsten Punkt)
+                punkte.append([int(t * 1000), int(x), int(y), k])
+                letzter = p
+            time.sleep(0.008)
+        bild = self.bild or {}
+        try:
+            self.netz.post("/ki/helfer/maus", {"pc_id": self.pc_id, "sekunden": dauer, "bildschirm": {"b": bild.get("b"), "h": bild.get("h")},
+                                               "punkte": punkte[:20000]})
+            self.log(f"Maus-Aufnahme hochgeladen ({len(punkte)} Punkte)")
+        except Exception as e:
+            self.log(f"Maus-Aufnahme nicht hochgeladen: {e}")
+        self.mensch_bis = 0.0                                            # die eigene Aufnahme soll keine lange Mensch-Pause hinterlassen
+
     def _status(self, zustand, auftrag=None, grund=None, aktion=None):
         z = K.status_zeile(zustand, auftrag, grund)
         self._zustand, self._anz_aktion, self._anz_grund = zustand, aktion, grund   # KH1: Grundlage für anzeige_jetzt
@@ -1077,6 +1116,9 @@ class Helfer:
         self._zonen_setzen((antwort or {}).get("zonen_backend"))
         self._frei_merken(antwort)
         self._browser_loggen()
+        if (antwort or {}).get("maus_aufnahme"):                       # 0.9.20: Finn zeichnet selbst — nur mitlesen, keine Eingabe
+            self._maus_aufnehmen((antwort or {}).get("maus_aufnahme"))
+            return 1.0
         schritt = (antwort or {}).get("schritt")
         antwort_auftrag = (antwort or {}).get("auftrag_laeuft") is True
         self._leer_n = 0 if (schritt or antwort_auftrag) else self._leer_n + 1
@@ -1197,6 +1239,7 @@ class WindowsIO:
 
 
     def bildschirm(self): return self.W.bildschirm()
+    def maustaste_unten(self): return self.W.maustaste_unten()
     def foto(self, bild): return self.W.foto(bild)
     def titel_vorn(self): return self.W.titel_vorn()
     def titel_bei(self, x, y): return self.W.titel_bei(x, y)
