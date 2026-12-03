@@ -9720,6 +9720,16 @@
   .kia-braucht-zeile b{font-weight:600;flex:0 0 auto}
   .kia-braucht-zeile .txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
   .kia-braucht-zeile .mehr{margin-left:auto;font-size:12px;flex:0 0 auto}
+  /* 03.12.2026 (Finn: „Braucht dich ganz groß … sehr unübersichtlich … alte Aufträge mit einem Klick rauslöschen“): Zeile ist kein Knopf mehr,
+     sondern trägt zwei eigene Knöpfe; Problem je Auftrag kurz (höchstens 3 Zeilen), ✕ räumt einen Auftrag weg */
+  .kia-braucht-zeile{cursor:default}
+  .kia-braucht-zeile .kia-link{color:var(--warn-ink);font-size:12px;flex:0 0 auto;font-weight:600}
+  .kia-live .was{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .kia-pc-tun{display:flex;gap:8px}
+  .kia-au.mit-x{grid-template-columns:10px minmax(0,1fr) auto}
+  .kia-au-grund{grid-column:2;font-size:12px;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+  .kia-au-x{grid-column:3;grid-row:1;border:0;background:none;color:var(--sub);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:6px;font-family:inherit}
+  .kia-au-x:hover{background:var(--surface-tint);color:var(--danger-ink)}
   .kia-hinweis{grid-column:1/-1;font-size:11.5px;color:var(--sub-2);margin-top:-6px}
   /* 2 · PC-Kacheln */
   .kia-pcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
@@ -65953,7 +65963,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2432'
+  const OS_TAB_BUILD = '2026-09-22.2433'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92064,6 +92074,9 @@
       try{
         const [liste, wissen, status] = await Promise.all([tuer('GET', '/admin/ki/auftraege'), tuer('GET', '/admin/ki/wissen'), tuer('GET', '/admin/ki/status')])
         k.liste = liste; k.wissen = wissen; k.status = status
+        // 03.12.2026 (Finn: „Atlas lädt immer sehr, sehr lange“): erst zeichnen, was da ist — Fotos/Schritte je PC (liveDetails) und das
+        // gewählte Protokoll kamen bisher VOR dem ersten Bild und hielten den ganzen Reiter leer
+        if(!k.gezeichnet){ k.gezeichnet = true; zeichnePille(); zeichneZustand(); zeichnePcs(); zeichneNeuPcs(); zeichneReiter(); zeichneListe(); zeichneWissen() }
         await liveDetails()
         el('kia-stand').textContent = 'aktualisiert ' + uhr(new Date().toISOString()) + ' Dubai' + (k.stub ? ' · Beispieldaten' : '')
         zeichnePille(); zeichneZustand(); zeichnePcs(); zeichneNeuPcs(); zeichneReiter(); zeichneListe(); zeichneWissen()
@@ -92114,6 +92127,15 @@
       }))
       k.live = neu
     }
+    // Kurzes Problem eines stehenden Auftrags: Regel/Bericht ohne Vorspann, erster Satz, höchstens 140 Zeichen (der volle Text steht im Protokoll)
+    function kurzProblem(a){
+      const e = (a && a.ergebnis) || {}
+      let s = String(e.regel || e.bericht || e.grund || '').replace(/\s+/g, ' ').trim()
+      s = s.replace(/^.{0,40}?→\s*braucht_finn:\s*/i, '').replace(/^(Abbruch|Helfer|abgebrochen):\s*/i, '')
+      const satz = s.match(/^.{20,}?[.!?](?=\s|$)/)
+      if(satz) s = satz[0]
+      return s.length > 140 ? s.slice(0, 138) + '…' : s
+    }
     const KURZ_CODE = { puls: 'Puls arbeitet', mensch: 'jemand arbeitet am PC', bildschirm_gesperrt: 'Bildschirm gesperrt', gesperrt: 'Prophos sperrt den PC', keine_ruhe: 'Trade steht an' }
     function kurzGrund(p){
       const c = p && p.letzter_code && p.letzter_code.code
@@ -92131,7 +92153,7 @@
       if(alter > HELFER_FRISCH_S) return { art: 'aus', titel: 'Helfer aus', was: '', grund: 'Zuletzt ' + wann(h.at) }
       if(au && au.status === 'laeuft' && p.frei) return { art: 'arbeitet', titel: 'Arbeitet', was: s ? `Schritt ${s.nr} · ${jetztText(s.aktion, s.begruendung)}` : 'arbeitet …', grund: '' }
       if(au && (au.status === 'wartet' || au.status === 'laeuft')) return { art: 'pausiert', titel: 'Pausiert', was: s ? `Macht danach mit Schritt ${s.nr} weiter` : 'Macht danach weiter', grund: kurzGrund(p) }
-      if(au && au.status === 'braucht_finn') return { art: 'braucht', titel: 'Braucht dich', was: (au.ergebnis && au.ergebnis.bericht) || '', grund: '' }
+      if(au && au.status === 'braucht_finn') return { art: 'braucht', titel: 'Braucht dich', was: kurzProblem(au), grund: '' }
       if(!p.frei) return { art: 'wartet', titel: 'Wartet', was: nWartend ? `${nWartend === 1 ? '1 Auftrag wartet' : nWartend + ' Aufträge warten'} auf den PC` : 'Kein Auftrag', grund: kurzGrund(p) }
       return { art: 'wartet', titel: 'Bereit', was: nWartend ? `${nWartend === 1 ? '1 Auftrag' : nWartend + ' Aufträge'} in der Reihe` : 'Kein Auftrag', grund: '' }
     }
@@ -92213,7 +92235,7 @@
         </button>
         <div class="kia-pc-wahl"><span class="lbl">Arbeitet auf</span>${pcs.map(chip).join('') || '<span class="lbl">noch keinem PC</span>'}</div>
         <div class="kia-zahlen"><span>Kosten heute<b class="num">${usd(ko.usd)}</b></span><span>Tagesgrenze<b class="num">${usd(ko.deckel_usd)}</b></span></div>
-        ${braucht.length ? `<button type="button" class="kia-braucht-zeile" id="kia-braucht"><b>${braucht.length === 1 ? '1 Auftrag braucht dich' : braucht.length + ' Aufträge brauchen dich'}</b><span class="txt">· ${kiaEsc(braucht[0].auftrag)}</span><span class="mehr">ansehen ›</span></button>` : ''}
+        ${braucht.length ? `<div class="kia-braucht-zeile"><b>${braucht.length === 1 ? '1 Auftrag braucht dich' : braucht.length + ' Aufträge brauchen dich'}</b><span class="txt">· ${kiaEsc(kurzProblem(braucht[0]) || braucht[0].auftrag)}</span><button type="button" class="kia-link mehr" id="kia-braucht">ansehen ›</button><button type="button" class="kia-link" id="kia-braucht-weg">${braucht.length === 1 ? 'wegräumen' : 'alle wegräumen'}</button></div>` : ''}
         ${darf ? '' : '<div class="kia-hinweis">Ein/Aus und PC-Auswahl vorerst per SQL — der Schalter wird bedienbar, sobald das Backend es erlaubt.</div>'}`
     }
     async function einstellungSenden(teil){
@@ -92229,6 +92251,7 @@
       if(ev.target.closest('#kia-schalter')) return einstellungSenden({ an: !einst().an })
       const c = ev.target.closest('button[data-pc]')
       if(c){ const pcs = new Set(einst().pcs || []); pcs.has(c.dataset.pc) ? pcs.delete(c.dataset.pc) : pcs.add(c.dataset.pc); return einstellungSenden({ pcs: [...pcs] }) }
+      if(ev.target.closest('#kia-braucht-weg')) return wegraeumen(((k.liste && k.liste.auftraege) || []).filter(x => x.status === 'braucht_finn').map(x => x.id))
       if(ev.target.closest('#kia-braucht')){ const a = ((k.liste && k.liste.auftraege) || []).find(x => x.status === 'braucht_finn'); reiterSetzen('aktiv'); if(a) waehlen(a.id, true) }
     })
 
@@ -92262,6 +92285,7 @@
           <div class="kia-pc-kopf"><b>${kiaEsc(p.pc_name || pcAnzeige(p.pc_id))}</b><span>${kiaEsc(p.pc_id)}${p.helfer && p.helfer.version ? ' · Helfer ' + kiaEsc(p.helfer.version) : ''}</span></div>
           <div class="kia-live" data-pc="${kiaEsc(p.pc_id)}"></div>
           ${au ? `<button type="button" class="kia-pc-lauf" data-aid="${kiaEsc(au.id)}"><span>▶ ${kiaEsc(au.auftrag)}</span></button>` : ''}
+          ${au && au.status === 'braucht_finn' ? `<div class="kia-pc-tun"><button type="button" class="kia-btn kia-btn-p kia-btn-s" data-pc-weiter="${kiaEsc(au.id)}">Weiter</button><button type="button" class="kia-btn kia-btn-g kia-btn-s" data-pc-weg="${kiaEsc(au.id)}">Wegräumen</button></div>` : ''}
           <div class="kia-haken">${backend.map(x => wirk.has(x) ? `<span>${kiaEsc(zoneKurz(x))}</span>` : `<span class="zu" title="Am PC selbst noch nicht freigeschaltet">${kiaEsc(zoneKurz(x))} (am PC noch zu)</span>`).join('')}<button type="button" class="kia-link" data-zonen="${kiaEsc(p.pc_id)}">ändern</button></div>
         </div>`
       }).join('') || '<div class="kia-panel kia-leer">Noch kein PC freigegeben.</div>'
@@ -92270,6 +92294,8 @@
     el('kia-pcs')?.addEventListener('click', ev => {
       const f = ev.target.closest('[data-live-foto]')
       if(f){ const au = auftragAmPc(f.dataset.liveFoto); if(au) waehlen(au.id, false).then(() => { const i = k.reihe.map((_, j) => !!folgenBild(k.reihe, j)).lastIndexOf(true); if(i >= 0) grossOeffnen(i, hatXY(k.reihe[i].aktion) ? 'vorher' : 'nachher') }); return }
+      const pw = ev.target.closest('[data-pc-weiter]'); if(pw){ weiter(pw.dataset.pcWeiter); return }
+      const pg = ev.target.closest('[data-pc-weg]'); if(pg){ wegraeumen([pg.dataset.pcWeg]); return }
       const z = ev.target.closest('[data-zonen]'); if(z){ zonenOeffnen(z.dataset.zonen); return }
       const b = ev.target.closest('.kia-pc-lauf[data-aid]'); if(b) waehlen(b.dataset.aid, true)
     })
@@ -92343,13 +92369,34 @@
           // KP1 (03.12.2026): laufender Auftrag in Pause zeigt den Grund + nächsten Versuch statt nur „läuft“ (ergebnis.pause vom Backend)
           : a.status === 'laeuft' && a.ergebnis && a.ergebnis.pause ? `<span>${kiaEsc((a.ergebnis.pause.text || 'pausiert') + (a.ergebnis.pause.naechster_versuch ? ' · nächster Versuch ' + new Date(a.ergebnis.pause.naechster_versuch).toLocaleTimeString('de-DE', { timeZone: 'Asia/Dubai' }) : ''))}</span>`
           : `<span>${kiaEsc(STATUS[a.status] || a.status)}</span>`
-        return `<div class="kia-au${k.gewaehlt === a.id ? ' aktiv' : ''}" data-aid="${kiaEsc(a.id)}" tabindex="0">
+        const steht = a.status === 'braucht_finn', prob = (steht || a.status === 'fehler') ? kurzProblem(a) : ''
+        return `<div class="kia-au${steht ? ' mit-x' : ''}${k.gewaehlt === a.id ? ' aktiv' : ''}" data-aid="${kiaEsc(a.id)}" tabindex="0">
           <span class="kia-punkt ${PUNKT[a.status] || ''}"></span><div class="kia-au-text">${kiaEsc(a.auftrag)}</div>
+          ${steht ? `<button type="button" class="kia-au-x" data-weg="${kiaEsc(a.id)}" title="Wegräumen (landet unter Erledigt)" aria-label="Wegräumen">✕</button>` : ''}
+          ${prob ? `<div class="kia-au-grund">${kiaEsc(prob)}</div>` : ''}
           <div class="kia-au-meta">${st}<span>· ${kiaEsc(pcAnzeige(a.pc_id, a))}</span><span>· ${kiaEsc(wann(a.erstellt_at))}</span></div>
         </div>`
       }).join('') || `<div class="kia-leer">${k.reiter === 'aktiv' ? 'Gerade nichts zu tun.' : 'Keine Aufträge.'}</div>`
     }
-    el('kia-liste')?.addEventListener('click', ev => { const z = ev.target.closest('.kia-au'); if(z) waehlen(z.dataset.aid, true) })
+    el('kia-liste')?.addEventListener('click', ev => {
+      const x = ev.target.closest('[data-weg]'); if(x){ ev.stopPropagation(); wegraeumen([x.dataset.weg]); return }
+      const z = ev.target.closest('.kia-au'); if(z) waehlen(z.dataset.aid, true)
+    })
+    // Wegräumen (Finn 03.12.2026: „alte Aufträge mit einem Klick rauslöschen“): stehende Aufträge ohne Nachfrage beenden — sie wandern nach
+    // „Erledigt“ (nichts wird gelöscht). Eigene Funktion; das Abbrechen eines LAUFENDEN Auftrags behält seine zwei Klicks.
+    let wegLaeuft = false
+    async function wegraeumen(ids){
+      if(wegLaeuft || !ids || !ids.length) return
+      wegLaeuft = true
+      let n = 0
+      for(const id of ids){
+        try{ const r = await tuer('POST', `/admin/ki/auftrag/${encodeURIComponent(id)}/abbrechen`); if(r.ok) n++ }catch(_){}
+        if(k.gewaehlt === id){ k.gewaehlt = null; k.detail = null; const pr = el('kia-prot'); if(pr) pr.innerHTML = '<div class="kia-leer">Auftrag links anklicken.</div>' }
+      }
+      toast(n ? (n === 1 ? 'Auftrag weggeräumt' : n + ' Aufträge weggeräumt') : 'Nichts weggeräumt')
+      wegLaeuft = false
+      await laden(false)
+    }
     el('kia-liste')?.addEventListener('keydown', ev => { if(ev.key === 'Enter'){ const z = ev.target.closest('.kia-au'); if(z) waehlen(z.dataset.aid, true) } })
     let abbruchUhr = null
     // Finn 03.12.2026: „bei ‚Braucht dich‘ einmal ‚Weiter‘ drücken“ — startet denselben Auftrag frisch (POST …/weiter), statt es im Chat sagen zu müssen
