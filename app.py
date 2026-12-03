@@ -23939,6 +23939,12 @@ def ki_sperre_rechnen(z, jetzt, e, pc=""):
     KI_FENSTER_HORIZONT_S voraus) als datetime, None wenn gesperrt. z = {plaene, signale_offen, signale_ende, polar, doktor, vorwaerm_s, zeitfenster [(a, b,
     grund)]}; e = einstellung_norm (vorlauf_sek, nachlauf_sek, nach_ende_sek)."""
     vor, nach, ende_s = (timedelta(seconds=float(e[k])) for k in ("vorlauf_sek", "nachlauf_sek", "nach_ende_sek"))
+    if KI_NUR_AKTIV:
+        # Finn 03.12.2026 (Dauerregel): „Atlas arbeitet die ganze Zeit … sobald Puls anfängt, darf er nichts machen … vielleicht 1 Minute davor,
+        # aber nicht 10 Minuten“. Gemessen: Atlas stand ab T−129 s (Vorlauf + Vorwärmen 75+10 s + Abhol-Rest 15 s). Der Zusatz-Vorlauf und der
+        # Nachlauf sind deshalb hart gedeckelt: Echo ≈ 85–100 s vor dem Start (= ab dem ersten echten Handgriff), alle anderen Wege ≈ 30 s;
+        # nach dem Start höchstens 20 s. Solange Puls wirklich arbeitet, sperren ohnehin die aktiven Gründe (Signal offen, Claim, Hedge-Vorgang).
+        vor, nach = min(vor, timedelta(seconds=15)), min(nach, timedelta(seconds=20))
     if z.get("signale_offen"):
         return f"Puls-/Lese-Auftrag offen ({len(z['signale_offen'])})", None
     if z.get("polar"):
