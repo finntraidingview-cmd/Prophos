@@ -18,11 +18,11 @@ from datetime import datetime, timedelta, timezone
 KI_STATUS = ("offen", "laeuft", "wartet", "braucht_finn", "fertig", "fehler", "abgebrochen")
 KI_STATUS_ENDE = ("fertig", "fehler", "abgebrochen")
 KI_SCHRITT_STATUS = ("wartet_helfer", "beim_helfer", "erledigt", "verworfen")
-AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
+AKTION_TYPEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "ziehen", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
                 "programm_starten", "datei",   # KB3 Zone 1 (Helfer 0.7.0): der Helfer prüft Zone, Programm-Liste und Ordner selbst
                 "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren",   # KB3 Zone 2 (Helfer 0.8.0): Befehls-Liste/Ruhe prüft der Helfer
                 "installer_starten")   # KB3 Zone 3 (Helfer 0.9.0): Installer-Liste, Fingerabdruck, Ruhe prüft der Helfer
-AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")
+AKTION_MIT_XY = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "ziehen")   # ziehen (Helfer 0.9.17): x/y = Start, x2/y2 = Ende
 # KB1 (02.12.2026, Finn: „keine 20 oder 30 Minuten Puffer … 1 Minute davor, 1 Minute danach“): kurze Fenster um jeden Vorgang statt 45 min Vorlauf.
 # vorlauf_sek / nachlauf_sek um Starts, Puls-Aufträge, Auto-Close, Neustart; nach_ende_sek nach einem Trade-Ende (End-Lesung). Untergrenze 10 s (KP1, vorher 30), Obergrenze 1 h.
 # KP1 (03.12.2026, Finn: „einfach die ganze Zeit machen, und wenn Prio 1 kommt, einfach kurz pausieren“): Sekunden statt Minuten. Begründung aus dem Code:
@@ -161,6 +161,14 @@ def aktion_pruefen(a):
         if x < 0 or y < 0 or x > 20000 or y > 20000:
             return None, f"{typ}: x/y außerhalb des Bildes"
         out.update(x=x, y=y)
+    if typ == "ziehen":   # Finn 03.12.2026: Maus gedrückt halten und ziehen (Paint, Regler) — Endpunkt x2/y2
+        try:
+            x2, y2 = int(a.get("x2")), int(a.get("y2"))
+        except (TypeError, ValueError):
+            return None, "ziehen: x2/y2 (ganze Pixel) fehlen"
+        if x2 < 0 or y2 < 0 or x2 > 20000 or y2 > 20000:
+            return None, "ziehen: x2/y2 außerhalb des Bildes"
+        out.update(x2=x2, y2=y2)
     if typ in ("tippen", "url_oeffnen"):
         t = a.get("text")
         if not isinstance(t, str) or not t or len(t) > KI_TIPPEN_MAX:

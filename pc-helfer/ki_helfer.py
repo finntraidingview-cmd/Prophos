@@ -809,6 +809,20 @@ class Helfer:
             self._klick("links", t0, doppelt=True)
         elif typ == "rechtsklick":
             self._klick("rechts", t0)
+        elif typ == "ziehen":   # 0.9.17: Taste unten, dieselbe Mausbahn wie jede Bewegung zum Endpunkt, Taste hoch
+            self.schlaf(K.klick_zoegern(self.rnd, self.hand))
+            self._pruef_waehrend(t0)
+            self._handels_pruefen(*self.io.cursor())
+            px2, py2 = K.foto_zu_bildschirm(aktion["x2"], aktion["y2"], self.foto, self.bild)
+            self._knopf_unten = "links"
+            self.io.knopf("links", True)
+            try:
+                self.schlaf(K.klick_haltezeit(self.rnd, self.hand))
+                self._ziel = self._bewegen(px2, py2, t0)
+                self.schlaf(K.klick_haltezeit(self.rnd, self.hand))
+            finally:
+                self.io.knopf("links", False)                           # nie mit gedrückter Taste aussteigen (auch bei Abbruch mitten im Ziehen)
+                self._knopf_unten = None
         elif typ == "scrollen":
             self._scrollen(aktion, t0)
 

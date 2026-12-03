@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.16"   # 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.17"   # 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -34,12 +34,12 @@ TEXT_MAX = 40                           # tippen: höchstens so viele Zeichen je
 WARTEN_MAX_S = 60.0                     # wie ki_speicher.KI_WARTEN_MAX_S
 SCROLL_MAX = 15
 
-AKTIONEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
+AKTIONEN = ("foto", "maus_bewegen", "klick", "doppelklick", "rechtsklick", "ziehen", "tippen", "taste", "scrollen", "url_oeffnen", "warten",
             "programm_starten", "datei",   # KB3 Zone 1: Programme aus einer lokalen Liste starten, Datei-Aktionen in freigegebenen Ordnern
             "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren",   # KB3 Zone 2: benannte Befehle (shell), Neustart/Herunterfahren (system)
             "installer_starten")   # KB3 Zone 3: Setup-Programme aus der lokalen Liste mit festem SHA-256
-MIT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "scrollen")
-PFLICHT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick")      # scrollen ohne x/y = an der Mausposition (wie ki_speicher)
+MIT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "ziehen", "scrollen")
+PFLICHT_KOORDINATEN = ("maus_bewegen", "klick", "doppelklick", "rechtsklick", "ziehen")      # scrollen ohne x/y = an der Mausposition (wie ki_speicher)
 # KA3e: LOKALE Erlaubnisliste der Aktions-Typen — Standard Version 0/Probe. Nur in ki_helfer_config.json am PC änderbar (erlaubte_aktionen),
 # nie vom Backend: der Helfer liest dafür nichts aus den Antworten.
 STANDARD_ERLAUBT = ("foto", "maus_bewegen", "klick", "doppelklick", "scrollen", "warten", "url_oeffnen")
@@ -438,6 +438,13 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
             return False, "x/y fehlen"
         if not (0 <= x <= int(foto["b"]) and 0 <= y <= int(foto["h"])):
             return False, f"x/y außerhalb des Fotos {foto['b']}×{foto['h']}"
+        if typ == "ziehen":
+            try:
+                x2, y2 = float(aktion.get("x2")), float(aktion.get("y2"))
+            except (TypeError, ValueError):
+                return False, "x2/y2 fehlen"
+            if not (0 <= x2 <= int(foto["b"]) and 0 <= y2 <= int(foto["h"])):
+                return False, f"x2/y2 außerhalb des Fotos {foto['b']}×{foto['h']}"
     if typ == "tippen":
         t = aktion.get("text")
         if not isinstance(t, str) or not t:
@@ -498,6 +505,8 @@ def aktion_entscheid(aktion, foto, cfg=None):
     cfg = cfg or {}
     typ = (aktion or {}).get("typ") if isinstance(aktion, dict) else None
     erlaubt = tuple(cfg.get("erlaubte_aktionen") or STANDARD_ERLAUBT)
+    if typ == "ziehen" and "klick" in erlaubt:   # 0.9.17: ziehen gehört zum Klick — keine eigene Zeile in der lokalen Liste nötig
+        erlaubt = erlaubt + ("ziehen",)
     if typ in AKTIONEN and typ not in erlaubt:
         return False, "aktion_nicht_erlaubt", f"Aktion {typ} ist auf diesem PC nicht freigegeben (lokale Erlaubnisliste: {', '.join(erlaubt)})"
     ok, grund = aktion_pruefen(aktion, foto, gesperrte_tasten_fuer(aktion.get("tasten") if typ == "taste" else None, cfg))
@@ -1569,7 +1578,7 @@ def handel_vorrang(titel, prozess, cfg=None, art=None):
 
 
 FALSCHES_CHROME_TEXT = ("Vorn ist das Puls-Chrome, nicht dein Atlas-Chrome — dort nicht klicken. Hole das Atlas-Chrome nach vorn: "
-                        "url_oeffnen mit chrome://newtab (neuer Tab mit Lesezeichenleiste), dann das Lesezeichen anklicken.")
+                        "url_oeffnen mit https://www.google.com, dann dort Plus und das Lesezeichen anklicken.")
 
 
 def falsches_chrome(art):
