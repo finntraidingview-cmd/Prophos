@@ -117,7 +117,10 @@ def browser_cfg_ergaenzen(cfg, mt5_cfg, local_state):
     # KA5c: „Default“ ohne tv_chrome_profil in einer Bot-Config → nur, solange das Puls-Chrome im eigenen Datenordner erkannt wird (vor jeder Eingabe)
     cfg.update(erlaubte_browser=e, chrome_profil=p, chrome_tabu=tabu, browser_hinweis=hinweis, puls_eigen_noetig=bool(p) and K.puls_bedingung(p, mt5_cfg, profile),
                # ATC1: Profil „Atlas“ (Anzeigename aus Local State) — nur wenn es das freigegebene Profil ist
-               atlas_profil=p if p and p == K.atlas_profil_finden(profile, tabu) else "")
+               atlas_profil=p if p and p == K.atlas_profil_finden(profile, tabu) else "",
+               # Finn 03.12.2026 (Auftrag e8710640: wieder ein neues Chrome-Fenster): Chrome nimmt --profile-directory wörtlich — „profile 3“ statt
+               # „Profile 3“ machte ein zweites Fenster mit „Seiten wiederherstellen?“. Zum Starten deshalb der echte Verzeichnisname.
+               chrome_profil_start=next((str(d) for d in profile if str(d).lower() == p), p))
     return cfg
 
 
@@ -623,6 +626,17 @@ class Helfer:
                 if self.not_aus():
                     raise Abbruch("not_aus", self.not_aus())
             return
+        if typ == "url_oeffnen" and K.ATLAS_FREI and self.cfg.get("atlas_profil"):
+            # Finn 03.12.2026 („Einfach nur einen neuen Tab öffnen … schon sieben Mal gesagt“): steht das Atlas-Chrome vorn, wird KEIN Chrome gestartet —
+            # neuer Tab (Strg+T), Adresse tippen, Enter, alles im selben Fenster. Nur wenn es nicht vorn steht, holt der Startbefehl es nach vorn.
+            _tv, _pv, av_ = self.io.fenster_vorn()
+            if av_ == "browser_fremd" and K.ist_atlas(self._kennung_vorn()[1], self.cfg):
+                u_ = str(aktion.get("text") or aktion.get("url"))
+                for a_ in ({"typ": "taste", "tasten": "ctrl+t"}, {"typ": "tippen", "text": u_}, {"typ": "taste", "tasten": "enter"}):
+                    self.ausfuehren(a_)
+                    self.schlaf(self.rnd.uniform(0.35, 0.8))
+                self._akt_typ = "url_oeffnen"
+                return
         if typ == "url_oeffnen":
             self._handels_pruefen(fremd_adresse=False)                  # tippt nicht ins Fenster; Ziel-Adresse prüft url_ziel_pruefen
             u_ = str(aktion.get("text") or aktion.get("url"))
@@ -634,7 +648,8 @@ class Helfer:
             if not K.ATLAS_FREI and K.url_ziel(self.cfg.get("erlaubte_browser")) == "browser_fremd" and self.cfg.get("puls_eigen_noetig") \
                     and not (self.cfg.get("puls_im_eigenen_chrome") is True or self._puls_eigen()):   # KA5c: Default nur mit Puls im eigenen Chrome
                 raise Abbruch("handelsfenster", "Profil default nur, wenn das Puls-Chrome im eigenen Datenordner läuft — Adresse nicht geöffnet")
-            self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")), K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("chrome_profil") or "")
+            self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")), K.url_ziel(self.cfg.get("erlaubte_browser")),
+                                self.cfg.get("chrome_profil_start") or self.cfg.get("chrome_profil") or "")
             return
         if typ == "programm_starten":   # KB3 programme: nur aus der lokalen Liste, feste Befehlszeile (Programm + höchstens eine erlaubte Datei)
             if "programme" not in (self.cfg.get("zonen") or ()):
@@ -1035,7 +1050,8 @@ class Helfer:
         self._frei_merken(antwort)
         self._browser_loggen()
         schritt = (antwort or {}).get("schritt")
-        self._leer_n = 0 if schritt else self._leer_n + 1
+        antwort_auftrag = (antwort or {}).get("auftrag_laeuft") is True
+        self._leer_n = 0 if (schritt or antwort_auftrag) else self._leer_n + 1
         if not self.frei:
             self._status("gesperrt", grund=self.frei_grund)
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)
@@ -1051,6 +1067,10 @@ class Helfer:
                 self._status("gesperrt", grund="Puls/Panel: " + str(grund or "")[:50])
             elif self.mensch_bis > self.uhr():
                 self._status("mensch")
+            elif antwort_auftrag:
+                # Finn 03.12.2026: solange ein Auftrag läuft (auch wenn der Kopf gerade denkt oder nur ein Foto ansieht), zeigt das Fenster „arbeitet“
+                self._status("arbeitet", auftrag="Atlas denkt nach …")
+                return K.gestreut(K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
             else:
                 self._status("wartet")
             return K.gestreut(K.ABHOLEN_LEERLAUF_S, self.rnd)

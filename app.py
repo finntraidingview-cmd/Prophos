@@ -24363,7 +24363,8 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
                 return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": {"id": s["id"], "aktion": s.get("aktion")}}, **nf))
     except Exception as e:
         return jsonify({"frei": False, "grund": f"Schritt nicht lesbar ({type(e).__name__})", "frei_bis": None, "schritt": None}), 502
-    return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": None}, **nf))
+    # Finn 03.12.2026: auftrag_laeuft — der Helfer zeigt oben rechts „arbeitet“, solange ein Auftrag läuft, auch wenn der Kopf gerade denkt
+    return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": None, "auftrag_laeuft": bool(laufend)}, **nf))
 
 
 def ki_helfer_melden():
