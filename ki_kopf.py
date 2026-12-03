@@ -1433,6 +1433,11 @@ EIGENE_WERKZEUGE = [
                                                                      "nach bestandener Challenge): nur die letzten 4 Zeichen, z. B. „…3493“. Sonst weglassen. "
                                                                      "AUSNAHME: verlangt der Auftrag ausdrücklich die VOLLE Kontonummer, dann die ganze Nummer "
                                                                      "Zeichen für Zeichen, ohne Leerzeichen."},
+                                                       # Tradeify CFD (Finn 03.12.2026): Zugangsdaten des neuen Kontos — nur wenn der Auftrag sie verlangt
+                                                       "zugang": {"type": "object", "description": "Nur wenn der Auftrag ausdrücklich die Zugangsdaten des neuen Kontos "
+                                                                  "verlangt: alles vom Foto abgelesen, Zeichen für Zeichen. Sonst weglassen.",
+                                                                  "properties": {"login": {"type": "string"}, "passwort": {"type": "string"}, "server": {"type": "string"}},
+                                                                  "required": ["login", "passwort", "server"], "additionalProperties": False},
                                                        # KF1: strukturierter Befund beim Fehlstart-Ansehen (Prophos bündelt gleiche Muster)
                                                        "befund": {"type": "object", "description": "Nur beim Fehlstart ansehen: Befund zum Fehlerfoto.",
                                                                   "properties": {"gesehen": {"type": "string", "description": "Was auf dem Foto zu sehen ist (1–3 Sätze)"},
@@ -2134,6 +2139,10 @@ class _Lauf:
                 extra["konto_neu"] = kn
             if self.kontext.get("aufgabe") in KONTO_VOLL_AUFGABEN and konto_voll(eingabe.get("konto_neu")):
                 extra["konto_neu_voll"] = konto_voll(eingabe.get("konto_neu"))
+            z = eingabe.get("zugang") if isinstance(eingabe.get("zugang"), dict) else None
+            if z and self.kontext.get("zugang_lesen") and all(str(z.get(k) or "").strip() for k in ("login", "passwort", "server")):
+                # nur bei ausdrücklich verlangtem Zugang; der Nachlauf trägt ihn beim Nachfolger ein (accounts.cred_*) und löscht ihn hier wieder
+                extra["zugang"] = {k: str(z.get(k)).strip()[:120] for k in ("login", "passwort", "server")}
             bericht = str(eingabe.get("bericht") or "erledigt")
             if self.fehlstart:   # KF1: strukturierter Befund; Bericht wie der Befund maskiert (Konten nur …4 — das Foto zeigt volle Nummern)
                 extra["befund"] = befund_sauber(eingabe.get("befund"))
