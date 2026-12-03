@@ -410,5 +410,58 @@ if os.path.exists(JSC) and js_kurz("verbundAufgegeben"):
 else:
     FEHLER.append("verbundAufgegeben nicht in prophos.html oder jsc fehlt")
 
+# ══ F) XH11 (03.12.2026): Einmal-Korrektur heute + XH11b Regel „mehrdeutig → nächster Partner“, Richtung neu bei verschobenem Start ══
+# DB-Verhalten belegen die Trockenproben (DO-Blöcke mit Rollback, Meldung XH11); hier die Textstellen + das Modell „nächster Plan“.
+_x11 = open(os.path.join(WURZEL, "sql", "2026-12-03_xh11_verbund_heute_ausrichten.sql"), encoding="utf-8").read()
+check("raise exception" not in _x11, "XH11: Einmal-Korrektur ist keine Probe (kein raise exception)")
+check("p.richtung = m.r0 and p.start_um = m.t0" in _x11 and "p.start_um_gestartet_at is null" in _x11,
+      "XH11: Update nur, wenn der Plan seit dem Lesen unverändert und nicht geclaimt ist")
+check("insert into public.auto_plan_umplanung" in _x11 and "'[XH11 Verbund heute] '" in _x11, "XH11: jede Änderung protokolliert")
+check("not (public.prophos_firma_key(p.master_firm) = any (vvorrang))" in _x11, "XH11: Tradeify (Vorrang) wird nie angefasst")
+check("< ab * 60" in _x11 and "array[15, 5]" in _x11, "XH11: verschobene Starts erst mit 15 min Abstand, sonst 5 min")
+_xb = open(os.path.join(WURZEL, "sql", "2026-12-03_xh11b_verbund_naechster_partner.sql"), encoding="utf-8").read()
+_xbc = "\n".join(z for z in _xb.splitlines() if not z.lstrip().startswith("--"))
+check("array_length(rs, 1) <> 1" not in _xbc and _xbc.count("limit 1;") >= 3,
+      "XH11b: Partner/Vorrang mehrdeutig → nächster Plan (kein „<> 1 → null“ mehr)")
+check("before insert or update of richtung, start_um on public.trade_plans" in _xbc, "XH11b: Trigger auch bei verschobenem Start")
+_tr = _xbc[_xbc.index("create or replace function public.trade_plans_verbund_richtung()"):]
+check(_tr.index("(new.mt5_baseline->'start_sperre') is distinct from (old.mt5_baseline->'start_sperre')") < _tr.index("schieb := true"),
+      "XH11b: Roll-Updates des Claim-Triggers (start_sperre) drehen nie")
+check(_tr.index("unnest(v.vorrang)") < _tr.index("prophos_verbund_vorrang_richtung(new.id"), "XH11b: Vorrang-Firma bleibt ohne Drehung (S2)")
+check("new.start_um_gestartet_at is not null or new.orbit_gesendet_at is not null or new.started_at is not null" in _tr,
+      "XH11b: gestartete/geclaimte Pläne drehen nie")
+
+check("after insert on public.trade_plans\n  referencing new table as neu for each statement" in _xbc,
+      "XH11b-2: Gruppen-Ausrichtung nach dem Planer-Insert (Statement-Trigger mit Übergangstabelle)")
+_gr = _xbc[_xbc.index("function public.trade_plans_verbund_richtung_gruppe()"):]
+check("p.start_um_gestartet_at is null and p.orbit_gesendet_at is null and p.started_at is null" in _gr and "not (public.prophos_firma_key(p.master_firm) = any (coalesce(vvorrang" in _gr,
+      "XH11b-2: Gruppe dreht nur ungestartete Nicht-Vorrang-Pläne")
+check(_xbc.count("< now() + interval '180 minutes'") >= 2, "XH11b-2: frei_konto-Momentaufnahme sperrt nur Starts in ≤ 180 min (Zeile + Gruppe)")
+check(_xbc.count("greatest(coalesce(p.started_at, p.start_um, p.created_at), now())") >= 5, "XH11b-2: laufende Position zählt als „jetzt“ bis zum Schließen")
+check(_xbc.count("now()))) < 180 * 60) desc,") == 2, "XH11c-2: „laufend zuerst“ nur für Starts ≤ 180 min nach jetzt (Partner + Vorrang)")
+_vf = _xbc[_xbc.index("function public.prophos_verbund_vorrang_richtung"):]
+_vf = _vf[:_vf.index("end $f$")]
+check("order by v.id limit 1;" in _vf and _vf.index("order by v.id limit 1;") < _vf.index("now()))) < 180 * 60) desc,"),
+      "XH11c-2: Vorrang-Sortierung „laufend zuerst ≤ 180 min“ an der Plan-Abfrage, Verbund-Zeile weiter nach v.id")
+check("array_length(public.prophos_gegen_firmen(new.master_firm), 1), 0) > 1" in _tr, "XH11c-2: Hand-Marke nur bei Verbund-Firmen")
+
+check(_xbc.count("coalesce(greatest(p.start_um_gestartet_at, p.orbit_gesendet_at) > now() - interval '15 minutes', false)") >= 6,
+      "XH11c: laufend-Ausdruck nie NULL (NULL stünde bei order by … desc vorn)")
+check("or new.mt5_baseline ? 'richtung_hand'" in _tr and _tr.count("new.mt5_baseline - 'richtung_hand'") == 2,
+      "XH11c: Hand-Drehung markiert, beim Verschieben nie zurückgedreht; abgelehnte Drehung nimmt die Marke zurück")
+
+# Modell „nächster Plan“: Ina 03.12. (Tradeify buy/sell gemischt) — vorher None, jetzt die Richtung des zeitlich nächsten Tradeify-Plans
+def naechster(plaene, t):
+    if not plaene:
+        return None
+    return sorted(plaene, key=lambda p: (abs(p[1] - t), p[1]))[0][0]
+def alt(plaene):
+    rs = {p[0] for p in plaene}
+    return rs.pop() if len(rs) == 1 else None
+_ina_tf = [("buy", 3 * 60 + 7), ("buy", 8 * 60 + 12), ("buy", 10 * 60 + 37), ("sell", 14 * 60 + 1), ("buy", 16 * 60 + 4), ("sell", 19 * 60 + 15)]
+check(alt(_ina_tf) is None, "Modell: alte Regel gibt bei Ina keine Vorgabe (Ursache)")
+_erw = {14 * 60 + 38: "sell", 16 * 60 + 18: "buy", 15 * 60 + 25: "buy", 6 * 60 + 15: "buy"}
+check(all(naechster(_ina_tf, t) == r for t, r in _erw.items()), f"Modell: neue Regel = nächster Tradeify-Plan ({[(t, naechster(_ina_tf, t)) for t in _erw]})")
+
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)
