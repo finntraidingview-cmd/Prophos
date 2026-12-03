@@ -57,7 +57,7 @@ KI_SEK_GRENZEN = (10, 3600)   # KP1: Untergrenze 10 s (vorher 30)
 KI_SCHRITT_FENSTER_S = 20       # KB1: ein Schritt beginnt nur, wenn das freie Fenster noch mindestens so lange offen ist (warten: + sekunden)
 KI_WARTEN_MAX_S = 60            # aktion warten: höchstens so lange (der Helfer schläft sonst den PC-Takt weg)
 KI_TIPPEN_MAX = 2000
-KI_TIPPEN_SCHRITT_MAX = 60   # KA3-Helfer helfer_kern.TEXT_MAX            # Zeichen je tippen-Schritt
+KI_TIPPEN_SCHRITT_MAX = 40   # KA3-Helfer helfer_kern.TEXT_MAX (AL2 03.12.2026: Helfer 0.9.3/KT1 nimmt 40, vorher 60)            # Zeichen je tippen-Schritt
 KI_SCHRITT_ZEITLIMIT_S = 120    # so lange wartet ki_schritt_anlegen auf die Meldung des Helfers
 KI_WARTET_ERNEUT_S = 120        # PC unfrei → Auftrag wartet, frühestens dann wieder
 KI_SIGNAL_FRISCH_MIN = 30       # wartende order_signale der IDs älter als das zählen nicht mehr (laufende Signale des PCs zählen immer, wie DR1)
@@ -167,7 +167,7 @@ def aktion_pruefen(a):
             return None, f"{typ}: text (1–{KI_TIPPEN_MAX} Zeichen)"
         if typ == "url_oeffnen" and not t.lower().startswith(("https://", "http://")):
             return None, "url_oeffnen: nur http(s)"
-        # Abgleich KA3-Helfer 22719a38 (02.12.2026): tippen ≤ 60 Zeichen je Schritt, ohne \n/\r/\t (Enter nur als eigene taste) — der Helfer verweigert
+        # Abgleich KA3-Helfer 22719a38 (02.12.2026): tippen ≤ KI_TIPPEN_SCHRITT_MAX (seit AL2 40) Zeichen je Schritt, ohne \n/\r/\t (Enter nur als eigene taste) — der Helfer verweigert
         # sonst erst am PC; hier sofort ein klarer Fehler an den Kopf
         if typ == "tippen" and (len(t) > KI_TIPPEN_SCHRITT_MAX or any(c in t for c in "\n\r\t")):
             return None, f"tippen: höchstens {KI_TIPPEN_SCHRITT_MAX} Zeichen je Schritt, ohne Zeilenumbruch/Tab (Enter als eigene taste)"

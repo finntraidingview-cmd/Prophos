@@ -24483,9 +24483,76 @@ def _ki_handel_feld(pc_id):
         return {"aktiv": None, "grund": f"nicht prüfbar ({type(e).__name__})"}
 
 
+KI_HELFER_FRISCH_S = 90   # KS1: wie HELFER_FRISCH_S im Atlas-Reiter (prophos.html) — älter = Helfer aus
+_ki_link_merk = {}        # KS1: foto_pfad → (bis, link) — /admin/ki/status läuft alle 8–30 s, signiert dasselbe Foto nicht jedes Mal neu
+
+
+def _ki_foto_link_merk(pfad):
+    """KS1: befristeter Link (10 min) je Foto-Pfad, 8 min gemerkt — die Oberfläche nimmt bei gleichem Pfad ohnehin den alten Link (kein Neuladen)."""
+    jetzt = time.time()
+    m = _ki_link_merk.get(pfad)
+    if m and m[0] > jetzt:
+        return m[1]
+    link = _ki_foto_link(pfad)
+    if link:
+        if len(_ki_link_merk) > 200:
+            _ki_link_merk.clear()
+        _ki_link_merk[pfad] = (jetzt + 480, link)
+    return link
+
+
+def ki_live_schritt(schritte):
+    """REIN (testbar), KS1 (03.12.2026, Atlas-Reiter KD3): Schritte EINES Auftrags (beliebige Reihenfolge) → (schritt_jetzt, letztes_foto_roh) wie die
+    Rechnung im Reiter (liveDetails): läuft ein Schritt (wartet_helfer/beim_helfer) → genau der; sonst der letzte mit nr + 1 („macht danach mit Schritt N
+    weiter“). Foto = jüngstes foto_pfad; zeigt der laufende Schritt auf x/y, das Foto VOR ihm (dort sitzt der Zielpunkt). verworfene Schritte zählen nicht."""
+    liste = sorted((x for x in schritte or () if isinstance(x, dict) and x.get("status") != "verworfen"), key=lambda x: int(x.get("nr") or 0))
+    if not liste:
+        return None, None
+    s = liste[-1]
+    laeuft = s.get("status") in ("wartet_helfer", "beim_helfer")
+    akt = s.get("aktion") if isinstance(s.get("aktion"), dict) else {}
+    xy = all(isinstance(akt.get(k), (int, float)) and not isinstance(akt.get(k), bool) for k in ("x", "y"))
+    jetzt = {"nr": int(s.get("nr") or 0) + (0 if laeuft else 1), "aktion": akt or None, "begruendung": s.get("begruendung"), "status": s.get("status")}
+    foto = None
+    for x in reversed(liste[:-1] if laeuft and xy else liste):
+        if x.get("foto_pfad"):
+            erg = x.get("ergebnis") if isinstance(x.get("ergebnis"), dict) else {}
+            foto = {"pfad": x["foto_pfad"], "mass": erg.get("foto") if isinstance(erg.get("foto"), dict) else None, "punkt": bool(laeuft and xy),
+                    "aktion": akt or None}
+            break
+    return jetzt, foto
+
+
+def ki_live_zustand(an, auf_pc, helfer_at, frei, auftrag, jetzt=None):
+    """REIN (testbar), KS1: Zustand je PC wie liveZustand im Atlas-Reiter → (zustand, pause_art). zustand arbeitet | pausiert | braucht | wartet | aus;
+    pause_art nur bei pausiert: 'mensch' (ergebnis.pause.code mensch, KP1) sonst 'puls'. auftrag = laufender/wartender oder braucht_finn-Auftrag | None."""
+    if not an or not auf_pc:
+        return "aus", None
+    t = None
+    try:
+        t = datetime.fromisoformat(str(helfer_at).replace("Z", "+00:00")) if helfer_at else None
+    except ValueError:
+        t = None
+    if t is None or ((jetzt or datetime.now(timezone.utc)) - t).total_seconds() > KI_HELFER_FRISCH_S:
+        return "aus", None
+    st = (auftrag or {}).get("status")
+    if st == "laeuft" and frei:
+        return "arbeitet", None
+    if st in ("laeuft", "wartet"):
+        pz = (auftrag or {}).get("pause")
+        return "pausiert", ("mensch" if isinstance(pz, dict) and pz.get("code") == "mensch" else "puls")
+    if st == "braucht_finn":
+        return "braucht", None
+    return "wartet", None
+
+
 def admin_ki_status():
-    """GET → {ok, pcs: [{pc_id, pc_name („PC von Finn“), helfer {at, version} | null, frei, grund, frei_bis, letzter_code {code, at, schritt_nr} | null,
-    laufend {id, art, auftrag, status, erstellt_at} | null}], einstellung} — je PC aus ki_einstellung.pcs (KB1b, Oberfläche demo/ki-agent.html)."""
+    """GET → {ok, einstellung_schreibbar: true, pcs: [{pc_id, pc_name („PC von Finn“), helfer {at, version} | null, frei, grund, frei_bis,
+    letzter_code {code, at, schritt_nr} | null, laufend {id, art, auftrag, status, erstellt_at, pause} | null, zustand, pause_art, pause,
+    schritt_jetzt {nr, aktion, begruendung, status} | null, letztes_foto {pfad, link, mass, punkt, aktion} | null}], alle_pcs, einstellung}.
+    pcs = nur die Atlas-PCs aus ki_einstellung.pcs (der Reiter zeichnet je Eintrag eine Kachel + Auftrags-Ziel). KS1 (03.12.2026, Atlas-Reiter KD3):
+    alle_pcs = ALLE bekannten PCs [{pc_id, pc_name, atlas, helfer}] (Einstellung + Helfer + Panel-Herzschlag + PC-Namen) für die PC-Auswahl am Schalter,
+    ohne Sperr-/Handels-Abfragen; je Atlas-PC Zustand, laufender Schritt und letztes Foto (spart den GET je PC)."""
     if request.method == "OPTIONS":
         return "", 200
     err = _ki_admin()
@@ -24497,14 +24564,26 @@ def admin_ki_status():
             namen = _pc_namen_daten() or {}
         except Exception:
             namen = {}
-        out = []
-        for pc in einst["pcs"]:
+        auf = list(einst["pcs"])
+        alle = auf + sorted({str(p) for p in list(_ki_helfer) + list(_ki_helfer_panel) + list(namen) if str(p) and str(p) not in auf})
+        out, alle_pcs = [], []
+        for pc in alle:
             h = _ki_helfer.get(pc)
+            name = (namen.get(pc) or {}).get("name") if isinstance(namen.get(pc), dict) else None
+            basis = {"pc_id": pc, "pc_name": f"PC von {name}" if name else pc, "atlas": pc in auf,
+                     "helfer": {"at": h.get("at"), "version": h.get("version"), "bildschirm": h.get("bildschirm")} if h else None,
+                     "helfer_panel": _ki_helfer_panel.get(pc)}   # KE1: Autostart-Herzschlag {version, zustand, grund, at} | null
+            alle_pcs.append({k: basis[k] for k in ("pc_id", "pc_name", "atlas", "helfer")})
+            if pc not in auf:
+                continue
+            basis.pop("atlas")
             frei, grund, bis = ki_pc_frei(pc, (h or {}).get("uid") or None)
-            aus = sb_select("ki_auftraege", {"select": "id,art,auftrag,status,erstellt_at,updated_at", "pc_id": f"eq.{pc}", "order": "updated_at.desc",
-                                             "limit": "20"}) or []
+            aus = sb_select("ki_auftraege", {"select": "id,art,auftrag,status,erstellt_at,updated_at,pause:ergebnis->pause", "pc_id": f"eq.{pc}",
+                                             "order": "updated_at.desc", "limit": "20"}) or []
             lauf = next((a for a in aus if a.get("status") in ("laeuft", "wartet")), None)
+            am_pc = lauf or next((a for a in aus if a.get("status") == "braucht_finn"), None)   # wie auftragAmPc im Reiter
             code = None
+            jetzt_s, foto = None, None
             if aus:
                 sc = sb_select("ki_schritte", {"select": "nr,erledigt_at,ergebnis", "auftrag_id": "in.(" + ",".join(str(a["id"]) for a in aus) + ")",
                                                "status": "eq.erledigt", "order": "erledigt_at.desc", "limit": "30"}) or []
@@ -24515,20 +24594,72 @@ def admin_ki_status():
                     code = {"code": sc[0]["ergebnis"]["code"], "at": sc[0].get("erledigt_at"), "schritt_nr": sc[0].get("nr")}
             else:
                 zl = None
-            name = (namen.get(pc) or {}).get("name")
-            out.append({"pc_id": pc, "pc_name": f"PC von {name}" if name else pc, "helfer": {"at": h.get("at"), "version": h.get("version"), "bildschirm": h.get("bildschirm")} if h else None,
-                        "helfer_panel": _ki_helfer_panel.get(pc),   # KE1: Autostart-Herzschlag {version, zustand, grund, at} | null
-                        "frei": bool(frei), "grund": grund, "frei_bis": bis, "letzter_code": code,
-                        # KC2 (Oberfläche): Zonen lokal (letzte Helfer-Meldung) · Backend (Admin je PC) · wirksam (Schnitt — nur das nutzt der Kopf)
-                        "zonen": {"lokal": zl, "backend": ki_speicher.zonen_backend(einst, pc),
-                                  "wirksam": ki_speicher.zonen_schnitt(zl, ki_speicher.zonen_backend(einst, pc))},
-                        # KU2b (Prüfer KU2): handelt an diesem PC jemand (Pläne/Konten seiner IDs, 14 Tage)? Die Oberfläche graut shell/system/installer
-                        # dann aus. Nicht prüfbar → „unbekannt“ (die Oberfläche graut im Zweifel aus)
-                        "handel": _ki_handel_feld(pc),
-                        "laufend": {k: lauf.get(k) for k in ("id", "art", "auftrag", "status", "erstellt_at")} if lauf else None})
+            if am_pc:
+                # KS1: jüngste Schritte des Auftrags am PC (die Foto-Suche geht höchstens 12 Schritte zurück)
+                try:
+                    sj = sb_select("ki_schritte", {"select": "nr,status,aktion,begruendung,foto_pfad,ergebnis", "auftrag_id": f"eq.{am_pc['id']}",
+                                                   "order": "nr.desc", "limit": "12"}) or []
+                    jetzt_s, foto = ki_live_schritt(sj)
+                    if foto:
+                        foto["link"] = _ki_foto_link_merk(foto["pfad"])
+                except Exception:
+                    jetzt_s, foto = None, None
+            pz = (lauf or {}).get("pause") if isinstance((lauf or {}).get("pause"), dict) else None
+            zst, part = ki_live_zustand(einst["an"], True, (h or {}).get("at"), frei, am_pc)
+            out.append(dict(basis, frei=bool(frei), grund=grund, frei_bis=bis, letzter_code=code,
+                            # KC2 (Oberfläche): Zonen lokal (letzte Helfer-Meldung) · Backend (Admin je PC) · wirksam (Schnitt — nur das nutzt der Kopf)
+                            zonen={"lokal": zl, "backend": ki_speicher.zonen_backend(einst, pc),
+                                   "wirksam": ki_speicher.zonen_schnitt(zl, ki_speicher.zonen_backend(einst, pc))},
+                            # KU2b (Prüfer KU2): handelt an diesem PC jemand (Pläne/Konten seiner IDs, 14 Tage)? Die Oberfläche graut shell/system/installer
+                            # dann aus. Nicht prüfbar → „unbekannt“ (die Oberfläche graut im Zweifel aus)
+                            handel=_ki_handel_feld(pc),
+                            laufend=dict({k: lauf.get(k) for k in ("id", "art", "auftrag", "status", "erstellt_at")}, pause=pz) if lauf else None,
+                            zustand=zst, pause_art=part, pause=pz, schritt_jetzt=jetzt_s, letztes_foto=foto))
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
-    return jsonify({"ok": True, "pcs": out, "einstellung": einst})
+    return jsonify({"ok": True, "pcs": out, "alle_pcs": alle_pcs, "einstellung": einst, "einstellung_schreibbar": True})
+
+
+def admin_ki_einstellung():
+    """KS1 (03.12.2026, Finn testet: Admin → Atlas → Schalter An/Aus + PC-Auswahl): POST {an?: true|false, pcs?: [pc-id, …]} → {ok, einstellung}.
+    Nur Admin „Finn + Pascal“ (wie Zonen-Tür). Nur an/pcs werden geändert, der Rest von ki_einstellung.wert (Deckel, Zonen, Fenster …) bleibt. Jede Änderung
+    als Protokoll-Eintrag {at, von, alt, neu} in wert.einstellung_protokoll (letzte 200). Danach gilt sofort die neue Sperre (Frei-Cache geleert)."""
+    if request.method == "OPTIONS":
+        return "", 200
+    if ki_speicher is None:
+        return jsonify({"ok": False, "msg": "ki_speicher fehlt auf dem Server"}), 503
+    uid, err = _admin_voll()
+    if err:
+        return err
+    b = request.get_json(silent=True) or {}
+    teil = {}
+    if "an" in b:
+        if not isinstance(b.get("an"), bool):
+            return jsonify({"ok": False, "msg": "an muss true oder false sein"}), 400
+        teil["an"] = b["an"]
+    if "pcs" in b:
+        pl = b.get("pcs")
+        if not isinstance(pl, list) or len(pl) > 50 or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{3,40}", x.strip()) for x in pl):
+            return jsonify({"ok": False, "msg": "pcs: Liste von PC-IDs (pc-xxxxxx), höchstens 50"}), 400
+        teil["pcs"] = list(dict.fromkeys(x.strip() for x in pl))
+    if not teil:
+        return jsonify({"ok": False, "msg": "an und/oder pcs nötig"}), 400
+    try:
+        roh = dict(_ki_einstellung_roh() or {})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
+    alt = {"an": roh.get("an") is True, "pcs": list(roh.get("pcs") or []) if isinstance(roh.get("pcs"), list) else []}
+    neu_w = dict(roh, **teil)
+    prot = (list(roh.get("einstellung_protokoll") or []) + [{"at": datetime.now(timezone.utc).isoformat(), "von": str(uid or ""), "alt": alt,
+                                                              "neu": {"an": neu_w.get("an") is True, "pcs": neu_w.get("pcs") or []}}])[-200:]
+    try:
+        geaendert = sb_update("ki_einstellung", {"id": "eq.1"}, {"wert": dict(neu_w, einstellung_protokoll=prot)})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht gespeichert ({type(e).__name__})"}), 502
+    if not geaendert:   # Fremdprüfung KS1: Zeile id=1 fehlt → nie „ok“ mit einem Stand, der nicht gespeichert ist
+        return jsonify({"ok": False, "msg": "nicht gespeichert (ki_einstellung id 1 fehlt)"}), 502
+    _ki_frei_cache.clear()
+    return jsonify({"ok": True, "einstellung": ki_speicher.einstellung_norm(neu_w)})
 
 
 def admin_ki_auftrag_neu():
@@ -61782,6 +61913,7 @@ def _ki_registrieren():
                                 # Prüfung KA2 (02.12.2026): Wissen-Vorschläge freigeben/verwerfen, nur Admin
                                 ("/admin/ki/wissen", admin_ki_wissen, ["GET", "OPTIONS"]),
                                 ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC
+                                ("/admin/ki/einstellung", admin_ki_einstellung, ["POST", "OPTIONS"]),   # KS1: Schalter + PC-Auswahl (Admin, mit Protokoll)
                                 ("/admin/ki/impulse", admin_ki_impulse, ["GET", "OPTIONS"]),   # KC1: Trockenlauf der Impulse
                                 ("/admin/ki/zonen", admin_ki_zonen, ["GET", "POST", "OPTIONS"]),   # Zonen je PC im Backend (Admin, mit Protokoll)
                                 ("/admin/ki/wissen/<wid>/freigeben", admin_ki_wissen_freigeben, ["POST", "OPTIONS"]),

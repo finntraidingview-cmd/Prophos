@@ -708,7 +708,7 @@ check(K.helfer_reaktion({"status": "fehler", "code": "passwort_unklar"})[0] == "
 
 # (2) Länge und Tab
 check(P({"typ": "tippen", "text": "x" * 41}, VOLL, "ins Suchfeld", E)[0] == "abgelehnt" and P({"typ": "tippen", "text": "Mike " * 8}, VOLL, "ins Suchfeld", E)[0] is None,
-      "KA2e (2): 61 Zeichen abgelehnt, 60 gehen")
+      "KA2e (2) / AL2: 41 Zeichen abgelehnt, 40 gehen (Helfer 0.9.3)")
 check(P({"typ": "tippen", "text": "a\tb"}, VOLL, "ins Suchfeld", E)[0] == "abgelehnt", "KA2e (2): Tab im Text abgelehnt")
 st, sp = regel_ab_start({}, [zug(tu("type", {"text": "y" * 70}), text="Ich tippe ins Suchfeld."), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
 check(not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA2e (2): langer Text erreicht den Helfer nie")
@@ -1548,6 +1548,33 @@ check("@" not in json.dumps(sM2.schritte, ensure_ascii=False, default=str) and "
       "Gegenblick KL1: Mail-Adressen weder in der Schritt-Begründung an den Speicher noch im Merkzettel")
 check("15. Anmeldung" in K.SYSTEM_PROMPT and "Nie selbst tippen" in K.SYSTEM_PROMPT and "„Passwort anzeigen“" in K.SYSTEM_PROMPT,
       "KL1: Prompt-Regel 15 (nur klicken, nie tippen/anzeigen/zurücksetzen/registrieren, kein Vorschlag → braucht_finn)")
+# ══ AL2 (03.12.2026): Firma normiert · Tagesdeckel aus der DB · Fable-Preis ══
+check(K.firma_norm("funded next") == "FundedNext" and K.firma_norm(" FUNDEDNEXT ") == "FundedNext" and K.firma_norm("FundedNext Futures") == "FundedNext Futures"
+      and K.firma_norm("apex") == "Apex Trader" and K.firma_norm("the 5%ers") == "The5%ers" and K.firma_norm("Neue Firma X") == "Neue Firma X" and K.firma_norm(None) == "",
+      "AL2: Firma auf die Firmen-Liste normiert (kein Präfix-Treffer, Unbekanntes bleibt)")
+
+
+class _Deckel:
+    def __init__(self, wert):
+        self.wert = wert
+
+    def ki_tagesdeckel(self):
+        if isinstance(self.wert, Exception):
+            raise self.wert
+        return {"usd": 0.0, "deckel_usd": self.wert, "erreicht": False}
+
+
+_env_alt = K.KI_KOPF_TAG_USD_ENV
+K.KI_KOPF_TAG_USD_ENV = None
+check(K.tages_deckel(_Deckel(10)) == 10 and K.tages_deckel(_Deckel(2)) == 2 and K.tages_deckel(None) == K.KI_KOPF_TAG_USD
+      and K.tages_deckel(_Deckel(RuntimeError("weg"))) == K.KI_KOPF_TAG_USD and K.tages_deckel(_Deckel("x")) == K.KI_KOPF_TAG_USD,
+      "AL2: Tagesdeckel = DB-Wert; ohne/kaputter Speicher → Env-Rückfall")
+K.KI_KOPF_TAG_USD_ENV = 5.0
+check(K.tages_deckel(_Deckel(10)) == 5.0 and K.tages_deckel(_Deckel(2)) == 2, "AL2: gesetzte Env ist nur Obergrenze")
+K.KI_KOPF_TAG_USD_ENV = _env_alt
+check(K.PREISE["claude-fable-5-2"][:2] == (8.0, 40.0) and K.KI_KOPF_MODELL.startswith("claude-fable-5-2") if not os.environ.get("KI_KOPF_MODELL") else True,
+      "AL2: Kopf-Modell Fable 5.2 zu $8/$40")
+check(K.TEXT_MAX == 40, "AL2: TEXT_MAX 40 wie Helfer 0.9.3")
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)

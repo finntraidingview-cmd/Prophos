@@ -23,7 +23,7 @@ PFLICHTFELDER je Helfer-Meldung (Prüfer S1, fail-closed — fehlt eins, wird ni
   Helfer 0.3.0 (KA3c, Commit 22719a38): agent_fenster kommt als fenster_art ('ki_browser' = True; 'puls_chrome'/'browser_fremd' = False →
   braucht_finn; 'unbekannt'/fehlt = unklar), ziel_art genauso für das Fenster unter dem Zielpunkt.
 
-KA2e (Master 02.12.2026, Helfer 0.3.0): tippen ≤ 60 Zeichen, kein Zeilenumbruch/Tab (Enter/Tab als eigene taste). Kann der Helfer das Passwortfeld nicht
+KA2e (Master 02.12.2026, Helfer 0.3.0): tippen ≤ 60 Zeichen (AL2 03.12.2026: 40, Helfer 0.9.3), kein Zeilenumbruch/Tab (Enter/Tab als eigene taste). Kann der Helfer das Passwortfeld nicht
 erkennen, schreibt er nur mit kein_passwortfeld: true — das setzt NUR der Kopf per Code (passwortfeld_freigabe), nie das Modell: Fokus kein
 Geheim-Feld, Seite keine Anmelde-/Code-/Zahlungsseite, und das Modell nennt im Satz ein harmloses Feld (Suche, Adresse, Notiz …).
 Das KI-Chrome (Profil Prophos/ki-chrome) ist bei KEINER Firma angemeldet → Anmeldeseite = „nicht angemeldet → braucht_finn“.
@@ -84,7 +84,11 @@ KI_KOPF_MAX_SCHRITTE = _env_int("KI_KOPF_MAX_SCHRITTE", 40)
 KI_KOPF_MAX_MINUTEN = _env_int("KI_KOPF_MAX_MINUTEN", 20)
 KI_KOPF_MAX_TOKEN = _env_int("KI_KOPF_MAX_TOKEN", 1_500_000)
 KI_KOPF_GESAMT = _env_int("KI_KOPF_GESAMT", 3)
-KI_KOPF_TAG_USD = float(os.environ.get("KI_KOPF_TAG_USD") or 10)                 # Prüfer W2: Tagesdeckel Kosten über alle Aufträge (Dubai-Tag)                               # gleichzeitige Aufträge insgesamt
+KI_KOPF_TAG_USD = float(os.environ.get("KI_KOPF_TAG_USD") or 10)                 # Prüfer W2: Tagesdeckel Kosten über alle Aufträge (Dubai-Tag)
+# AL2 (03.12.2026, Master: „Kopf sieht Tagesdeckel 2 $, DB ki_einstellung.tagesdeckel_usd = 10“): Bis hier galt NUR diese Env-Zahl, die DB-Einstellung sah
+# nur die Oberfläche (ki_speicher.ki_tagesdeckel) — zwei Deckel, die auseinanderliefen (AL1 las 2 $ aus der DB, als der Kopf mit 10 $ lief). Jetzt
+# gilt die DB-Zahl (sp.ki_tagesdeckel()["deckel_usd"]); die Env nur noch als Obergrenze, wenn sie auf Railway ausdrücklich gesetzt ist.
+KI_KOPF_TAG_USD_ENV = float(os.environ["KI_KOPF_TAG_USD"]) if (os.environ.get("KI_KOPF_TAG_USD") or "").strip() else None
 KI_KOPF_BILD_MAX = _env_int("KI_KOPF_BILD_MAX", 1280)                       # lange Kante der Fotos ans Modell (Doku: ≤ 1280×800 für Web-Apps)
 KI_KOPF_WARTEN_MIN = _env_int("KI_KOPF_WARTEN_MIN", 5)
 # KP1 (03.12.2026, Finn: „Puls quasi Prio 1, Atlas Prio 2 … wird einfach nur gestoppt und ab dann weitergemacht, sobald die Prio-1-Order fertig ist“):
@@ -506,6 +510,8 @@ KI_API_BILD_GRENZE = 2576                                                    # T
 TOOLSET = "computer"
 
 # Preise $/1M Token (claude-api Skill, Stand 2026-11) — nur für ergebnis.kosten, unbekanntes Modell → Fable-Preis (lieber zu hoch)
+# AL2 (03.12.2026, Master): Fable 5.2 = $8 Eingabe / $40 Ausgabe je 1M Token (Quelle: claude-api-Skill shared/models.md, AL1-Bericht 03.12.) — das
+# Kopf-Modell für PC-Aufträge ist KI_KOPF_MODELL = claude-fable-5-2 (Railway-Env nicht gesetzt); nur_lesen läuft auf Sonnet 5.5.
 # KD1: dritter Wert = Cache-Lesen $/1M (Skill: Fable 5.2 0,20 = 0,025×, Opus 5.5 0,20, Sonnet 5.5 0,10; Haiku 5.5 nicht genannt → 0,1× angenommen).
 # Cache-Schreiben (5 min) = 1,25 × Eingabe (Fable 5.2: 10 $ bei 8 $).
 PREISE = {"claude-fable-5-2": (8.0, 40.0, 0.20), "claude-opus-5-5": (4.0, 20.0, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10),
@@ -573,6 +579,30 @@ GEHEIM_WOERTER = ("passwort", "password", "kennwort", "pin", "cvv", "cvc", "iban
                   "sicherheitscode", "ablaufdatum", "expiry", "zugangsdaten", "login infos", "login-daten")
 GEHEIM_FOKUS = ("password", "passwort", "kennwort", "kreditkarte", "card", "cc", "otp", "code")
 # Feste Domains je Firma (Erlaubnisliste NIE aus Modelltext/Wissen — Gegenblick KA2 Punkt 2); weitere kommen über kontext.erlaubte_domains
+# AL2 (03.12.2026, AL1-Befund: kontext firma „funded next“ → Wissen-Vorschlag unter „funded next / test“ statt FundedNext): Firmen-Liste wie accounts.firm
+# (Stand 03.12.2026) + gängige Kurzformen. Schlüssel = nur Buchstaben/Ziffern/% klein. Unbekannte Firma bleibt, wie sie ist (gekürzt).
+KI_FIRMEN = ("Tradeify", "Tradeify CFD", "Apex Trader", "Lucid Trading", "FundedNext", "FundedNext Futures", "The5%ers", "Topstep", "FundingPips", "FTMO",
+             "FTMO Futures", "Blue Guardian", "Fusion Markets", "Alpha Future", "MyFundedFutures", "Goat Funded Trader", "Audacity Capital")
+KI_FIRMEN_KURZ = {"apex": "Apex Trader", "lucid": "Lucid Trading", "fusion": "Fusion Markets", "alphafutures": "Alpha Future", "mffu": "MyFundedFutures",
+                  "gft": "Goat Funded Trader", "goatfunded": "Goat Funded Trader", "the5ers": "The5%ers", "5ers": "The5%ers", "5%ers": "The5%ers",
+                  "fundednextfuture": "FundedNext Futures", "topstepx": "Topstep", "fusionmarket": "Fusion Markets", "audacity": "Audacity Capital"}
+
+
+def _firma_schluessel(x):
+    return re.sub(r"[^a-z0-9%]", "", str(x or "").lower())
+
+
+def firma_norm(firma):
+    """AL2: Firmenname → Schreibweise der Firmen-Liste (nur genauer Schlüssel-Treffer, kein Präfix: „FundedNext Futures“ ≠ „FundedNext“) | getrimmt."""
+    k = _firma_schluessel(firma)
+    if not k:
+        return ""
+    for f in KI_FIRMEN:
+        if _firma_schluessel(f) == k:
+            return f
+    return KI_FIRMEN_KURZ.get(k) or str(firma).strip()[:80]
+
+
 FIRMEN_DOMAINS = {"tradeify": ("tradeify.co",), "fundednext": ("fundednext.com",)}   # (unsicher, beim ersten echten Lauf prüfen)
 
 
@@ -1538,7 +1568,8 @@ class _Lauf:
         st, grund = pruefe_auftrag(self.a)
         if st:
             return self._ende(st, grund)
-        firma, aufgabe = str(self.kontext.get("firma") or ""), str(self.kontext.get("aufgabe") or self.a.get("art") or "")
+        # AL2: Firma auf die Firmen-Liste normiert („funded next“ → FundedNext) — Wissen lesen UND Vorschlag schreiben unter demselben Schlüssel
+        firma, aufgabe = firma_norm(self.kontext.get("firma")), str(self.kontext.get("aufgabe") or self.a.get("art") or "")
         # Erster Railway-Lauf 02.12.2026 (Auftrag nur_lesen ohne firma): ki_speicher.ki_wissen_lesen verlangt firma UND aufgabe (sonst ValueError) — der
         # Kopf fragte schon bei einem von beiden → Abbruch vor dem ersten Modell-Aufruf. Wissen ist Zugabe: nur mit beiden, Fehler beim Lesen = kein Wissen.
         roh = None
@@ -1606,8 +1637,9 @@ class _Lauf:
             d = self._deckel()
             if d:
                 return self._ende("braucht_finn", f"Deckel erreicht: {d} — bitte ansehen")
-            if tages_usd() + 0.01 >= KI_KOPF_TAG_USD:
-                return self._ende("braucht_finn", f"Tagesdeckel {KI_KOPF_TAG_USD:g} $ erreicht — keine weiteren Modell-Aufrufe heute")
+            deckel = tages_deckel(self.sp)
+            if tages_usd() + 0.01 >= deckel:
+                return self._ende("braucht_finn", f"Tagesdeckel {deckel:g} $ erreicht — keine weiteren Modell-Aufrufe heute")
             zuege += 1
             if nur_lesen and zuege > KI_KOPF_LESEN_MAX_ZUEGE:
                 return self._ende("braucht_finn", f"Deckel erreicht: {KI_KOPF_LESEN_MAX_ZUEGE} Modell-Aufrufe ohne fertig (nur lesen) — bitte ansehen")
@@ -1909,6 +1941,19 @@ def tages_usd_buchen(usd):
         _TAG["usd"] += max(0.0, float(usd or 0))
 
 
+def tages_deckel(speicher=None):
+    """AL2 (03.12.2026): Tagesdeckel in $ — ki_einstellung.tagesdeckel_usd über speicher.ki_tagesdeckel(); ist KI_KOPF_TAG_USD auf Railway gesetzt, höchstens
+    diese Zahl. Speicher ohne Deckel oder nicht lesbar → KI_KOPF_TAG_USD (Env, Standard 10), wie vor AL2."""
+    f = getattr(speicher, "ki_tagesdeckel", None)
+    try:
+        db = float((f() or {}).get("deckel_usd")) if callable(f) else None
+    except Exception:
+        db = None
+    if db is None or db != db or db < 0:
+        return KI_KOPF_TAG_USD
+    return db if KI_KOPF_TAG_USD_ENV is None else min(db, KI_KOPF_TAG_USD_ENV)
+
+
 def tages_usd():
     with _TAG_SPERRE:
         eigen = _TAG["usd"] if _TAG["tag"] == _dubai_tag() else 0.0
@@ -2018,7 +2063,7 @@ def kopf_takt(speicher=None, client_fabrik=None, modell=None):
         client_fabrik = client_fabrik or _modell_client
         _SPEICHER_HEUTE[0] = getattr(speicher, "ki_kosten_heute", None)
         gestartet = []
-        if tages_usd() >= KI_KOPF_TAG_USD:   # Prüfer W2: Tagesdeckel erreicht → keine neuen Starts
+        if tages_usd() >= tages_deckel(speicher):   # Prüfer W2: Tagesdeckel erreicht → keine neuen Starts (AL2: Deckel aus der DB)
             return {"gestartet": [], "laufen": len(_LAEUFT), "tagesdeckel": True}
         with _SPERRE:
             for pc in [p for p, t in _LAEUFT.items() if not t.is_alive()]:

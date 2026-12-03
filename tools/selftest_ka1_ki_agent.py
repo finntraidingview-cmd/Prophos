@@ -811,7 +811,66 @@ check(h1_ == {"aktiv": True, "grund": "Pläne der IDs dieses PCs in den letzten 
 ADMIN["ja"] = False
 check(C.get("/admin/ki/status").status_code == 403, "Status-Tür nur Admin")
 ADMIN["ja"] = True
+# ══ KS1 (03.12.2026): Status liefert zustand / schritt_jetzt / letztes_foto / alle_pcs + einstellung_schreibbar; Einstellungs-Tür ══
+_hn = datetime.now(timezone.utc).isoformat()
+app._ki_helfer["pc-finn01"] = dict(app._ki_helfer.get("pc-finn01") or {}, at=_hn)
+app._ki_helfer["pc-neu99"] = {"version": "0.9.3", "at": _hn, "uid": None}
+DB["ki_schritte"] = [x for x in DB["ki_schritte"] if x.get("auftrag_id") != AL["id"]]
+DB["ki_schritte"] += [{"id": str(uuid.uuid4()), "auftrag_id": AL["id"], "nr": 1, "status": "erledigt", "aktion": {"typ": "foto"}, "begruendung": "schauen",
+                       "foto_pfad": "a/1.jpg", "ergebnis": {"foto": {"b": 1280, "h": 720}}, "erledigt_at": _hn},
+                      {"id": str(uuid.uuid4()), "auftrag_id": AL["id"], "nr": 2, "status": "beim_helfer", "aktion": {"typ": "klick", "x": 10, "y": 20},
+                       "begruendung": "Knopf Upgrade", "foto_pfad": None, "ergebnis": None}]
+AL["status"], AL["ergebnis"] = "laeuft", dict(AL.get("ergebnis") or {}, pause={"code": "mensch", "text": "pausiert — jemand bewegt die Maus"})
+app._pc_namen_daten = lambda: {"pc-finn01": {"name": "Finn"}, "pc-mike02": {"name": "Mike"}}
+_andere = [(z, z["status"]) for z in DB["ki_auftraege"] if z.get("pc_id") == "pc-finn01" and z is not AL and z.get("status") in ("laeuft", "wartet", "braucht_finn")]
+for z, _st in _andere:
+    z["status"] = "fertig"
+ks = C.get("/admin/ki/status").get_json()
+for z, _st in _andere:
+    z["status"] = _st
+p0 = ks["pcs"][0]
+check(ks["einstellung_schreibbar"] is True and [p["pc_id"] for p in ks["pcs"]] == ["pc-finn01"]
+      and {p["pc_id"] for p in ks["alle_pcs"]} >= {"pc-finn01", "pc-mike02", "pc-neu99"} and next(p for p in ks["alle_pcs"] if p["pc_id"] == "pc-finn01")["atlas"] is True
+      and next(p for p in ks["alle_pcs"] if p["pc_id"] == "pc-mike02")["atlas"] is False,
+      f"KS1: pcs nur Atlas-PCs, alle_pcs alle bekannten (Einstellung + Helfer + Namen), schreibbar ({[p['pc_id'] for p in ks['alle_pcs']]})")
+check(p0["schritt_jetzt"] == {"nr": 2, "aktion": {"typ": "klick", "x": 10, "y": 20}, "begruendung": "Knopf Upgrade", "status": "beim_helfer"}
+      and p0["letztes_foto"]["pfad"] == "a/1.jpg" and p0["letztes_foto"]["link"].startswith("https://") and p0["letztes_foto"]["punkt"] is True
+      and p0["letztes_foto"]["mass"] == {"b": 1280, "h": 720} and p0["zustand"] in ("arbeitet", "pausiert") and p0["laufend"]["pause"]["code"] == "mensch",
+      f"KS1: schritt_jetzt + letztes_foto (Foto VOR dem Klick-Schritt, Zielpunkt) je PC ({p0['schritt_jetzt']}, {p0['letztes_foto']}, {p0['zustand']})")
+_n = datetime(2026, 12, 3, 8, 0, tzinfo=timezone.utc)
+_f = (_n - timedelta(seconds=20)).isoformat()
+Zs = app.ki_live_zustand
+check(Zs(False, True, _f, True, {"status": "laeuft"}, _n) == ("aus", None) and Zs(True, True, None, True, None, _n) == ("aus", None)
+      and Zs(True, True, (_n - timedelta(seconds=200)).isoformat(), True, {"status": "laeuft"}, _n) == ("aus", None)
+      and Zs(True, True, _f, True, {"status": "laeuft"}, _n) == ("arbeitet", None)
+      and Zs(True, True, _f, False, {"status": "laeuft"}, _n) == ("pausiert", "puls")
+      and Zs(True, True, _f, True, {"status": "wartet", "pause": {"code": "mensch"}}, _n) == ("pausiert", "mensch")
+      and Zs(True, True, _f, True, {"status": "braucht_finn"}, _n) == ("braucht", None) and Zs(True, True, _f, False, None, _n) == ("wartet", None),
+      "KS1: Zustand aus/arbeitet/pausiert(puls|mensch)/braucht/wartet wie im Reiter")
+Ls = app.ki_live_schritt
+j_, f_ = Ls([{"nr": 3, "status": "erledigt", "aktion": {"typ": "foto"}, "foto_pfad": "p3"}, {"nr": 4, "status": "verworfen", "aktion": {"typ": "foto"}}])
+check(j_["nr"] == 4 and j_["status"] == "erledigt" and f_["pfad"] == "p3" and f_["punkt"] is False and Ls([]) == (None, None),
+      "KS1: kein laufender Schritt → nächste Nr (macht danach weiter); verworfene zählen nicht")
+# Einstellungs-Tür
+ADMIN["ja"] = False
+check(C.post("/admin/ki/einstellung", json={"an": False}).status_code == 403, "KS1: Einstellungs-Tür nur Admin")
+ADMIN["ja"] = True
+check(C.post("/admin/ki/einstellung", json={"an": "ja"}).status_code == 400 and C.post("/admin/ki/einstellung", json={"pcs": ["x"]}).status_code == 400
+      and C.post("/admin/ki/einstellung", json={}).status_code == 400 and C.post("/admin/ki/einstellung", json={"pcs": "pc-finn01"}).status_code == 400,
+      "KS1: Einstellungs-Tür prüft an (nur true/false) und pcs (Liste gültiger IDs)")
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"], "tagesdeckel_usd": 7, "zonen_je_pc": {"pc-finn01": ["programme"]}}
+r1 = C.post("/admin/ki/einstellung", json={"an": False}).get_json()
+w_ = DB["ki_einstellung"][0]["wert"]
+check(r1["ok"] and r1["einstellung"]["an"] is False and w_["an"] is False and w_["pcs"] == ["pc-finn01"] and w_["tagesdeckel_usd"] == 7
+      and w_["zonen_je_pc"] == {"pc-finn01": ["programme"]} and w_["einstellung_protokoll"][-1]["alt"]["an"] is True and w_["einstellung_protokoll"][-1]["von"] == "admin",
+      "KS1: Schalter aus — nur an geändert, Rest bleibt, Protokoll alt/neu/von")
+r2 = C.post("/admin/ki/einstellung", json={"an": True, "pcs": ["pc-finn01", "pc-mike02", "pc-finn01"]}).get_json()
+check(r2["ok"] and DB["ki_einstellung"][0]["wert"]["pcs"] == ["pc-finn01", "pc-mike02"] and DB["ki_einstellung"][0]["wert"]["an"] is True
+      and len(DB["ki_einstellung"][0]["wert"]["einstellung_protokoll"]) == 2, "KS1: an + PC-Auswahl (doppelte raus)")
+DB["ki_einstellung"][0]["wert"] = {"an": True, "pcs": ["pc-finn01"]}
+app._ki_helfer.pop("pc-neu99", None)
 AL["status"] = "fertig"
+check(K.aktion_pruefen({"typ": "tippen", "text": "x" * 41})[0] is None and K.aktion_pruefen({"typ": "tippen", "text": "x" * 40})[0], "AL2: tippen ≤ 40 (Helfer 0.9.3)")
 
 # ══ KB1c: neustart_erlaubt (Helfer-Zone „system“) — strenger als frei, DR1-Ruhe-Regel, nur für Aufträge mit Admin-Feld ══
 check(K.einstellung_norm({})["neustart_vorlauf_min"] == 30 and K.einstellung_norm({"neustart_vorlauf_min": 1})["neustart_vorlauf_min"] == 5
