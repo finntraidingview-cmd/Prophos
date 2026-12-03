@@ -397,7 +397,8 @@ class Helfer:
         """KH1: was das Statusfenster gerade zeigt — jedes Mal frisch berechnet (kein Hängenbleiben auf „Weiter in 1 s“)."""
         if self._weiter_bis > self.uhr():
             return K.anzeige_zustand(None, weiter_in=self._weiter_bis - self.uhr())
-        return K.anzeige_zustand(self._zustand, self._anz_aktion, self._anz_grund)
+        return K.anzeige_zustand(self._zustand, self._anz_aktion, self._anz_grund,
+                                 noch_s=(self.mensch_bis - self.uhr()) if self._zustand == "mensch" else None)
 
     def _weiter_pruefen(self):
         """KH1: Knopf „Weiter“ gedrückt, während wegen Mensch am PC pausiert ist → nach gestreuter Frist (WEITER_FRIST_S) weitermachen.
@@ -490,6 +491,7 @@ class Helfer:
                     px, py = K.foto_zu_bildschirm(aktion["x"], aktion["y"], self.foto, self.bild)
                     l["titel_ziel"], l["prozess_ziel"], l["art_ziel"] = self.io.fenster_bei(px, py)
                     l["hwnd_ziel"] = self._kennung_bei(px, py)[0]
+                    l["popup_besitzer"] = self._popup_besitzer(px, py)   # KL1: Autovorschlag-Popup gehört zum Fenster vorn
                 except (ValueError, KeyError):
                     pass
             if typ in ("tippen", "taste"):
@@ -516,7 +518,9 @@ class Helfer:
             hv, pv_ = self._kennung_vorn()
             code, g = K.fremd_fenster_pruefen({"art_vorn": av, "art_ziel": az, "hwnd_vorn": hv, "profil_vorn": pv_, "puls_eigen": self._puls_eigen(),
                                                "hwnd_ziel": self._kennung_bei(px, py)[0] if px is not None else None,
-                                               "adresse_vorn": self._adresse(("browser_fremd",))}, self.cfg, mit_adresse=fremd_adresse)
+                                               "popup_besitzer": self._popup_besitzer(px, py) if px is not None else None,
+                                               "adresse_vorn": self._adresse(("browser_fremd",))}, self.cfg, mit_adresse=fremd_adresse,
+                                              typ=(aktion or {}).get("typ") or getattr(self, "_akt_typ", None))   # KL1: Anmeldeseite nur für Klicks
         if code:                                                        # handelsfenster | shell | system | dateidialog | domain_nicht_erlaubt
             raise Abbruch(code, g + " — direkt vor der Eingabe erkannt, nichts geklickt/getippt")
         if passwort:
@@ -585,6 +589,7 @@ class Helfer:
 
     def ausfuehren(self, aktion):
         typ, t0 = aktion["typ"], self.uhr()
+        self._akt_typ = typ                                             # KL1: für Prüfungen ohne aktion (Klick, Rad) — Typ des laufenden Schritts
         self._ziel, self._text = None, ""
         # KB2: Vordergrund zu Beginn merken — url_oeffnen/programm_starten bringen absichtlich ein neues Fenster nach vorn, dort kein Vergleich
         self._vorn_h = 0 if typ in ("foto", "warten", "url_oeffnen", "programm_starten", "datei", "befehl_ausfuehren", "pc_neustart", "pc_herunterfahren") else self.io.vorn_hwnd()
@@ -813,7 +818,8 @@ class Helfer:
             hv, pv_ = self._kennung_vorn()
             pz = self._ziel or self.io.cursor()
             if K.fremd_fenster_pruefen({"art_vorn": "browser_fremd", "art_ziel": body.get("ziel_art"), "hwnd_vorn": hv, "profil_vorn": pv_, "puls_eigen": self._puls_eigen(),
-                                        "hwnd_ziel": self._kennung_bei(*pz)[0], "adresse_vorn": body["adresse"]}, self.cfg)[0]:
+                                        "hwnd_ziel": self._kennung_bei(*pz)[0], "popup_besitzer": self._popup_besitzer(*pz),
+                                        "adresse_vorn": body["adresse"]}, self.cfg, typ="klick")[0]:   # KL1: Anmeldeseite zählt (nur Klicks)
                 body["browser_erlaubt"] = False
         antwort = self.netz.post("/ki/helfer/melden", body)
         self._frei_merken(antwort)
@@ -904,6 +910,13 @@ class Helfer:
             return self.io.kennung_vorn()
         except Exception:
             return None, ""
+
+    def _popup_besitzer(self, px, py):
+        f = getattr(self.io, "popup_besitzer_bei", None)
+        try:
+            return f(px, py) if callable(f) else None
+        except Exception:
+            return None
 
     def _kennung_bei(self, px, py):
         try:
@@ -1112,6 +1125,7 @@ class WindowsIO:
     def system_schnappschuss(self): return self.W.system_schnappschuss()
     def kennung_vorn(self): return self.W.kennung_vorn()
     def kennung_bei(self, x, y): return self.W.kennung_bei(x, y)
+    def popup_besitzer_bei(self, x, y): return self.W.popup_besitzer_bei(x, y)
     def mensch_at(self): return self.wache.mensch_at
     def not_aus(self): return self.wache.not_aus
     def konsolen_titel(self, t): self.W.konsolen_titel(t)
@@ -1141,9 +1155,14 @@ def statusfenster(helfer, faden):
     w.resizable(False, False)
     # KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“): groß der Zustand
     # (anzeige_jetzt), darunter ein Satz, bei Mensch-Pause ein Knopf „Weiter“ (setzt nur helfer.weiter_ereignis)
-    farben = {"gelb": "#FFF4C2", "grau": "#ECEFF1", "blau": "#E3F2FD", "rot": "#FFEBEE"}
-    lab = tk.Label(w, text="Atlas", font=("Segoe UI", 12, "bold"), padx=12, pady=6, anchor="w", width=44)
-    lab.pack(fill="x")
+    farben = {"gelb": "#FFF4C2", "grau": "#ECEFF1", "gruen": "#E8F5E9", "rot": "#FFEBEE"}
+    punkte = {"gelb": "#F9A825", "grau": "#90A4AE", "gruen": "#2E7D32", "rot": "#C62828"}   # Zusatz 03.12.: Punkt vorn wie die Atlas-Pille
+    zeile = tk.Frame(w)
+    zeile.pack(fill="x")
+    punkt = tk.Label(zeile, text="●", font=("Segoe UI", 14), padx=8)
+    punkt.pack(side="left")
+    lab = tk.Label(zeile, text="Atlas", font=("Segoe UI", 12, "bold"), pady=6, anchor="w", width=40)
+    lab.pack(side="left", fill="x")
     unter = tk.Label(w, text="", font=("Segoe UI", 9), padx=12, anchor="w")
     unter.pack(fill="x")
     knopf = tk.Button(w, text="Weiter", font=("Segoe UI", 11, "bold"), command=helfer.weiter_ereignis.set)
@@ -1170,8 +1189,9 @@ def statusfenster(helfer, faden):
     def neu():
         d = helfer.anzeige_jetzt()
         f_ = farben.get(d.get("farbe"), "#ECEFF1")
-        for x in (w, lab, unter, hinweis):
+        for x in (w, zeile, punkt, lab, unter, hinweis):
             x.config(bg=f_)
+        punkt.config(fg=punkte.get(d.get("punkt"), "#90A4AE"))
         lab.config(text=str(d.get("text") or helfer.status)[:70])
         unter.config(text=str(d.get("unter") or "")[:90])
         if d.get("knopf"):

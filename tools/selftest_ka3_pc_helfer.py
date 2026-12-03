@@ -894,7 +894,8 @@ def t_ka5_browser():
     for adr in ("www.tradingview.com/chart/abc", "https://trader.tradovate.com/", "topstepx.com", "", "javascript:alert(1)", "suche nach etwas",
                 "chrome://settings/passwords", "chrome-extension://abc/options.html", "devtools://devtools/x", "view-source:https://a.co", "about:blank",
                 "localhost:5000", "127.0.0.1:8790/x", "http://192.168.1.4/", "web-production-bec81.up.railway.app/pc", "tradeify", "TRADINGVIEW.COM.",
-                "app.tradeify.co/checkout/plan", "app.tradeify.co/account/reset", "app.fundednext.com/payouts", "app.tradeify.co/login"):
+                "app.tradeify.co/checkout/plan", "app.tradeify.co/account/reset", "app.fundednext.com/payouts", "app.tradeify.co/signup",
+                "app.tradeify.co/forgot-password", "app.tradeify.co/2fa", "passwords.google.com/"):
         check(K.sperre_entscheid(lage(adresse=adr), kl, 101.0, frei_)[1] in ("handelsfenster", "domain_nicht_erlaubt"), f"KA5: Adresse {adr!r} → gesperrt")
     check(K.fremd_adresse_sperre("app.tradeify.co/dashboard", ED) == "" and K.fremd_adresse_sperre("https://app.fundednext.com/accounts?id=3", ED) == "",
           "KA5: Dashboard-Adressen der erlaubten Domains frei")
@@ -1806,16 +1807,73 @@ def t_z3_auflagen():
           "Auflage (1): Profil dashboards und ANLEITUNG warnen — bis zum KB2b-Fix nicht an Handels-PCs")
 
 
+def t_kl1_login():
+    """KL1 (03.12.2026, Finn: „Ja, umbauen“): Anmeldeseite der erlaubten Domains im normalen Chrome — nur Klick/Maus/Scrollen/Schauen; nie tippen,
+    Tasten, Registrieren, Passwort vergessen, 2FA, Passwort-Manager. Autovorschlag-Popup gehört zum Fenster vorn."""
+    ED = ("tradeify.co", "fundednext.com", "google.com")
+    F = ("ki_browser", "browser_fremd")
+    frei_ = {"erlaubte_browser": F, "chrome_profil": "profile 2", "chrome_tabu": {"default"}, "erlaubte_domains": ED}
+
+    def lage(adresse, hz=11, popup=None):
+        return {"frei": True, "frei_at": 100.0, "titel_vorn": "Login – Google Chrome", "prozess_vorn": "chrome.exe", "art_vorn": "browser_fremd",
+                "titel_ziel": "", "prozess_ziel": "chrome.exe", "art_ziel": "browser_fremd", "adresse_vorn": adresse, "hwnd_vorn": 11, "hwnd_ziel": hz,
+                "profil_vorn": "Profile 2", "popup_besitzer": popup, "fokus": "edit", "passwortfeld": False}
+    LOG = "app.fundednext.com/login"
+    ok_ = lambda a, l=None: K.sperre_entscheid(l or lage(LOG), a, 101.0, frei_)
+    check(ok_({"typ": "klick", "x": 5, "y": 5})[0] is True and ok_({"typ": "maus_bewegen", "x": 5, "y": 5})[0] is True
+          and ok_({"typ": "scrollen", "x": 5, "y": 5, "menge": -2})[0] is True,
+          "KL1: Anmeldeseite einer erlaubten Domain — Klick, Maus, Scrollen erlaubt")
+    check(ok_({"typ": "tippen", "text": "finn"}, dict(lage(LOG), fokus="edit"))[1] == "domain_nicht_erlaubt"
+          and ok_({"typ": "taste", "tasten": "enter"})[1] == "domain_nicht_erlaubt" and ok_({"typ": "doppelklick", "x": 5, "y": 5})[1] == "domain_nicht_erlaubt"
+          and K.fremd_adresse_pruefen(LOG, ED, None)[0] == "domain_nicht_erlaubt",
+          "KL1: Anmeldeseite — tippen, Tasten, Doppelklick und unbekannter Typ gesperrt (nie E-Mail/Passwort tippen)")
+    for adr in ("app.fundednext.com/signup", "app.fundednext.com/register", "app.fundednext.com/forgot-password", "app.fundednext.com/reset-password",
+                "app.fundednext.com/2fa", "app.fundednext.com/verify", "app.fundednext.com/otp", "passwords.google.com/", "passwords.google.com/options"):
+        check(ok_({"typ": "klick", "x": 5, "y": 5}, lage(adr))[1] == "domain_nicht_erlaubt", f"KL1: {adr} → auch Klick gesperrt")
+    check(K.url_ziel_pruefen("https://passwords.google.com", "browser_fremd", ED)[0] == "domain_nicht_erlaubt"
+          and K.url_ziel_pruefen("https://passwords.google.com", "ki_browser", ())[0] == "domain_nicht_erlaubt"
+          and K.url_ziel_pruefen("https://app.fundednext.com/login", "browser_fremd", ED)[0] == "",
+          "KL1: Passwort-Manager nie öffnen (auch mit google.com erlaubt, auch im KI-Chrome); Anmeldeseite öffnen geht")
+    check(ok_({"typ": "klick", "x": 5, "y": 5}, lage(LOG, hz=99, popup=11))[0] is True
+          and ok_({"typ": "klick", "x": 5, "y": 5}, lage(LOG, hz=99, popup=None))[1] == "handelsfenster"
+          and ok_({"typ": "klick", "x": 5, "y": 5}, lage(LOG, hz=99, popup=42))[1] == "handelsfenster",
+          "KL1: Klick auf den Autovorschlag (titelloses Popup, gehört dem Fenster vorn) erlaubt — fremdes Fenster weiter gesperrt")
+    check(ok_({"typ": "klick", "x": 5, "y": 5}, lage("app.fundednext.com/dashboard", hz=99, popup=11))[1] == "handelsfenster"
+          and ok_({"typ": "maus_bewegen", "x": 5, "y": 5}, lage(LOG, hz=99, popup=11))[1] == "handelsfenster"
+          and ok_({"typ": "klick", "x": 5, "y": 5}, lage("app.fundednext.com/settings/security", hz=99, popup=11))[1] in ("handelsfenster", "domain_nicht_erlaubt"),
+          "Gegenblick KL1: Popup-Ausnahme NUR für einen Klick auf einer Anmeldeseite (nicht Downloads/Erweiterungen/„Starkes Passwort“ anderswo)")
+    check(ok_({"typ": "klick", "x": 5, "y": 5}, lage("app.fundednext.com/oauth/authorize"))[1] == "domain_nicht_erlaubt"
+          and ok_({"typ": "klick", "x": 5, "y": 5}, lage("app.fundednext.com/auth/consent"))[1] == "domain_nicht_erlaubt",
+          "Gegenblick KL1: OAuth-/Zustimmungs-Pfade bleiben gesperrt (nur /login, /signin, /anmelden …)")
+    check(ok_({"typ": "klick", "x": 5, "y": 5}, lage("app.fundednext.com/checkout"))[1] == "domain_nicht_erlaubt"
+          and ok_({"typ": "klick", "x": 5, "y": 5}, lage("app.fundednext.com/payouts"))[1] == "domain_nicht_erlaubt",
+          "KL1: Kasse/Auszahlung bleiben gesperrt")
+    q = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
+    pb = q[q.index("def popup_besitzer_bei"):q.index("def vorn_hwnd")]
+    check('_klasse(r) != "Chrome_WidgetWin_1"' in pb and "_titel(r).strip()" in pb and "pr.value == po.value" in pb and "GetAncestor(r, 3)" in pb,
+          "KL1 windows_io: Popup-Besitzer nur für titellose Chrome-Popups desselben Prozesses")
+
+
 def t_kh1_weiter():
     """KH1 (03.12.2026, Finn: „oben rechts so ein Feld: ‚Mensch am PC, deswegen pausiert. Hier klicken, um weiterzumachen‘“)."""
     a = K.anzeige_zustand("mensch")
     p_ = K.anzeige_zustand("gesperrt", grund="Puls/Panel: Plan läuft")
     w_ = K.anzeige_zustand("arbeitet", {"typ": "tippen", "text": "geheim123"})
     c_ = K.anzeige_zustand(None, weiter_in=3.2)
-    check(a["knopf"] is True and a["text"] == "Pausiert — jemand bewegt die Maus" and "weiterzumachen" in a["unter"]
-          and p_["knopf"] is False and p_["text"] == "Pausiert — Puls arbeitet"
-          and w_["text"] == "Arbeitet: tippt (9 Zeichen)" and "geheim" not in str(w_) and c_["text"] == "Weiter in 4 s" and c_["knopf"] is False
-          and K.anzeige_zustand("aus", grund="Not-Aus-Taste")["text"] == "Gestoppt" and K.schritt_klartext({"typ": "klick", "x": 5, "y": 6}) == "klickt",
+    p14 = K.anzeige_zustand("gesperrt", grund="Puls/Panel: Nachlauf nach Puls-Lauf (noch 14 s)")
+    check(K.anzeige_zustand("mensch", noch_s=41.2)["text"] == "pausiert — Mensch am PC (noch 42 s)" and p14["text"] == "pausiert — Puls arbeitet (noch 14 s)"
+          and p14["punkt"] == "gelb" and w_["punkt"] == "gruen" and K.anzeige_zustand("wartet") == {"punkt": "grau", "text": "wartet auf Auftrag",
+          "unter": "", "knopf": False, "farbe": "grau"} and K.anzeige_zustand("fehler", grund="x")["punkt"] == "rot"
+          and "braucht dich" in K.anzeige_zustand("fehler")["text"] and K.anzeige_zustand("aus")["text"].startswith("aus"),
+          "Zusatz 03.12.: Punkt + kurzes Wort wie die Atlas-Pille — arbeitet grün, pausiert gelb mit Restsekunden (Puls/Mensch), wartet grau, braucht dich rot, aus")
+    lm = {"frei": True, "frei_at": 100.0, "mensch_bis": 500.0, "titel_vorn": "Editor", "prozess_vorn": "notepad.exe", "art_vorn": ""}
+    check(K.sperre_entscheid(lm, {"typ": "foto"}, 101.0, {})[0] is True and K.sperre_entscheid(lm, {"typ": "warten", "sekunden": 2}, 101.0, {})[0] is True
+          and K.sperre_entscheid(lm, {"typ": "klick", "x": 1, "y": 1}, 101.0, {})[1] == "mensch",
+          "Master/Slave 1 03.12.: Foto/Warten auch während der Mensch-Pause — nur Maus/Tastatur pausieren")
+    check(a["knopf"] is True and a["text"] == "pausiert — Mensch am PC" and "weiterzumachen" in a["unter"]
+          and p_["knopf"] is False and p_["text"] == "pausiert — Puls arbeitet"
+          and w_["text"] == "arbeitet — tippt (9 Zeichen)" and "geheim" not in str(w_) and c_["text"] == "pausiert — gleich weiter (noch 4 s)"
+          and c_["knopf"] is False and K.anzeige_zustand("aus", grund="Not-Aus-Taste")["text"] == "aus — Not-Aus-Taste" and K.schritt_klartext({"typ": "klick", "x": 5, "y": 6}) == "klickt",
           "KH1: Anzeige — Mensch-Pause mit Knopf, Puls-Pause ohne Knopf, Arbeitet in Klartext (nie getippter Text), Countdown nach Weiter")
     q = open(os.path.join(HIER, "..", "pc-helfer", "ki_helfer.py"), encoding="utf-8").read()
     sf = q[q.index("def statusfenster(helfer, faden):"):q.index("def main(")]
@@ -1848,7 +1906,7 @@ def t_kh1_weiter():
         io.uhr.t += 1.5
         h._mensch_nachziehen()
         cd_ = h.anzeige_jetzt()
-        check(ok_w and K.WEITER_FRIST_S[0] <= frist <= K.WEITER_FRIST_S[1] and h.mensch_bis == h._weiter_bis and cd_["text"].startswith("Weiter in ")
+        check(ok_w and K.WEITER_FRIST_S[0] <= frist <= K.WEITER_FRIST_S[1] and h.mensch_bis == h._weiter_bis and cd_["text"].startswith("pausiert — gleich weiter")
               and cd_["knopf"] is False,
               f"KH1: Weiter → Frist {frist:.1f} s; Mausbewegung in der Frist verlängert die Pause nicht")
         io.uhr.t = h._weiter_bis + 0.01
@@ -1864,15 +1922,15 @@ def t_kh1_weiter():
         h._mensch_nachziehen()
         check(h.mensch_bis > io.uhr() + K.MENSCH_PAUSE_S[0] - 2, "KH1: nach der Frist gilt die Mensch-Erkennung wieder voll")
         h._status("mensch")
-        check(h.anzeige_jetzt()["knopf"] is True and not h.anzeige_jetzt()["text"].startswith("Weiter in"),
+        check(h.anzeige_jetzt()["knopf"] is True and "gleich weiter" not in h.anzeige_jetzt()["text"],
               "KH1: nach der Frist kein hängender Countdown — erneute Mensch-Pause zeigt wieder den Knopf")
         h._status("arbeitet", auftrag="s9 · klick", aktion={"typ": "klick", "x": 1, "y": 1})
-        check(h.anzeige_jetzt()["text"] == "Arbeitet: klickt", "KH1: Fenster zeigt „Arbeitet: …“ beim Schritt")
+        check(h.anzeige_jetzt()["text"] == "arbeitet — klickt", "KH1: Fenster zeigt „arbeitet — …“ beim Schritt")
         # Leerlauf: Puls arbeitet UND Mensch-Pause → Puls hat Vorrang, kein Knopf
         h.mensch_bis = io.uhr() + 100
         h._puls_laeuft = lambda: (True, "Plan läuft")
         h.takt()
-        check(h.anzeige_jetzt()["text"] == "Pausiert — Puls arbeitet" and h.anzeige_jetzt()["knopf"] is False,
+        check(h.anzeige_jetzt()["text"].startswith("pausiert — Puls arbeitet") and h.anzeige_jetzt()["knopf"] is False,
               "KH1: Puls arbeitet + Mensch-Pause → „Pausiert — Puls arbeitet“ ohne Knopf")
         att.stoppen()
     finally:
@@ -2034,6 +2092,7 @@ if __name__ == "__main__":
     t_kb2d_helfer()
     t_kt1_wie_puls()
     t_kh1_weiter()
+    t_kl1_login()
     print()
     print("ALLES GRÜN" if not FEHLER else f"{len(FEHLER)} ROT: " + " | ".join(FEHLER))
     sys.exit(1 if FEHLER else 0)

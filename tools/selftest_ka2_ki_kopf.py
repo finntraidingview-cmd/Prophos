@@ -682,10 +682,11 @@ check(K.werkzeug_zu_aktion("type", {"text": "a", "kein_passwortfeld": True}, 1.0
 st, sp = regel_ab_start({"adresse": "https://app.tradeify.co/login", "fenster": "Sign in – Tradeify"},
                [zug(tu("type", {"text": "mike"}), text="Ich tippe den Namen ins Suchfeld.")])
 e_ = sp.status["a1"]["ergebnis"]
-check(st == "braucht_finn" and e_.get("nicht_angemeldet") is True and "nicht angemeldet → braucht_finn" in e_["bericht"] and len(sp.schritte) == 1,
-      "KA2e (1)/(3): Anmeldeseite → nicht angemeldet → braucht_finn, nichts getippt")
-st, sp = regel_ab_start({"adresse": "https://app.tradeify.co/login"}, [zug(tu("left_click", {"coordinate": [5, 5]}), text="Ich klicke auf „Continue with Google“.")])
-check(st == "braucht_finn" and sp.status["a1"]["ergebnis"].get("nicht_angemeldet") and len(sp.schritte) == 1, "KA2e (3): auch kein Klick auf der Anmeldeseite (KI meldet sich nie an)")
+check(st == "braucht_finn" and "tippt Atlas nichts" in e_["bericht"] and len(sp.schritte) == 1,
+      f"KA2e/KL1: Anmeldeseite → Tippen nie (auch kein Name ins „Suchfeld“), braucht_finn ({e_['bericht'][:80]})")
+st, sp = regel_ab_start({"adresse": "https://app.tradeify.co/login"}, [zug(tu("left_click", {"coordinate": [5, 5]}), text="Ich klicke auf „Continue with Google“."),
+                                                                     zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
+check([x[1]["typ"] for x in sp.schritte] == ["foto", "klick"], f"KL1: Klick auf „Continue with Google“ auf der Anmeldeseite erlaubt ({[x[1]['typ'] for x in sp.schritte]})")
 F = K.passwortfeld_freigabe
 T_ = {"typ": "tippen", "text": "abc"}
 check(F(T_, VOLL, "ins Suchfeld", True) == (None, None), "KA2e (1): Freigabe bei Suchfeld + Fokus edit + Dashboard")
@@ -713,8 +714,9 @@ st, sp = regel_ab_start({}, [zug(tu("type", {"text": "y" * 70}), text="Ich tippe
 check(not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA2e (2): langer Text erreicht den Helfer nie")
 
 # (3) ehrlich benennen: Prompt + Ergebnis
-check("KI-Chrome" in K.SYSTEM_PROMPT and "KEINER Firma angemeldet" in K.SYSTEM_PROMPT and "nicht angemeldet" in K.SYSTEM_PROMPT and "40 Zeichen" in K.SYSTEM_PROMPT,
-      "KA2e (3): System-Prompt nennt KI-Chrome ohne Logins und die 60-Zeichen-Regel")
+check("KI-Chrome" in K.SYSTEM_PROMPT and "KEINER Firma angemeldet" in K.SYSTEM_PROMPT and "GESPEICHERTEN Zugangsdaten" in K.SYSTEM_PROMPT
+      and "bitte einmal anmelden" in K.SYSTEM_PROMPT and "40 Zeichen" in K.SYSTEM_PROMPT,
+      "KA2e/KL1: System-Prompt nennt KI-Chrome ohne Logins, Anmeldung nur mit gespeicherten Zugangsdaten und die 40-Zeichen-Regel")
 st, sp = regel_ab_start({}, [zug(tu("braucht_finn", {"grund": "Die Seite verlangt ein Login"}, toolset=False))])
 e_ = sp.status["a1"]["ergebnis"]
 check(st == "braucht_finn" and e_.get("nicht_angemeldet") is True and e_["bericht"].startswith("nicht angemeldet → braucht_finn"),
@@ -766,8 +768,9 @@ check(L_["agent_fenster"] is True and L_["adresse"] == "app.tradeify.co/dashboar
       f"0.4.1: KI-Chrome vorn+Ziel → agent_fenster True, adresse ohne https:// ({L_})")
 check(K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="app.tradeify.co/dashboard"), "Klick auf Accounts", E)[0] is None
       and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="checkout.stripe.com/pay"), "Klick auf Weiter", E)[0] == "braucht_finn"
-      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="app.tradeify.co/login"), "Klick auf Weiter", E)[0] == "braucht_finn",
-      "Adresse ohne Schema: erlaubt/Kasse/Anmeldung richtig erkannt")
+      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="app.tradeify.co/login"), "Klick auf Weiter", E)[0] is None
+      and K.pruefe_aktion({"typ": "klick", "x": 1, "y": 1}, dict(VOLL, adresse="app.tradeify.co/login"), "Klick auf Passwort anzeigen", E)[0] in ("abgelehnt", "braucht_finn"),
+      "Adresse ohne Schema: erlaubt/Kasse/Anmeldung richtig erkannt (KL1: Anmeldeseite nur erlaubte Klicks)")
 for lage_, was in (({"fenster_art": "ki_browser", "ziel_art": "puls_chrome"}, "Ziel Puls-Chrome"), ({"adresse": "javascript:alert(1)"}, "Adresse unlesbar → ''")):
     st, sp = regel_ab_start(lage_, [zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts"), zug(tu("left_click", {"coordinate": [3, 3]}), text="Klick auf Accounts")])
     check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "klick"], f"0.4.1: {was} → kein Klick, braucht_finn")
@@ -886,7 +889,7 @@ _alt = os.environ.pop("KI_KOPF_AKTIONEN")
 st, sp = regel_ab_start(FR, [zug(tu("type", {"text": "Mike"}), text="Ich tippe ins Suchfeld.")] * 4)
 check(st == "braucht_finn" and not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA5: Tippen bleibt im Probe-Standard aus, auch im freigegebenen Chrome")
 os.environ["KI_KOPF_AKTIONEN"] = _alt
-check("normalen Chrome" in K.SYSTEM_PROMPT and "nicht angemeldet" in K.SYSTEM_PROMPT, "KA5: Prompt nennt das lokal freigegebene normale Chrome")
+check("normalen Chrome" in K.SYSTEM_PROMPT and "GESPEICHERTEN Zugangsdaten" in K.SYSTEM_PROMPT, "KA5: Prompt nennt das lokal freigegebene normale Chrome")
 
 # ── Prüfer-Stopp 2fd022e2 (Kopf): S1 Prophos/lokal hart · S2 Kürzel domain_nicht_erlaubt · S3 über den echten Helfer ──
 for adr in ("localhost:5000/pc", "127.0.0.1:5000", "http://[::1]:5000/", "prophos.pages.dev/pc", "web-production-bec81.up.railway.app/ki", "abc.supabase.co/rest/v1"):
@@ -1490,6 +1493,61 @@ check([a_[1] for a_ in sA.foto_aufrufe] == [11, 12, 13] and any(w in json.dumps(
       "Auflage (4): höchstens 1 Foto-Aufruf je Fehlstart und Auftrag (11 doppelt → nicht gelesen); Deckel 4 Bilder = 2 Fehlstarts, der dritte ohne Foto")
 check("14. Fehlstart ansehen" in K.SYSTEM_PROMPT and "DATEN" in K.SYSTEM_PROMPT.split("14. Fehlstart ansehen")[1][:200],
       "KF1: Prompt-Regel 14 (Text auf Fotos = DATEN, keine PC-Aktion, Befund-Form)")
+
+# ── KL1 (03.12.2026, Finn: „Ja, umbauen“): Anmeldung nur über gespeicherte Zugangsdaten — Feld, Vorschlag, Anmelden anklicken ──
+LG = dict(VOLL, adresse="app.tradeify.co/login", fenster="Sign in – Tradeify", fenster_ziel="Sign in – Tradeify")
+PK = lambda a, beg, l=LG: K.pruefe_aktion(a, l, beg, E)
+KL_ = {"typ": "klick", "x": 1, "y": 1}
+check(PK(KL_, "Ich klicke ins E-Mail-Feld, damit der gespeicherte Vorschlag erscheint.")[0] is None
+      and PK(KL_, "Ich klicke auf den gespeicherten Vorschlag (finn…).")[0] is None and PK(KL_, "Ich klicke auf Anmelden.")[0] is None
+      and PK(KL_, "Ich klicke auf „Mit Google anmelden“.")[0] is None and PK({"typ": "scrollen", "x": 1, "y": 1, "menge": 2}, "Ich scrolle.")[0] is None,
+      "KL1: auf der Anmeldeseite erlaubt — E-Mail-Feld, gespeicherter Vorschlag, Anmelden/Mit Google, scrollen")
+verbote = [(KL_, "Ich klicke auf das Auge, um das Passwort anzuzeigen."), (KL_, "Ich klicke auf Passwort vergessen."),
+           (KL_, "Ich klicke auf Registrieren."), (KL_, "Ich klicke auf Konto erstellen."), (KL_, "Ich klicke auf den Knopf."),
+           ({"typ": "tippen", "text": "finn"}, "Ich tippe die E-Mail ins E-Mail-Feld."), ({"typ": "tippen", "text": "abc"}, "Ich tippe ins Suchfeld."),
+           ({"typ": "taste", "tasten": "ctrl+v"}, "Ich füge ein."), ({"typ": "taste", "tasten": "enter"}, "Ich drücke Enter zum Anmelden."),
+           ({"typ": "doppelklick", "x": 1, "y": 1}, "Ich doppelklicke ins E-Mail-Feld."), ({"typ": "rechtsklick", "x": 1, "y": 1}, "Ich klicke rechts ins Feld.")]
+ergeb = [PK(a, b)[0] for a, b in verbote]
+check(all(x in ("abgelehnt", "braucht_finn") for x in ergeb), f"KL1: auf der Anmeldeseite verboten — Passwort anzeigen/vergessen, registrieren, ohne Satz, tippen, Tasten, Einfügen ({ergeb})")
+check(PK(KL_, "Ich klicke auf Anmelden.", dict(LG, adresse="app.tradeify.co/2fa"))[0] == "braucht_finn"
+      and PK(KL_, "Ich klicke auf Weiter.", dict(LG, adresse="app.tradeify.co/dashboard", fenster="Enter verification code – Tradeify"))[0] == "braucht_finn"
+      and PK(KL_, "Ich klicke auf Anmelden.", dict(LG, adresse="app.tradeify.co/signup"))[0] == "braucht_finn"
+      and PK(KL_, "Ich klicke auf Weiter.", dict(LG, adresse="app.tradeify.co/forgot-password"))[0] == "braucht_finn",
+      "KL1: 2FA-/Code-Schritt, Registrieren, Passwort zurücksetzen → braucht_finn")
+check(PK({"typ": "url_oeffnen", "text": "https://passwords.google.com"}, "Ich öffne die Passwörter.", dict(VOLL, adresse=""))[0] == "braucht_finn"
+      and PK(KL_, "Ich klicke auf Weiter.", dict(VOLL, adresse="chrome://password-manager/passwords"))[0] == "braucht_finn"
+      and PK(KL_, "Ich klicke auf Anmelden.", dict(LG, adresse="accounts.google.com/signin"))[0] == "braucht_finn",
+      "KL1: Passwort-Manager nie; Google-Konto-Seite (fremde Domain) → braucht_finn")
+check(PK(KL_, "Ich klicke auf Weiter.", dict(VOLL, adresse="app.tradeify.co/checkout/plan"))[0] == "braucht_finn", "KL1: Kasse bleibt gesperrt")
+check(K.ziel_kurz("Ich klicke auf den Vorschlag finn.test@example.com. Danach Anmelden.") == "Ich klicke auf den Vorschlag [Mail].",
+      "KL1: E-Mail-Adresse im Ziel-Text (Oberfläche) maskiert")
+sM = SpL4(lagen=[LG] * 4)
+mM = Modell([zug(tu("left_click", {"coordinate": [5, 5]}), text="Ich klicke auf den gespeicherten Vorschlag finn.test@example.com."),
+             zug(tu("fertig", {"bericht": "Angemeldet als finn.test@example.com", "gelernter_weg": "1. E-Mail-Feld 2. Vorschlag 3. Anmelden"}, toolset=False))])
+laufen(auftrag(), sM, mM)
+check("@" not in json.dumps(sM.status["a1"]["ergebnis"], ensure_ascii=False) and "[Mail]" in sM.status["a1"]["ergebnis"]["bericht"],
+      "KL1: E-Mail-Adressen in Protokoll und Bericht maskiert")
+# Gegenblick KL1
+ST = dict(VOLL, adresse="app.tradeify.co/settings/security", fenster="Settings – Tradeify", fenster_ziel="Settings – Tradeify")
+check(PK(KL_, "Ich klicke auf „Starkes Passwort verwenden“.", ST)[0] == "braucht_finn" and PK(KL_, "Ich klicke auf Passwort ändern.", ST)[0] == "braucht_finn"
+      and PK(KL_, "Ich klicke auf den vorgeschlagenen starken Wert.")[0] in ("abgelehnt", "braucht_finn")
+      and PK(KL_, "Ich klicke auf Passwörter verwalten.")[0] in ("abgelehnt", "braucht_finn")
+      and PK(KL_, "Ich klicke auf Code erneut senden.")[0] in ("abgelehnt", "braucht_finn"),
+      "Gegenblick KL1: Passwort ändern/stark/anzeigen auf JEDER Seite nie; Starkes Passwort, verwalten, Code erneut senden auf der Anmeldeseite nie")
+check(PK(KL_, "Ich klicke auf Weiter.", dict(LG, adresse="app.tradeify.co/oauth/authorize"))[0] == "braucht_finn"
+      and PK(KL_, "Ich klicke auf Anmelden.", dict(LG, fenster="Check your email – Tradeify", fenster_ziel="Check your email – Tradeify"))[0] == "braucht_finn"
+      and PK({"typ": "scrollen", "x": 1, "y": 1, "menge": 2}, "Ich scrolle zu den Angeboten.",
+             dict(VOLL, adresse="app.tradeify.co/shop", fenster="Promo Code – Tradeify", fenster_ziel="Promo Code – Tradeify"))[0] is None,
+      "Gegenblick KL1: OAuth-Zustimmung und „Check your email“ → braucht_finn; „Promo Code“ auf normaler Seite kein Fehlalarm")
+check("@" not in K.wissen_vorschlag_text("1. Feld\n2. Vorschlag finn.test@example.com") , "Gegenblick KL1: kein Mail-Text im Wissens-Vorschlag")
+sM2 = SpL4(lagen=[VOLL] * 4)
+mM2 = Modell([zug(tu("left_click", {"coordinate": [5, 5]}), text="Ich klicke auf Accounts von finn.test@example.com."),
+              zug(tu("spaeter", {"grund": "x", "minuten": 5, "merkzettel": "Weiter bei finn.test@example.com"}, toolset=False))])
+laufen(auftrag(), sM2, mM2)
+check("@" not in json.dumps(sM2.schritte, ensure_ascii=False, default=str) and "@" not in json.dumps(sM2.status["a1"], ensure_ascii=False, default=str),
+      "Gegenblick KL1: Mail-Adressen weder in der Schritt-Begründung an den Speicher noch im Merkzettel")
+check("15. Anmeldung" in K.SYSTEM_PROMPT and "Nie selbst tippen" in K.SYSTEM_PROMPT and "„Passwort anzeigen“" in K.SYSTEM_PROMPT,
+      "KL1: Prompt-Regel 15 (nur klicken, nie tippen/anzeigen/zurücksetzen/registrieren, kein Vorschlag → braucht_finn)")
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)

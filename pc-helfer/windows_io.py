@@ -267,6 +267,22 @@ def kennung_bei(px, py):
     return (int(r) if r else None), (_fenster_profil(r) if r else "")
 
 
+def popup_besitzer_bei(px, py):
+    """KL1: Liegt unter dem Punkt ein titelloses Chrome-Popup (z. B. Autovorschlag gespeicherter Zugangsdaten), das einem anderen Fenster gehört?
+    → Besitzer-Fenster (GA_ROOTOWNER) oder None. Nur Klasse Chrome_WidgetWin_1, kein Titel, derselbe Prozess wie der Besitzer."""
+    h = u32.WindowFromPoint(wt.POINT(int(px), int(py)))
+    r = u32.GetAncestor(h, 2) if h else None
+    if not r:
+        return None
+    o = u32.GetAncestor(r, 3)                                          # GA_ROOTOWNER
+    if not o or int(o) == int(r) or _klasse(r) != "Chrome_WidgetWin_1" or _titel(r).strip():
+        return None
+    pr, po = wt.DWORD(), wt.DWORD()
+    u32.GetWindowThreadProcessId(r, ctypes.byref(pr))
+    u32.GetWindowThreadProcessId(o, ctypes.byref(po))
+    return int(o) if pr.value and pr.value == po.value else None
+
+
 def vorn_hwnd():
     """KB2: Handle des Vordergrundfensters (Wechsel während einer Aktion = loslassen)."""
     return int(u32.GetForegroundWindow() or 0)

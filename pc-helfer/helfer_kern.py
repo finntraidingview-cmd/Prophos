@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.3"   # KT1 + KH1 + Prüfer-Stopp e6aa1425 (03.12.2026)
+VERSION = "0.9.4"   # KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -510,8 +510,16 @@ def browser_freigegeben(art, prozess, erlaubte):
 # KA5-Gegenblick 6: im angemeldeten normalen Chrome reicht ein Klick für Kauf/Reset/Payout — darum auch der Helfer (zweite Linie neben dem Kopf)
 # sperrt Kassen-, Konto-, Anmelde- und Auszahlungs-Pfade der Live-Adresse
 FREMD_PFAD_SPERRE = re.compile(r"/(checkout|payment|payments|pay|billing|cart|purchase|order|orders|subscribe|subscription|reset|resets|payout|payouts|"
-                               r"withdraw|withdrawal|withdrawals|kyc|login|log-in|signin|sign-in|signup|register|password|reset-password|2fa|mfa|otp|"
-                               r"verify|verification|security|wallet)(?=[/?#._-]|$)", re.I)
+                               r"withdraw|withdrawal|withdrawals|kyc|signup|sign-up|register|password|reset-password|forgot|2fa|mfa|otp|"
+                               r"verify|verification|security|wallet|oauth|authorize|consent)(?=[/?#._-]|$)", re.I)   # Gegenblick KL1: OAuth-Zustimmung nie
+# KL1 (03.12.2026, Finn: „Ja, umbauen“ — Anmeldung mit im Browser gespeicherten Zugangsdaten): Anmelde-Pfade der ERLAUBTEN Domains sind nicht mehr ganz
+# gesperrt, aber nur für Klick/Maus/Scrollen/Schauen — nie tippen oder Tasten (Passwort, E-Mail, PIN, Code tippt Atlas nie; das Passwort setzt der
+# Browser selbst über den gespeicherten Vorschlag ein). Registrieren, Passwort vergessen/zurücksetzen, 2FA/Code bleiben oben in FREMD_PFAD_SPERRE.
+# Gegenblick KL1: /auth, /oauth, /sso NICHT (OAuth-Zustimmung „Authorize“ wäre sonst mit „Weiter“ klickbar) — dort bleibt alles gesperrt
+FREMD_LOGIN_PFAD = re.compile(r"/(login|log-in|signin|sign-in|sign_in|anmelden|anmeldung|einloggen)(?=[/?#._-]|$)", re.I)
+LOGIN_HELFER_TYPEN = ("klick", "maus_bewegen", "scrollen", "foto", "warten")
+# KL1: Passwort-Manager-Seiten nie (auch nicht über erlaubte_domains „google.com“)
+PASSWORT_HOSTS = ("passwords.google.com",)
 # Prüfer-Stopp 2fd022e2 S1: Prophos selbst (PC-Tab startet/schließt Orbit und hakt ab) ist HART gesperrt — nie freischaltbar, auch nicht über
 # erlaubte_domains: localhost/127.0.0.1/::1 (jeder Port), jede IP, prophos.pages.dev, *.railway.app, *.supabase.co, Fenstertitel „Prophos“
 PROPHOS_HOSTS = ("prophos.pages.dev", "railway.app", "supabase.co")
@@ -569,7 +577,13 @@ def erlaubte_domains_lesen(roh):
     return tuple(dict.fromkeys(d for d in (domain_normal(x) for x in roh) if d))
 
 
-def fremd_adresse_pruefen(adresse, erlaubte_domains):
+def passwort_host(host):
+    """REIN (KL1): Passwort-Manager-Seite? → Grund oder ''."""
+    h = str(host or "").lower().rstrip(".")
+    return f"Passwort-Manager-Seite {h} — nie" if any(h == p or h.endswith("." + p) for p in PASSWORT_HOSTS) else ""
+
+
+def fremd_adresse_pruefen(adresse, erlaubte_domains, typ=None):
     """REIN RECHNEND (KA5, Prüfer-Stopp 2fd022e2): Adresse des aktiven Tabs im NORMALEN Chrome → (code, grund) oder ('', '').
     Reihenfolge: unlesbar/keine Web-Seite → domain_nicht_erlaubt · Prophos/lokal (hart) → domain_nicht_erlaubt · Handel → handelsfenster ·
     Domain nicht in erlaubte_domains (inkl. Unter-Domains) → domain_nicht_erlaubt · Kassen-/Konto-/Anmelde-/Auszahlungs-Pfad → domain_nicht_erlaubt."""
@@ -578,7 +592,7 @@ def fremd_adresse_pruefen(adresse, erlaubte_domains):
         return "domain_nicht_erlaubt", g + " im normalen Chrome — im Zweifel gesperrt"
     if "." not in host and not re.fullmatch(r"[0-9a-f:]+", host):
         return "domain_nicht_erlaubt", "Adresse nicht lesbar (Text in der Adressleiste?) — im Zweifel gesperrt"
-    g = hart_gesperrt_host(host)
+    g = hart_gesperrt_host(host) or passwort_host(host)
     if g:
         return "domain_nicht_erlaubt", g
     for h in GESPERRTE_HOSTS:
@@ -589,6 +603,8 @@ def fremd_adresse_pruefen(adresse, erlaubte_domains):
         return "domain_nicht_erlaubt", f"Domain {h0[:60]} steht nicht in erlaubte_domains (lokale Erlaubnisliste)"
     if FREMD_PFAD_SPERRE.search(pfad):
         return "domain_nicht_erlaubt", f"Kassen-/Konto-/Anmelde-Seite ({pfad[:40]}) im normalen Chrome — nur durch Finn"
+    if FREMD_LOGIN_PFAD.search(pfad) and typ not in LOGIN_HELFER_TYPEN:   # KL1: Anmeldeseite — nur klicken (unbekannter Typ = gesperrt)
+        return "domain_nicht_erlaubt", (f"Anmeldeseite ({pfad[:40]}): nur klicken (Feld, gespeicherter Vorschlag, Anmelden) — nie tippen/Tasten")
     return "", ""
 
 
@@ -670,7 +686,7 @@ def puls_eigen_erkannt(browser_liste):
     return any((e or ("",))[0] == "puls_chrome" for e in (browser_liste or ()))
 
 
-def fremd_fenster_pruefen(lage, cfg, mit_adresse=True):
+def fremd_fenster_pruefen(lage, cfg, mit_adresse=True, typ=None):
     """REIN RECHNEND (KA5, Prüfer-Stopp 2fd022e2 S3): im normalen Chrome nur, wenn vorn UND unter dem Ziel DASSELBE Fenster liegt (hwnd — die Adresse
     wird nur vom Vordergrund gelesen), dieses Fenster zum eingestellten Profil gehört (nie Puls-/Reader-Profil, unlesbar = gesperrt) und die Adresse
     des aktiven Tabs in erlaubte_domains liegt. → (code, grund) oder ('', ''). mit_adresse=False nur für url_oeffnen (tippt nicht ins Fenster)."""
@@ -680,7 +696,15 @@ def fremd_fenster_pruefen(lage, cfg, mit_adresse=True):
     if av != "browser_fremd" or az not in (None, "", "browser_fremd"):
         return "handelsfenster", "Normales Chrome und ein anderes Fenster gemischt (vorn/Ziel) — gesperrt"
     if az and (lage.get("hwnd_ziel") is None or lage.get("hwnd_ziel") != lage.get("hwnd_vorn")):
-        return "handelsfenster", "Ziel liegt in einem anderen Chrome-Fenster als vorn (Adresse dort nicht geprüft) — gesperrt"
+        # KL1: der Autovorschlag (gespeicherte Zugangsdaten) ist ein eigenes, titelloses Chrome-Popup, das dem Fenster vorn GEHÖRT — das zählt als
+        # dasselbe Fenster (popup_besitzer kommt nur für titellose Chrome_WidgetWin_1-Popups desselben Prozesses, sonst None)
+        # Gegenblick KL1 (HOCH): NUR ein einfacher Klick und NUR auf einer Anmeldeseite — sonst wären Download-Blase, Erweiterungs-Popups,
+        # Kontextmenü, „Passwort speichern?“/„Starkes Passwort“ usw. auf jeder erlaubten Seite klickbar
+        pfad_v = _host_aus(lage.get("adresse_vorn"))[1]
+        login_popup = (typ == "klick" and lage.get("popup_besitzer") is not None and lage.get("popup_besitzer") == lage.get("hwnd_vorn")
+                       and bool(FREMD_LOGIN_PFAD.search(pfad_v)) and not FREMD_PFAD_SPERRE.search(pfad_v))
+        if not login_popup:
+            return "handelsfenster", "Ziel liegt in einem anderen Chrome-Fenster als vorn (Adresse dort nicht geprüft) — gesperrt"
     profil, soll, tabu = str(lage.get("profil_vorn") or "").strip().lower(), str(cfg.get("chrome_profil") or "").strip().lower(), cfg.get("chrome_tabu") or set()
     if not soll:
         return "handelsfenster", "Kein chrome_profil eingestellt — normales Chrome gesperrt"
@@ -693,7 +717,7 @@ def fremd_fenster_pruefen(lage, cfg, mit_adresse=True):
                                   "puls_im_eigenen_chrome bestätigen) — gesperrt")
     if not mit_adresse:
         return "", ""
-    return fremd_adresse_pruefen(lage.get("adresse_vorn"), cfg.get("erlaubte_domains") or ())
+    return fremd_adresse_pruefen(lage.get("adresse_vorn"), cfg.get("erlaubte_domains") or (), typ)
 
 
 def fremd_fenster_sperre(lage, cfg, mit_adresse=True):
@@ -704,7 +728,7 @@ def fremd_fenster_sperre(lage, cfg, mit_adresse=True):
 def url_ziel_pruefen(url, ziel, erlaubte_domains):
     """REIN RECHNEND (S1/S2): url_oeffnen — Prophos/lokal nie (jedes Ziel); im normalen Chrome nur Domains aus erlaubte_domains. → (code, grund)."""
     host = _host_aus(url)[0]
-    g = hart_gesperrt_host(host)
+    g = hart_gesperrt_host(host) or passwort_host(host)                # KL1: Passwort-Manager nie öffnen
     if g:
         return "domain_nicht_erlaubt", g
     if ziel == "browser_fremd":
@@ -1444,10 +1468,10 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
         return False, "frei_alt", f"frei-Stand älter als {FREI_MAX_ALTER_S:g} s — erst neu fragen"
     if lage.get("gesperrt_bildschirm"):
         return False, "bildschirm_gesperrt", "Bildschirm gesperrt bzw. Windows-Sicherheitsdialog vorn"
+    if typ in ("foto", "warten"):                                    # nur schauen/warten: keine Eingabe am PC — Master/Slave 1 03.12.2026: auch
+        return True, "", ""                                          # während der Mensch-Pause (sonst endete schon das erste Foto mit „mensch“)
     if (lage.get("mensch_bis") or 0) > jetzt:
         return False, "mensch", "Mensch am PC — Pause"
-    if typ in ("foto", "warten"):
-        return True, "", ""                                          # nur schauen/warten: keine Eingabe am PC
     if lage.get("puls_laeuft"):
         return False, "puls", "Puls/Panel arbeitet gerade auf diesem PC" + (f" ({str(lage.get('puls_grund'))[:120]})" if lage.get("puls_grund") else "")
     if not str(lage.get("titel_vorn") or "").strip() and not str(lage.get("prozess_vorn") or "").strip():
@@ -1457,7 +1481,7 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
         if code:
             return False, code, g + (" — Handels-Fenster, dort klickt nur Puls oder Finn" if code == "handelsfenster" else "")
     # KA5: im freigegebenen normalen Chrome zusätzlich: dasselbe Fenster vorn/Ziel, eingestelltes Profil, Adresse in erlaubte_domains
-    code, g = fremd_fenster_pruefen(lage, cfg, mit_adresse=typ != "url_oeffnen")
+    code, g = fremd_fenster_pruefen(lage, cfg, mit_adresse=typ != "url_oeffnen", typ=typ)
     if code:
         return False, code, g
     if typ == "url_oeffnen":   # S1/S2: Ziel-Adresse — Prophos/lokal nie, im normalen Chrome nur erlaubte Domains
@@ -1589,25 +1613,30 @@ def schritt_klartext(aktion):
     return namen.get(t, t or "…")
 
 
-def anzeige_zustand(zustand, aktion=None, grund=None, weiter_in=None):
-    """REIN RECHNEND (KH1): was das kleine Fenster oben rechts zeigt → {text, unter, knopf, farbe}. knopf nur bei Pause wegen Mensch am PC
-    (Puls hat Vorrang — dort KEIN Knopf). weiter_in: Sekunden bis zum Weitermachen nach „Weiter“."""
-    if weiter_in is not None and weiter_in > 0:
-        return {"text": f"Weiter in {int(weiter_in + 0.999)} s", "unter": "Maus jetzt bitte loslassen/wegnehmen", "knopf": False, "farbe": "gelb"}
+def anzeige_zustand(zustand, aktion=None, grund=None, weiter_in=None, noch_s=None):
+    """REIN RECHNEND (KH1 + Zusatz Master 03.12.2026: „dieselben Zustände wie die Atlas-Pille in Prophos“): was das Fenster oben rechts zeigt →
+    {punkt, text, unter, knopf, farbe}. punkt = Farbe des Punkts vorn (gruen arbeitet · gelb pausiert · grau wartet/aus · rot braucht dich),
+    text = kurzes Wort + Detail. knopf nur bei Pause wegen Mensch am PC (Puls hat Vorrang — dort KEIN Knopf). Nur Anzeige, keine Logik."""
+    def rest(s):
+        return f" (noch {int(s + 0.999)} s)" if s is not None and s > 0 else ""
     g = str(grund or "")
+    if weiter_in is not None and weiter_in > 0:
+        return {"punkt": "gelb", "text": "pausiert — gleich weiter" + rest(weiter_in), "unter": "Maus bitte jetzt wegnehmen", "knopf": False, "farbe": "gelb"}
     if zustand == "mensch":
-        return {"text": "Pausiert — jemand bewegt die Maus", "unter": "Hier klicken, um weiterzumachen", "knopf": True, "farbe": "gelb"}
+        return {"punkt": "gelb", "text": "pausiert — Mensch am PC" + rest(noch_s), "unter": "Hier klicken, um weiterzumachen", "knopf": True, "farbe": "gelb"}
     if zustand == "gesperrt" and re.search(r"puls|panel", g, re.I):
-        return {"text": "Pausiert — Puls arbeitet", "unter": "Atlas wartet, bis Puls fertig ist", "knopf": False, "farbe": "grau"}
+        m = re.search(r"\(noch [^)]*\)", g)
+        return {"punkt": "gelb", "text": "pausiert — Puls arbeitet" + (" " + m.group(0) if m else ""), "unter": "Puls hat Vorrang — Atlas wartet",
+                "knopf": False, "farbe": "gelb"}
     if zustand == "gesperrt":
-        return {"text": "Pausiert", "unter": g[:60] or "gesperrt", "knopf": False, "farbe": "grau"}
+        return {"punkt": "gelb", "text": "pausiert — " + (g[:50] or "gesperrt"), "unter": "", "knopf": False, "farbe": "gelb"}
     if zustand == "arbeitet":
-        return {"text": "Arbeitet: " + schritt_klartext(aktion), "unter": "Not-Aus: Pause oder F12 dreimal", "knopf": False, "farbe": "blau"}
+        return {"punkt": "gruen", "text": "arbeitet — " + schritt_klartext(aktion), "unter": "Not-Aus: Pause oder F12 dreimal", "knopf": False, "farbe": "gruen"}
     if zustand == "aus":
-        return {"text": "Gestoppt", "unter": g[:60] or "Not-Aus", "knopf": False, "farbe": "rot"}
+        return {"punkt": "grau", "text": "aus — " + (g[:50] or "Not-Aus"), "unter": "", "knopf": False, "farbe": "grau"}
     if zustand == "fehler":
-        return {"text": "Backend nicht erreichbar", "unter": g[:60], "knopf": False, "farbe": "rot"}
-    return {"text": "Atlas wartet", "unter": "bereit für den nächsten Schritt", "knopf": False, "farbe": "grau"}
+        return {"punkt": "rot", "text": "braucht dich — Backend nicht erreichbar", "unter": g[:60], "knopf": False, "farbe": "rot"}
+    return {"punkt": "grau", "text": "wartet auf Auftrag", "unter": "", "knopf": False, "farbe": "grau"}
 
 
 # ── PNG ohne Zusatzpakete (wie order_bot.fehlerfoto_png) ─────────────────────
