@@ -2223,6 +2223,17 @@ def _lauf_schluessel(auftrag):
     return pc
 
 
+# 03.12.2026 (Auftrag a1f989de, PC von Aurel): „Your credit balance is too low to access the Anthropic API“ beendete den Auftrag mitten im Lauf als
+# „fehler“, und jeder weitere Auftrag wäre genauso gestorben. Jetzt: Auftrag → braucht_finn (Knopf „Weiter“ nimmt ihn wieder auf), 10 min keine Starts.
+GUTHABEN_PAUSE_S = 600.0
+_GUTHABEN_LEER = [0.0]   # time.monotonic(), bis wann kopf_takt nichts startet
+
+
+def guthaben_leer(e):
+    """REIN: meldet die Modell-API leeres Guthaben?"""
+    return "credit balance is too low" in str(e).lower()
+
+
 class KopfAbgeloest(Exception):
     """03.12.2026 (Auftrag 6678e4ba): der neue Kopf hat beim Start aufgeräumt (Auftrag → wartet) und nimmt ihn gleich wieder auf. Der alte Lauf endet
     still — ohne Status, sonst stünde der Auftrag auf „fehler · Erstes Foto fehlt“, obwohl nur Railway neu gestartet hat."""
@@ -2238,15 +2249,21 @@ def _auftrag_laufen(auftrag, speicher, client_fabrik, modell):
     except KopfAbgeloest:
         print(f"[ki-kopf] Auftrag {str(auftrag.get('id'))[:8]}: neuer Kopf hat übernommen — alter Lauf endet ohne Status", flush=True)
     except Exception as e:   # API-Absturz, Netz, Speicher: Auftrag → fehler, der Takt lebt weiter (Schlüssel/Inhalte nie ins Log)
+        leer = guthaben_leer(e)
+        if leer:
+            _GUTHABEN_LEER[0] = time.monotonic() + GUTHABEN_PAUSE_S
         try:
             erg = {"bericht": f"Abbruch: {fehler_kurz(e)}", "fehler": type(e).__name__, "fehler_text": fehler_kurz(e), "fehler_ort": fehler_ort(e)}
+            if leer:
+                erg["bericht"] = ("Anthropic-Guthaben leer — Atlas kann nicht weiterdenken. Guthaben aufladen (console.anthropic.com → Plans & Billing), "
+                                  "dann am Auftrag „Weiter“ drücken. Bis dahin startet Atlas 10 min lang keine neuen Aufträge.")
             if lauf:
                 prot = [dict(p_, begruendung=RE_MAIL_TEXT.sub("[Mail]", str(p_.get("begruendung")))) if p_.get("begruendung") else p_
                         for p_ in lauf.protokoll[-40:]]   # Gegenblick KL1: auch beim Absturz keine Mail-Adressen
                 if getattr(lauf, "fehlstart", False):   # Gegenblick KF1: auch beim Absturz Modelltext maskiert
                     prot = [dict(p_, begruendung=fehlstart_text(p_.get("begruendung"), 300)) if p_.get("begruendung") else p_ for p_ in prot]
                 erg.update({"schritte": lauf.schritte, "token": dict(lauf.tok), "kosten": {"usd": _kosten(lauf.modell, lauf.tok)}, "protokoll": prot})
-            speicher.ki_auftrag_status(auftrag["id"], "fehler", ergebnis=erg)
+            speicher.ki_auftrag_status(auftrag["id"], "braucht_finn" if leer else "fehler", ergebnis=erg)
         except Exception:
             pass
         print(f"[ki-kopf] ⚠️ Auftrag {str(auftrag.get('id'))[:8]}: {fehler_kurz(e)} ({fehler_ort(e)})", flush=True)
@@ -2273,6 +2290,8 @@ def kopf_takt(speicher=None, client_fabrik=None, modell=None):
         client_fabrik = client_fabrik or _modell_client
         _SPEICHER_HEUTE[0] = getattr(speicher, "ki_kosten_heute", None)
         gestartet = []
+        if time.monotonic() < _GUTHABEN_LEER[0]:   # Guthaben leer gemeldet → 10 min keine Starts (sonst stirbt jeder Auftrag am ersten Modell-Aufruf)
+            return {"gestartet": [], "laufen": len(_LAEUFT), "guthaben_leer": True}
         if tages_usd() >= tages_deckel(speicher):   # Prüfer W2: Tagesdeckel erreicht → keine neuen Starts (AL2: Deckel aus der DB)
             return {"gestartet": [], "laufen": len(_LAEUFT), "tagesdeckel": True}
         with _SPERRE:
