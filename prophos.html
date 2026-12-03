@@ -44103,6 +44103,10 @@
     const n = v => (v == null || v === '' || !isFinite(Number(v))) ? null : Number(v)
     if(n(t && t.slave_pl_live) != null) return n(t.slave_pl_live)
     const h = t && t.hedge && typeof t.hedge === 'object' ? t.hedge : null
+    // Fusion schon zu, Plan noch offen (03.12.2026, Finn; Anlass: Simon Tihar FundedNext Futures 50k …3715 stand unter „Zu laut
+    // Kurs-Feed" mit „Fusion 10,11 Lot –", obwohl der Hedge nach 1,6 s mit −1,59 € zu war): realisierten Wert aus hedge.pl zeigen,
+    // sobald er da ist — nicht erst nach der Endlesung des Masters
+    if(h && String(h.status || '') === 'geschlossen' && n(h.pl) != null) return n(h.pl)
     if(!h || !h.ticket || !['offen', 'schliesst'].includes(String(h.status || ''))) return null
     try{ const x = typeof hedgeSoloLive === 'function' ? hedgeSoloLive(h.ticket) : null; return x ? (n(x.pl_live) != null ? n(x.pl_live) : n(x.profit)) : null }catch(_){ return null }
   }
@@ -47056,7 +47060,7 @@
     const fusionLiveZ = t => {
       const hedgeModell = ['Echo', 'Orbit', 'Nova', 'Winning Day', 'Orbit Prio 2'].includes(wdlWeg(t)); if(!hedgeModell) return ''   // Nova (27.10.2026) wie Orbit
       const v = wdlFusionWert(t)
-      return `<small class="wdl-z-slave" data-wdl-fusion="${escapeHtml(wdlTid(t))}" style="color:${v == null ? 'var(--sub)' : col(v)}" title="Fusion-Gegenhedge live (schwebend, aus MT5)">${escapeHtml(wdlFusionText(t, v))}</small>`
+      return `<small class="wdl-z-slave" data-wdl-fusion="${escapeHtml(wdlTid(t))}" style="color:${v == null ? 'var(--sub)' : col(v)}" title="${(t.hedge && t.hedge.status === 'geschlossen') ? 'Fusion-Gegenhedge geschlossen (realisiert)' : 'Fusion-Gegenhedge live (schwebend, aus MT5)'}">${escapeHtml(wdlFusionText(t, v))}</small>`
     }
     const zeile = (t, extra) => {
       const k = t.konto || {}, buy = t.richtung === 'buy', sell = t.richtung === 'sell', offen = t.status === 'open', gepl = t.status === 'planned'
