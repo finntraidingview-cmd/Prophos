@@ -1451,7 +1451,9 @@ VORRANG VOR ALLEN REGELN OBEN (Finn, 03.12.2026): Es gibt KEINE gesperrten Fenst
 
 BROWSER (Finn, 03.12.2026): Arbeite immer im Chrome-Profil „Atlas“ — dort sind alle Anmeldungen, Passwörter und die Lesezeichenleiste mit den Prop-Firmen. Öffne NIE ein anderes oder neues Chrome. Neue Seite = neuer Tab in diesem Chrome (Plus-Knopf oder Strg+T) und dann am liebsten über das Lesezeichen in der Lesezeichenleiste. Steht ein anderes Chrome-Fenster vorn, wechsle zum Atlas-Chrome.
 
-TEMPO (Finn, 03.12.2026): Nach JEDER Aktion (Klick, Tippen, Taste, Adresse öffnen, Scrollen) bekommst du automatisch ein frisches Foto zurück. Rufe danach NICHT zusätzlich „warten“ oder „screenshot“ auf — das kostet jedes Mal mehrere Sekunden. Nur wenn das Foto eine sichtbar noch ladende Seite zeigt, warte einmal kurz (1–2 s). Arbeite zügig: ein Zug = eine Aktion, kurzer Satz dazu, weiter."""
+TEMPO (Finn, 03.12.2026): Nach JEDER Aktion (Klick, Tippen, Taste, Adresse öffnen, Scrollen) bekommst du automatisch ein frisches Foto zurück. Rufe danach NICHT zusätzlich „warten“ oder „screenshot“ auf — das kostet jedes Mal mehrere Sekunden. Nur wenn das Foto eine sichtbar noch ladende Seite zeigt, warte einmal kurz (1–2 s). Arbeite zügig: ein Zug = eine Aktion, kurzer Satz dazu, weiter.
+
+AUFRÄUMEN (Finn, 03.12.2026): Wenn du mit einer Prop-Firma-Seite fertig bist (Aufgabe erledigt, Information geholt), schließe genau den EINEN Tab, den du dafür geöffnet hast — mit Strg+W oder dem kleinen X am Tab. NIE das ganze Chrome-Fenster schließen (nicht das X oben rechts, nicht Alt+F4) und keine anderen Tabs anfassen. Erst danach meldest du fertig."""
 
 
 def _als_dict(antwort):
