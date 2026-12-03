@@ -655,7 +655,7 @@ def erlaubte_domains(kontext):
 
 # KA2e (Master 02.12.2026: „der Kopf darf das NUR setzen, wenn das letzte Foto das Ziel-Feld eindeutig als harmloses Feld zeigt … nie auf Login-,
 # Zahlungs- oder Code-Seiten; als eigene Code-Regel + Test, nicht nur Prompt“)
-TEXT_MAX = 60                       # wie helfer_kern.TEXT_MAX
+TEXT_MAX = 40                       # wie helfer_kern.TEXT_MAX (Prüfer-Stopp e6aa1425: 60 → 40, Helfer tippt im langsameren Puls-Takt)
 # Anmelde-/Code-Seite: Pfad der Adresse oder Fenstertitel. Das KI-Chrome hat keine Logins → dort nie weiter, sondern braucht_finn
 RE_ANMELDE_PFAD = re.compile(r"/(login|log-in|signin|sign-in|sign_in|signup|sign-up|register|auth|oauth|sso|anmelden|anmeldung|einloggen|"
                              r"password|passwort|reset-password|forgot|2fa|mfa|otp|verify|verification|code)(?=[/?#._-]|$)", re.I)
@@ -933,7 +933,7 @@ def pruefe_aktion(aktion, lage, begruendung, erlaubt):
     # Prüfer W4: Enter im getippten Text und Einfügen aus der Zwischenablage (Inhalt unbekannt) gibt es in Version 0 nicht
     if typ == "tippen" and re.search(r"[\r\n\t]", str(aktion.get("text") or "")):
         return "abgelehnt", "Zeilenumbruch/Enter/Tab im Text ist nicht erlaubt — Enter bzw. Tab als eigene Taste, wenn nötig"
-    if typ == "tippen" and len(str(aktion.get("text") or "")) > TEXT_MAX:   # KA2e: Helfer 0.3.0 nimmt höchstens 60 Zeichen je Schritt
+    if typ == "tippen" and len(str(aktion.get("text") or "")) > TEXT_MAX:   # KA2e: Helfer nimmt höchstens TEXT_MAX (40) Zeichen je Schritt
         return "abgelehnt", f"Höchstens {TEXT_MAX} Zeichen je Eingabe — den Rest in einem weiteren type-Aufruf"
     if typ == "taste" and re.search(r"(ctrl|control|strg)\s*\+\s*v\b|shift\s*\+\s*(insert|ins)\b", str(aktion.get("tasten") or ""), re.I):
         return "abgelehnt", "Einfügen aus der Zwischenablage ist in Version 0 nicht erlaubt"
@@ -1189,7 +1189,7 @@ Feste Regeln (werden zusätzlich vom Rahmenprogramm geprüft):
 4. Captcha oder Bot-Abfrage: abbrechen.
 5. Bei Unklarheit lieber braucht_finn als raten. Störe keine laufenden Trades; schließe keine Fenster, die du nicht selbst geöffnet hast.
 6. Du arbeitest im eigenen KI-Chrome (eigenes Profil ohne gespeicherte Anmeldungen) — dort bist du bei KEINER Firma angemeldet. Nur wenn der PC es lokal freigegeben hat, auch im normalen Chrome des Benutzers (dort können Firmen angemeldet sein; Adressen öffnen sich dann dort in einem neuen Tab). Zeigt eine Seite eine Anmeldung, „Login with Google“, einen Passwort- oder Code-Schritt: nicht anmelden, sondern braucht_finn mit Grund „nicht angemeldet“. Das Puls-Chrome und jeder andere Browser sind tabu. Prophos selbst (Prophos-Fenster, localhost, prophos.pages.dev, railway.app, supabase.co) bedienst du nie. Im normalen Chrome gehen nur die Seiten, die der PC lokal erlaubt; zu einer Seite kommst du dort per Adresse öffnen, nicht über Lesezeichen.
-7. Tippen (nur wenn angeboten): höchstens 60 Zeichen je Eingabe, kein Enter/Tab im Text (dafür eine eigene Taste). Nenne im Satz davor das Feld (z. B. „ins Suchfeld“, „in die Adressleiste“, „ins Notizfeld“) — ohne harmloses Feld wird nicht getippt.
+7. Tippen (nur wenn angeboten): höchstens 40 Zeichen je Eingabe, kein Enter/Tab im Text (dafür eine eigene Taste). Nenne im Satz davor das Feld (z. B. „ins Suchfeld“, „in die Adressleiste“, „ins Notizfeld“) — ohne harmloses Feld wird nicht getippt.
 8. Nie in Eingabeaufforderung, PowerShell, Windows Terminal, Python-Konsole, Ausführen-Dialog, Registry-Editor, Task-Manager, Systemsteuerung/Einstellungen; keine Windows-Taste und keine System-Kürzel. Dann braucht_finn.
 9. Es gibt nur die Werkzeuge, die dir angeboten werden (Probe: schauen, Maus, Klick, Scrollen, Warten, Adresse öffnen). Geht es ohne Tippen nicht weiter: braucht_finn.
 10. Programme starten und Datei-Aktionen gibt es nur, wenn die Werkzeuge angeboten werden (der PC hat die Zone lokal freigegeben). Nie Passwörter, nie Zahlungen, nie Handels-Programme. Sag vorher in einem Satz, was und warum.

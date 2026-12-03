@@ -618,9 +618,16 @@ u32.GetKeyState.argtypes = [ctypes.c_int]
 u32.GetKeyState.restype = ctypes.c_short
 
 
-def _taste_ev(vk, unten):
+def _hkl_vorn():
+    """Tastatur-Layout des Fensters vorn (DE/US: Z/Y vertauscht) — für Scancode und Tastenplan."""
+    hwnd = u32.GetForegroundWindow()
+    return u32.GetKeyboardLayout(u32.GetWindowThreadProcessId(hwnd, None) if hwnd else 0)
+
+
+def _taste_ev(vk, unten, hkl=None):
+    # Prüfer-Stopp e6aa1425 H2: Scancode nach dem Layout des ZIELfensters (MapVirtualKeyExW), nicht nach dem des Helfer-Threads
     flags = (0 if unten else K_UP) | (K_EXT if vk in _VK_ERWEITERT else 0)
-    return _taste(vk=vk, scan=u32.MapVirtualKeyW(vk, 0) & 0xFF, flags=flags)
+    return _taste(vk=vk, scan=u32.MapVirtualKeyExW(vk, 0, hkl if hkl is not None else _hkl_vorn()) & 0xFF, flags=flags)
 
 
 def taste_unten_oben(vk, unten):
@@ -631,9 +638,7 @@ def zeichen_plan(c):
     """KT1: Tastenplan für ein Zeichen auf dem Tastatur-Layout des Fensters vorn → (vk, [umschalter]) oder None (helfer_kern.zeichen_plan)."""
     if len(c) != 1 or ord(c) > 0xFFFF:                                 # Gegenblick: außerhalb BMP (Emoji) → Unicode-Ersatzpaar wie bisher
         return None
-    hwnd = u32.GetForegroundWindow()
-    tid = u32.GetWindowThreadProcessId(hwnd, None) if hwnd else 0
-    hkl = u32.GetKeyboardLayout(tid)
+    hkl = _hkl_vorn()
     caps = bool(u32.GetKeyState(0x14) & 1)
     v = int(u32.VkKeyScanExW(c, hkl))                                 # c_short: -1 = keine Taste → None
     tot = v >= 0 and bool(u32.MapVirtualKeyExW(v & 0xFF, 2, hkl) & 0x80000000)   # Gegenblick: tote Taste (^ ´ `) → Unicode

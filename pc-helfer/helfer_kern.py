@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.2"
+VERSION = "0.9.3"   # KT1 + KH1 + Prüfer-Stopp e6aa1425 (03.12.2026)
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -30,7 +30,7 @@ HANDLAUF_SPERRE_S = 15 * 60.0           # wie order_bot.HANDLAUF_SPERRE_S
 
 FOTO_MAX_BREITE = 1280                  # Foto für den Kopf: höchstens so breit
 FOTO_MAX_BYTES = 600 * 1024
-TEXT_MAX = 60                           # tippen: höchstens so viele Zeichen je Schritt (W2: kurze Schritte, frei bleibt frisch)
+TEXT_MAX = 40                           # tippen: höchstens so viele Zeichen je Schritt (W2: kurze Schritte, frei bleibt frisch; Prüfer-Stopp e6aa1425: 60 → 40, Puls-Takt ist langsamer)
 WARTEN_MAX_S = 60.0                     # wie ki_speicher.KI_WARTEN_MAX_S
 SCROLL_MAX = 15
 
@@ -185,6 +185,13 @@ def norm_absolut(px, py, bild):
 # Dieselben Formeln wie mt5-copier/order_bot.py (maus_hand, tipp_takt, tasten_takt, klick_haltezeit, doppelklick_abstand, klick_zoegern) — hier
 # als eigene Kopie, weil der Helfer order_bot.py nicht lädt. Eine Hand je Auftrag (bzw. nach HAND_NEU_NACH_S Pause neu gewürfelt).
 HAND_NEU_NACH_S = 600
+TIPP_VORAB_JE_ZEICHEN_S = 0.05          # Prüfer-Stopp e6aa1425 (b): Zuschlag je Zeichen für Prüfungen in der Vorab-Rechnung
+
+
+def tipp_dauer_vorab(abst, halt):
+    """REIN RECHNEND (Prüfer-Stopp e6aa1425 b): geschätzte Dauer eines tippen-Schritts = Σ tipp_takt + Σ tasten_takt (Haltezeit + Abstand)
+    + 0,05 s je Zeichen. Der Helfer bricht VOR dem ersten Zeichen ab, wenn das die Rest-Frist (FREI_TIPPEN_MAX_S − vergangen) überschreitet."""
+    return float(sum(abst)) + float(sum(h + a for h, a in halt)) + TIPP_VORAB_JE_ZEICHEN_S * len(abst)
 
 
 def hand_wuerfeln(rnd=None):
@@ -421,6 +428,8 @@ def aktion_pruefen(aktion, foto, gesperrte_tasten=GESPERRTE_TASTEN_FEST):
             return False, f"text länger als {TEXT_MAX} Zeichen (mehr in mehreren Schritten)"
         if any(c in t for c in "\r\n\t"):
             return False, "Enter/Tab nie im Text — dafür eine eigene taste-Aktion (S2)"
+        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in t):   # Prüfer-Stopp e6aa1425 H1: \x08/\x1b gingen sonst als echte Rücktaste/Esc raus
+            return False, "Steuerzeichen nie im Text — Tasten (Rücktaste, Esc …) nur als eigene taste-Aktion"
     if typ == "taste":
         try:
             for k in tasten_folge(aktion.get("tasten")):

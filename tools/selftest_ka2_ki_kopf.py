@@ -706,14 +706,14 @@ check([x[1] for x in sp.schritte if x[1]["typ"] == "taste"] == [{"typ": "taste",
 check(K.helfer_reaktion({"status": "fehler", "code": "passwort_unklar"})[0] == "braucht_finn", "KA2e: Kürzel passwort_unklar → braucht_finn")
 
 # (2) Länge und Tab
-check(P({"typ": "tippen", "text": "x" * 61}, VOLL, "ins Suchfeld", E)[0] == "abgelehnt" and P({"typ": "tippen", "text": "Mike " * 12}, VOLL, "ins Suchfeld", E)[0] is None,
+check(P({"typ": "tippen", "text": "x" * 41}, VOLL, "ins Suchfeld", E)[0] == "abgelehnt" and P({"typ": "tippen", "text": "Mike " * 8}, VOLL, "ins Suchfeld", E)[0] is None,
       "KA2e (2): 61 Zeichen abgelehnt, 60 gehen")
 check(P({"typ": "tippen", "text": "a\tb"}, VOLL, "ins Suchfeld", E)[0] == "abgelehnt", "KA2e (2): Tab im Text abgelehnt")
 st, sp = regel_ab_start({}, [zug(tu("type", {"text": "y" * 70}), text="Ich tippe ins Suchfeld."), zug(tu("abbrechen", {"grund": "Test"}, toolset=False))])
 check(not [x for x in sp.schritte if x[1]["typ"] == "tippen"], "KA2e (2): langer Text erreicht den Helfer nie")
 
 # (3) ehrlich benennen: Prompt + Ergebnis
-check("KI-Chrome" in K.SYSTEM_PROMPT and "KEINER Firma angemeldet" in K.SYSTEM_PROMPT and "nicht angemeldet" in K.SYSTEM_PROMPT and "60 Zeichen" in K.SYSTEM_PROMPT,
+check("KI-Chrome" in K.SYSTEM_PROMPT and "KEINER Firma angemeldet" in K.SYSTEM_PROMPT and "nicht angemeldet" in K.SYSTEM_PROMPT and "40 Zeichen" in K.SYSTEM_PROMPT,
       "KA2e (3): System-Prompt nennt KI-Chrome ohne Logins und die 60-Zeichen-Regel")
 st, sp = regel_ab_start({}, [zug(tu("braucht_finn", {"grund": "Die Seite verlangt ein Login"}, toolset=False))])
 e_ = sp.status["a1"]["ergebnis"]

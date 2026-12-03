@@ -121,7 +121,11 @@ def t_pruefen():
     check(not ok({"typ": "klick", "x": 10, "y": 10}, None), "klick ohne vorheriges Foto verweigert")
     check(not ok({"typ": "klick", "x": 5000, "y": 10}), "klick außerhalb des Fotos verweigert")
     check(not ok({"typ": "loeschen"}), "unbekannte Aktion verweigert")
-    check(not ok({"typ": "tippen", "text": "x" * 61}) and ok({"typ": "tippen", "text": "x" * 60}), "W2: tippen höchstens 60 Zeichen je Schritt")
+    check(not ok({"typ": "tippen", "text": "x" * 41}) and ok({"typ": "tippen", "text": "x" * 40}) and K.TEXT_MAX == 40,
+          "W2: tippen höchstens 40 Zeichen je Schritt (Prüfer-Stopp e6aa1425)")
+    check(not ok({"typ": "tippen", "text": "ab\x08c"}) and not ok({"typ": "tippen", "text": "\x1b"}) and not ok({"typ": "tippen", "text": "a\x7f"})
+          and not ok({"typ": "tippen", "text": "a\x00"}) and ok({"typ": "tippen", "text": "Ä ß € @ ~"}),
+          "H1: Steuerzeichen (< 0x20, 0x7f) nie im Tipp-Text — Rücktaste/Esc nur als taste-Aktion")
     check(not ok({"typ": "tippen", "text": "abc\n"}) and not ok({"typ": "tippen", "text": "a\tb"}), "S2: kein Enter/Tab im tippen-Text")
     check(not ok({"typ": "url_oeffnen", "text": "https://www.tradingview.com/chart/x"}) and not ok({"typ": "url_oeffnen", "text": "https://trader.tradovate.com/"})
           and not ok({"typ": "url_oeffnen", "text": "https://topstepx.com"}) and not ok({"typ": "url_oeffnen", "text": "https://127.0.0.1:5000/"}),
@@ -1907,7 +1911,7 @@ def t_kt1_wie_puls():
     q = open(os.path.join(HIER, "..", "pc-helfer", "windows_io.py"), encoding="utf-8").read()
     z = q[q.index("def zeichen(c, halte=None, mod_abstand=None):"):q.index("def knopf(")]
     check("plan = zeichen_plan(c)" in z and "finally:" in z and "_taste_ev(gv, False)" in z and z.index("if plan:") < z.index("K_UNICODE")
-          and "time.sleep(h)" in z and "MapVirtualKeyW(vk, 0)" in q and "K_EXT if vk in _VK_ERWEITERT" in q
+          and "time.sleep(h)" in z and "MapVirtualKeyExW(vk, 0, hkl if hkl is not None else _hkl_vorn())" in q and "K_EXT if vk in _VK_ERWEITERT" in q
           and "ord(c) > 0xFFFF" in q and "& 0x80000000" in q and "len(c.upper()) == 1" in q,
           "KT1 windows_io: Zeichen über Tastencode+Scancode mit Haltezeit, Umschalter im finally gelöst, Unicode nur als Rückfall")
     # Ablauf: Tippen/Klicken/Doppelklick mit den Takten der Hand; neue Hand je Auftrag
@@ -1946,6 +1950,8 @@ def t_kt1_wie_puls():
         check(len(kn) == 6 and all(0.04 * 0.75 - 1e-9 <= d <= 0.1 * 1.35 + 0.09 + 1e-9 for d in halte_k)
               and 0.07 * 0.75 - 1e-9 <= kn[4][3] - kn[3][3] <= 0.25 + 1e-9,
               f"KT1: Klick-Haltezeit und Doppelklick-Abstand wie Puls ({[round(d, 3) for d in halte_k]}, {round(kn[4][3] - kn[3][3], 3)})")
+        check(K.tipp_dauer_vorab([0.1, 0.2], [(0.05, 0.02), (0.04, 0.03)]) == 0.1 + 0.2 + 0.07 + 0.07 + 0.1,
+              "Prüfer-Stopp (b): Vorab-Rechnung = Σ tipp_takt + Σ tasten_takt + 0,05 s je Zeichen")
         check(len(haende) == 4 and haende[0] == haende[1] == haende[2] and haende[3] != haende[2],
               "KT1: eine Hand je Auftrag (A1 gleich, A2 neu gewürfelt)")
         h0 = dict(h.hand)
@@ -1955,6 +1961,16 @@ def t_kt1_wie_puls():
         h._hand_fuer({})
         check(gleich_kurz and h.hand != h0, "KT1: ohne Auftrags-ID (heutiges Backend) neue Hand erst nach HAND_NEU_NACH_S Pause")
         att.stoppen()
+        # (b) Vorab-Rechnung: Freigabe fast verbraucht → Abbruch „frei_alt“ VOR dem ersten Zeichen (nie halb getippter Text)
+        att2 = Attrappe("geheim-test", [{"aktion": {"typ": "foto"}}, {"aktion": {"typ": "tippen", "text": "x" * 40}}])
+        port2 = att2.starten()
+        h3, io3, _l3 = helfer_bauen(att2, port2, ordner)
+        alt_frei = h3._frei_merken
+        h3._frei_merken = lambda a_: (alt_frei(a_), setattr(h3, "frei_at", h3.uhr() - (K.FREI_TIPPEN_MAX_S - 3.0)))[0]
+        h3.lauf(max_takte=2)
+        check(att2.meldungen[-1]["code"] == "frei_alt" and not [e for e in io3.ereignisse if e[0] == "zeichen"],
+              f"Prüfer-Stopp (b): 40 Zeichen bei nur noch 3 s Freigabe → frei_alt vor dem ersten Zeichen ({att2.meldungen[-1]['code']})")
+        att2.stoppen()
     finally:
         shutil.rmtree(ordner, ignore_errors=True)
 

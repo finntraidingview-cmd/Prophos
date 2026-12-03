@@ -702,6 +702,10 @@ class Helfer:
             # KT1: Takt der Hand wie Puls (tipp_takt je Zeichen, tasten_takt für Haltezeit/Umschalter) — Prüfungen je Zeichen unverändert
             text_t = str(aktion["text"])
             abst, halt = K.tipp_takt(len(text_t), self.rnd, self.hand), K.tasten_takt(len(text_t), self.rnd, self.hand)
+            rest = K.FREI_TIPPEN_MAX_S - (self.uhr() - (self.frei_at or 0))
+            if K.tipp_dauer_vorab(abst, halt) > rest:   # Prüfer-Stopp e6aa1425 (b): nie halb getippter Text — VOR dem ersten Zeichen abbrechen
+                raise Abbruch("frei_alt", f"Tippen bräuchte ~{K.tipp_dauer_vorab(abst, halt):.0f} s, Freigabe reicht nur noch {max(0.0, rest):.0f} s — "
+                                          "neu abholen (kürzerer Text oder frische Freigabe)")
             for i, c in enumerate(text_t):
                 self._pruef_waehrend(t0)
                 # vor JEDEM Zeichen: Puls/Panel + Fenster; das Passwortfeld beim ersten und dann alle 8 Zeichen (UI Automation ist teurer)
