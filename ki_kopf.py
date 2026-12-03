@@ -888,8 +888,17 @@ def navigation_pruefen(aktion, lage_vor, lage_nach, erlaubt):
     neu = str((lage_nach or {}).get("adresse") or "").strip()
     if not neu or neu == str((lage_vor or {}).get("adresse") or "").strip() or re.match(r"^(about:blank|chrome://newtab|edge://newtab)", neu, re.I):
         return ""
-    if atlas_frei(aktion, lage_vor):   # ATC1: Tab-Wechsel im Atlas-Chrome (z. B. zum Chart-Tab) ist keine Navigation — nur Geld/Kasse zählt
+    if atlas_frei(aktion, lage_vor):   # ATC1: Tab-Wechsel im Atlas-Chrome (z. B. zum Chart-Tab) ist keine Navigation — Handel bleibt frei
         h_ = host_von(neu)
+        # Prüfer-Stopp 395c6f12: ein Lesezeichen (Oberfläche = frei) kann Prophos/lokal, den Passwort-Manager oder eine Browser-/Erweiterungsseite
+        # öffnen — das zählt (Passwortliste im Foto, Prophos im Atlas-Profil); nur Web-Seiten und neue Tabs nicht
+        g_ = prophos_hart(neu)
+        if g_:
+            return g_
+        if RE_PASSWORT_MANAGER.search(neu):
+            return "Neue Seite ist der Passwort-Manager — Atlas öffnet/bedient ihn nie"
+        if re.match(r"^[a-z][a-z0-9+.-]*:", neu, re.I) and not re.match(r"^(https?|about:blank|chrome://newtab|edge://newtab)", neu, re.I):
+            return f"Neue Seite {neu[:40]} ist keine Web-Seite (Browser-/Erweiterungs-/Datei-Seite)"
         return f"Neue Seite {h_ or neu[:40]} ist eine Zahlungs-/Kassenseite" if (_domain_in(h_, ZAHL_DOMAINS) or RE_KASSEN_PFAD.search(neu)) else ""
     g = prophos_hart(neu)
     if g:

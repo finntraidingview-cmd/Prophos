@@ -303,6 +303,13 @@ def t_kopf():
           and KK.navigation_pruefen(KL, nach, dict(NC, adresse="https://de.tradingview.com/chart/x"), E) == "",
           "Kopf: Tab-Wechsel zum Chart im Atlas-Chrome ist keine verbotene Navigation")
     check(KK.navigation_pruefen(KL, nach, dict(NC, adresse="https://checkout.stripe.com/pay/x"), E) != "", "Kopf: Lesezeichen → Kasse → zurück + braucht_finn")
+    for x in ("http://localhost:5000/prophos.html", "localhost:5000/", "https://prophos.pages.dev/", "chrome://password-manager/passwords",
+              "chrome://settings/passwords", "chrome://settings/", "chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/home.html",
+              "file:///C:/pc-helfer/ki_helfer_config.json", "https://passwords.google.com/"):
+        check(KK.navigation_pruefen(KL, nach, dict(NC, adresse=x), E) != "", f"Prüfer-Stopp 395c6f12: Lesezeichen → {x[:40]} → zurück + braucht_finn")
+    check(KK.navigation_pruefen(KL, nach, dict(NC, adresse="chrome://newtab/"), E) == ""
+          and KK.navigation_pruefen(KL, nach, dict(NC, adresse="https://app.fundednext.com/accounts"), E) == "",
+          "Prüfer-Stopp 395c6f12: neuer Tab und normale Web-Seite bleiben frei")
     check(KK.navigation_pruefen(KL, dict(nach, atlas_chrome=False), dict(NC, adresse="https://de.tradingview.com/chart/x"), E) != "",
           "Kopf ohne Atlas: Navigation zum Chart wie bisher verboten")
     src = open(os.path.join(HIER, "..", "ki_speicher.py"), encoding="utf-8").read()
