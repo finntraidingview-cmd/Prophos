@@ -2056,6 +2056,12 @@ class _Lauf:
                     if not e.get("is_error") and isinstance(e.get("content"), list):
                         e["content"].append(self._bild_block(letzte_foto))
                         break
+            # 03.12.2026 (Aufträge e8710640 + 63a97dfc, „all content must be type text if is_error is true“):
+            # ein Fehler-Ergebnis MIT Foto (Puls-Pause, unklar, Fenster unbekannt) lehnt die API ab → der ganze
+            # Auftrag starb. Das Foto ist wichtiger als die Markierung — der Text sagt schon „nicht ausgeführt“.
+            for e in ergebnisse:
+                if e.get("is_error") and isinstance(e.get("content"), list) and any(c.get("type") == "image" for c in e["content"]):
+                    e.pop("is_error", None)
             nachrichten.append({"role": "user", "content": ergebnisse})
             if deckel:
                 return self._ende("braucht_finn", f"Deckel erreicht: {deckel} — bitte ansehen")
