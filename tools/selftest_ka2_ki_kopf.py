@@ -325,6 +325,7 @@ for u in ("https://tradeify.co@x-bad.xyz/", "https://x-bad.ru/?r=tradeify.co", "
     check(not K.url_erlaubt(u, E), f"URL-Umgehung abgelehnt: {u}")
 check(K.url_erlaubt("https://app.tradeify.co/accounts", E) and K.url_erlaubt("tradeify.co", E), "echte (Unter-)Domain erlaubt")
 check(P({"typ": "tippen", "text": "x-bad.xyz"}, T, "Adresse eingeben", E)[0] == "abgelehnt", "fremde Domain mit unbekannter Endung tippen → abgelehnt")
+check(K.erlaubte_domains({}, "öffne FundedNext und lies CFD-Konten") == {"fundednext.com"}, "AT2: Firma aus Auftragstext ohne kontext.firma → fundednext.com")
 check(K.erlaubte_domains({"firma": "Tradeify", "erlaubte_domains": ["help.tradeify.co"]}) == {"tradeify.co", "help.tradeify.co"} and "domains_aus" not in K.__dict__,
       "Erlaubnisliste nur aus kontext + festen Firmen-Domains, nie aus Wissen")
 for f in ("51234567 - FTMO-Demo: Demo Account - Hedge - [EURUSD,H1]", "Order", "NQ1! 21,500 ▲ — TradingView"):
