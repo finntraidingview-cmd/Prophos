@@ -1151,7 +1151,7 @@ class Helfer:
                 self._status("mensch")
             elif antwort_auftrag:
                 # Finn 03.12.2026: solange ein Auftrag läuft (auch wenn der Kopf gerade denkt oder nur ein Foto ansieht), zeigt das Fenster „arbeitet“
-                self._status("arbeitet", auftrag="Atlas denkt nach …")
+                self._status("denkt", auftrag="KI wertet aus …")
                 return K.gestreut(K.ABHOLEN_NACH_SCHRITT_S, self.rnd)
             else:
                 self._status("wartet")

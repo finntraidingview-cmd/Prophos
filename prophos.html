@@ -65963,7 +65963,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2433'
+  const OS_TAB_BUILD = '2026-09-22.2434'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92151,8 +92151,15 @@
       if(!e.an) return { art: 'aus', titel: 'Aus', was: '', grund: 'Atlas ist ausgeschaltet' }
       if(!h) return { art: 'aus', titel: 'Helfer fehlt', was: '', grund: 'Hat sich an diesem PC noch nie gemeldet' }
       if(alter > HELFER_FRISCH_S) return { art: 'aus', titel: 'Helfer aus', was: '', grund: 'Zuletzt ' + wann(h.at) }
-      if(au && au.status === 'laeuft' && p.frei) return { art: 'arbeitet', titel: 'Arbeitet', was: s ? `Schritt ${s.nr} · ${jetztText(s.aktion, s.begruendung)}` : 'arbeitet …', grund: '' }
-      if(au && (au.status === 'wartet' || au.status === 'laeuft')) return { art: 'pausiert', titel: 'Pausiert', was: s ? `Macht danach mit Schritt ${s.nr} weiter` : 'Macht danach weiter', grund: kurzGrund(p) }
+      // 03.12.2026 (Finn: „nicht nur: Atlas läuft, sondern: was macht Atlas gerade?“): drei Phasen — Atlas macht ein Foto · KI wertet aus ·
+      // Atlas führt aus. Läuft ein Schritt beim Helfer (wartet_helfer/beim_helfer), ist der PC dran; sonst denkt gerade die KI über den nächsten nach
+      if(au && au.status === 'laeuft' && p.frei){
+        const beimPc = s && (s.status === 'wartet_helfer' || s.status === 'beim_helfer'), foto = beimPc && s.aktion && s.aktion.typ === 'foto'
+        if(!beimPc) return { art: 'arbeitet', titel: 'KI wertet aus', was: s ? `entscheidet Schritt ${s.nr}` : 'sieht sich den Bildschirm an', grund: '' }
+        if(foto) return { art: 'arbeitet', titel: 'Atlas macht ein Foto', was: `Schritt ${s.nr} · geht danach an die KI`, grund: '' }
+        return { art: 'arbeitet', titel: 'Atlas führt aus', was: `Schritt ${s.nr} · ${jetztText(s.aktion, s.begruendung)}`, grund: '' }
+      }
+      if(au && (au.status === 'wartet' || au.status === 'laeuft')) return { art: 'pausiert', titel: 'Pausiert · ' + kurzGrund(p), was: s ? `Macht danach mit Schritt ${s.nr} weiter` : 'Macht danach weiter', grund: '' }
       if(au && au.status === 'braucht_finn') return { art: 'braucht', titel: 'Braucht dich', was: kurzProblem(au), grund: '' }
       if(!p.frei) return { art: 'wartet', titel: 'Wartet', was: nWartend ? `${nWartend === 1 ? '1 Auftrag wartet' : nWartend + ' Aufträge warten'} auf den PC` : 'Kein Auftrag', grund: kurzGrund(p) }
       return { art: 'wartet', titel: 'Bereit', was: nWartend ? `${nWartend === 1 ? '1 Auftrag' : nWartend + ' Aufträge'} in der Reihe` : 'Kein Auftrag', grund: '' }
@@ -92667,7 +92674,7 @@
         if(!k.offen) return
         if(!document.hidden && pane && !pane.hidden && pane.offsetParent && (k.stub || currentUserId)) await liveTakt()
         taktPlanen()
-      }, 8000 + Math.random() * 4000)   // 8–12 s gestreut (Jitter-Regel)
+      }, ((k.status && k.status.pcs) || []).some(p => p.laufend) ? 1800 + Math.random() * 900 : 8000 + Math.random() * 4000)   // 8–12 s gestreut (Jitter-Regel); läuft ein Auftrag: 2–3 s, damit die Phasen (Foto · KI · führt aus) live mitlaufen (Finn 03.12.2026)
     }
     window._kiaOeffnen = () => { k.offen = true; laden(true); taktPlanen() }
     window._kiaSchliessen = () => { k.offen = false; clearTimeout(taktUhr); taktUhr = null; grossZu(); zonenZu() }
