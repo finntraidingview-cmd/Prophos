@@ -915,14 +915,18 @@ class Helfer:
                 # Tempo (Finn 03.12.2026; Auftrag 6c86e43b am PC von Chris: 6 von 18 Schritten waren reines „warten“ der KI, weil das Foto vor der
                 # fertigen Seite kam — jedes kostet 2–3 s plus einen ganzen Zug): der Helfer wartet selbst, bis zwei Fotos hintereinander gleich sind
                 # (Seite steht), höchstens RUHE_MAX_S. Ein Foto kostet ~0,16 s. Dauer-Animationen laufen in die Obergrenze.
-                if ruhig:
+                # 0.9.36: Vergleich nach Bildzeilen (K.foto_ruhig) — der Bytes-Vergleich war wegen des pulsierenden Badges und der Uhr nie gleich
+                # (Auftrag d3d8d131: jeder Klick wartete ~3 s). JPEG/unlesbar → gar kein Ruhe-Warten (lieber schnell als blind 3 s).
+                zeilen = K.foto_zeilen(daten) if ruhig else None
+                if zeilen:
                     ende = time.monotonic() + K.gestreut(K.RUHE_MAX_S, self.rnd)
                     while time.monotonic() < ende:
                         self.schlaf(K.gestreut(K.RUHE_TAKT_S, self.rnd))
                         d2, typ2, g2 = self.io.foto(self.bild)
-                        gleich = d2 == daten
-                        daten, typ, groesse = d2, typ2, g2
-                        if gleich:
+                        z2 = K.foto_zeilen(d2)
+                        gleich = K.foto_ruhig(zeilen, z2)
+                        daten, typ, groesse, zeilen = d2, typ2, g2, z2
+                        if gleich or not z2:
                             break
                 self.foto = groesse
                 body.update(foto_b64=base64.b64encode(daten).decode("ascii"), foto_typ=typ, foto=groesse)
