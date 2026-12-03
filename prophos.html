@@ -33801,10 +33801,18 @@
   // Startfenster, geclaimt ohne startedAt = gerade im Start) → Grund, sonst ''. Test-Haken window._tvNeuladen.planSperre.
   // ROLLOUT SCHNELLER (Finn 02.11.2026: „MT5 Trades sind ja nicht unser Problem"): offene mt5/mt5v2 sperren nicht, sie klicken im MT5-Fenster, nicht im Chrome. Starts < 5 min statt 45 min (Eingriff ≤ 150 s).
   // alleRouten (Tampermonkey: echte Maus, holt Chrome nach vorn, eine MT5-Order daneben kämpfte um den Vordergrund) zählt auch MT5-Starts; das Neuladen (nur Page.reload) nicht.
+  // TS1 (03.12.2026, Master-Folgepunkt aus Lauf 03.12.): verbrauchte Pläne (start_claim_art 'verbrauch': verpasst, Archiv, Manuelle Arbeit, Ziel erreicht,
+  // Riegel aufgegeben — Tab und DB-Trigger trade_plans_gegenhedge schreiben bei riegel_aufgegeben immer auch 'verbrauch') bleiben status 'planned' mit
+  // Claim, aber ohne startedAt. Sie fielen unter „geclaimt ohne startedAt = gerade im Start" und sperrten Neuladen + Tampermonkey als „Start in < 5 min",
+  // bis der Nachtlauf sie löschte. Prüfer-STOPP: „Neu starten" (tpNeuStarten) verschiebt nur den Claim auf jetzt, die Art bleibt 'verbrauch' — darum gilt
+  // ein Verbrauch erst als tot, wenn der Claim älter als das Startfenster (65 min) ist und kein Kauf-Klick (orbitGesendetAt) gemeldet wurde. Fail-closed:
+  // ein frischer Verbrauch sperrt höchstens 65 min wie bisher ein Start. Ohne Claim (neue Uhrzeit von Hand) zählt der Plan normal.
+  const tvnVerbraucht = (p, jetzt) => !!(p.startClaimArt === 'verbrauch' && p.startUmGestartetAt && !p.startedAt && !p.orbitGesendetAt
+    && jetzt - Date.parse(p.startUmGestartetAt) > TVN_UEBERFAELLIG_MS)
   function tvnPlanSperre(plaene, jetzt, alleRouten){
     const echo = p => p.route === 'mt5' || p.route === 'mt5v2'
     if(plaene.some(p => p && p.status === 'open' && !echo(p))) return 'offener Plan'
-    if(plaene.some(p => { if(!(p && p.status === 'planned' && p.startUm) || (echo(p) && !alleRouten)) return false
+    if(plaene.some(p => { if(!(p && p.status === 'planned' && p.startUm) || (echo(p) && !alleRouten) || tvnVerbraucht(p, jetzt)) return false
       const d = Date.parse(p.startUm) - jetzt
       return d < TVN_START_ABSTAND_MS && (d > -TVN_UEBERFAELLIG_MS || (!!p.startUmGestartetAt && !p.startedAt)) })) return 'Start in < 5 min'
     return ''
@@ -59407,6 +59415,7 @@
       orbitGesendetAt: row.orbit_gesendet_at || null,
       startUm: row.start_um || null,                          // geplante Startzeit (sql/2026-09-22_trade_plans_start_um.sql)
       startUmGestartetAt: row.start_um_gestartet_at || null,
+      startClaimArt: row.start_claim_art || null,             // 'start' | 'verbrauch' (sql/2026-10-23_start_claim_art.sql) — TS1: tvnPlanSperre lässt 'verbrauch' durch
       hedgeFreigabeAt: row.hedge_freigabe_at || null,         // Bestätigung Hedge-Trade / Apex-WD (sql/2026-11-02_apex_wd_bestaetigen.sql)
       masterRealized:  row.master_realized  != null ? Number(row.master_realized)  : null,
       slaveRealized:   row.slave_realized   != null ? Number(row.slave_realized)   : null,
@@ -65890,7 +65899,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2425'
+  const OS_TAB_BUILD = '2026-09-22.2426'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
