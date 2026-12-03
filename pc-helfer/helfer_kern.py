@@ -15,14 +15,16 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.18"   # 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.19"   # 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
 ABHOLEN_NACH_SCHRITT_S = (0.3, 0.9)     # nach einer Meldung gleich wieder fragen
 ABHOLEN_FEHLER_S = (20.0, 60.0)         # Backend nicht erreichbar → länger warten
 NACH_AKTION_S = (0.4, 1.2)              # nach jeder Aktion kurz warten, dann Foto
-FREI_MAX_ALTER_S = 4.0                  # frei-Stand vom Backend höchstens so alt
+# 0.9.19 (Auftrag 219faa52, 03.12.2026): mit 4 s scheiterte auf der Lucid-Seite jeder Klick mit „frei_alt“ (4× hintereinander, Tab blieb offen) —
+# das Lesen der Fenster-Lage vor dem Klick dauert dort allein länger. Ob Puls arbeitet, prüft der Helfer ohnehin lokal direkt vor JEDER Eingabe.
+FREI_MAX_ALTER_S = 15.0                 # frei-Stand vom Backend höchstens so alt
 FREI_TIPPEN_MAX_S = 20.0                # W2: ein tippen-Schritt endet spätestens so lange nach der Freigabe
 MENSCH_PAUSE_S = (5.0, 10.0)            # Mensch am PC → so lange nach der LETZTEN Eingabe nichts tun (Finn 03.12.2026: „nur 5 oder 10 Sekunden“, vorher 3–5 min — Atlas stand ewig)
 PULS_NACHLAUF_S = (2.0, 4.0)            # Finn 03.12.2026: „sobald Puls fertig ist: zack, wieder Atlas“ (vorher 20–60 s) — KB2: nach einem Puls-/Echo-Lauf (Vorrang-Signal oder Panel belegt) so lange nichts tun (lokal einstellbar)
@@ -1912,7 +1914,7 @@ VERWEIGERUNG = {
     "taste_gesperrt": "Tastenkombination gesperrt (Windows-Taste, Strg+Alt, F-Tasten außer F5, Alt+F4, Alt+Tab, Einfügen, Handels-Kürzel)",
     "not_aus": "Not-Aus (Taste, Stopp-Datei, Statusfenster zu) oder Eingabe-Haken abgehängt",
     "gesperrt": "Backend meldet frei: false",
-    "frei_alt": "Freigabe vom Backend zu alt (vor der Aktion > 4 s, beim Tippen > 20 s)",
+    "frei_alt": "Freigabe vom Backend zu alt (vor der Aktion > 15 s, beim Tippen > 20 s)",
     "bildschirm_gesperrt": "Bildschirm gesperrt bzw. Sicherheits-Desktop vorn",
     "mensch": "jemand anderes macht Eingaben (Maus/Tastatur, Parsec, Puls)",
     "puls": "Puls/Panel arbeitet (Panel-Tür, Handlauf-Sperre, Echo-Tipp-Sperre)",
