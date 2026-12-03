@@ -6608,7 +6608,7 @@
   #dashboard-view .wdl-tab-sek-bestanden{--wdl-sek:#15803d}
   #dashboard-view .wdl-tab-sek-review{--wdl-sek:#15803d}
   #dashboard-view .wdl-tab-sek-wt{--wdl-sek:#15803d}   /* BS1 19.11.2026: Waiting for Payout (On Demand) wie Review */
-  #dashboard-view .wdl-bst-hand-hinweis{margin:-4px 2px 10px;font-size:12px;font-weight:600;color:var(--warn-ink, #b45309)}   /* BS1: andere IDs nicht frisch geladen */
+  .wdl-bst-hand-hinweis{margin:-4px 2px 10px;font-size:12px;font-weight:600;color:var(--warn-ink, #b45309)}   /* BS1: andere IDs nicht frisch geladen */
   #dashboard-view .wdl-tab-sek-geblowt{--wdl-sek:#b91c1c}
   #dashboard-view .wdl-tab-sek-geparkt{--wdl-sek:#d97706}
   #dashboard-view .wdl-tab-sek-tage{--wdl-sek:#B45309}   /* Tage farmen (13.10.2026): amber wie der Status „Tage sammeln" */
@@ -6707,8 +6707,8 @@
   #dashboard-view .wdl-ug-kopf{background:var(--surface);border-top:1px solid var(--border-soft)}
   #dashboard-view .wdl-ug + .wdl-ug{margin-top:0;border-top:none}
   /* Phase im Abschnitt „Bestanden" als Klartext „Phase 1 → Phase 2" (09.10.2026) + fremde Konten „im Login von …" */
-  #dashboard-view .wdl-bst-phase{display:inline-block;padding:1px 7px;border-radius:999px;background:var(--bg);border:1px solid var(--border-soft);font-size:11px;font-weight:600;color:var(--ink-2);white-space:nowrap}
-  #dashboard-view .wdl-bst-fremd{font-size:11px;line-height:1.25;color:var(--sub);white-space:normal;text-align:right}   /* umbricht statt abzuschneiden (30.10.2026, Jacob, Marco) */
+  .wdl-bst-phase{display:inline-block;padding:1px 7px;border-radius:999px;background:var(--bg);border:1px solid var(--border-soft);font-size:11px;font-weight:600;color:var(--ink-2);white-space:nowrap}
+  .wdl-bst-fremd{font-size:11px;line-height:1.25;color:var(--sub);white-space:normal;text-align:right}   /* umbricht statt abzuschneiden (30.10.2026, Jacob, Marco) */
   /* „🎯 bestanden · Phase 1 → Phase 2" (09.10.2026) ist länger: in der Ergebnis-Zelle eigene Zeile, Knöpfe darunter */
   #dashboard-view .wdl-z-akt:has(.wdl-bestanden){flex-wrap:wrap;row-gap:4px}
   #dashboard-view .wdl-z-akt > span:has(> .wdl-bestanden){flex-basis:100%;text-align:right}
@@ -6742,7 +6742,7 @@
   /* Radar-Abschnitt „Bestanden" (09.10.2026): Phase-Chip in der ri-Spalte, Balance → Ziel in mi, Tage in konto, Status in pl, Knopf in zeit */
   #dashboard-view .wdl-z-bst .wdl-z-ri .type-badge{font-size:11px;padding:1px 7px}
   #dashboard-view .wdl-z-bst .wdl-z-mi{color:var(--ink-2);font-variant-numeric:tabular-nums}
-  #dashboard-view .wdl-bst-ziel{font-weight:600;color:#15803d}
+  .wdl-bst-ziel{font-weight:600;color:#15803d}
   #dashboard-view .wdl-z-bst .wdl-z-pl.wdl-bst-ok{color:#15803d} #dashboard-view .wdl-z-bst .wdl-z-pl.wdl-bst-warte{color:#B45309;font-weight:600}
   #dashboard-view .wdl-z-bst .wdl-z-zeit{display:flex;justify-content:flex-end}
   #dashboard-view .wdl-z-bst .wdl-z-pl .type-badge{margin-left:0;font-size:11.5px}   /* Station-Chip (13.10.2026) */
@@ -6762,21 +6762,39 @@
   /* BS1 19.11.2026: Waiting for Payout ohne Knopf → Status-Chip über Status + Zeit (sonst „Waiting for Pay…“); Handy (≤ 820 px) bleibt beim Bestanden-Raster */
   @media (min-width:821px){ #dashboard-view .wdl-tab-bst.wdl-tab-sek-wt .wdl-z{grid-template-areas:"wer ri mi konto datum pl pl"} #dashboard-view .wdl-tab-bst.wdl-tab-sek-wt .wdl-z-kopf .wdl-z-zeit{display:none} }
   /* NOTIZ JE KONTO IN REVIEW (Finn 30.10.2026: „OK, warten auf KYC"): eigene Spalte neben dem Status; dafür Mitte, Tage und Status schmaler, Zeit breiter für „im Login von …" */
-  #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z{grid-template-columns:minmax(90px,1fr) 140px 168px 36px 76px 68px minmax(100px,1.2fr) 112px;column-gap:10px;grid-template-areas:"wer ri mi konto datum pl notiz zeit"}
-  #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z.wdl-z-sw-da{grid-template-areas:"wer ri mi konto datum pl notiz zeit" "sw sw sw sw sw sw sw sw"}
+  #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z{grid-template-columns:minmax(90px,1fr) 140px 168px 36px 76px 68px 204px minmax(80px,1fr) 112px;column-gap:10px;grid-template-areas:"wer ri mi konto datum pl atlas notiz zeit"}
+  #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z.wdl-z-sw-da{grid-template-areas:"wer ri mi konto datum pl atlas notiz zeit" "sw sw sw sw sw sw sw sw sw"}
+  /* ATLAS JE KONTO (Finn 03.12.2026: „so eine Spalte in ‚Unter Radar': Was macht Atlas gerade? Wenn ich darauf drücke, sehe ich so einen Zeitstrahl") —
+     Chip mit dem Stand, Klick klappt den Zeitstrahl unter der Zeile auf. Farben wie die Zustände im Atlas-Reiter (violett läuft, amber Pending, rot braucht dich). */
+  #dashboard-view .wdl-z-atlas{grid-area:atlas;min-width:0}
+  .wdl-bst-atlas{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 9px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font:inherit;font-size:11.5px;color:var(--ink-2);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wdl-bst-atlas::before{content:'';flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:var(--sub)}
+  .wdl-bst-atlas.art-lauf::before{background:var(--violet)} .wdl-bst-atlas.art-pending::before{background:var(--warn)}
+  .wdl-bst-atlas.art-rot::before{background:var(--danger)} .wdl-bst-atlas.art-ok::before{background:var(--good)}
+  .wdl-bst-atlas:hover, .wdl-bst-atlas.ist-offen{border-color:var(--violet);color:var(--ink)}
+  .wdl-bst-strahl{padding:6px 16px 14px 34px;border-top:1px dashed var(--border-soft,var(--border));cursor:default}
+  .wdl-bst-strahl-kopf{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em;margin:4px 0 8px}
+  .wdl-bst-strahl-p{position:relative;padding:0 0 12px 18px;border-left:2px solid var(--border);font-size:12.5px;line-height:1.35}
+  .wdl-bst-strahl-p:last-child{border-left-color:transparent;padding-bottom:0}
+  .wdl-bst-strahl-p::before{content:'';position:absolute;left:-6px;top:3px;width:10px;height:10px;border-radius:50%;background:var(--sub);box-shadow:0 0 0 2px var(--surface)}
+  .wdl-bst-strahl-p.art-ok::before{background:var(--good)} .wdl-bst-strahl-p.art-rot::before{background:var(--danger)}
+  .wdl-bst-strahl-p.art-lauf::before{background:var(--violet)} .wdl-bst-strahl-p.art-pending::before{background:var(--surface);border:2px solid var(--warn);box-sizing:border-box}
+  .wdl-bst-strahl-p .z{font-size:11px;color:var(--sub);font-variant-numeric:tabular-nums}
+  .wdl-bst-strahl-p .w b{font-weight:600;color:var(--ink)} .wdl-bst-strahl-p .w small{font-size:11.5px;color:var(--sub);margin-left:6px}
+  .wdl-bst-strahl-p .t{font-size:12px;color:var(--ink-2);white-space:pre-line;overflow-wrap:anywhere;margin-top:2px;max-width:900px}
   #dashboard-view .wdl-z-notiz{grid-area:notiz;min-width:0;font-size:11.5px}
   #dashboard-view .wdl-z > .wdl-z-notiz{white-space:normal;overflow:visible}   /* schlägt „.wdl-z > span → nowrap" (1,1,1): lange Notiz bricht um */
-  #dashboard-view .wdl-bst-notiz{display:block;width:100%;background:none;border:0;padding:0;font:inherit;font-size:11.5px;line-height:1.3;color:var(--ink-2);text-align:left;cursor:text;overflow-wrap:anywhere}
-  #dashboard-view .wdl-bst-notiz.ist-leer{color:var(--sub);cursor:pointer}
-  #dashboard-view .wdl-bst-notiz.ist-leer:hover{color:var(--violet)}
-  #dashboard-view .wdl-bst-notiz.ist-lesen{cursor:default}
-  #dashboard-view .wdl-bst-notiz-feld{width:100%;box-sizing:border-box;font:inherit;font-size:11.5px;padding:2px 6px;border:1px solid var(--violet);border-radius:6px;background:var(--surface);color:var(--ink);outline:none}
+  .wdl-bst-notiz{display:block;width:100%;background:none;border:0;padding:0;font:inherit;font-size:11.5px;line-height:1.3;color:var(--ink-2);text-align:left;cursor:text;overflow-wrap:anywhere}
+  .wdl-bst-notiz.ist-leer{color:var(--sub);cursor:pointer}
+  .wdl-bst-notiz.ist-leer:hover{color:var(--violet)}
+  .wdl-bst-notiz.ist-lesen{cursor:default}
+  .wdl-bst-notiz-feld{width:100%;box-sizing:border-box;font:inherit;font-size:11.5px;padding:2px 6px;border:1px solid var(--violet);border-radius:6px;background:var(--surface);color:var(--ink);outline:none}
   #dashboard-view .wdl-z-datum{grid-area:datum;text-align:right;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums;font-size:12px}
   #dashboard-view .wdl-z-datum b{font-weight:600;color:var(--ink-2)}   /* „heute 17:06" fett — der ist heute reingelaufen */
   #dashboard-view .wdl-z-kopf .wdl-z-datum{color:inherit;font-size:inherit}
   #dashboard-view .wdl-tab-sek-tage .wdl-z-kopf .wdl-z-datum{overflow:visible;text-overflow:clip}   /* „Heute getradet" (22.10.2026) ist breiter als 88 px — ragt nach links in die freie Tage-Spalte */
   #dashboard-view .wdl-z-rvh .el-knopf{flex:none;min-height:0;height:auto;padding:3px 10px;font-size:11px;font-weight:500;line-height:1.5;border-radius:6px}   /* Knopfmaße fest wie .wdl-z-akt (Handy-.btn hat min-height 39–46 px) */
-  #dashboard-view .wdl-bst-mini{display:block;font-size:10.5px;font-weight:400;color:var(--sub);margin-top:2px}
+  .wdl-bst-mini{display:block;font-size:10.5px;font-weight:400;color:var(--sub);margin-top:2px}
   #dashboard-view .wdl-z-akt .acc-ziel-chip{font-size:11px;padding:1px 7px;vertical-align:middle}
   #dashboard-view .wdl-z-akt > span:has(> .acc-ziel-chip){white-space:normal;overflow:visible;line-height:1.9}
   #dashboard-view .type-badge.acc-ziel-chip{background:#ECFDF5;border-color:#A7F3D0;color:#047857}
@@ -6944,9 +6962,10 @@
     #dashboard-view .wdl-tab-bst.wdl-tab-sek-wt .wdl-z{grid-template-areas:"wer wer wer wer" "datum datum pl pl" "ri ri mi mi"}   /* BS1: „Waiting for Payout“ ganz, Phase-Chip ganz */
     #dashboard-view .wdl-z-datum{text-align:left;padding-left:14px}
     #dashboard-view .wdl-tab-bst .wdl-z-kopf .wdl-z-datum{display:none}
-    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z{grid-template-columns:84px minmax(0,1fr) minmax(0,1fr) 88px;column-gap:4px;grid-template-areas:"wer wer wer pl" "datum datum datum datum" "ri mi mi zeit" "notiz notiz notiz notiz"}
-    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z.wdl-z-sw-da{grid-template-areas:"wer wer wer pl" "datum datum datum datum" "ri mi mi zeit" "notiz notiz notiz notiz" "sw sw sw sw"}
-    #dashboard-view .wdl-tab-bst .wdl-z-kopf .wdl-z-notiz{display:none}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z{grid-template-columns:84px minmax(0,1fr) minmax(0,1fr) 88px;column-gap:4px;grid-template-areas:"wer wer wer pl" "datum datum datum datum" "ri mi mi zeit" "atlas atlas atlas atlas" "notiz notiz notiz notiz"}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z.wdl-z-sw-da{grid-template-areas:"wer wer wer pl" "datum datum datum datum" "ri mi mi zeit" "atlas atlas atlas atlas" "notiz notiz notiz notiz" "sw sw sw sw"}
+    #dashboard-view .wdl-tab-bst .wdl-z-kopf .wdl-z-notiz, #dashboard-view .wdl-tab-bst .wdl-z-kopf .wdl-z-atlas{display:none}
+    #dashboard-view .wdl-z-atlas{padding-left:14px} #dashboard-view .wdl-bst-strahl{padding-left:22px}
     #dashboard-view .wdl-z-notiz{padding-left:14px}
     #dashboard-view .wdl-z-lauf .wdl-z-pl{font-size:14px}
     #dashboard-view .wdl-z > .wdl-sp{gap:6px;padding:0 4px}
@@ -9732,6 +9751,20 @@
   .kia-au-x:hover{background:var(--surface-tint);color:var(--danger-ink)}
   .kia-hinweis{grid-column:1/-1;font-size:11.5px;color:var(--sub-2);margin-top:-6px}
   /* 2 · PC-Kacheln */
+  /* TO-DOS JE ID (Finn 03.12.2026: „Jede ID soll unter sich so Atlas haben, wo alle Atlas-To-dos aufgelistet sind … mit dem aktuellen Stand") —
+     je ID eine Kachel, je Konto eine Zeile mit Stand-Chip; Klick klappt denselben Zeitstrahl auf wie im Radar (.wdl-bst-strahl). */
+  .kia-ids{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;align-items:start}
+  .kia-id{border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--shadow-card);min-width:0;overflow:hidden}
+  .kia-id-kopf{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border)}
+  .kia-id-kopf .av{flex:0 0 30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:650;color:#fff;background:var(--violet)}
+  .kia-id-kopf .n{font-weight:650;font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kia-id-kopf .s{margin-left:auto;font-size:11.5px;color:var(--sub);white-space:nowrap}
+  .kia-id-z{display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;border:0;border-top:1px solid var(--border);background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+  .kia-id-z:first-of-type{border-top:0} .kia-id-z:hover{background:var(--surface-tint)}
+  .kia-id-z .k{min-width:0;flex:1 1 auto} .kia-id-z .k b{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kia-id-z .k small{font-size:11.5px;color:var(--sub)}
+  .kia-id-z .wdl-bst-atlas{flex:0 1 auto;pointer-events:none}
+  .kia-id .wdl-bst-strahl{padding:6px 14px 14px 20px;background:var(--surface-tint)}
   .kia-pcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
   .kia-pc{border:1px solid var(--border);border-radius:var(--r-md);padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--surface);box-shadow:var(--shadow-card);min-width:0}
   .kia-pc.aus{opacity:.6}
@@ -9798,7 +9831,7 @@
   .kia-strahl-p{position:relative;flex:0 0 auto;min-width:118px;padding:14px 14px 0 0;border:0;background:none;text-align:left;font:inherit;color:inherit;cursor:pointer}
   .kia-strahl-p::before{content:'';position:absolute;left:0;right:0;top:5px;height:2px;background:var(--border)}
   .kia-strahl-p::after{content:'';position:absolute;left:0;top:1px;width:10px;height:10px;border-radius:50%;background:var(--sub);box-shadow:0 0 0 2px var(--surface)}
-  .kia-strahl-p.ok::after{background:var(--success)} .kia-strahl-p.rot::after{background:var(--danger)} .kia-strahl-p.lauf::after{background:var(--violet)}
+  .kia-strahl-p.ok::after{background:var(--good)} .kia-strahl-p.rot::after{background:var(--danger)} .kia-strahl-p.lauf::after{background:var(--violet)}
   .kia-strahl-p.hier .w{font-weight:600} .kia-strahl-p.ende{cursor:default}
   .kia-strahl-p .z{font-size:11px;color:var(--sub)} .kia-strahl-p .w{font-size:12.5px;line-height:1.3} .kia-strahl-p .s{font-size:11px;color:var(--sub)}
   .kia-bild{position:relative;flex:0 0 150px;border-radius:8px;overflow:hidden;border:1px solid var(--border);cursor:zoom-in;background:var(--surface-tint);padding:0;scroll-snap-align:start}
@@ -15106,6 +15139,8 @@
           </div>
           <!-- 1 · Zustand: Schalter + PCs + Kosten + braucht dich -->
           <section class="kia-panel kia-abschnitt kia-zustand" id="kia-zustand"></section>
+          <!-- 1b · To-dos je ID (03.12.2026): je ID eine Kachel mit allen Atlas-Aufgaben und ihrem Stand, Daten aus /admin/handarbeit (atlas) -->
+          <section class="kia-abschnitt" id="kia-ids-abschnitt" hidden><div class="kia-ptitel">To-dos je ID</div><div class="kia-ids" id="kia-ids"></div></section>
           <!-- 2 · Je PC eine Kachel mit Live-Zustand -->
           <section class="kia-abschnitt"><div class="kia-pcs" id="kia-pcs"></div></section>
           <!-- 3 · Neuer Auftrag: ein Feld mit PC-Auswahl (eigene Verdrahtung kiaNeu*) -->
@@ -45901,6 +45936,24 @@
     if(!r) return true   // Antwort ohne Recht (letzter guter Stand): der Server prüft beim Speichern
     return Array.isArray(r.nur) ? r.nur.includes(u) : !(r.aus || []).includes(u)
   }
+  /* ATLAS JE KONTO (Finn 03.12.2026, Radar → Bestanden → Review; Anlass: FTMO-Futures-Agreement bei Chris …943996 gezeichnet, „weiterhin aktiv, nur jetzt auf
+   * Pending … bis die Bestätigungs-E-Mail kommt"): Stand aus /admin/handarbeit (atlas: {konto_id: {jetzt, art, punkte}}), reine Anzeige. Klick auf den Chip
+   * klappt den Zeitstrahl unter der Zeile auf (was, wann, mit welchem Ergebnis, worauf gewartet wird). Welche Konten offen sind, steht nur hier im Speicher. */
+  const _bstAtlasOffen = new Set()
+  function bstAtlasVon(kid){ return ((((typeof _hand !== 'undefined' && _hand.d) || {}).atlas) || {})[String(kid)] || null }
+  function bstAtlasZelle(kid){
+    if(!kid) return ''
+    const a = bstAtlasVon(kid)
+    if(!a) return '<span class="wdl-z-atlas"></span>'
+    return `<span class="wdl-z-atlas"><button type="button" class="wdl-bst-atlas art-${escapeHtml(a.art || 'aus')}${_bstAtlasOffen.has(String(kid)) ? ' ist-offen' : ''}" data-wdl-bst-atlas="${escapeHtml(String(kid))}" title="Atlas: ${escapeHtml(a.jetzt || '')} — Klick zeigt den Zeitstrahl">${escapeHtml(a.jetzt || 'Atlas')}</button></span>`
+  }
+  function bstAtlasStrahl(kid){
+    const a = bstAtlasVon(kid)
+    if(!kid || !a || !_bstAtlasOffen.has(String(kid))) return ''
+    const zeit = at => { const d = at ? new Date(at) : null; return d && !isNaN(d) ? d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }) + ' Dubai' : 'jetzt' }
+    return `<div class="wdl-bst-strahl"><div class="wdl-bst-strahl-kopf">Atlas · Zeitstrahl</div>${(a.punkte || []).map(p =>
+      `<div class="wdl-bst-strahl-p art-${escapeHtml(p.art || 'aus')}"><div class="z">${escapeHtml(zeit(p.at))}</div><div class="w"><b>${escapeHtml(p.titel || '')}</b><small>${escapeHtml(p.status || '')}</small></div>${p.text ? `<div class="t">${escapeHtml(p.text)}</div>` : ''}</div>`).join('')}</div>`
+  }
   function bstNotizZelle(kid, uid){
     if(!kid) return ''
     if(_bstNotizEdit && _bstNotizEdit.kid === String(kid)) return `<span class="wdl-z-notiz"><input type="text" class="wdl-bst-notiz-feld" data-wdl-bst-notiz-feld="${escapeHtml(String(kid))}" maxlength="${BST_NOTIZ_MAX}" value="${escapeHtml(_bstNotizEdit.text)}" placeholder="Notiz" aria-label="Notiz zum Konto"></span>`
@@ -47420,8 +47473,8 @@
             + (fehlt ? bstHeuteZelle(x.uid, x.kid, x.e4) : bstDatumZelle(x.seit, bstLetzterTrade(x.uid, x.kid, x.e4), x.firma))   // Tage sammeln: „Heute getradet" statt Bestanden (22.10.2026)
             + `<span class="wdl-z-pl ${fehlt ? 'wdl-bst-warte' : 'wdl-bst-ok'}" title="${escapeHtml(statusTip)}">${x.eigen ? zielStationChipHtml(x.a).replace(/>Tage sammeln \d+\/\d+</, '>Tage sammeln<') : fehlt ? `<span class="type-badge acc-ziel-chip acc-tage-chip" title="Mindesttage: ${Math.min(mt.count, mt.target)} von ${mt.target}">Tage sammeln</span>` : `<span class="type-badge acc-ziel-chip">Review</span>`}${mini ? `<small class="wdl-bst-mini">${escapeHtml(mini.status === 'open' ? 'Mini läuft' : 'Mini ' + miniUhr)}</small>` : ''}</span>`
             + `<span class="wdl-z-zeit">${knopf}</span>`
-            + (fehlt ? '' : bstNotizZelle(x.kid, x.uid))
-            + '</div>' }
+            + (fehlt ? '' : bstAtlasZelle(x.kid) + bstNotizZelle(x.kid, x.uid))
+            + '</div>' + (fehlt ? '' : bstAtlasStrahl(x.kid)) }
         })
     }
     /* WAITING FOR PAYOUT (BS1, Finn 19.11.2026 ~02:30 Dubai, Radar → Bestanden: „da müssen auch die hin, die On Demand sind“ — Marc FundedNext …7821
@@ -47467,7 +47520,7 @@
     // die komplett Ready"): Ziel erreicht, Mindesttage fehlen → „Tage farmen" (amber, der Auto-Planer legt je Handelstag einen Mini);
     // Ziel + Tage voll → „Bestanden · Phase umstellen" mit dem Nachfolger-Knopf. Dieselben Zeilen (bstZeilen), nur getrennt nach fehlt.
     const bstTab = (zz, titel, tip, klasse, datumKopf) => !zz.length ? '' : `<div class="wdl-tab wdl-tab-konto wdl-tab-bst ${klasse}"><div class="wdl-z wdl-z-kopf"><span class="wdl-z-wer" title="${tip}">${titel} · ${zz.length}</span><span class="wdl-z-ri">Phase</span>`
-        + ['Balance → Ziel', 'Tage', datumKopf || 'Bestanden', 'Status', ''].map((x, i) => `<span class="wdl-z-${['mi', 'konto', 'datum', 'pl', 'zeit'][i]}">${x}</span>`).join('') + (klasse === 'wdl-tab-sek-review' ? '<span class="wdl-z-notiz">Notiz</span>' : '') + `</div>${zz.map(z => z.html).join('')}</div>`
+        + ['Balance → Ziel', 'Tage', datumKopf || 'Bestanden', 'Status', ''].map((x, i) => `<span class="wdl-z-${['mi', 'konto', 'datum', 'pl', 'zeit'][i]}">${x}</span>`).join('') + (klasse === 'wdl-tab-sek-review' ? '<span class="wdl-z-atlas" title="Was macht Atlas bei diesem Konto gerade? Klick auf den Stand zeigt den Zeitstrahl">Atlas</span><span class="wdl-z-notiz">Notiz</span>' : '') + `</div>${zz.map(z => z.html).join('')}</div>`
     // EINE GRUPPE „BESTANDEN" (.1509, Finn 13.10.2026 18:42 Dubai, Radar in Moritz' Login: „es gibt ‚Bestanden · Phase umstellen' und
     // darüber nochmal eine Gruppe für bestandene Trades — beide in eine Gruppe, nicht zwei, die genau das Gleiche sind"): die
     // Untergruppe „Bestanden" in Überprüfen ist weg. Hier stehen jetzt beide Schritte untereinander: oben die bestandenen Trades zum
@@ -47566,7 +47619,7 @@
       const tsVon = t => bstZeitVon((kontoVon(t) || {}).zielErreichtAt, t).ts
       const zeileDatum = t => zeile(t, '').replace(/<\/div>$/, bstDatumZelle((kontoVon(t) || {}).zielErreichtAt, t, (t.konto || {}).firma) + '</div>')
       const nachZiel = arr => [...arr].map(t => ({ t, ts: tsVon(t) })).sort(bstTsSort).map(x => x.t)
-      const zz = bstZeilen(), rev = (revTr || []).map(t => ({ fehlt: false, ts: tsVon(t), html: zeileDatum(t).replace(/<\/div>$/, () => bstNotizZelle(String(t.konto_id || ''), wdlUid(t)) + '</div>') }))
+      const zz = bstZeilen(), rev = (revTr || []).map(t => ({ fehlt: false, ts: tsVon(t), html: zeileDatum(t).replace(/<\/div>$/, () => bstAtlasZelle(String(t.konto_id || '')) + bstNotizZelle(String(t.konto_id || ''), wdlUid(t)) + '</div>') + bstAtlasStrahl(String(t.konto_id || '')) }))
       let rvh = []; try{ rvh = rvhZeilen(alleTr) }catch(e){ console.warn('[radar] Rest von Hand', (e && e.message) || e); rvh = [] }
       const kaesten = gruppe('Trade abhaken', nachZiel(bestTr || []), ['Ergebnis', 'Konto · Boden → Ziel', 'Bestanden', 'P&amp;L', 'Zu'], 'wdl-tab-konto wdl-tab-bst wdl-tab-sek-bestanden', null, bestAlle || [], null, zeileDatum)
         + bstTab(rvh, 'Rest von Hand', 'Noch nicht bestanden — es fehlen ein paar Dollar bis zum Ziel. „→ Planer": der Bot holt den Rest; „Abhaken": den Rest von Hand holen, als manuell nachtragen und den Nachfolger anlegen', 'wdl-tab-sek-rvh')
@@ -47688,6 +47741,10 @@
   document.getElementById('wdl-liste')?.addEventListener('click', ev => {
     // Notiz je Konto in Review (30.10.2026): Klick öffnet das Feld in der Zeile; Klick ins Feld bleibt dort
     if(ev.target.closest('[data-wdl-bst-notiz-feld]')) return
+    // Atlas je Konto (03.12.2026): Klick auf den Stand klappt den Zeitstrahl auf/zu; Klicks IM Zeitstrahl öffnen nichts anderes
+    const ba = ev.target.closest('[data-wdl-bst-atlas]')
+    if(ba){ const kid = ba.getAttribute('data-wdl-bst-atlas'); _bstAtlasOffen.has(kid) ? _bstAtlasOffen.delete(kid) : _bstAtlasOffen.add(kid); wdlRender(); return }
+    if(ev.target.closest('.wdl-bst-strahl')) return
     const bn = ev.target.closest('[data-wdl-bst-notiz]')
     if(bn){ const kid = bn.getAttribute('data-wdl-bst-notiz'); _bstNotizEdit = { kid, uid: bn.getAttribute('data-wdl-bst-notiz-uid') || '', text: bstNotizText(kid) }; wdlRender(); return }
     // REST VON HAND (20.10.2026): „→ Planer", „Abhaken" (derselbe Dialog wie die Erledigt-Zeilen, eigene/fremde Konten) und „Balance lesen"
@@ -92238,7 +92295,29 @@
       try{ if(schreibbar() && typeof _pcNamen !== 'undefined') for(const id of _pcNamen.daten.keys()) ids.add(id) }catch(_){}
       return [...ids].map(id => ({ pc_id: id, name: pcAnzeige(id) })).sort((a, b) => String(a.name).localeCompare(String(b.name)))
     }
+    /* TO-DOS JE ID (Finn 03.12.2026): alle Konten, an denen Atlas etwas tut oder getan hat, je ID gebündelt — braucht dich zuerst, dann läuft, Pending, erledigt.
+     * Gleiche Daten wie die Atlas-Spalte im Radar (_hand.d.atlas), reine Anzeige; eigene Verdrahtung (#kia-ids), welche Zeile offen ist, steht nur im Speicher. */
+    const _kiaIdOffen = new Set()
+    function zeichneIds(){
+      const ab = el('kia-ids-abschnitt'), ziel = el('kia-ids'); if(!ab || !ziel) return
+      const d = (typeof _hand !== 'undefined' && _hand.d) || null
+      if(!d){ try{ if(typeof handLaden === 'function'){ handLaden(); setTimeout(() => { try{ zeichneIds() }catch(_){} }, 4000) } }catch(_){} return }
+      const rang = { rot: 0, lauf: 1, pending: 2, ok: 3, aus: 4 }, je = new Map()
+      for(const [kid, a] of Object.entries(d.atlas || {})){ const u = a.uid || '?'; if(!je.has(u)) je.set(u, { wer: a.wer || 'ohne Namen', z: [] }); je.get(u).z.push(Object.assign({ kid }, a)) }
+      ab.hidden = !je.size
+      const zeit = at => { const t = at ? new Date(at) : null; return t && !isNaN(t) ? t.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }) + ' Dubai' : 'jetzt' }
+      const offenTxt = z => { const n = z.filter(x => (rang[x.art] ?? 4) < 3).length; return n ? (n === 1 ? '1 offen' : n + ' offen') : 'alles erledigt' }
+      ziel.innerHTML = [...je.values()].sort((x, y) => String(x.wer).localeCompare(String(y.wer))).map(g => {
+        g.z.sort((x, y) => (rang[x.art] ?? 4) - (rang[y.art] ?? 4))
+        return `<div class="kia-id"><div class="kia-id-kopf"><span class="av">${kiaEsc(String(g.wer).trim().slice(0, 1).toUpperCase())}</span><span class="n">${kiaEsc(g.wer)}</span><span class="s">${kiaEsc(offenTxt(g.z))}</span></div>`
+          + g.z.map(x => { const letzter = (x.punkte || []).filter(p => p.at).slice(-1)[0], auf = _kiaIdOffen.has(x.kid)
+            return `<button type="button" class="kia-id-z" data-kia-id-z="${kiaEsc(x.kid)}" aria-expanded="${auf}"><span class="k"><b>${kiaEsc([x.firma, x.konto].filter(Boolean).join(' · ') || 'Konto')}</b><small>${letzter ? 'zuletzt ' + kiaEsc(zeit(letzter.at)) : ''}</small></span><span class="wdl-bst-atlas art-${kiaEsc(x.art || 'aus')}${auf ? ' ist-offen' : ''}">${kiaEsc(x.jetzt || '')}</span></button>`
+              + (auf ? `<div class="wdl-bst-strahl">${(x.punkte || []).map(p => `<div class="wdl-bst-strahl-p art-${kiaEsc(p.art || 'aus')}"><div class="z">${kiaEsc(zeit(p.at))}</div><div class="w"><b>${kiaEsc(p.titel || '')}</b><small>${kiaEsc(p.status || '')}</small></div>${p.text ? `<div class="t">${kiaEsc(p.text)}</div>` : ''}</div>`).join('')}</div>` : '') }).join('') + '</div>' }).join('')
+    }
+    el('kia-ids')?.addEventListener('click', ev => { const b = ev.target.closest('[data-kia-id-z]'); if(!b) return
+      const kid = b.getAttribute('data-kia-id-z'); _kiaIdOffen.has(kid) ? _kiaIdOffen.delete(kid) : _kiaIdOffen.add(kid); zeichneIds() })
     function zeichneZustand(){
+      try{ zeichneIds() }catch(_){}
       const e = einst(), ko = (k.wissen && k.wissen.kosten_heute) || {}, darf = schreibbar()
       const auf = new Set(e.pcs || []), au = (k.liste && k.liste.auftraege) || []
       const braucht = au.filter(a => a.status === 'braucht_finn'), laeuft = au.filter(a => a.status === 'laeuft').length

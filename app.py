@@ -19457,6 +19457,63 @@ def hand_review_notizen(zeilen, ein, ausgeblendet):
     return out
 
 
+# ── ATLAS JE KONTO IM RADAR (Finn 03.12.2026, nach dem ersten FTMO-Futures-Agreement bei Chris …943996: „Ich möchte hier so eine Spalte haben in
+# ‚Unter Radar': Was macht Atlas gerade? Wenn ich darauf drücke, sehe ich so einen Zeitstrahl: Was wurde bisher schon gemacht … Nicht nur ein dummer
+# Satz" und „Diese Aufgabe von Atlas ist weiterhin aktiv, nur jetzt auf Pending … bis die Bestätigungs-E-Mail kommt, und dann kommt der zweite Schritt").
+# Quelle: ki_auftraege mit account_id (letzte 60 Tage) + ki_firma_ablauf.freigabe. Reine Anzeige — plant nichts, startet nichts.
+ATLAS_AUFGABE_NAME = {"ftmo_futures_agreement": "Agreement zeichnen", "funded_aktivieren": "Funded aktivieren", "nachfolger_lesen": "Neue Kontonummer lesen",
+                      "login_stand": "Anmeldung prüfen", "login_google": "Anmelden"}
+ATLAS_STATUS_NAME = {"fertig": "erledigt", "laeuft": "läuft gerade", "wartet": "eingeplant", "offen": "eingeplant", "braucht_finn": "braucht dich",
+                     "abgebrochen": "abgebrochen", "fehler": "Fehler"}
+ATLAS_ZEICHNEN = ("ftmo_futures_agreement", "funded_aktivieren")   # Aufgaben, nach denen die Firma erst prüft/freigibt
+
+
+def _atlas_konten_lesen():
+    """ki_auftraege mit Konto (60 Tage) + Freigabe-Art je Firma. Ein Lesefehler kostet nur die Atlas-Spalte, nie den Radar."""
+    try:
+        from datetime import timedelta
+        seit = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
+        z = _sb_all("ki_auftraege", {"select": "id,account_id,user_id,status,kontext,erstellt_at,updated_at,bericht:ergebnis->>bericht",
+                                     "account_id": "not.is.null", "erstellt_at": f"gte.{seit}", "order": "erstellt_at.asc"}) or []
+        ab = {str(r.get("firma") or ""): str(r.get("freigabe") or "") for r in (sb_select("ki_firma_ablauf", {"select": "firma,freigabe"}) or [])}
+        return z, ab
+    except Exception as e:
+        print(f"[handarbeit] ⚠️ Atlas: {type(e).__name__}", flush=True)
+        return [], {}
+
+
+def hand_atlas(zeilen, ablauf, ein, ausgeblendet, namen=None):
+    """REIN RECHNEND (testbar): {konto_id: {jetzt, art, punkte: [{at, titel, status, art, text}]}} — Sichtbarkeit wie hand_review_notizen (Besitzer der ID).
+    art: lauf (Atlas arbeitet/eingeplant) · rot (braucht dich/Fehler) · pending (gezeichnet, Firma prüft, wartet auf E-Mail bzw. neue Nummer) · ok · aus.
+    Der letzte Auftrag bestimmt „jetzt"; ist ein Zeichnen-Auftrag fertig, hängt ein offener Punkt „Wartet auf …" an (die Aufgabe bleibt aktiv, Finn)."""
+    aus, out = set(ausgeblendet or ()), {}
+    for a in zeilen or ():
+        uid, kid = str(a.get("user_id") or ""), str(a.get("account_id") or "")
+        if not kid or not (uid in ein if ein is not None else uid not in aus):
+            continue
+        k = a.get("kontext") if isinstance(a.get("kontext"), dict) else {}
+        aufg, st = str(k.get("aufgabe") or ""), str(a.get("status") or "")
+        e = out.setdefault(kid, {"jetzt": "", "art": "aus", "punkte": []})
+        # für den Bereich „To-dos je ID" im Atlas-Reiter (Finn 03.12.2026): wem das Konto gehört und wie es heißt
+        e["uid"], e["wer"] = uid, str((namen or {}).get(uid) or "")
+        e["firma"], e["konto"] = str(k.get("firma") or e.get("firma") or ""), str(k.get("konto") or e.get("konto") or "")
+        art = "lauf" if st in ("laeuft", "wartet", "offen") else "rot" if st in ("braucht_finn", "fehler") else "ok" if st == "fertig" else "aus"
+        titel = ATLAS_AUFGABE_NAME.get(aufg) or (aufg.replace("_", " ") if aufg else "Auftrag")
+        e["punkte"].append({"at": a.get("updated_at") or a.get("erstellt_at"), "titel": titel, "status": ATLAS_STATUS_NAME.get(st, st), "art": art,
+                            "text": str(a.get("bericht") or "")[:600], "id": str(a.get("id") or "")})
+        e["jetzt"], e["art"] = f"{titel} · {ATLAS_STATUS_NAME.get(st, st)}", art
+        e["_letzter"] = (aufg, st, str(k.get("firma") or ""))
+    for e in out.values():
+        aufg, st, firma = e.pop("_letzter", ("", "", ""))
+        if st == "fertig" and aufg in ATLAS_ZEICHNEN:
+            mail = (ablauf or {}).get(firma) == "mail"
+            w = f"Wartet auf die Freigabe-E-Mail von {firma}" if mail else "Wartet auf die neue Kontonummer"
+            e["punkte"].append({"at": None, "titel": w, "status": "Pending", "art": "pending",
+                                "text": "Danach folgt der zweite Schritt: das neue Konto in Prophos anlegen." if mail else "", "id": ""})
+            e["jetzt"], e["art"] = "Pending · " + ("wartet auf E-Mail" if mail else "wartet auf Nummer"), "pending"
+    return out
+
+
 def review_notiz_recht(ein, gruppen_ids):
     """REIN RECHNEND (testbar): wessen Notiz darf dieser Login schreiben? {"nur": [...]} eingeschränkt (Verwalter = Gruppe, Mitglied = er), sonst {"aus": [...]} (alle außer Gruppen mit Verwalter)."""
     return {"nur": sorted(str(x) for x in ein)} if ein is not None else {"aus": sorted(str(x) for x in gruppen_ids or ())}
@@ -19718,7 +19775,8 @@ def admin_handarbeit():
             radar_wait = None
         antwort = {"ok": True, "at": datetime.now(timezone.utc).isoformat(), "n": sum(len(v) for v in gr.values()), "gruppen": gr,
                    "planer_gelesen": gelesen, "radar_bestanden": radar_best, "radar_waiting": radar_wait,
-                   "review_notizen": hand_review_notizen(_review_notizen_lesen(), ein, ausgeblendet)}
+                   "review_notizen": hand_review_notizen(_review_notizen_lesen(), ein, ausgeblendet),
+                   "atlas": hand_atlas(*_atlas_konten_lesen(), ein, ausgeblendet, namen)}   # Atlas je Konto (03.12.2026)
     except Exception as e:
         print(f"[handarbeit] ⚠️ {type(e).__name__}: {e}", flush=True)
         alt = stand_alt_holen(("handarbeit", schluessel), e)    # Supabase kurz weg (09.10.2026) → letzter guter Stand dieser Sicht
