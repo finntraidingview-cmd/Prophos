@@ -25023,7 +25023,12 @@ def admin_ki_wissen():
         frei = sb_select("ki_wissen", {"select": sel, "status": "eq.freigegeben", "order": "firma.asc,aufgabe.asc", "limit": "500"}) or []
     except Exception as e:
         return jsonify({"ok": False, "msg": f"nicht lesbar ({type(e).__name__})"}), 502
-    return jsonify({"ok": True, "vorschlaege": vor, "freigegeben": frei, "kosten_heute": ki_speicher.ki_tagesdeckel()})
+    try:   # Abläufe je Firma (Reiter „Abläufe", Finn 03.12.2026) — reine Anzeige; fehlt etwas, bleibt der Reiter leer
+        abl = sb_select("ki_firma_ablauf", {"select": "firma,ereignis,aktiv,min_minuten,max_minuten,lesezeichen,freigabe,ziel,warte_text,schritte_kurz,mail_hinweis",
+                                            "order": "firma.asc"}) or []
+    except Exception:
+        abl = []
+    return jsonify({"ok": True, "vorschlaege": vor, "freigegeben": frei, "kosten_heute": ki_speicher.ki_tagesdeckel(), "ablaeufe": abl})
 
 
 def admin_ki_wissen_entscheiden(wid, was):

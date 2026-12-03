@@ -9765,6 +9765,37 @@
   .kia-id-z .k small{font-size:11.5px;color:var(--sub)}
   .kia-id-z .wdl-bst-atlas{flex:0 1 auto;pointer-events:none}
   .kia-id .wdl-bst-strahl{padding:6px 14px 14px 20px;background:var(--surface-tint)}
+  /* ABLÄUFE JE FIRMA (Finn 03.12.2026: „unter Atlas jede Firma haben, mit richtig schönen Zeitstrahlen: was das Ziel ist, wie der Ablauf ist … wo ich
+     auch sehe, so und so lange warten") — eigener Teil des Atlas-Reiters (Umschalter Betrieb | Abläufe), je Firma eine Karte mit einem Zeitstrahl aus
+     Stationen und Wartezeiten dazwischen. Reine Anzeige aus ki_firma_ablauf. */
+  #adm-pane-ki.zeigt-ablauf > :not(.kia-kopf):not(#kia-ablauf){display:none}
+  #adm-pane-ki:not(.zeigt-ablauf) > #kia-ablauf{display:none}
+  .kia-ab{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow-card);padding:20px 22px;margin-bottom:16px;min-width:0}
+  .kia-ab-kopf{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .kia-ab-kopf h3{margin:0;font-size:17px;font-weight:650}
+  .kia-ab-marke{font-size:11.5px;padding:2px 9px;border-radius:999px;border:1px solid var(--border);color:var(--sub)}
+  .kia-ab-marke.an{color:var(--good);border-color:var(--good)} .kia-ab-marke.entwurf{color:var(--warn-ink);border-color:var(--warn);background:var(--warn-bg)}
+  .kia-ab-ziel{margin:8px 0 18px;font-size:13.5px;color:var(--ink-2);max-width:860px} .kia-ab-ziel b{color:var(--ink);font-weight:600}
+  .kia-ab-strahl{display:flex;align-items:stretch;overflow-x:auto;padding-bottom:6px}
+  .kia-ab-s{position:relative;flex:1 1 0;min-width:150px;padding:22px 14px 0 0}
+  .kia-ab-s::before{content:'';position:absolute;left:0;right:0;top:7px;height:2px;background:var(--border)}
+  .kia-ab-s:last-child::before{right:auto;width:14px}
+  .kia-ab-s::after{content:'';position:absolute;left:0;top:1px;width:14px;height:14px;border-radius:50%;background:var(--sub);box-shadow:0 0 0 3px var(--surface)}
+  .kia-ab-s.atlas::after{background:var(--violet)} .kia-ab-s.ende::after{background:var(--good)}
+  .kia-ab-s.firma::after{background:var(--surface);border:2px solid var(--warn);box-sizing:border-box}
+  .kia-ab-s .nr{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
+  .kia-ab-s .t{font-size:14px;font-weight:600;margin:2px 0 3px;line-height:1.25}
+  .kia-ab-s .u{font-size:12.5px;color:var(--ink-2);line-height:1.4}
+  .kia-ab-s ol{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--ink-2);line-height:1.5}
+  .kia-ab-w{position:relative;flex:0 0 auto;min-width:0;padding:0 8px;display:flex;align-items:flex-start;justify-content:center}
+  .kia-ab-w::before{content:'';position:absolute;left:0;right:0;top:7px;border-top:2px dashed var(--border)}
+  .kia-ab-w span{position:relative;margin-top:-4px;padding:3px 10px;border-radius:999px;background:var(--warn-bg);color:var(--warn-ink);border:1px solid var(--warn);font-size:11.5px;font-weight:600;max-width:150px;white-space:normal;text-align:center;line-height:1.3}
+  .kia-ab-leer{color:var(--sub);font-size:13px;padding:20px 0}
+  @media (max-width:760px){
+    .kia-ab-strahl{flex-direction:column;overflow:visible}
+    .kia-ab-s{padding:0 0 16px 26px;min-width:0} .kia-ab-s::before{left:6px;right:auto;top:0;bottom:0;width:2px;height:auto} .kia-ab-s:last-child::before{width:2px;height:14px;bottom:auto}
+    .kia-ab-w{justify-content:flex-start;padding:0 0 16px 26px} .kia-ab-w::before{left:6px;right:auto;top:0;bottom:0;border-top:0;border-left:2px dashed var(--border)} .kia-ab-w span{margin-top:0}
+  }
   .kia-pcs{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
   .kia-pc{border:1px solid var(--border);border-radius:var(--r-md);padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--surface);box-shadow:var(--shadow-card);min-width:0}
   .kia-pc.aus{opacity:.6}
@@ -15135,8 +15166,12 @@
         <div id="adm-pane-ki" hidden>
           <div class="kia-kopf">
             <h2>Atlas</h2><span class="kia-stand" id="kia-stand">lädt …</span>
+            <!-- Umschalter Betrieb | Abläufe (03.12.2026) — eigene Verdrahtung (#kia-teil) -->
+            <div class="kia-seg" id="kia-teil"><button type="button" class="on" data-kia-teil="betrieb">Betrieb</button><button type="button" data-kia-teil="ablauf">Abläufe</button></div>
             <div class="kia-rechts"><button type="button" class="kia-icon" id="kia-laden" title="Neu laden">↻</button></div>
           </div>
+          <!-- Abläufe je Firma: Ziel + Zeitstrahl (zeichneAblauf) -->
+          <div id="kia-ablauf"></div>
           <!-- 1 · Zustand: Schalter + PCs + Kosten + braucht dich -->
           <section class="kia-panel kia-abschnitt kia-zustand" id="kia-zustand"></section>
           <!-- 1b · To-dos je ID (03.12.2026): je ID eine Kachel mit allen Atlas-Aufgaben und ihrem Stand, Daten aus /admin/handarbeit (atlas) -->
@@ -92316,8 +92351,39 @@
     }
     el('kia-ids')?.addEventListener('click', ev => { const b = ev.target.closest('[data-kia-id-z]'); if(!b) return
       const kid = b.getAttribute('data-kia-id-z'); _kiaIdOffen.has(kid) ? _kiaIdOffen.delete(kid) : _kiaIdOffen.add(kid); zeichneIds() })
+    /* ABLÄUFE JE FIRMA (Finn 03.12.2026): je Zeile aus ki_firma_ablauf (über /admin/ki/wissen → ablaeufe) eine Karte — Ziel oben, darunter der Zeitstrahl:
+     * Auslöser → Wartezeit → Atlas bei der Firma (grobe Schritte) → je nach Firma „Firma prüft, KI ordnet die Mail zu" → Atlas liest das neue Konto →
+     * Nachfolger in Prophos. Die Stationen nach der ersten Atlas-Aktion folgen der Kette im Backend (ki_nachlauf_rechnen): freigabe 'mail' mit
+     * mail_hinweis = KI-Mail-Leser + 1–6 h, sonst sofort Nummer lesen. Reine Anzeige, ändert nichts. */
+    function zeichneAblauf(){
+      const ziel = el('kia-ablauf'); if(!ziel) return
+      const dauer = m => m >= 60 ? (Math.round(m / 6) / 10 + ' h').replace('.', ',') : m + ' min'
+      const st = (art, t, u, liste) => ({ art, t, u, liste }), w = t => ({ w: t })
+      const zeilen = ((k.wissen && k.wissen.ablaeufe) || []).filter(r => (r.ereignis || 'bestanden') === 'bestanden')
+      ziel.innerHTML = zeilen.length ? zeilen.map(r => {
+        const mail = r.freigabe === 'mail', ki = mail && !!r.mail_hinweis, lz = r.lesezeichen ? `Lesezeichen „${r.lesezeichen}“` : 'Lesezeichen der Firma'
+        const p = [st('', 'Konto besteht die Challenge', 'Radar → Bestanden → Review'),
+          w(r.warte_text || `${dauer(+r.min_minuten || 0)} – ${dauer(+r.max_minuten || 0)}, gewürfelt`),
+          st('atlas', 'Atlas bei ' + r.firma, `Plus → ${lz}, falls nötig anmelden. Den genauen Weg findet Atlas selbst.`, Array.isArray(r.schritte_kurz) ? r.schritte_kurz : [])]
+        if(mail) p.push(w('etwa 1 Tag'), st('firma', r.firma + ' prüft', ki ? 'Im Radar: „Pending · wartet auf E-Mail“. Eine KI liest das Postfach der ID und ordnet die Freigabe-Mail dem Konto zu.' : 'Im Radar: wartet auf die E-Mail der Firma.'),
+          w(ki ? '1–6 h nach der Mail, gewürfelt' : 'nach der Mail'), st('atlas', 'Atlas liest das neue Konto', ki ? 'Geht bei der Firma rein, aktiviert falls nötig und meldet die volle neue Kontonummer.' : 'Liest die volle neue Kontonummer ab (bis zu 6 Versuche).'))
+        else p.push(w('1–3 min'), st('atlas', 'Atlas liest die neue Kontonummer', 'Steht sie schon beim Hochstufen da, entfällt dieser Schritt. Sonst bis zu 6 Versuche mit wachsendem Abstand.'))
+        p.push(w('sofort'), st('ende', 'Nachfolger in Prophos', 'Neues Konto angelegt (Name nach Regel, Limits vom Vorgänger), Vorgänger im Archiv verknüpft.'))
+        let nr = 0
+        return `<div class="kia-ab"><div class="kia-ab-kopf"><h3>${kiaEsc(r.firma)}</h3><span class="kia-ab-marke ${r.aktiv ? 'an' : 'entwurf'}">${r.aktiv ? 'läuft automatisch' : 'Entwurf · startet noch nicht von selbst'}</span><span class="kia-ab-marke">Auslöser: bestanden</span></div>
+          <div class="kia-ab-ziel"><b>Ziel:</b> ${kiaEsc(r.ziel || 'Das bestandene Konto ist hochgestuft und steht als Nachfolger in Prophos.')}</div>
+          <div class="kia-ab-strahl">${p.map(x => x.w ? `<div class="kia-ab-w"><span>${kiaEsc(x.w)}</span></div>`
+            : `<div class="kia-ab-s ${x.art}"><div class="nr">Schritt ${++nr}</div><div class="t">${kiaEsc(x.t)}</div><div class="u">${kiaEsc(x.u)}</div>${x.liste && x.liste.length ? `<ol>${x.liste.map(s => `<li>${kiaEsc(s)}</li>`).join('')}</ol>` : ''}</div>`).join('')}</div></div>` }).join('')
+        : '<div class="kia-ab-leer">Noch kein Ablauf hinterlegt.</div>'
+    }
+    el('kia-teil')?.addEventListener('click', ev => { const b = ev.target.closest('[data-kia-teil]'); if(!b) return
+      const ab = b.getAttribute('data-kia-teil') === 'ablauf'
+      el('adm-pane-ki').classList.toggle('zeigt-ablauf', ab)
+      el('kia-teil').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b))
+      if(ab) try{ zeichneAblauf() }catch(_){} })
     function zeichneZustand(){
       try{ zeichneIds() }catch(_){}
+      try{ zeichneAblauf() }catch(_){}
       const e = einst(), ko = (k.wissen && k.wissen.kosten_heute) || {}, darf = schreibbar()
       const auf = new Set(e.pcs || []), au = (k.liste && k.liste.auftraege) || []
       const braucht = au.filter(a => a.status === 'braucht_finn'), laeuft = au.filter(a => a.status === 'laeuft').length
