@@ -650,7 +650,8 @@ def firmen_im_text(text):
                 continue
             f = _firma_kanon("".join(woerter[i:i + n]))
             if f:
-                if f not in aus:
+                # Gegenblick AT2: nur Firmen mit Adress-Eintrag zählen (Fusion Markets = Broker → „Fusion-Hedge bei Tradeify“ bleibt EINE Firma)
+                if f in FIRMEN_ADRESSEN and f not in aus:
                     aus.append(f)
                 i += n
                 break
@@ -672,6 +673,10 @@ def _firmen_des_auftrags(kontext, auftrag_text=""):
     k = kontext or {}
     f = firma_norm(k.get("firma"))
     aus = [f] if f in FIRMEN_ADRESSEN else firmen_im_text(k.get("firma"))   # „Tradeify Live“ → Tradeify (früher startswith)
+    if not aus and f:   # Gegenblick AT2: zusammengeschrieben („TradeifyLive“) wie das alte startswith — längster Firmen-Schlüssel gewinnt
+        ks = _firma_schluessel(f)
+        treffer = sorted((x for x in FIRMEN_ADRESSEN if ks.startswith(_firma_schluessel(x))), key=lambda x: -len(_firma_schluessel(x)))
+        aus = treffer[:1]
     for x in firmen_im_text(auftrag_text):
         if x not in aus:
             aus.append(x)

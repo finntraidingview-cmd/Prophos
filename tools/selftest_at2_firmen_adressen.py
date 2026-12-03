@@ -36,6 +36,9 @@ check(K.auftrag_firma({"firma": "Tradeify"}, "öffne FTMO") == "Tradeify", "kont
 check(K.erlaubte_domains({"firma": "Tradeify Live"}) == {"tradeify.co"}, "„Tradeify Live“ wie früher startswith")
 check(K.erlaubte_domains({"firma": "Tradeify", "erlaubte_domains": ["help.tradeify.co"]}) == {"tradeify.co", "help.tradeify.co"}, "kontext-Domains bleiben")
 check(K.erlaubte_domains({"firma": "Fusion Markets"}) == set() and K.erlaubte_domains({}, "Topstep") == {"topstep.com"}, "Broker ohne Eintrag, Topstep-Portal")
+check(K.erlaubte_domains({"firma": "TradeifyLive"}) == {"tradeify.co"} and K.erlaubte_domains({"firma": "FundedNextFutures2"}) == {"fundednext.com"},
+      "zusammengeschrieben wie altes startswith")
+check(K.auftrag_firma({}, "Prüfe den Fusion-Hedge bei Tradeify") == "Tradeify", "Fusion (Broker) zählt nicht als zweite Firma")
 check(K.erlaubte_domains({}, "mach was am PC") == set() and K.start_adressen({}, None) == [], "ohne Firma → keine")
 # Domains: keine Handels-/Zahl-Domain, Start-Adresse liegt in der eigenen Domain, jede Firma existiert in KI_FIRMEN
 for f, (doms, start) in K.FIRMEN_ADRESSEN.items():
