@@ -51338,6 +51338,35 @@ AP_BAL_AUTO_GRUND = re.compile(r"keine Balance|Balance fehlt|nicht live|Ergebnis
 _ap_bal_auto = {"at": 0.0, "tag": "", "versuche": {}, "gesendet": [], "uebersprungen": [], "fehler": ""}
 
 
+# FRISCHE FUTURES-KONTEN NICHT LESEN (Finn 03.12.2026, To-do von Emin „Wenn ich Accs kaufe, nicht direkt, dass der Bot die alle anschaut"; Finn: „Bei Futures
+# muss er die Balance gar nicht lesen. Wenn ich einen 150k-Account frisch hinzufüge, dann hat er ganz genau 150k … die automatische Balance ist die Größe").
+# Bis dahin schickte Quelle (C) „noch nie gelesen (neues Konto)" für jedes neu angelegte Konto den Puls nach TradingView (Konto wechseln, lesen) — bei einem
+# Sammelkauf sprang der Puls-Chrome durch alle neuen Konten, obwohl der Planer seit SB1 (17.11.2026) ohnehin mit dem Startwert = Kontogröße plant.
+# Jetzt: ein Futures-Konto (Lese-Weg konto_balance = Puls), das einen Startwert hat (ap_startwerte_laden: nie gelesen, nie gehandelt, kein Login-Zwilling,
+# Größe erkennbar), bekommt KEINEN Lese-Auftrag — egal aus welcher Quelle. Sobald es gehandelt wurde, greifen (A)/(B) wie bisher.
+# CFD bleibt bewusst wie bisher: dort braucht der Echo-Hedge (eh_tick) eine echte Lesung als Kontowert, und sie läuft über das MT5-Terminal, nicht den Puls.
+def ap_bal_auto_frisch_filter(kand, accs, startwerte):
+    """REIN RECHNEND (testbar): (kand ohne frische Futures-Konten, {konto_id} der herausgenommenen). kand = {konto_id: grund}, accs = {konto_id: accounts-Zeile},
+    startwerte = {konto_id: Startwert} aus ap_startwerte_laden. Heraus fällt nur: Startwert vorhanden UND Futures-Firma (balance_lese_weg → konto_balance)."""
+    raus = {k for k in (kand or {}) if k in (startwerte or {}) and balance_lese_weg(((accs or {}).get(k) or {}).get("firm"))[0] == "konto_balance"}
+    return {k: g for k, g in (kand or {}).items() if k not in raus}, raus
+
+
+def _ap_bal_auto_ohne_frische(kand, accs, echo_bal, dup_bal, wer=""):
+    """Kandidaten des Balance-Takts ohne frische Futures-Konten (ap_bal_auto_frisch_filter). Jeder Fehler → kand unverändert (liest wie bisher)."""
+    try:
+        fut = [accs[k] for k in kand if k in accs and balance_lese_weg((accs[k] or {}).get("firm"))[0] == "konto_balance"]
+        if not fut:
+            return kand
+        neu, raus = ap_bal_auto_frisch_filter(kand, accs, ap_startwerte_laden(fut, echo_bal, dup_bal))
+        if raus:
+            print(f"[balance-auto{wer}] {len(raus)} frische(s) Futures-Konto/-Konten ohne Lesung — Balance = Kontogröße (Startwert)", flush=True)
+        return neu
+    except Exception as e:
+        print(f"[balance-auto{wer}] ⚠️ Frisch-Filter: {type(e).__name__}: {e} — liest wie bisher", flush=True)
+        return kand
+
+
 def ap_bal_auto_nie_gelesen(konten, schon, echo_bal, dup_bal, archiv=None):
     """REIN RECHNEND (testbar): {konto_id: grund} — Quelle (C) NIE GELESENE KONTEN (15.10.2026, Finn am Screenshot „Braucht dich 10",
     Marcs fünf Apex-Konten 18:24 Dubai angelegt, alle „Balance fehlt": „habe ich schon mal gesagt, dass Balance fehlt, dann muss ich nicht
@@ -51729,6 +51758,7 @@ def ap_bal_auto_tick(jetzt, reg=None):
     kand.update(p_kand)
     for kid in p_kand:
         accs.setdefault(kid, p_konten[kid])
+    kand = _ap_bal_auto_ohne_frische(kand, accs, echo_bal, dup_bal)   # 03.12.2026: frische Futures-Konten ohne Lesung (Balance = Kontogröße)
     # Für „Braucht dich" (16.10.2026): wen der Bot jetzt liest, wen grundsätzlich nicht (ein Grund) und welche Konten Planer-Konten sind
     _ap_bal_auto.update(kandidaten=dict(kand), konten=[str(a.get("id")) for a in konten_neu if str(a.get("id")) not in archiv],
                         nicht={str(a.get("id")): w for a in konten_neu for w in [ap_bal_auto_warum_nicht(a, archiv)] if w and str(a.get("id")) not in kand})
@@ -51932,6 +51962,7 @@ def ap_bal_auto_gruppen_tick(jetzt, reg=None):
     except Exception as e:
         print(f"[balance-auto Gruppe] ⚠️ Funded-Konten nicht gelesen ({type(e).__name__}: {e}) — nur Planer-Konten", flush=True)
     # (F) PW1 bewusst NICHT hier (PW1b, Prüfer-Stopp S2): das Nachlesen nach einer Payout-Anfrage gilt nur für Hermann Technologies
+    kand = _ap_bal_auto_ohne_frische(kand, konten, echo_bal, dup_bal, wer=" Gruppe")   # 03.12.2026: frische Futures-Konten ohne Lesung
     if not kand:
         return None
     return _ap_bal_auto_senden(kand, konten, d, tag, _ap_bal_auto_gr, uids_offen=uids_offen, wer=" Gruppe")
