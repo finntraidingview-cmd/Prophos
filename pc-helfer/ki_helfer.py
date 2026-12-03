@@ -1302,7 +1302,7 @@ def einzeln_sicher():
 
 
 def statusfenster(helfer, faden):
-    """Kleines Fenster oben rechts, immer im Vordergrund, eine Zeile. Ohne tkinter: nur der Konsolentitel."""
+    """Kleines rundes Badge, immer im Vordergrund, mit der Maus verschiebbar. Ohne tkinter: nur der Konsolentitel."""
     try:
         import tkinter as tk
     except ImportError:
@@ -1312,60 +1312,86 @@ def statusfenster(helfer, faden):
     w.title("Atlas-Helfer")   # ohne „Prophos“ im Titel: stand das Fenster vorn, hielt die Prophos-Fenster-Regel es für Prophos (Auftrag 90b5aac2, 03.12.2026)
     w.attributes("-topmost", True)
     w.resizable(False, False)
-    # Fenster 0.9.25 (03.12.2026, Finn: „ist immer irgendwo im Weg, überdeckt Sachen — kleiner“): eine schmale Leiste ohne Rahmen, EINE Zeile
-    # (Punkt · Atlas + Zustand · Grund mit Sekunden · „Weiter“ nur bei Mensch-Pause · ✕ = Stopp), oben in der Bildschirmmitte. Mit der Maus
-    # verschiebbar, der Platz wird gemerkt (fenster_pos.json). Zustand weiter 4×/s frisch aus anzeige_jetzt (KH1).
+    # BADGE 0.9.28 (03.12.2026, Finn: „ist immer irgendwo im Weg … überdeckt Sachen, z. B. in der Taskleiste … was ganz Kleines, was man hinziehen
+    # kann, wo es nicht stört … wo ich immer die Information habe: was wird gerade gemacht, wer ist gerade aktiv. Vielleicht so ein rundes Badge“;
+    # Entwurf demo/atlas-badge.html, von Finn freigegeben). Statt der Leiste (0.9.25) ein Kreis von 40 px: Symbol in der Mitte = was gerade
+    # passiert, Ring in Zustandsfarbe (pulsiert nur, solange Atlas wirklich arbeitet oder dich braucht), kleiner Punkt unten rechts = wer dran
+    # ist (A Atlas · P Puls · M Mensch). Fährt die Maus drüber, klappt eine schmale Fahne mit dem bisherigen Text, „Weiter“ (nur Mensch-Pause)
+    # und ✕ (Stopp) aus — zur freien Seite. Symbole sind gezeichnet, keine Emojis: Tk zeigt Emojis unter Windows nicht verlässlich an.
+    # Verschiebbar am Kreis, der Platz wird gemerkt (fenster_pos.json, Marke form=badge — ein alter Leisten-Platz gilt nicht mehr).
     w.overrideredirect(True)
-    punkte = {"gelb": "#F2A900", "grau": "#9AA5AD", "gruen": "#1E9E4A", "rot": "#D93025"}
-    BG = "#FFFFFF"
-    w.configure(bg="#C9CED3", padx=1, pady=1)   # 1 px Rand
-    zeile = tk.Frame(w, bg=BG, padx=7, pady=1)
-    zeile.pack()
-    punkt = tk.Label(zeile, text="●", font=("Segoe UI", 8), bg=BG)
-    punkt.pack(side="left")
-    lab = tk.Label(zeile, text="Atlas", font=("Segoe UI Semibold", 8), bg=BG, fg="#111", padx=3)
+    LEER = "#010203"                      # Schlüsselfarbe: unter Windows durchsichtig (runde Form), sonst fast schwarz
+    try:
+        w.attributes("-transparentcolor", LEER)
+    except Exception:
+        pass
+    w.configure(bg=LEER)
+    FARBE = {"gelb": "#F2A900", "grau": "#9AA5AD", "gruen": "#1E9E4A", "rot": "#D93025", "blau": "#3B82F6", "violett": "#8B5CF6"}
+    G, R0 = 52, 20                        # Feldgröße, Kreisradius (40 px Kreis + Platz für den Puls-Ring)
+    M = G // 2
+    feld = tk.Canvas(w, width=G, height=G, bg=LEER, highlightthickness=0, bd=0, cursor="fleur")
+    fahne = tk.Frame(w, bg="#FFFFFF", padx=8, pady=3, highlightthickness=1, highlightbackground="#C9CED3")
+    lab = tk.Label(fahne, text="Atlas", font=("Segoe UI Semibold", 8), bg="#FFFFFF", fg="#111")
     lab.pack(side="left")
-    unter = tk.Label(zeile, text="", font=("Segoe UI", 8), bg=BG, fg="#555")
+    unter = tk.Label(fahne, text="", font=("Segoe UI", 8), bg="#FFFFFF", fg="#555")
     unter.pack(side="left")
-    schliessen = tk.Label(zeile, text="✕", font=("Segoe UI", 7), bg=BG, fg="#9AA5AD", padx=4, cursor="hand2")
+    schliessen = tk.Label(fahne, text="✕", font=("Segoe UI", 7), bg="#FFFFFF", fg="#9AA5AD", padx=4, cursor="hand2")
     schliessen.pack(side="right")
-    knopf = tk.Button(zeile, text="Weiter", font=("Segoe UI Semibold", 7), command=helfer.weiter_ereignis.set, relief="flat", bd=0,
+    knopf = tk.Button(fahne, text="Weiter", font=("Segoe UI Semibold", 7), command=helfer.weiter_ereignis.set, relief="flat", bd=0,
                       bg="#111111", fg="#FFFFFF", activebackground="#333333", activeforeground="#FFFFFF", padx=6, pady=0, cursor="hand2")
     pos_datei = os.path.join(HIER, "fenster_pos.json")
-    platz = {"x": None, "y": 2, "zieh": None}
+    sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+    platz = {"x": sw - G - 8, "y": int(sh * 0.4), "zieh": None, "offen": False, "links": True}   # x/y = linke obere Ecke des Kreis-Felds
     try:
         with open(pos_datei, encoding="utf-8") as f:
             p_ = json.load(f)
-        if isinstance(p_.get("x"), int) and isinstance(p_.get("y"), int) and 0 <= p_["x"] < w.winfo_screenwidth() - 40 and 0 <= p_["y"] < w.winfo_screenheight() - 20:
+        if p_.get("form") == "badge" and isinstance(p_.get("x"), int) and isinstance(p_.get("y"), int) and 0 <= p_["x"] <= sw - G and 0 <= p_["y"] <= sh - G:
             platz["x"], platz["y"] = p_["x"], p_["y"]
     except Exception:
         pass
 
     def setzen():
+        """Fenster so legen, dass der Kreis an seinem Platz bleibt — die Fahne klappt zur Bildschirmmitte hin (Kreis rechts → Fahne links)."""
+        platz["links"] = platz["x"] + M > sw // 2
+        feld.pack_forget()
+        fahne.pack_forget()
+        if platz["offen"]:
+            if platz["links"]:
+                fahne.pack(side="left", padx=(0, 2))
+                feld.pack(side="left")
+            else:
+                feld.pack(side="left")
+                fahne.pack(side="left", padx=(2, 0))
+        else:
+            feld.pack(side="left")
         w.update_idletasks()
-        x = platz["x"] if platz["x"] is not None else (w.winfo_screenwidth() - w.winfo_reqwidth()) // 2   # ohne gemerkten Platz: oben mittig
-        w.geometry(f"+{max(0, min(x, w.winfo_screenwidth() - w.winfo_reqwidth()))}+{platz['y']}")
+        fw = (w.winfo_reqwidth() - G) if platz["offen"] else 0
+        w.geometry(f"+{max(0, platz['x'] - (fw if platz['links'] else 0))}+{platz['y']}")
 
     def zieh_start(e):
-        platz["zieh"] = (e.x_root - w.winfo_x(), e.y_root - w.winfo_y())
+        platz["zieh"] = (e.x_root - platz["x"], e.y_root - platz["y"])
 
     def zieh(e):
         if platz["zieh"]:
-            platz["x"], platz["y"] = max(0, e.x_root - platz["zieh"][0]), max(0, e.y_root - platz["zieh"][1])
-            w.geometry(f"+{platz['x']}+{platz['y']}")
+            platz["x"] = max(0, min(sw - G, e.x_root - platz["zieh"][0]))
+            platz["y"] = max(0, min(sh - G, e.y_root - platz["zieh"][1]))
+            if platz["offen"]:
+                platz["offen"] = False
+                setzen()
+            else:
+                w.geometry(f"+{platz['x']}+{platz['y']}")
 
     def zieh_ende(_e):
-        if platz["zieh"] and platz["x"] is not None:
+        if platz["zieh"]:
             try:
                 with open(pos_datei, "w", encoding="utf-8") as f:
-                    json.dump({"x": int(platz["x"]), "y": int(platz["y"])}, f)
+                    json.dump({"form": "badge", "x": int(platz["x"]), "y": int(platz["y"])}, f)
             except OSError:
                 pass
         platz["zieh"] = None
-    for x_ in (zeile, punkt, lab, unter):
-        x_.bind("<Button-1>", zieh_start)
-        x_.bind("<B1-Motion>", zieh)
-        x_.bind("<ButtonRelease-1>", zieh_ende)
+    feld.bind("<Button-1>", zieh_start)
+    feld.bind("<B1-Motion>", zieh)
+    feld.bind("<ButtonRelease-1>", zieh_ende)
     setzen()
     try:   # KH1 (Gegenblick): Klick auf das Fenster/den Knopf aktiviert es NICHT (WS_EX_NOACTIVATE) — sonst stünde python.exe vorn und jeder
         import ctypes   # folgende Schritt würde als „Shell-Werkzeug vorn“ verweigert
@@ -1383,27 +1409,98 @@ def statusfenster(helfer, faden):
             pass
         w.destroy()
     schliessen.bind("<Button-1>", lambda _e: zu())
-    letzt = {"key": None}
+
+    def bild_von(d):
+        """Anzeige (anzeige_jetzt: punkt + „Kopf — Detail“) → (Symbol, Ringfarbe, wer, pulsiert). Nur Anzeige, keine Logik."""
+        t = str(d.get("text") or "")
+        if "KI wertet aus" in t:
+            return "ki", "violett", "A", True
+        if "macht ein Foto" in t:
+            return "foto", "gruen", "A", True
+        if t.startswith("arbeitet"):
+            return "tut", "gruen", "A", True
+        if "Puls arbeitet" in t:
+            return "puls", "blau", "P", False
+        if "Mensch am PC" in t or "gleich weiter" in t:
+            return "mensch", "gelb", "M", False
+        if t.startswith("braucht dich"):
+            return "frage", "rot", "M", True
+        if t.startswith("aus"):
+            return "stopp", "rot", "A", False
+        if t.startswith("pausiert"):
+            return "pause", "gelb", "A", False
+        return "leer", "grau", "A", False
+
+    def symbol(art, f):
+        """Symbol in der Kreismitte zeichnen (Farbe f) — einfache Formen statt Emojis."""
+        c = feld
+        if art == "foto":      # Kamera
+            c.create_rectangle(M - 9, M - 5, M + 9, M + 7, outline=f, width=2)
+            c.create_rectangle(M - 4, M - 8, M + 2, M - 5, outline=f, fill=f)
+            c.create_oval(M - 4, M - 3, M + 4, M + 5, outline=f, width=2)
+        elif art == "ki":      # drei Punkte = denkt
+            for dx in (-7, 0, 7):
+                c.create_oval(M + dx - 2, M - 2, M + dx + 2, M + 2, outline=f, fill=f)
+        elif art == "tut":     # Mauszeiger
+            c.create_polygon(M - 5, M - 9, M - 5, M + 7, M - 1, M + 3, M + 3, M + 10, M + 6, M + 8, M + 2, M + 2, M + 8, M + 2, outline=f, fill=f)
+        elif art == "puls":    # Blitz
+            c.create_polygon(M + 2, M - 10, M - 6, M + 1, M - 1, M + 1, M - 3, M + 10, M + 6, M - 2, M + 1, M - 2, outline=f, fill=f)
+        elif art == "mensch":  # Kopf + Schultern
+            c.create_oval(M - 4, M - 9, M + 4, M - 1, outline=f, fill=f)
+            c.create_arc(M - 9, M + 1, M + 9, M + 17, start=0, extent=180, outline=f, fill=f)
+        elif art == "frage":
+            c.create_text(M, M, text="?", font=("Segoe UI Semibold", 15), fill=f)
+        elif art == "stopp":   # Quadrat
+            c.create_rectangle(M - 6, M - 6, M + 6, M + 6, outline=f, fill=f)
+        elif art == "pause":   # zwei Balken
+            c.create_rectangle(M - 6, M - 7, M - 2, M + 7, outline=f, fill=f)
+            c.create_rectangle(M + 2, M - 7, M + 6, M + 7, outline=f, fill=f)
+        else:                  # Leerlauf
+            c.create_text(M, M, text="zz", font=("Segoe UI Semibold", 10), fill=f)
+
+    letzt = {"key": None, "takt": 0, "fahne": None}
+
+    def zeichnen(art, farbe, wer, puls_an):
+        f = FARBE.get(farbe, FARBE["grau"])
+        feld.delete("all")
+        if puls_an and letzt["takt"] % 8 < 4:                       # Puls-Ring: halbe Sekunde an, halbe aus (Takt 125 ms)
+            feld.create_oval(M - R0 - 4, M - R0 - 4, M + R0 + 4, M + R0 + 4, outline=f, width=1)
+        feld.create_oval(M - R0, M - R0, M + R0, M + R0, outline=f, width=3, fill="#FFFFFF")
+        symbol(art, f if art != "leer" else "#6B7682")
+        feld.create_oval(M + 7, M + 7, M + 23, M + 23, outline="#FFFFFF", width=2, fill="#111111")   # wer ist dran
+        feld.create_text(M + 15, M + 15, text=wer, font=("Segoe UI Semibold", 7), fill="#FFFFFF")
 
     def neu():
+        letzt["takt"] += 1
         d = helfer.anzeige_jetzt()
+        art, farbe, wer, puls_an = bild_von(d)
+        zeichnen(art, farbe, wer, puls_an)
         kopf, _, detail = str(d.get("text") or helfer.status).partition(" — ")
-        punkt.config(fg=punkte.get(d.get("punkt"), "#9AA5AD"))
-        lab.config(text=("Atlas " + kopf)[:30])
-        unter.config(text=("· " + detail[:60]) if detail else "")
-        if d.get("knopf"):
-            if not knopf.winfo_ismapped():
-                knopf.pack(side="right", padx=(6, 0))
-        elif knopf.winfo_ismapped():
-            knopf.pack_forget()
-        key = (len(kopf), len(detail), bool(d.get("knopf")))
-        if key != letzt["key"] and not platz["zieh"]:   # Breite hat sich geändert → mittig bzw. am gemerkten Platz halten
-            letzt["key"] = key
+        # Fahne: offen, solange die Maus über dem Fenster steht (alle 125 ms geprüft — robuster als Enter/Leave über Kind-Elemente);
+        # bei „braucht dich“ von selbst offen, sonst nie von selbst (soll nichts überdecken)
+        try:
+            px, py = w.winfo_pointerxy()
+            drueber = w.winfo_rootx() <= px < w.winfo_rootx() + w.winfo_width() and w.winfo_rooty() <= py < w.winfo_rooty() + w.winfo_height()
+        except Exception:
+            drueber = False
+        soll = (drueber or art == "frage") and not platz["zieh"]
+        key = (kopf, detail, bool(d.get("knopf")))
+        if soll and key != letzt["fahne"]:
+            lab.config(text=("Atlas " + kopf)[:30])
+            unter.config(text=(" · " + detail[:60]) if detail else "")
+            if d.get("knopf"):
+                if not knopf.winfo_ismapped():
+                    knopf.pack(side="right", padx=(6, 0))
+            elif knopf.winfo_ismapped():
+                knopf.pack_forget()
+        if soll != platz["offen"] or (soll and key != letzt["fahne"]):
+            platz["offen"] = soll
+            letzt["fahne"] = key if soll else None
             setzen()
         if not faden.is_alive():
             w.destroy()
             return
-        w.after(250, neu)   # 4×/s frisch aus anzeige_jetzt — Sekunden laufen sichtbar mit
+        w.after(125, neu)   # 8×/s: Sekunden laufen sichtbar mit, Fahne reagiert ohne spürbare Verzögerung
     w.protocol("WM_DELETE_WINDOW", zu)
     neu()
     w.mainloop()
