@@ -502,6 +502,17 @@ def konto_kurz(roh):
     return ("…" + z[-4:]) if len(z) >= 4 and re.search(r"\d", z) else None
 
 
+# Finn 03.12.2026 („die Aktion ist erst beendet, wenn der Account in Prophos steht“): bei diesen zwei Aufgaben braucht Prophos die GANZE neue Nummer,
+# um den Nachfolger anzulegen (accounts.external_id) — nur hier, überall sonst bleibt es bei „…1234“ (KC2).
+KONTO_VOLL_AUFGABEN = ("funded_aktivieren", "nachfolger_lesen")
+
+
+def konto_voll(roh):
+    """REIN: volle neue Kontonummer aus „fertig“ → nur Buchstaben/Ziffern/Bindestrich, 6–32 Zeichen, mit Ziffer; sonst None (z. B. nur „…0002“)."""
+    z = re.sub(r"[^A-Za-z0-9\-]", "", str(roh or "")).strip("-")
+    return z if 6 <= len(z) <= 32 and re.search(r"\d", z) else None
+
+
 def ziel_kurz(begruendung):
     """REIN (KB4): Klartext des Ziels für Protokoll/Oberfläche — erster Satz der Begründung, ≤ 200 Zeichen."""
     s = re.split(r"(?<=[.!?])\s", str(begruendung or "").strip(), maxsplit=1)[0]
@@ -1419,7 +1430,9 @@ EIGENE_WERKZEUGE = [
      "input_schema": {"type": "object", "properties": {"bericht": {"type": "string", "description": "Kurzbericht auf Deutsch, was getan und gesehen wurde"},
                                                        "gelernter_weg": {"type": "string", "description": "Der Weg als nummerierte Schritte in Klartext (Deutsch), für das nächste Mal"},
                                                        "konto_neu": {"type": "string", "description": "Nur wenn eine NEUE Kontonummer gefunden wurde (z. B. Nachfolger "
-                                                                     "nach bestandener Challenge): nur die letzten 4 Zeichen, z. B. „…3493“. Sonst weglassen."},
+                                                                     "nach bestandener Challenge): nur die letzten 4 Zeichen, z. B. „…3493“. Sonst weglassen. "
+                                                                     "AUSNAHME: verlangt der Auftrag ausdrücklich die VOLLE Kontonummer, dann die ganze Nummer "
+                                                                     "Zeichen für Zeichen, ohne Leerzeichen."},
                                                        # KF1: strukturierter Befund beim Fehlstart-Ansehen (Prophos bündelt gleiche Muster)
                                                        "befund": {"type": "object", "description": "Nur beim Fehlstart ansehen: Befund zum Fehlerfoto.",
                                                                   "properties": {"gesehen": {"type": "string", "description": "Was auf dem Foto zu sehen ist (1–3 Sätze)"},
@@ -2114,6 +2127,8 @@ class _Lauf:
             kn = konto_kurz(eingabe.get("konto_neu"))   # KC2 (mit Slave 1): NUR dieses Feld zählt als „Nachfolger gefunden“
             if kn:
                 extra["konto_neu"] = kn
+            if self.kontext.get("aufgabe") in KONTO_VOLL_AUFGABEN and konto_voll(eingabe.get("konto_neu")):
+                extra["konto_neu_voll"] = konto_voll(eingabe.get("konto_neu"))
             bericht = str(eingabe.get("bericht") or "erledigt")
             if self.fehlstart:   # KF1: strukturierter Befund; Bericht wie der Befund maskiert (Konten nur …4 — das Foto zeigt volle Nummern)
                 extra["befund"] = befund_sauber(eingabe.get("befund"))

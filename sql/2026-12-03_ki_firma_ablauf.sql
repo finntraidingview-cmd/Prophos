@@ -27,3 +27,10 @@ on conflict (firma, ereignis) do nothing;
 -- select firma, ereignis, aktiv, min_minuten, max_minuten from ki_firma_ablauf;   → 1 Zeile Lucid Trading · bestanden · true · 15 · 240
 -- Einschalten der Quelle (erst nach Finns OK):
 -- update ki_einstellung set wert = jsonb_set(wert, '{quellen}', (coalesce(wert->'quellen','[]'::jsonb) || '["aktivieren"]'::jsonb)) where id = 1;
+
+-- Nachlauf (Finn 03.12.2026: „die Aktion ist erst beendet, wenn der Account in Prophos steht“ / „Aufgabe pausiert und wartet auf E-Mail“):
+--   nummer_muster  wie die neue Kontonummer der Firma aussieht (Regex, ganze Nummer) — eine falsch gelesene Nummer wird so nie angelegt
+--   freigabe       'sofort' = neues Konto steht gleich nach dem Aktivieren da · 'mail' = die Firma gibt erst per E-Mail frei (Kette wartet, kein Fehler)
+alter table public.ki_firma_ablauf add column if not exists nummer_muster text;
+alter table public.ki_firma_ablauf add column if not exists freigabe text not null default 'sofort' check (freigabe in ('sofort', 'mail'));
+update public.ki_firma_ablauf set nummer_muster = '^LFF\d{14}$' where firma = 'Lucid Trading' and ereignis = 'bestanden' and nummer_muster is null;

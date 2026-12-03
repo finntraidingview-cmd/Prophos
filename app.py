@@ -25048,8 +25048,225 @@ def ki_ablauf_auftrag(a, bez, regel):
             f"Es geht NUR um das Konto mit der Nummer {ext or '?'} — fasse kein anderes Konto an. Erscheint dabei ein Preis, eine Zahlung, eine "
             f"Karten-Abfrage oder etwas anderes als das Hochstufen dieses Kontos: nichts bestätigen, braucht_finn melden. Ist das Konto schon "
             f"hochgestuft oder gibt es den Knopf nicht: nichts tun und genau das melden. Mach nach dem Absenden ein Foto, lies die Bestätigung und, "
-            f"falls schon sichtbar, die neue Funded-Kontonummer ab (konto_neu). Schließe am Ende nur diesen einen Tab. Melde fertig mit einem kurzen "
+            f"falls schon sichtbar, die neue Funded-Kontonummer ab: dafür beim neuen Konto „View Details“ (oder die Detailansicht) öffnen, damit die "
+            f"Nummer groß und vollständig lesbar ist, und sie zweimal Zeichen für Zeichen lesen. Melde in konto_neu die VOLLE neue Kontonummer "
+            f"(Prophos legt damit den Nachfolger an) — nur wenn du sie sicher und vollständig lesen konntest, sonst konto_neu weglassen (Prophos "
+            f"liest dann später nach). Schließe am Ende nur diesen einen Tab. Melde fertig mit einem kurzen "
             f"Bericht und dem gelernten Weg als nummerierte Schritte.")
+
+
+# ── Nachlauf der Aktivierung (Finn 03.12.2026) ────────────────────────────────────────────────────────────────────────────────────────────────
+# „Die Aktion ist erst beendet, wenn der Account in Prophos steht … ein To-do wird mal 1, 2 Tage stillstehen, weil wir auf E-Mail warten. Das ist
+# dann kein Fehler. In der Radar immer eine Notiz rein: wurde dann und dann aktiviert, jetzt warten auf E-Mail.“
+# Kette je bestandenem Konto: (1) Auftrag funded_aktivieren fertig → (2) volle neue Kontonummer (ergebnis.konto_neu_voll, sonst eigene Lese-Aufträge
+# nachfolger_lesen, gestreut, höchstens KI_NACHLAUF_VERSUCHE) → (3) Nachfolger in accounts anlegen + Vorgänger im Archiv mit successorId (wie der
+# Nachfolger-Assistent im Frontend). Bis dahin steht der Stand als accounts.review_notiz („Atlas: …“) im Radar → Bestanden; eine Notiz von Hand wird
+# nie überschrieben. Firmen mit ki_firma_ablauf.freigabe = 'mail': zwischen (1) und (2) wartet die Kette auf eine Mail der Firma (kein Fehler).
+# Läuft unabhängig von ki_einstellung.quellen — es ist die Folge einer schon gestarteten Aktion, kein neuer Impuls.
+KI_NACHLAUF_AUFGABEN = ("funded_aktivieren", "nachfolger_lesen")
+KI_NACHLAUF_VERSUCHE = 6
+KI_NACHLAUF_MAIL_TAGE = 10
+KI_NACHLAUF_TAKT_S = (60.0, 100.0)   # gestreut (Jitter-Regel)
+KI_PHASE_NAME = {"challenge": "Challenge", "phase1": "Phase 1", "phase2": "Phase 2", "funded": "Funded", "funded_cfd": "Funded",
+                 "winning_days": "Winning Days", "live": "Live"}
+_ki_nachlauf = {"naechster": 0.0, "fehler": ""}
+
+
+def ki_nachfolger_name(alt_name, ext_neu, typ_neu):
+    """REIN: Namensregel „<Größe> <External ID> → <Phase>“ wie kontoNameRegel im Frontend; der Zusatz hinter „ · “ bleibt erhalten."""
+    alt = str(alt_name or "")
+    m = re.search(r"\b\d+(?:[.,]\d+)?\s?k\b", alt, re.I)
+    gr = re.sub(r"\s", "", m.group(0)).lower() if m else ""
+    zus = alt.split(" · ", 1)[1].strip() if " · " in alt else ""
+    kopf = " ".join(x for x in (gr, str(ext_neu or "").strip()) if x)
+    return f"{kopf}{' ' if kopf else ''}→ {KI_PHASE_NAME.get(typ_neu, '')}{(' · ' + zus) if zus else ''}".strip()
+
+
+def ki_ablauf_lese_auftrag(a, bez, regel, versuch):
+    """REIN: Auftragstext „neue Kontonummer des Nachfolgers bei der Firma ablesen“ — nur ansehen, volle Nummer melden."""
+    ext = str(a.get("external_id") or "").strip()
+    lz = str(regel.get("lesezeichen") or "").strip()
+    firma = str(a.get("firm") or "der Firma")
+    return (f"NUR ANSEHEN — nichts kaufen, nichts hochstufen, nichts zurücksetzen, keine Auszahlung, keine Einstellungen ändern, kein Formular absenden. "
+            f"Das Konto {bez} (alte Kontonummer {ext or '?'}) wurde bei {firma} zum Funded-Konto hochgestuft. Finde das NEUE Funded-Konto, das dadurch "
+            f"entstanden ist, und lies seine Kontonummer ab (Versuch {versuch}). Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab "
+            f"und dann in der Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht eingeloggt bist: "
+            f"einmal ins E-Mail-Feld klicken, den gespeicherten Vorschlag wählen, anmelden. Gehe zur Kontenliste, dort zu den Funded-Konten "
+            f"(bei Lucid: Accounts → LucidFunded). Das neue Konto ist das zuletzt hinzugekommene derselben Größe (Status evtl. noch „Pending“). Öffne "
+            f"seine Detailansicht („View Details“), damit die Nummer groß und vollständig lesbar ist, und lies sie zweimal Zeichen für Zeichen. "
+            f"Melde fertig mit der VOLLEN neuen Kontonummer in konto_neu — nur wenn du sie sicher und vollständig lesen konntest. Gibt es noch kein "
+            f"neues Funded-Konto: fertig melden OHNE konto_neu und sagen, was du siehst. Schließe am Ende nur diesen einen Tab.")
+
+
+def ki_nachlauf_rechnen(d, jetzt):
+    """REIN RECHNEND (testbar): → Liste von Schritten {art: anlegen|verknuepfen|lesen|notiz, …}. d: konten [accounts, nicht fertig archiviert],
+    auftraege [ki_auftraege der zwei Aufgaben], regeln [ki_firma_ablauf], ext_alle {uid: {ext_norm: konto_id}}, mails [mails], namen/gruppe/gruppen_name."""
+    def zeit(s):
+        try:
+            t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+            return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            return None
+
+    out = []
+    for a in d.get("konten") or ():
+        kid, uid = str(a.get("id") or ""), str(a.get("user_id") or "")
+        ziel, typ_neu = zeit(a.get("ziel_erreicht_at")), HAND_NACH.get(a.get("account_type"))
+        if not kid or not ziel or not typ_neu:
+            continue
+        js = [x for x in d.get("auftraege") or () if isinstance(x.get("kontext"), dict) and x["kontext"].get("aufgabe") in KI_NACHLAUF_AUFGABEN
+              and str(x["kontext"].get("account_id") or x.get("account_id") or "") == kid and (zeit(x.get("erstellt_at")) or ziel) >= ziel]
+        akt = [x for x in js if x["kontext"].get("aufgabe") == "funded_aktivieren" and x.get("status") == "fertig"]
+        if not akt:
+            continue
+        akt_at = max(zeit(x.get("updated_at")) or ziel for x in akt)
+        regel = next((r for r in d.get("regeln") or () if str(r.get("firma") or "").strip().lower() == str(a.get("firm") or "").strip().lower()
+                      and (r.get("ereignis") or "bestanden") == "bestanden"), {})
+        muster, ext_alt, nummer = str(regel.get("nummer_muster") or "").strip(), admin_konto_ext_norm(a.get("external_id")), None
+        for x in sorted((x for x in js if x.get("status") == "fertig"), key=lambda x: str(x.get("updated_at") or ""), reverse=True):
+            k = str((x.get("ergebnis") if isinstance(x.get("ergebnis"), dict) else {}).get("konto_neu_voll") or "").strip()
+            if not k or admin_konto_ext_norm(k) == ext_alt:
+                continue
+            try:
+                if muster and not re.fullmatch(muster, k):
+                    continue   # falsch gelesen (Muster der Firma passt nicht) → zählt nicht, es wird neu gelesen
+            except re.error:
+                pass
+            nummer = k
+            break
+        if nummer:
+            da = ((d.get("ext_alle") or {}).get(uid) or {}).get(admin_konto_ext_norm(nummer))
+            out.append({"art": "verknuepfen" if da else "anlegen", "konto": a, "nummer": nummer, "typ": typ_neu, "nachfolger_id": da})
+            continue
+        wann = (akt_at + timedelta(hours=4)).strftime("%d.%m. %H:%M")
+        lesen = [x for x in js if x["kontext"].get("aufgabe") == "nachfolger_lesen"]
+        mail_noetig = str(regel.get("freigabe") or "sofort") == "mail"
+        marke = next((w for w in re.split(r"[^a-z0-9%]+", str(a.get("firm") or "").lower()) if len(w) >= 4), "")
+        mail_da = (not mail_noetig) or any(str(m.get("user_id")) == uid and marke and marke in (str(m.get("von") or "") + " " + str(m.get("betreff") or "")).lower()
+                                           and (zeit(m.get("datum")) or ziel) > akt_at for m in d.get("mails") or ())
+        if any(x.get("status") in KI_IMPULS_OFFEN for x in js):
+            notiz = f"Atlas: aktiviert {wann} — liest gerade die neue Kontonummer"
+        elif not mail_da:
+            tage = (jetzt - akt_at).days
+            notiz = (f"Atlas: aktiviert {wann} — wartet auf die E-Mail der Firma (Freigabe)" if tage < KI_NACHLAUF_MAIL_TAGE
+                     else f"Atlas: aktiviert {wann} — seit {tage} Tagen keine E-Mail der Firma, bitte ansehen")
+        elif len(lesen) >= KI_NACHLAUF_VERSUCHE:
+            notiz = f"Atlas: aktiviert {wann} — neue Kontonummer nicht gefunden, bitte Nachfolger von Hand anlegen"
+        else:
+            n = len(lesen)
+            letzter = max([t for t in (zeit(x.get("updated_at")) for x in js) if t] or [akt_at])
+            warte = ki_ablauf_warte_min(kid, f"lesen{n}", 4 + 6 * n, 9 + 6 * n)   # gestreut, je Versuch länger (das neue Konto braucht bei Lucid ~5 min)
+            pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
+            if pc and jetzt >= letzter + timedelta(minutes=warte):
+                bez = _ki_bez(a, d.get("namen") or {}, (d.get("gruppen_name") or {}).get((d.get("gruppe") or {}).get(uid)))
+                anlass = f"aktivieren_lesen:{kid}:{str(a['ziel_erreicht_at'])[:19]}:{n + 1}"
+                out.append({"art": "lesen", "zeile": {"pc_id": pc, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["aktivieren"], "status": "offen",
+                                                      "auftrag": ki_ablauf_lese_auftrag(a, bez, regel, n + 1),
+                                                      "kontext": {"quelle": "aktivieren", "anlass": anlass, "account_id": kid, "firma": a.get("firm"),
+                                                                  "aufgabe": "nachfolger_lesen", "konto": bez, "versuch": n + 1}}})
+            notiz = f"Atlas: aktiviert {wann} — wartet auf die neue Kontonummer (Versuch {n + 1} von {KI_NACHLAUF_VERSUCHE})"
+        alt = str(a.get("review_notiz") or "").strip()
+        if notiz != alt and (not alt or alt.startswith("Atlas:")):   # eine Notiz von Hand (z. B. „warten auf KYC“) bleibt
+            out.append({"art": "notiz", "konto_id": kid, "text": notiz})
+    return out
+
+
+def _ki_nachfolger_anlegen(alt, nummer, typ_neu, jetzt, nachfolger_id=None):
+    """Nachfolger in accounts anlegen (Namensregel, Limits vom Vorgänger, Kauf 0 — wie successorConfirm im Frontend; Kapitel + Auto-Planer setzt die DB)
+    und den Vorgänger im Archiv seines Besitzers mit successorId eintragen (+ parents, + rest_planer_at leeren). nachfolger_id gesetzt = das Konto steht
+    schon (von Hand angelegt) → nur verknüpfen. → Konto-ID des Nachfolgers. Wirft bei DB-Fehlern (der Takt versucht es beim nächsten Mal wieder —
+    die Doppel-Prüfung über ext_alle verhindert ein zweites Anlegen)."""
+    uid, aid = str(alt["user_id"]), str(alt["id"])
+    iso = jetzt.isoformat().replace("+00:00", "Z")
+    if not nachfolger_id:
+        zeile = {"user_id": uid, "name": ki_nachfolger_name(alt.get("name"), nummer, typ_neu), "firm": alt.get("firm"), "account_type": typ_neu,
+                 "external_id": nummer, "purchase_cost": 0, "wd_farm": False}
+        for k in ("max_drawdown", "max_daily_drawdown", "max_loss_per_trade", "max_profit_per_trade"):
+            if alt.get(k) is not None:
+                zeile[k] = alt[k]
+        nachfolger_id = str((sb_insert("accounts", zeile) or {}).get("id") or "")
+        if not nachfolger_id:
+            raise RuntimeError("Nachfolger ohne ID zurück")
+        print(f"[ki-nachlauf] Nachfolger angelegt: {zeile['name']} ({nachfolger_id}) für {aid}", flush=True)
+    _konto_archiv_eintragen(uid, aid, "passed", iso, name=alt.get("name"), nachfolger=nachfolger_id)
+    try:   # parents ist nur der zweite Merker (getParent fällt aufs Archiv zurück) — ein Fehler hier kostet nichts
+        z = sb_select("user_settings", {"select": "value", "user_id": f"eq.{uid}", "key": "eq.parents", "limit": "1"})
+        v = (z[0].get("value") if z else None)
+        v = json.loads(v) if isinstance(v, str) else v
+        par = dict(v) if isinstance(v, dict) else {}
+        par[nachfolger_id] = aid
+        if z:
+            sb_update("user_settings", {"user_id": f"eq.{uid}", "key": "eq.parents"}, {"value": par, "updated_at": iso})
+        else:
+            sb_insert("user_settings", {"user_id": uid, "key": "parents", "value": par, "updated_at": iso})
+    except Exception as e:
+        print(f"[ki-nachlauf] ⚠️ parents {aid}: {type(e).__name__}", flush=True)
+    upd = {"review_notiz": f"Atlas: Nachfolger {ki_speicher.nummer_kurz(nummer) if ki_speicher is not None else ''} am "
+                           f"{(jetzt + timedelta(hours=4)).strftime('%d.%m. %H:%M')} angelegt"}
+    if alt.get("rest_planer_at"):
+        upd["rest_planer_at"] = None
+    alt_notiz = str(alt.get("review_notiz") or "").strip()
+    if alt_notiz and not alt_notiz.startswith("Atlas:"):
+        upd.pop("review_notiz")
+    if upd:
+        sb_update("accounts", {"id": f"eq.{aid}"}, upd)
+    return nachfolger_id
+
+
+def _ki_nachlauf_tick(jetzt=None):
+    """Lädt, rechnet (ki_nachlauf_rechnen) und führt aus. Wirft nie. → {anlegen, verknuepfen, lesen, notiz} gezählt."""
+    jetzt = jetzt or datetime.now(timezone.utc)
+    n = {"anlegen": 0, "verknuepfen": 0, "lesen": 0, "notiz": 0}
+    try:
+        auftr = sb_select("ki_auftraege", {"select": "id,pc_id,user_id,account_id,status,kontext,ergebnis,erstellt_at,updated_at",
+                                           "kontext->>aufgabe": "in.(" + ",".join(KI_NACHLAUF_AUFGABEN) + ")",
+                                           "erstellt_at": f"gte.{(jetzt - timedelta(days=45)).isoformat()}", "order": "erstellt_at.desc", "limit": "1000"}) or []
+        kids = sorted({str((x.get("kontext") or {}).get("account_id") or x.get("account_id") or "") for x in auftr
+                       if (x.get("kontext") or {}).get("aufgabe") == "funded_aktivieren" and x.get("status") == "fertig"} - {""})
+        if not kids:
+            return n
+        info = _ki_archiv_info()
+        konten = [a for a in (sb_select("accounts", {"select": "*", "id": "in.(" + ",".join(kids) + ")"}) or [])
+                  if not a.get("deaktiviert_at") and not (info.get(str(a.get("id"))) or {}).get("successor")
+                  and (info.get(str(a.get("id"))) or {}).get("reason", "") in ("", "passed", "passed_pending")]
+        if not konten:
+            return n
+        uids = sorted({str(a.get("user_id")) for a in konten})
+        u = "in.(" + ",".join(uids) + ")"
+        ext_alle = {}
+        for a in _sb_all("accounts", {"select": "id,user_id,external_id", "user_id": u}):
+            if a.get("external_id"):
+                ext_alle.setdefault(str(a.get("user_id")), {})[admin_konto_ext_norm(a["external_id"])] = str(a.get("id"))
+        regeln = sb_select("ki_firma_ablauf", {"select": "*", "aktiv": "eq.true"}) or []
+        mails = (sb_select("mails", {"select": "user_id,von,betreff,datum", "user_id": u, "datum": f"gte.{(jetzt - timedelta(days=KI_NACHLAUF_MAIL_TAGE + 2)).isoformat()}",
+                                     "order": "datum.desc", "limit": "500"}) or []) if any(str(r.get("freigabe") or "") == "mail" for r in regeln) else []
+        d = {"konten": konten, "auftraege": auftr, "regeln": regeln, "ext_alle": ext_alle, "mails": mails, "namen": {}, "gruppe": {}, "gruppen_name": {}}
+        try:
+            d["gruppe"] = {x: _ki_gruppe_von(x) for x in uids}
+            d["gruppen_name"] = {("ht" if not g_.get("verwalter_id") else g_["id"]): g_.get("name") for g_ in admin_gruppen_daten().get("gruppen") or ()}
+            for x in (_auth_liste_anfrage().json() or {}).get("users", []):
+                m = str(x.get("email") or "")
+                d["namen"][str(x.get("id"))] = str((x.get("user_metadata") or {}).get("name") or "").strip() or (m.split("@")[0] if "@" in m else "?")
+        except Exception:
+            pass
+        for s in ki_nachlauf_rechnen(d, jetzt):
+            try:
+                if s["art"] in ("anlegen", "verknuepfen"):
+                    _ki_nachfolger_anlegen(s["konto"], s["nummer"], s["typ"], jetzt, nachfolger_id=s.get("nachfolger_id"))
+                elif s["art"] == "lesen":
+                    sb_insert("ki_auftraege", s["zeile"])
+                elif s["art"] == "notiz":
+                    sb_update("accounts", {"id": f"eq.{s['konto_id']}"}, {"review_notiz": s["text"]})
+                n[s["art"]] += 1
+            except Exception as ex:
+                print(f"[ki-nachlauf] ⚠️ {s['art']}: {type(ex).__name__}: {str(ex)[:160]}", flush=True)
+        if n["anlegen"] or n["verknuepfen"] or n["lesen"]:
+            print(f"[ki-nachlauf] {n}", flush=True)
+        _ki_nachlauf["fehler"] = ""
+    except Exception as ex:
+        _ki_nachlauf["fehler"] = f"{type(ex).__name__}: {str(ex)[:150]}"
+        print(f"[ki-nachlauf] ⚠️ {_ki_nachlauf['fehler']}", flush=True)
+    return n
 
 
 def ki_impulse_rechnen(d, jetzt, e, quellen=None):
@@ -25387,6 +25604,14 @@ def _ki_kopf_loop():
             except Exception as e:
                 print(f"[ki] ⚠️ Aufräumen beim Start: {type(e).__name__} — nächster Takt", flush=True)
         time.sleep(random.uniform(*KI_KOPF_TAKT_S))
+        # Nachlauf der Aktivierung (03.12.2026): alle 60–100 s, wirft nie — Folge einer gestarteten Aktion, darum ohne Quellen-Schalter (nur Atlas an)
+        if ki_speicher is not None and time.time() >= _ki_nachlauf["naechster"]:
+            _ki_nachlauf["naechster"] = time.time() + random.uniform(*KI_NACHLAUF_TAKT_S)
+            try:
+                if ki_speicher.ki_einstellung()["an"]:
+                    _ki_nachlauf_tick()
+            except Exception as e:
+                _ki_nachlauf["fehler"] = f"{type(e).__name__}"
         # KC1: Impulse alle 4–6 min (gestreut) — eigener try, wirft nie, nur mit Schalter an + Quellen + PCs (prüft ki_impulse_tick selbst)
         if ki_speicher is not None and time.time() >= _ki_impuls["naechster"]:
             _ki_impuls["naechster"] = time.time() + random.uniform(*KI_IMPULS_TAKT_S)
@@ -35614,7 +35839,7 @@ def ap_blow_auto_pruefen(plan, acc, regel, neuer_plan=False):
     return {"vorher": vorher, "nachher": nachher, "pl": round(nachher - vorher, 2), "boden": float(bo), "quelle": q}
 
 
-def _konto_archiv_eintragen(uid, aid, grund, jetzt_iso, name=None):
+def _konto_archiv_eintragen(uid, aid, grund, jetzt_iso, name=None, nachfolger=None):
     """Konto im Archiv des Besitzers eintragen (user_settings key 'archive' {konto_id: {archived, reason, at}}: lesen → ergänzen →
     upsert; ein schon archiviertes Konto bleibt unverändert) + Echo-Löschauftrag wie archiveAccount() im Frontend (07.09.2026), still,
     falls keins verknüpft. grund 'blown' | 'passed_pending'. → True (neu archiviert) | False (war schon). Wirft bei DB-Fehlern.
@@ -35629,9 +35854,11 @@ def _konto_archiv_eintragen(uid, aid, grund, jetzt_iso, name=None):
             v = json.loads(v)
         arch = dict(v) if isinstance(v, dict) else {}
         neu = not (isinstance(arch.get(aid), dict) and arch[aid].get("archived"))
-        if not neu:
+        # nachfolger (Atlas-Nachlauf 03.12.2026): successorId mitschreiben; steht das Konto schon als „passed_pending“ ohne Nachfolger im Archiv,
+        # wird genau dieser Eintrag ergänzt (sonst bliebe die Verknüpfung für immer leer)
+        if not neu and not (nachfolger and not arch[aid].get("successorId")):
             break
-        arch[aid] = {"archived": True, "reason": grund, "at": jetzt_iso}
+        arch[aid] = {"archived": True, "reason": grund, "at": jetzt_iso, **({"successorId": str(nachfolger)} if nachfolger else {})}
         if zeile is None:
             r = _sb_anfrage("POST", f"{SUPABASE_URL}/rest/v1/user_settings",
                             json={"user_id": uid, "key": "archive", "value": arch, "updated_at": jetzt_iso},
