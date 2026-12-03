@@ -843,7 +843,13 @@ def programm_starten(befehl):
     import subprocess
     if not isinstance(befehl, list) or not befehl or not str(befehl[0]).lower().endswith(".exe"):
         raise RuntimeError("programm_starten: nur eine .exe aus der lokalen Liste")
-    subprocess.Popen([str(x) for x in befehl], close_fds=True, shell=False)
+    befehl = [str(x) for x in befehl]
+    if not os.path.exists(befehl[0]) and os.path.basename(befehl[0]).lower() == "mspaint.exe":
+        # Windows 11: Paint ist eine Store-App, System32\mspaint.exe fehlt — der App-Alias im Benutzerprofil startet sie (0.9.24, 03.12.2026)
+        alias = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps\mspaint.exe")
+        if os.path.exists(alias):
+            befehl[0] = alias
+    subprocess.Popen(befehl, close_fds=True, shell=False)
 
 
 def _job_fuer(p):

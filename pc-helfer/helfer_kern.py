@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.23"   # 0.9.23 Fenster zeigt die Phase: Atlas macht ein Foto · KI wertet aus · Atlas führt aus (Finn 03.12.2026); 0.9.22 Statusfenster cleaner (weiß, Punkt, Knopf rechts) + Sekunden live aus der letzten Eingabe (Finn 03.12.2026); 0.9.21 Mausbahn nach Finns eigener Aufnahme: schneller auf langen Wegen, Anfahr-Phase, Krümmung 4–9 % (03.12.2026); 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.24"   # 0.9.24 Atlas startet Editor/Paint selbst (Zone programme immer offen, feste Liste; Paint auch als Store-App) (Finn 03.12.2026); 0.9.23 Fenster zeigt die Phase: Atlas macht ein Foto · KI wertet aus · Atlas führt aus (Finn 03.12.2026); 0.9.22 Statusfenster cleaner (weiß, Punkt, Knopf rechts) + Sekunden live aus der letzten Eingabe (Finn 03.12.2026); 0.9.21 Mausbahn nach Finns eigener Aufnahme: schneller auf langen Wegen, Anfahr-Phase, Krümmung 4–9 % (03.12.2026); 0.9.20 Maus-Aufnahme: auf Knopfdruck 60 s die echte Mausbahn des Menschen mitlesen und hochladen (Finn 03.12.2026); 0.9.19 Freigabe darf 15 s alt sein statt 4 s (frei_alt-Schleife auf langsamen Seiten, Tab ließ sich nicht schließen); 0.9.18 Puls-Chrome-Hinweis nur, wenn das Ziel selbst im Puls-Chrome liegt (Taskleiste bleibt klickbar); 0.9.17 neue Aktion „ziehen“ (Maus gedrückt halten, echte Mausbahn zum Endpunkt — Finn 03.12.2026, Paint-Probe); 0.9.16 Puls-Chrome im Leerlauf vorn = keine Pause mehr, sondern Hinweis „Atlas-Chrome holen“ (Auftrag b0453ee6); 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -958,9 +958,11 @@ def zonen_lesen(roh):
     elif isinstance(roh, (list, tuple)):
         werte = list(roh)
     else:
-        return STANDARD_ZONEN
+        werte = []
     offen = [str(z).strip().lower() for z in werte if str(z).strip().lower() in ZONEN_GEBAUT]
-    return tuple(dict.fromkeys(STANDARD_ZONEN + tuple(offen)))
+    # 0.9.24 (Finn 03.12.2026: „aber Atlas kann Paint doch alleine öffnen“): Zone programme ist unter ATLAS_FREI immer offen — nur die feste
+    # Liste harmloser Programme (Editor, Paint), keine freie Befehlszeile. Vorher riet Atlas Taskleisten-Symbole oder blieb stehen.
+    return tuple(dict.fromkeys(STANDARD_ZONEN + tuple(offen) + (("programme",) if ATLAS_FREI else ())))
 
 
 # Prüfer-Empfehlung (a) zu 3c5b6adb: wirksam ist nur die Schnittmenge aus lokaler Datei UND der Admin-Liste je PC im Backend (zonen_backend in der
@@ -1013,7 +1015,7 @@ def zonen_anwenden(zonen, erlaubte_aktionen, erlaubte_browser_roh):
 
 # Zone programme: nur Programme aus einer LOKALEN Liste {name: absoluter Pfad zur .exe} (keine freie Befehlszeile). Standard: der Editor.
 # KB3-Gegenblick 6: ERLAUBNISLISTE der Programme im Code (geprüft, ohne eigenen „Ausführen“-/Makro-/Dateimanager-Weg); die lokale Liste wählt daraus.
-PROGRAMME_STANDARD = {"editor": r"C:\Windows\System32\notepad.exe"}
+PROGRAMME_STANDARD = {"editor": r"C:\Windows\System32\notepad.exe", "paint": r"C:\Windows\System32\mspaint.exe"}
 # Prüfer-Empfehlung (b) zu 3c5b6adb: SumatraPDF vorerst nicht (ein Link in einer PDF öffnet den Standard-Browser an url_oeffnen vorbei)
 PROGRAMME_FREIGEBBAR = ("notepad.exe", "mspaint.exe")
 

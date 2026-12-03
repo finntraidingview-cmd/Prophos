@@ -517,10 +517,13 @@ def nur_ki_chrome():
 def kopf_aktionen():
     """Erlaubte Aktions-Typen aus KI_KOPF_AKTIONEN (Komma-Liste); leer/unlesbar → Standard der Probe. foto bleibt immer erlaubt."""
     roh = os.environ.get("KI_KOPF_AKTIONEN")
+    # Finn 03.12.2026 („Atlas kann Paint doch alleine öffnen“): programm_starten gehört unter ATLAS_FREI immer dazu — wirksam nur, wenn der
+    # Helfer die Zone programme meldet (zonen_grenze), und nur für Namen aus seiner festen Liste (Editor, Paint)
+    frei = {"programm_starten"} if ATLAS_FREI else set()
     if not roh or not roh.strip():
-        return set(KI_KOPF_AKTIONEN_STANDARD) | {"ziehen"}
+        return set(KI_KOPF_AKTIONEN_STANDARD) | {"ziehen"} | frei
     aus = {x.strip().lower() for x in roh.split(",") if x.strip().lower() in _AKTIONS_TYPEN}
-    aus = (aus or set(KI_KOPF_AKTIONEN_STANDARD)) | {"foto"}
+    aus = (aus or set(KI_KOPF_AKTIONEN_STANDARD)) | {"foto"} | frei
     return aus | ({"ziehen"} if "klick" in aus else set())   # ziehen gehört zum Klick (Finn 03.12.2026) — keine eigene Freigabe nötig
 KI_KOPF_MAX_BILD_BYTES = _env_int("KI_KOPF_MAX_BILD_BYTES", 20_000_000)     # Summe der Fotos im Verlauf (Anfragegrenze 32 MB)
 KI_API_BILD_GRENZE = 2576                                                    # Toolset-Modelle: lange Kante ≤ 2.576 px (Doku), größer → 400
@@ -1469,7 +1472,7 @@ BROWSER (Finn, 03.12.2026): Arbeite immer im Chrome-Profil „Atlas“ — dort 
 
 TEMPO (Finn, 03.12.2026): Nach JEDER Aktion (Klick, Tippen, Taste, Adresse öffnen, Scrollen) bekommst du automatisch ein frisches Foto zurück. Rufe danach NICHT zusätzlich „warten“ oder „screenshot“ auf — das kostet jedes Mal mehrere Sekunden. Nur wenn das Foto eine sichtbar noch ladende Seite zeigt, warte einmal kurz (1–2 s). Arbeite zügig: ein Zug = eine Aktion, kurzer Satz dazu, weiter.
 
-TASKLEISTE (Vorfall 03.12.2026, Auftrag fa616bfa: beim Raten kam das MT5 mit offener Position nach vorn): Klicke in der Taskleiste NIE auf Verdacht. Nur ein Symbol anklicken, das du sicher als das gesuchte Programm erkennst. Findest du das Programm nicht, melde das (braucht_finn) statt Symbole durchzuprobieren. MetaTrader-, TradingView- und Parsec-Symbole fasst du nie an.
+TASKLEISTE (Vorfall 03.12.2026, Auftrag fa616bfa: beim Raten kam das MT5 mit offener Position nach vorn): Klicke in der Taskleiste NIE auf Verdacht. Nur ein Symbol anklicken, das du sicher als das gesuchte Programm erkennst. Findest du das Programm nicht, melde das (braucht_finn) statt Symbole durchzuprobieren. MetaTrader-, TradingView- und Parsec-Symbole fasst du nie an. Brauchst du Paint oder den Editor und das Fenster ist nicht vorn: starte es mit dem Werkzeug programm_starten (Name „paint“ bzw. „editor“) statt über die Taskleiste.
 AUFRÄUMEN (Finn, 03.12.2026): Wenn du mit einer Prop-Firma-Seite fertig bist (Aufgabe erledigt, Information geholt), schließe genau den EINEN Tab, den du dafür geöffnet hast — mit Strg+W oder dem kleinen X am Tab. NIE das ganze Chrome-Fenster schließen (nicht das X oben rechts, nicht Alt+F4) und keine anderen Tabs anfassen. Erst danach meldest du fertig."""
 
 
