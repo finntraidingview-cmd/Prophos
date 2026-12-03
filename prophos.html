@@ -31867,8 +31867,8 @@
   /* XH5 VERBUNDENE FIRMEN (03.12.2026, Finn: „dass die beiden Propfirms nie wieder gehedged werden“ — Anlass Julians Tradeify-CFD-Sperre wegen
    * Cross-Hedge mit Blue Guardian): Firmen eines Verbunds (Tabelle firmen_verbund) zählen für die GEGENRICHTUNG derselben ID als eine Firma — wie
    * DB prophos_gegen_key und app.py ap_gegen_key. Nur für Richtungs-Prüfungen; firmNormRichtung selbst bleibt (Mengen, Listen, Regeln je Firma).
-   * Bis die Tabelle gelesen ist bzw. wenn sie nicht lesbar ist: Startwert BG + TCFD (eher sperren als hedgen). */
-  let _firmenVerbund = [['Blue Guardian', 'Tradeify CFD']], _firmenVerbundAt = 0
+   * Bis die Tabelle gelesen ist bzw. wenn sie nicht lesbar ist: Startwert BG + TCFD + Tradeify (XH10a; eher sperren als hedgen). */
+  let _firmenVerbund = [['Blue Guardian', 'Tradeify CFD', 'Tradeify']], _firmenVerbundAt = 0   // XH10a: Tradeify (Futures) im Verbund (Rückfall = Tabelle)
   async function firmenVerbundLaden(){
     if(Date.now() - _firmenVerbundAt < 10 * 60000) return
     _firmenVerbundAt = Date.now()
@@ -65890,7 +65890,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2424'
+  const OS_TAB_BUILD = '2026-09-22.2425'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -71096,6 +71096,8 @@
       // verpasst (Claim nach dem Start-Fenster bzw. Slave-Vorprüfung aufgegeben) = kein Lauf
       if(s0 && g - s0 > pulsStartFenster(p)) continue
       if(/^verpasst/.test(String((p.mt5Baseline && p.mt5Baseline.vorcheck && p.mt5Baseline.vorcheck.status) || ''))) continue
+      // XH10a-Fix 2 (03.12.2026): vom Verbund aufgegeben und verbraucht (DB/Tab) = kein Lauf, keine „Order am PC“-Anzeige
+      { const sfv = p.mt5Baseline && p.mt5Baseline.start_fehler; if(sfv && sfv.schritt === 'riegel_aufgegeben' && sfv.verbund === true && (Date.parse(sfv.at) || 0) >= g - 5000) continue }
       return { art: 'Order', seit: g, name: p.masterName || '', wo: 'am PC zur Startzeit' }
     }
     return null
@@ -71639,6 +71641,9 @@
     const ss = p && p.mt5Baseline && p.mt5Baseline.start_sperre
     return !!(ss && ss.status === 'aufgegeben' && (ss.art === 'richtung' || ss.art === 'index_pause') && ss.start && p.startUm && Date.parse(ss.start) === Date.parse(p.startUm)) }
   window._cfdAufgegeben = cfdAufgegeben
+  // XH10a-Fix 2 S1b (03.12.2026): dieselbe Marke, aber von der Verbund-Sperre (start_sperre.verbund, Nicht-CFD-Obergrenze max_roll_min) — nur diese Startzeit
+  function verbundAufgegeben(p){ return cfdAufgegeben(p) && p.mt5Baseline.start_sperre.verbund === true && p.mt5Baseline.start_sperre.art === 'richtung' }
+  window._verbundAufgegeben = verbundAufgegeben
   // hedge (MP1, Finn 01.12.2026): Plan mit Gegenhedge (Orbit/Nova/Winning Day, mpHedgePlan) — dieselbe Verschiebung mit der Spanne von marktPauseHedge
   // (5 min vor dem Schluss bis 5 min nach der Öffnung) statt Pause + 15 min; Marke, Protokoll und Aufgeben wie bei CFD (start_sperre art index_pause)
   async function cfdIndexPauseVerschieben(plan, hedge){
@@ -73577,6 +73582,23 @@
           try{ if(typeof pushAnsHandy === 'function') pushAnsHandy('Ziel erreicht — kein Start', t, 'https://prophos.pages.dev/prophos#trades', 'ziel-' + String(plan.id).slice(0, 8)) }catch(_){}
           await sfMelden(tradePlans[iz] || plan, { schritt: 'ziel_erreicht', msg: t })
         }
+        return
+      }
+      // XH10a-Fix 2 S1b (03.12.2026, Prüfer-Stopp zu cf576aab): Verbund-Sperre (z. B. Tradeify gegen offenen BG/TCFD derselben ID) nach max_roll_min
+      // aufgegeben — auch Nicht-CFD (tvv2/tsv2) nur VERBRAUCHEN, sonst blieb der Plan ungeclaimt, der Tab claimte alle 30–60 s neu und suKetteFrei hielt
+      // alle späteren Winning Days der ID an. Kein sfMelden (kein puls_fehlstarts = kein Fehlstart): start_fehler riegel_aufgegeben wie die DB
+      // (trade_plans_gegenhedge, die das seit Fix 2 selbst tut) → „Braucht dich“ mit [Verbund]-Grund, nie von selbst neu (sfBehoben/sfVersuchtErneut).
+      if(!cfdIndexRoute(plan) && verbundAufgegeben(plan)){
+        const ssV = plan.mt5Baseline.start_sperre
+        const { data: dvb } = await suClaimSetzen(plan.id, 'verbrauch', false, plan.startUm || null)   // nur diese Startzeit (SA1)
+        if(dvb && dvb.length){ const iv = tradePlans.findIndex(x => String(x.id) === String(plan.id)); if(iv >= 0) tradePlans[iv] = rowToPlan(dvb[0])
+          const sfV = sfFlag(tradePlans[iv] || plan)
+          if(!(sfV && sfV.schritt === 'riegel_aufgegeben' && sfV.verbund === true)) try{
+            await baselinePatch(plan.id, { start_fehler: { schritt: 'riegel_aufgegeben', status: 'rot', unklar: false, verbund: true, quelle: 'tab',
+              msg: String(ssV.text || '[Verbund] Gegenrichtung noch offen — nicht gestartet').slice(0, 300), at: new Date().toISOString(), start: plan.startUm || null,
+              versuche: 0, uac_n: 0, uac: false, tab_n: 0, pc: (typeof mt5FleetPcId === 'function') ? mt5FleetPcId() : null, login: null } }, 'planned')
+            renderTradePlans() }catch(_){} }
+        else await suClaimFehlgriff(plan, null)
         return
       }
       // R4b (05.11.2026): CFD/NAS100 — ein vom Riegel aufgegebener Plan (Gegenrichtung Schwesterkonto / Index-Pause) wird nur verbraucht, mit Grund;

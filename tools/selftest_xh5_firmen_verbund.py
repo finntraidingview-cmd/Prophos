@@ -44,7 +44,7 @@ VB = app.ap_verbund_aus_zeilen([{"firmen": ["Blue Guardian", "Tradeify CFD"], "a
 check(VB == (("blueguardian", "tradeifycfd"),), f"Verbund aus Zeilen ({VB})")
 check(app.ap_verbund_aus_zeilen([{"firmen": ["Blue Guardian", "Tradeify CFD"], "an": False}, {"firmen": ["FTMO"], "an": True}, None]) == (),
       "Verbund aus: an=false / nur eine Firma / Müll → keiner")
-check(app.AP_VERBUND_STANDARD == VB, "Rückfall-Standard = BG + TCFD")
+check(app.AP_VERBUND_STANDARD == (("blueguardian", "tradeify", "tradeifycfd"),), "Rückfall-Standard = BG + TCFD + Tradeify (XH10a)")
 bg = app.ap_firma_key([], "Blue Guardian")
 tc = app.ap_firma_key([], "Tradeify CFD")
 check(app.ap_gegen_key(bg, VB) == app.ap_gegen_key(tc, VB) == "verbund:blueguardian+tradeifycfd", "BG und TCFD teilen den Gegen-Schlüssel")
@@ -53,6 +53,22 @@ andere = ["Tradeify", "FTMO", "FTMO Futures", "FundedNext", "FundedNext Futures"
 check(all(app.ap_gegen_key(app.ap_firma_key([], f), VB) == app.ap_firma_key([], f) for f in andere),
       "alle anderen Firmen: Gegen-Schlüssel = Firmen-Schlüssel (bitgleich)")
 check(app.ap_gegen_key(tc, ()) == tc, "ohne Verbund: TCFD = eigener Schlüssel")
+# ══ XH10a: Dreier-Verbund Blue Guardian + Tradeify CFD + Tradeify (Futures) ══
+VB3 = app.ap_verbund_aus_zeilen([{"firmen": ["Blue Guardian", "Tradeify CFD", "Tradeify"], "an": True}])
+tf = app.ap_firma_key([], "Tradeify")
+check(VB3 == (("blueguardian", "tradeify", "tradeifycfd"),) and tf == "tradeify", f"Dreier-Verbund aus Zeilen ({VB3})")
+check(app.ap_gegen_key(tf, VB3) == app.ap_gegen_key(bg, VB3) == app.ap_gegen_key(tc, VB3) == "verbund:blueguardian+tradeify+tradeifycfd",
+      "Tradeify, BG und TCFD teilen den Gegen-Schlüssel")
+check(all(app.ap_gegen_key(app.ap_firma_key([], f), VB3) == app.ap_firma_key([], f) for f in andere if f != "Tradeify"),
+      "alle anderen Firmen (auch Lucid, Topstep, FTMO Futures) bitgleich")
+G3 = [{"plan_id": "w1", "user_id": "u1", "firma_key": tf, "richtung": "sell", "start_min": 600},     # Tradeify WD/Pump sell
+      {"plan_id": "b1", "user_id": "u1", "firma_key": bg, "richtung": "sell", "start_min": 650},
+      {"plan_id": "w2", "user_id": "u1", "firma_key": tf, "richtung": "buy", "start_min": 900}]     # Tradeify gleiche Firma, andere Richtung später
+f3v = app.ap_verbund_fest(G3, [], VB3)
+check(f3v.get(f"u1|{bg}", {}).get("richtung") == "sell", f"BG-Tranche sell ist fest gegen den Tradeify-Partner (Ausgleich dreht sie nicht in den Selbst-Hedge) ({f3v})")
+check(f"u1|{tf}" not in f3v, "Tradeify-Tranche gemischt (gleiche Firma, Richtung je Trade frei) → nicht fest: gleiche Firma bitgleich")
+check(app.ap_verbund_fest([G3[0], G3[2]], [], VB3) == {}, "nur Tradeify ↔ Tradeify (gleiche Firma) legt nichts fest — Pump Trade 2 / WD wie bisher")
+
 G = [{"plan_id": "p1", "user_id": "u1", "firma_key": tc, "richtung": "sell", "start_min": 600},
      {"plan_id": "p2", "user_id": "u1", "firma_key": bg, "richtung": "buy", "start_min": 700},
      {"plan_id": "p3", "user_id": "u1", "firma_key": bg, "richtung": "sell", "start_min": 1000},
@@ -111,24 +127,27 @@ def ueberschneidungen(liste):
 
 
 def riegel(liste, verbund):
-    """Spiegel des Start-Riegels: in Startreihenfolge; ist bei derselben ID ein Plan mit demselben Gegen-Schlüssel in Gegenrichtung offen,
-    wartet der Start bis zu dessen Ende + 5 min (Claim-Trigger rollt). → (Liste mit verschobenen Zeiten, Zahl der Sperren)"""
-    out, sperren = [], 0
-    offen = []
-    for p in sorted(liste, key=lambda x: (x["s"], x["id"])):
-        q = dict(p)
+    """Spiegel des Start-Riegels, ereignisgesteuert: der jeweils nächste Start (auch ein verschobener) prüft alle schon gestarteten Pläne derselben ID —
+    ist dort einer mit demselben Gegen-Schlüssel in Gegenrichtung offen, wartet der Start bis zu dessen Ende + 5 min (Claim-Trigger rollt) und kommt
+    zu dieser Zeit wieder in die Reihe. → (Liste mit verschobenen Zeiten, Zahl der Sperren)"""
+    import heapq
+    reihe = [(p["s"], p["id"], i) for i, p in enumerate(liste)]
+    heapq.heapify(reihe)
+    plan = {i: dict(p) for i, p in enumerate(liste)}
+    gestartet, sperren = {}, 0
+    while reihe:
+        s0, pid, i = heapq.heappop(reihe)
+        q = plan[i]
         k = app.ap_gegen_key(q["fk"], verbund)
-        for _ in range(50):
-            blocker = [o for o in offen if o["user"] == q["user"] and app.ap_gegen_key(o["fk"], verbund) == k and o["r"] != q["r"]
-                       and o["s"] <= q["s"] < o["e"]]
-            if not blocker:
-                break
+        blocker = [o for o in gestartet.get(q["user"], ()) if app.ap_gegen_key(o["fk"], verbund) == k and o["r"] != q["r"] and o["s"] <= q["s"] < o["e"]]
+        if blocker:
             sperren += 1
             d = max(o["e"] for o in blocker) + timedelta(minutes=5) - q["s"]
             q["s"], q["e"] = q["s"] + d, q["e"] + d
-        offen.append(q)
-        out.append(q)
-    return out, sperren
+            heapq.heappush(reihe, (q["s"], pid, i))
+            continue
+        gestartet.setdefault(q["user"], []).append(q)
+    return [plan[i] for i in range(len(liste))], sperren
 
 
 roh = ueberschneidungen(plaene)
@@ -173,6 +192,149 @@ for grp in ("Hermann Technologies", "Emin"):
           f"(Ergebnis {ueberschneidungen(fertig)}, {sp} Starts gewartet)")
     check(nach_planer < vorher or vorher == 0, f"{grp}: der Planer allein nimmt schon Überschneidungen weg ({vorher} → {nach_planer})")
 
+# ══ XH10a: Riegel-Nachstellung mit Tradeify (Futures) — echte Pläne seit 23.10. (tools/selftest_xh10_tradeify_plaene.json, Stand 03.12.) ══
+PT = json.load(open(os.path.join(HIER, "selftest_xh10_tradeify_plaene.json"), encoding="utf-8"))
+tradeify = []
+for pid, uid, grp, firma, r, s_, e_, c_, auto, hand, start_um, status in PT:
+    s_, e_ = ts(s_), ts(e_)
+    if s_ and e_ and e_ > s_:
+        tradeify.append({"id": pid, "user": uid, "grp": grp, "firma": firma, "fk": app.ap_firma_key([], firma), "r": r, "s": s_, "e": e_,
+                         "c": ts(c_), "auto": bool(auto), "hand": bool(hand)})
+ab = min(p["s"] for p in tradeify)
+alle3 = [p for p in plaene if p["s"] >= ab] + tradeify
+
+
+def ueber_quer(liste, firmen):
+    """gegenläufige, gleichzeitig offene Paare derselben ID zwischen VERSCHIEDENEN Firmen der Menge (gleiche Firma zählt der alte Riegel)"""
+    n, je = 0, {}
+    for p in liste:
+        if p["firma"] in firmen:
+            je.setdefault(p["user"], []).append(p)
+    for ps in je.values():
+        ps = sorted(ps, key=lambda x: x["s"])
+        for i, a_ in enumerate(ps):
+            for b_ in ps[i + 1:]:
+                if b_["s"] >= a_["e"]:
+                    continue
+                if a_["firma"] != b_["firma"] and a_["r"] != b_["r"] and max(a_["s"], b_["s"]) < min(a_["e"], b_["e"]):
+                    n += 1
+    return n
+
+
+F3 = {"Blue Guardian", "Tradeify CFD", "Tradeify"}
+roh3 = ueber_quer(alle3, F3)
+check(roh3 > 0, f"XH10a Ausgangslage seit 23.10.: {roh3} gegenläufige Überschneidungen zwischen Tradeify, Blue Guardian und Tradeify CFD derselben ID")
+m2, _ = riegel(alle3, VB)
+check(ueber_quer(m2, {"Blue Guardian", "Tradeify CFD"}) == 0 and ueber_quer(m2, F3) > 0,
+      f"mit dem alten Zweier-Verbund: BG↔TCFD 0, aber Tradeify↔BG/TCFD gehen noch durch ({ueber_quer(m2, F3)})")
+m3, sp3 = riegel(alle3, VB3)
+check(ueber_quer(m3, F3) == 0, f"mit dem Dreier-Verbund: 0 gegenläufige Überschneidungen über alle drei Firmen ({sp3} Starts gewartet)")
+nur_t = [p for p in tradeify]
+t_alt, _ = riegel(nur_t, ())
+t_neu, _ = riegel(nur_t, VB3)
+check([(x["id"], x["s"]) for x in t_alt] == [(x["id"], x["s"]) for x in t_neu],
+      "nur Tradeify-Pläne (WD, Pump, Challenge, Final): Riegel mit und ohne Verbund identisch — gleiche Firma bitgleich")
+for grp in ("Hermann Technologies", "Emin"):
+    teil = [p for p in alle3 if p["grp"] == grp]
+    nl, dreh = nachtlauf(teil, VB3)
+    fertig, sp = riegel(nl, VB3)
+    check(ueber_quer(fertig, F3) == 0, f"XH10a Nachtlauf-Simulation {grp}: vorher {ueber_quer(teil, F3)}, nach Planer {ueber_quer(nl, F3)} "
+                                        f"({dreh} gedreht), nach Riegel {ueber_quer(fertig, F3)} ({sp} gewartet)")
+
+# ══ XH10a-Fix: Vorrang Tradeify (ganzer Tag) + Obergrenze 90 min bei Verbund-Sperre für Nicht-CFD ══
+def riegel_cap(liste, verbund, cap_min=90):
+    """Spiegel des Claim-Triggers mit XH10a-Fix: gesperrt durch eine ANDERE Firma (Verbund) und der Plan ist kein CFD → höchstens cap_min ab dem ersten
+    Versuch rollen, dann aufgeben (startet nicht). Gleiche Firma und CFD rollen wie bisher. → (Liste der gestarteten, aufgegebene, Sperren)"""
+    import heapq
+    reihe = [(p["s"], p["id"], i) for i, p in enumerate(liste)]
+    heapq.heapify(reihe)
+    plan = {i: dict(p, s0=p["s"]) for i, p in enumerate(liste)}
+    gest, auf, sperren = {}, [], 0
+    while reihe:
+        _s, pid, i = heapq.heappop(reihe)
+        q = plan[i]
+        k = app.ap_gegen_key(q["fk"], verbund)
+        bl = [o for o in gest.get(q["user"], ()) if app.ap_gegen_key(o["fk"], verbund) == k and o["r"] != q["r"] and o["s"] <= q["s"] < o["e"]]
+        if bl:
+            sperren += 1
+            cfd = q["firma"] in ("Blue Guardian", "Tradeify CFD")
+            vb = any(o["fk"] != q["fk"] for o in bl)
+            ziel = max(o["e"] for o in bl) + timedelta(minutes=5)
+            if vb and not cfd:
+                grenze = q["s0"] + timedelta(minutes=cap_min)
+                if q["s"] >= grenze:
+                    auf.append(q)
+                    continue
+                ziel = min(ziel, grenze)
+            d = ziel - q["s"]
+            q["s"], q["e"] = q["s"] + d, q["e"] + d
+            heapq.heappush(reihe, (q["s"], pid, i))
+            continue
+        gest.setdefault(q["user"], []).append(q)
+    return [p for ps in gest.values() for p in ps], auf, sperren
+
+
+def nachtlauf_vorrang(liste, verbund, vorrang=("tradeify",), fenster=180):
+    """Spiegel trade_plans_verbund_richtung mit Vorrang: neuer Planer-Plan einer Nicht-Vorrang-Verbund-Firma übernimmt die eindeutige Richtung der
+    Vorrang-Pläne derselben ID am deutschen Tag; sonst ±fenster-Partner-Regel."""
+    vb = [set(v) for v in verbund]
+    out, dreh = [], 0
+    for p in sorted(liste, key=lambda x: (x["c"], x["id"])):
+        q = dict(p)
+        v = next((x for x in vb if q["fk"] in x), None)
+        if v and q["auto"] and not q["hand"] and q["fk"] not in vorrang:
+            tag = q["s"].astimezone(app._ap_tz("Europe/Berlin")).date()
+            # wie die DB (prophos_verbund_vorrang_richtung): nur Vorrang-Pläne, die beim Anlegen noch geplant/laufend/ungelesen sind — hier: noch nicht zu Ende
+            rs = {o["r"] for o in liste if o["user"] == q["user"] and o["fk"] in vorrang and o["e"] > q["s"]
+                  and o["s"].astimezone(app._ap_tz("Europe/Berlin")).date() == tag}
+            if len(rs) != 1:
+                rs = {o["r"] for o in out if o["user"] == q["user"] and o["fk"] in v and o["fk"] != q["fk"] and abs((o["s"] - q["s"]).total_seconds()) < fenster * 60}
+            if len(rs) == 1 and q["r"] not in rs:
+                q["r"] = next(iter(rs))
+                dreh += 1
+        out.append(q)
+    return out, dreh
+
+
+# Einzelfall: WD Tradeify buy, BG sell läuft 6 h → WD rollt höchstens 90 min, dann aufgegeben; Pump Trade 2 genauso; gleiche Firma rollt wie bisher
+from datetime import timezone as _tz
+_t0 = datetime(2026, 12, 3, 8, 0, tzinfo=_tz.utc)
+_bg = {"id": "bgX", "user": "uX", "grp": "HT", "firma": "Blue Guardian", "fk": bg, "r": "sell", "s": _t0, "e": _t0 + timedelta(hours=6), "c": _t0, "auto": True, "hand": False}
+_wd = {"id": "wdX", "user": "uX", "grp": "HT", "firma": "Tradeify", "fk": tf, "r": "buy", "s": _t0 + timedelta(minutes=10), "e": _t0 + timedelta(hours=2), "c": _t0, "auto": False, "hand": False}
+_p2 = dict(_wd, id="p2X", s=_t0 + timedelta(minutes=30), e=_t0 + timedelta(minutes=90))
+gst, auf, _sp = riegel_cap([_bg, _wd, _p2], VB3)
+check({a["id"] for a in auf} == {"wdX", "p2X"} and all(a["s"] - a["s0"] <= timedelta(minutes=90) for a in auf) and not any(g["id"] in ("wdX", "p2X") for g in gst),
+      f"WD und Pump Trade 2 (Tradeify) gegen offenen BG: rollen höchstens 90 min, dann aufgegeben — nie gegen die offene Gegenposition gestartet "
+      f"({[(a['id'], int((a['s'] - a['s0']).total_seconds() // 60)) for a in auf]})")
+_tf2 = dict(_bg, id="tfY", firma="Tradeify", fk=tf)
+gst2, auf2, _ = riegel_cap([_tf2, _wd], VB3)
+check(not auf2 and any(g["id"] == "wdX" and g["s"] >= _tf2["e"] for g in gst2), "gleiche Firma (Tradeify ↔ Tradeify): rollt wie bisher ohne Obergrenze, startet nach dem Ende")
+_cf = dict(_wd, id="cfX", firma="Tradeify CFD", fk=tc, auto=True)
+gst3, auf3, _ = riegel_cap([_bg, _cf], VB3)
+check(not auf3 and any(g["id"] == "cfX" for g in gst3), "CFD (TCFD) gegen BG: wie bisher (Fensterende-Regel im DB-Trigger, hier ohne Obergrenze)")
+
+# Nachstellung seit 23.10. mit Vorrang (Teil 1) und Obergrenze (Teil 2): aufgegebene Tradeify-Starts je Woche
+for grp in ("Hermann Technologies", "Emin"):
+    teil = [p for p in alle3 if p["grp"] == grp]
+    nl, dreh = nachtlauf_vorrang(teil, VB3)
+    gst, auf, sp = riegel_cap(nl, VB3)
+    auf_tf = [a for a in auf if a["firma"] == "Tradeify"]
+    wochen = max(1.0, (max(p["s"] for p in teil) - min(p["s"] for p in teil)).days / 7.0)
+    check(ueber_quer(gst, F3) == 0, f"XH10a-Fix {grp}: 0 gegenläufige Überschneidungen über die drei Firmen; Vorrang dreht {dreh}, aufgegeben {len(auf)} "
+                                     f"(davon Tradeify {len(auf_tf)} = {len(auf_tf) / wochen:.1f} je Woche über {wochen:.1f} Wochen)")
+    check(len(auf_tf) / wochen <= 1.0, f"XH10a-Fix {grp}: aufgegebene Tradeify-Starts nahe 0 ({len(auf_tf) / wochen:.2f} je Woche; Rest = Tage, an denen Tradeify selbst beide Richtungen handelt)")
+
+# Alarm: aufgegebene Verbund-Sperre → 🟠 einmal je Plan
+_ev = app.alarm_ereignisse([{"id": "pV", "user_id": "uX", "status": "planned", "master_firm": "Tradeify", "master_name": "150k …2310", "route": "tvv2",
+                             "ss": {"art": "richtung", "verbund": True, "status": "aufgegeben", "at": "2026-12-03T09:00:00+00:00", "text": "[Verbund] …"}}],
+                           {"uX": "Chris"}, datetime(2026, 12, 3, 9, 5, tzinfo=_tz.utc), "2026-12-03T08:00:00+00:00")
+_va = [e for e in _ev if e[0] == "pV|verbund_aufgegeben"]
+check(len(_va) == 1 and _va[0][1] == 2 and "[Verbund] Gegenrichtung noch offen" in _va[0][3], f"Alarm 🟠 „[Verbund] Gegenrichtung noch offen“ bei aufgegebener Verbund-Sperre ({_va[:1]})")
+_ev2 = app.alarm_ereignisse([{"id": "pW", "user_id": "uX", "status": "planned", "master_firm": "Tradeify", "route": "tvv2",
+                              "ss": {"art": "richtung", "status": "aufgegeben", "at": "2026-12-03T09:00:00+00:00"}}],
+                            {"uX": "Chris"}, datetime(2026, 12, 3, 9, 5, tzinfo=_tz.utc), "2026-12-03T08:00:00+00:00")
+check(not [e for e in _ev2 if e[0].endswith("|verbund_aufgegeben")], "ohne verbund-Marke (gleiche Firma/CFD) kein neuer Alarm — bitgleich")
+
 # ══ D) Tab-Spiegel (jsc) ══
 JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
 html = open(os.path.join(WURZEL, "prophos.html"), encoding="utf-8").read()
@@ -186,7 +348,8 @@ def js_fn(name):
 if os.path.exists(JSC) and js_fn("firmGegenKey"):
     src = js_fn("istTradeifyCfd") + js_fn("firmNormRichtung") + "let _firmenVerbund = [['Blue Guardian', 'Tradeify CFD']]\n" + js_fn("firmGegenKey") + \
         "const F = " + json.dumps(["Blue Guardian", "Tradeify CFD", "TradeifyCFD"] + andere) + ";\nprint(JSON.stringify(F.map(f => firmGegenKey(f))))\n" + \
-        "print(JSON.stringify(F.map(f => firmGegenKey(f, []))))\n"
+        "print(JSON.stringify(F.map(f => firmGegenKey(f, []))))\n" + \
+        "print(JSON.stringify(['Tradeify', 'Blue Guardian', 'Tradeify CFD', 'FTMO'].map(f => firmGegenKey(f, [['Blue Guardian', 'Tradeify CFD', 'Tradeify']]))))\n"
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
         fh.write(src)
     r = subprocess.run([JSC, fh.name], capture_output=True, text=True, timeout=30)
@@ -195,10 +358,57 @@ if os.path.exists(JSC) and js_fn("firmGegenKey"):
     check(bool(mit_js) and mit_js[0] == mit_js[1] == mit_js[2] and mit_js[0].startswith("verbund:")
           and all(not x.startswith("verbund:") for x in mit_js[3:]), f"Tab firmGegenKey: BG = TCFD, andere unverändert ({mit_js})")
     check(bool(ohne_js) and mit_js[3:] == ohne_js[3:] and ohne_js[0] != ohne_js[1], "Tab firmGegenKey ohne Verbund: eigene Schlüssel")
+    drei_js = json.loads(zeilen[2]) if len(zeilen) >= 3 else None
+    check(bool(drei_js) and drei_js[0] == drei_js[1] == drei_js[2] == "verbund:blueguardian+tradeify+tradeifycfd" and drei_js[3] == "ftmo",
+          f"Tab firmGegenKey Dreier-Verbund wie app.py ({drei_js})")
 else:
     print("· jsc fehlt oder firmGegenKey nicht gefunden — Tab-Spiegel übersprungen")
     if not js_fn("firmGegenKey"):
         FEHLER.append("firmGegenKey nicht in prophos.html")
+
+# ══ E) XH10a-Fix 2 (03.12.2026, Prüfer-Stopp zu cf576aab): S1 Verbrauch bei „aufgegeben (Verbund)“, S2 Vorrang-Firma ohne Partner-Regel ══
+# DB-Verhalten belegt die Trockenprobe (DO-Block in der Meldung, Rollback); hier nur die Textstellen und der Tab-Spiegel.
+_sql = open(os.path.join(WURZEL, "sql", "2026-12-03_xh10a_verbund_tradeify.sql"), encoding="utf-8").read()
+_gh = _sql[_sql.index("create or replace function public.trade_plans_gegenhedge()"):]
+_i0 = _gh.index("if now() >= ende then")
+_auf = _gh[_i0:_gh.index("if ziel > ende then", _i0)]
+check("start_claim_art = 'verbrauch'" in _auf and "start_um_gestartet_at = now()" in _auf and "'start_fehler'" in _auf,
+      "S1a: Aufgeben-Update verbraucht den Plan (claim_art verbrauch + Claim-Zeit + start_fehler)")
+check(_gh.index("new.mt5_baseline->'start_sperre'->>'verbund' = 'true'") < _gh.index("ss := coalesce(old.mt5_baseline"),
+      "S1a: Rekursions-Schutz (Verbrauch mit NEUER aufgegeben-Marke) steht vor allem anderen")
+_pr = _sql[_sql.index("create or replace function public.trade_plans_verbund_richtung()"):]
+check(_pr.index("unnest(v.vorrang)") < _pr.index("prophos_verbund_vorrang_richtung(new.id"), "S2: Vorrang-Firma → return new vor Vorrang/Partner-Regel")
+_fs = _sql[_sql.index("function public.prophos_verbund_start_fehler"):]
+check("'schritt', 'riegel_aufgegeben'" in _fs[:600] and " stable " in _fs[:200], "S1a: start_fehler schritt riegel_aufgegeben (alle Tabs: nie von selbst neu), stable")
+_tick = html[html.index("if(!cfdIndexRoute(plan) && verbundAufgegeben(plan)){"):]
+check(_tick.index("suClaimSetzen(plan.id, 'verbrauch'") < 600 and "sfMelden" not in _tick[:_tick.index("return\n")],
+      "S1b: Tab verbraucht Verbund-aufgegeben ohne sfMelden (kein puls_fehlstarts)")
+check(html.index("if(!cfdIndexRoute(plan) && verbundAufgegeben(plan)){") < html.index("if(cfdAufgegeben(plan)){"), "S1b: Verbund-Zweig vor dem CFD-Zweig")
+
+
+def js_kurz(name):
+    m = re.search(r"\n  function %s\(.*?\}\n(?=  )" % name, html, re.S)
+    return m.group(0) if m else ""
+
+
+if os.path.exists(JSC) and js_kurz("verbundAufgegeben"):
+    S0 = "2026-12-03T10:00:00.000Z"
+    faelle = [
+        {"startUm": S0, "mt5Baseline": {"start_sperre": {"art": "richtung", "verbund": True, "status": "aufgegeben", "start": S0}}},
+        {"startUm": "2026-12-03T11:00:00.000Z", "mt5Baseline": {"start_sperre": {"art": "richtung", "verbund": True, "status": "aufgegeben", "start": S0}}},
+        {"startUm": S0, "mt5Baseline": {"start_sperre": {"art": "richtung", "status": "aufgegeben", "start": S0}}},
+        {"startUm": S0, "mt5Baseline": {"start_sperre": {"art": "richtung", "verbund": True, "status": "wartet", "start": S0}}},
+        {"startUm": S0, "mt5Baseline": {"start_sperre": {"art": "index_pause", "verbund": True, "status": "aufgegeben", "start": S0}}},
+        {"startUm": S0, "mt5Baseline": None},
+    ]
+    src = js_kurz("cfdAufgegeben") + js_kurz("verbundAufgegeben") + "print(JSON.stringify(" + json.dumps(faelle) + ".map(p => verbundAufgegeben(p))))\n"
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
+        fh.write(src)
+    r = subprocess.run([JSC, fh.name], capture_output=True, text=True, timeout=30)
+    erg = json.loads(r.stdout.strip().splitlines()[0]) if r.stdout.strip() else None
+    check(erg == [True, False, False, False, False, False], f"S1b verbundAufgegeben: nur Verbund + aufgegeben + genau diese Startzeit ({erg} {r.stderr[:200]})")
+else:
+    FEHLER.append("verbundAufgegeben nicht in prophos.html oder jsc fehlt")
 
 print(f"\n{'ALLES GRÜN' if not FEHLER else str(len(FEHLER)) + ' FEHLER'}")
 sys.exit(1 if FEHLER else 0)

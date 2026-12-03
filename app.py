@@ -4638,6 +4638,11 @@ def alarm_ereignisse(plaene, namen, jetzt, seit_iso):
             wann = "Startfenster zu Ende" if ss.get("ablauf") == "fenster" else "nach 8 h"
             out.append((f"{pid}|echo_hedge_ablauf", 3, "echo_hedge_ablauf", "Echo-Trade abgelaufen",
                         f"{wer} · {konto}: nicht gestartet ({wann}), {str(ss.get('text') or 'Echo-Hedge nicht rechenbar')[:160]} — Plan läuft ab, neu planen.", uid, pid))
+        # XH10a (03.12.2026): Verbund-Sperre (z. B. Tradeify gegen offenen BG/TCFD derselben ID) nach max_roll_min aufgegeben → 🟠 einmal je Plan
+        if st == "planned" and ss.get("art") == "richtung" and ss.get("verbund") is True and ss.get("status") == "aufgegeben" and str(ss.get("at") or "") > seit_iso:
+            out.append((f"{pid}|verbund_aufgegeben", 2, "verbund_aufgegeben", "[Verbund] Gegenrichtung noch offen",
+                        f"{wer} · {konto}: nicht gestartet — bei dieser ID ist eine verbundene Firma in Gegenrichtung offen "
+                        f"({str(ss.get('text') or '')[:140]}). Nie gegeneinander: neu starten/nachholen, sobald sie zu ist.", uid, pid))
         # APEX OHNE HEDGE GEHALTEN (30.10.2026, trade_plans_a1_apex_hedge): ⚪ einmal je Plan — nur, wenn ah_tick den Grund nicht schon selbst
         # gemeldet hat (_ah_ohne, apex_hedge.gemeldet), z. B. weil Railway den Plan noch nicht gesehen hat
         ahm = p.get("ahm") if isinstance(p.get("ahm"), dict) else {}
@@ -41130,7 +41135,8 @@ def ap_firma_key(firmen, firm):
 # Firmen eines Verbunds zählen je ID für die GEGENRICHTUNG als eine Firma. Nur dafür — Firmen-Abstand, Waage-Rechnung, Ein-finaler bleiben je Firma.
 # Harte Sperre in der DB (prophos_gegenrichtung_frei_konto, Planer-Trigger trade_plans_a00_verbund_richtung); hier: Richtungsschutz am Start
 # (V2-Wege) und der Ausgleichs-Bot dreht keine Verbund-Tranche gegen einen Partner. Gleiche Firma: bitgleich wie bisher.
-AP_VERBUND_STANDARD = (("blueguardian", "tradeifycfd"),)   # Rückfall, solange firmen_verbund nicht lesbar ist (eher sperren als hedgen)
+AP_VERBUND_STANDARD = (("blueguardian", "tradeify", "tradeifycfd"),)   # Rückfall, solange firmen_verbund nicht lesbar ist (eher sperren als hedgen)
+# XH10a (03.12.2026, Finn: „Tradeify, Blue Guardian und Tradeify CFD haben alle die gleiche Richtung“ — Tradeify und Tradeify CFD sind ein Dach): Tradeify (Futures) im Verbund
 AP_VERBUND_FENSTER_MIN = 180                              # ± min um einen Partner-Start (p90 der Haltedauer BG/TCFD, XH1)
 _ap_verbund_cache = {"bis": 0.0, "liste": None}
 
@@ -49794,7 +49800,8 @@ def tw_werte(frisch=False):
             return _tw["werte"]
     try:
         rows = sb_select("planer_handel_wuerfel", {"select": "planer,gruppe,pct"}) or []
-        werte = {(str(r.get("planer")), str(r.get("gruppe") or "")): _wd_num(r.get("pct")) for r in rows if r.get("planer") in TW_EINST + (TS1_PLANER,)}   # TS1: eigene Zeile, nie in TW_EINST (Karte/POST unverändert)
+        werte = {(str(r.get("planer")), str(r.get("gruppe") or "")): _wd_num(r.get("pct")) for r in rows if r.get("planer") in TW_EINST + (TS1_PLANER,)
+                 or str(r.get("planer") or "").startswith(TW_FIRMA_PCT_PREFIX)}   # TS1: eigene Zeile, nie in TW_EINST (Karte/POST unverändert); XH9: Wert je Firma
         with _tw_lock:
             _tw.update(bis=jetzt + TW_CACHE_S, werte=werte, tabelle=True, gut=werte, gut_at=jetzt, fehler="")
         return werte
@@ -49896,6 +49903,36 @@ def tw_firma_handelt(uid, firma, tag, pct):
     return tw_firma_wurf(uid, firma, tag) * 100.0 < p
 
 
+# XH9 HANDELS-WÜRFEL JE FIRMA (Finn 03.12.2026: Blue Guardian + Tradeify CFD wieder an, „mit Pausentag 50 %“ — 50 % der Trades fallen aus; Anlass Cross-Hedge
+# BG ↔ TCFD, XH1–XH7). Modell über Einstellung in derselben Tabelle planer_handel_wuerfel: Zeile planer = 'firma:<Schlüssel>' (Schlüssel = _ap_norm(_firm_norm(Firma)),
+# z. B. 'firma:blueguardian', 'firma:tradeifycfd'), gruppe wie überall ('' = Standard/HT, sonst die Gruppe — ein Unternehmen erbt nicht). Steht für die Firma
+# des Kontos eine Zeile, gilt ihr Prozentwert im Konto-Wurf (TW1) statt des Planer-Werts — für alle Planer über tw_pause_grund (Challenge, Funded CFD/Futures, Nachplanen, WD-POST);
+# der Firmen-Wurf TW3 (firma_je_id) bleibt davor. Ohne Zeile: genau wie bisher. Prüfer XH9: die Firmen-Werte stehen nur per SQL in der Tabelle (Karte/POST
+# /admin/handel-wuerfel kennen nur TW_EINST und lassen sie stehen); eine Zeile ersetzt den Planer-Wert auch nach oben (100 = Firma handelt täglich);
+# der WD-Rückfall im PC-Tab (hwWdPause) kennt sie nicht — BG/TCFD laufen nicht im WD-Farmer.
+TW_FIRMA_PCT_PREFIX = "firma:"
+
+
+def tw_firma_pct_von(werte, firma, gid):
+    """REIN RECHNEND (testbar): Prozent je Firma × Unternehmen aus {(planer, gruppe): pct} oder None (keine Zeile = Planer-Wert gilt)."""
+    k = _ap_norm(_firm_norm(firma)) if str(firma or "").strip() else ""
+    if not k:
+        return None
+    v = _wd_num((werte or {}).get((TW_FIRMA_PCT_PREFIX + k, str(gid or ""))))
+    return float(v) if v is not None and 0 <= v <= 100 else None
+
+
+def tw_firma_pct(uid, firma, werte=None, ktx=None):
+    """Prozent je Firma für das Unternehmen der ID oder None. Keine Werte / Kontext nicht sicher lesbar → None (Planer-Wert wie bisher)."""
+    w = tw_werte() if werte is None else werte
+    if not w or not any(str(p).startswith(TW_FIRMA_PCT_PREFIX) for p, _g in w):
+        return None                     # keine Firmen-Zeile → Planer-Wert, ohne jede weitere Rechnung (bitgleich wie vor XH9)
+    k = ktx if ktx is not None else ap_unt_kontext()
+    if not (k or {}).get("ok"):
+        return None
+    return tw_firma_pct_von(w, firma, (k.get("gid_von") or {}).get(str(uid or "")))
+
+
 def tw_pause_grund(planer, a, tag, werte=None, ktx=None):
     """Konto-Zeile a (id, user_id, firm bzw. master_firm) → Grund-Text, wenn heute Pause-Tag, sonst None. Jeder Fehler → None (handelt wie bisher).
     TW3: zuerst der Firmen-Wurf je ID × Firma × Tag (TW_FIRMA, gilt für alle Planer gleich), dann der Konto-Wurf (TW1) für die übrigen.
@@ -49910,6 +49947,10 @@ def tw_pause_grund(planer, a, tag, werte=None, ktx=None):
             grund = TW_GRUND_FIRMA_WD if planer == "winning_days" else TW_GRUND_FIRMA.format(pct=_tw_pct_txt(pf), firma=str(firma).strip())
         else:
             pct = tw_pct(planer, uid, werte, ktx)
+            # XH9 (03.12.2026): Wert je Firma (Zeile planer 'firma:<key>' je Unternehmen) ersetzt für Konten dieser Firma den Planer-Wert — alle Planer gleich
+            pf_eigen = tw_firma_pct(uid, firma, werte, ktx) if "tw_firma_pct" in globals() else None   # get: ältere Selftest-Lader ohne XH9
+            if pf_eigen is not None:
+                pct = pf_eigen
             if pct >= 100 or tw_handelt(planer, str((a or {}).get("id") or ""), tag, pct):
                 return None
             grund = TW_GRUND_WD if planer == "winning_days" else TW_GRUND.format(pct=_tw_pct_txt(pct))
