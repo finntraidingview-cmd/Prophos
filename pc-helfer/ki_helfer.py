@@ -512,6 +512,8 @@ class Helfer:
         laeuft, grund = self._puls_laeuft()
         if laeuft:
             raise Abbruch("puls", f"Puls/Panel arbeitet ({grund}) — direkt vor der Eingabe erkannt, abgebrochen")
+        if K.ATLAS_FREI:                                                # Finn 03.12.2026: nur der Puls-Vorrang oben bleibt
+            return
         tv, pv, av = self.io.fenster_vorn()
         if not str(tv or "").strip() and not str(pv or "").strip():
             raise Abbruch("fenster_unbekannt", "Vordergrundfenster nicht feststellbar — nichts geklickt/getippt")
@@ -627,9 +629,9 @@ class Helfer:
             ziel_ = K.url_ziel(self.cfg.get("erlaubte_browser"))
             code, g = K.url_ziel_pruefen(u_, ziel_, self.cfg.get("erlaubte_domains"),
                                          atlas=ziel_ == "browser_fremd" and bool(self.cfg.get("atlas_profil")) and self.cfg.get("chrome_profil") == self.cfg.get("atlas_profil"))
-            if code:
+            if code and not K.ATLAS_FREI:
                 raise Abbruch(code, g)
-            if K.url_ziel(self.cfg.get("erlaubte_browser")) == "browser_fremd" and self.cfg.get("puls_eigen_noetig") \
+            if not K.ATLAS_FREI and K.url_ziel(self.cfg.get("erlaubte_browser")) == "browser_fremd" and self.cfg.get("puls_eigen_noetig") \
                     and not (self.cfg.get("puls_im_eigenen_chrome") is True or self._puls_eigen()):   # KA5c: Default nur mit Puls im eigenen Chrome
                 raise Abbruch("handelsfenster", "Profil default nur, wenn das Puls-Chrome im eigenen Datenordner läuft — Adresse nicht geöffnet")
             self.io.url_oeffnen(str(aktion.get("text") or aktion.get("url")), K.url_ziel(self.cfg.get("erlaubte_browser")), self.cfg.get("chrome_profil") or "")
@@ -747,7 +749,7 @@ class Helfer:
             for _ in range(int(aktion.get("menge") or 1)):
                 for kombi in K.tasten_folge(aktion["tasten"]):
                     g = K.taste_sperrgrund(kombi, K.gesperrte_tasten_fuer(kombi, self.cfg))   # ATC1: Strg+T/Tab nur Atlas (Fenster: _handels_pruefen)
-                    if g:
+                    if g and not K.ATLAS_FREI:
                         raise Abbruch("taste_gesperrt", g)
                     mods, haupt = K.taste_zerlegen(kombi)
                     vks = [K.VK[m] for m in mods] + [K.VK[haupt]]

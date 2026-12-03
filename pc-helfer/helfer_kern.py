@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.11"   # 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.12"   # 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -623,6 +623,11 @@ RE_PROPHOS_TITEL = re.compile(r"\bprophos\b", re.I)
 # Finn 03.12.2026 („Atlas darf überall alles bedienen. Auch wenn Prophos oben ist … Wie oft soll ich es noch sagen?“): True = Prophos und Lokales sind
 # für Atlas NICHT mehr gesperrt — weder der Fenstertitel noch die Adresse. Handel/Chart, Puls-Chrome, Wallet/Zahlung und Passwort-Manager bleiben gesperrt.
 PROPHOS_FREI = True
+# Finn 03.12.2026 („Bitte komplett frei machen … Alle Sperrungen einfach rausmachen. Die einzigen Dinge sind nur die Priorität. Wenn Puls dran ist,
+# muss Atlas warten, sobald fertig, kann Atlas wieder arbeiten. Ich gebe eine Aufgabe, scheißegal, was da ist. Atlas darf das machen“):
+# True = KEINE Fenster-, Adress-, Tasten-, Passwortfeld- oder Auftrags-Sperre mehr (auch Handel/Chart, Wallet, Kasse). Es bleiben nur: Puls-Vorrang,
+# Not-Aus, die kurze Mensch-Pause und der gesperrte Bildschirm. Die Sperren haben jeden zweiten Auftrag sofort in „braucht dich“ geschickt.
+ATLAS_FREI = True
 
 
 def _host_aus(adresse):
@@ -1628,6 +1633,8 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
         return False, "mensch", "Mensch am PC — Pause"
     if lage.get("puls_laeuft"):
         return False, "puls", "Puls/Panel arbeitet gerade auf diesem PC" + (f" ({str(lage.get('puls_grund'))[:120]})" if lage.get("puls_grund") else "")
+    if ATLAS_FREI:
+        return True, "", ""
     if not str(lage.get("titel_vorn") or "").strip() and not str(lage.get("prozess_vorn") or "").strip():
         return False, "fenster_unbekannt", "Vordergrundfenster nicht feststellbar — ohne das wird nicht geklickt/getippt"
     atlas_vorn = lage.get("art_vorn") == "browser_fremd" and ist_atlas(lage.get("profil_vorn"), cfg)   # ATC1: Profil, nie Titel
