@@ -64,7 +64,10 @@ def _env_int(name, std):
         return std
 
 
-KI_KOPF_MODELL = os.environ.get("KI_KOPF_MODELL") or "claude-fable-5-2"     # stärkstes aktuelles Modell mit Computer-Use (Toolset)
+# 03.12.2026 Modellvergleich an echten Prop-Firmen (Finn: „was am schnellsten, was am günstigsten“): Sonnet 5.5 = 1–2 min und ~0,10 $ je Firma, sauber
+# (Tradeify, MyFundedFutures); Fable 5.2 = 3 min und 0,36 $ (FundedNext); Haiku 5.5 = 0,005 $, aber unvollständig (Blue Guardian). Standard daher Sonnet;
+# je Auftrag weiter über kontext.modell umstellbar.
+KI_KOPF_MODELL = os.environ.get("KI_KOPF_MODELL") or "claude-sonnet-5-5"
 # Finn 03.12.2026 („Die Klicks dauern sehr lang zwischen Foto und so“): „high“ ließ das Modell vor jedem Klick 15–25 s nachdenken — für
 # Sehen-und-Klicken reicht „low“ (per Railway-Env KI_KOPF_EFFORT wieder hochstellbar)
 KI_KOPF_EFFORT = os.environ.get("KI_KOPF_EFFORT") or "low"
