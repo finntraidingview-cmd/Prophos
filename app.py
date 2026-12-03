@@ -23963,27 +23963,24 @@ def ki_sperre_rechnen(z, jetzt, e, pc=""):
                 return "Start läuft (geclaimt, noch nicht gestartet)", None
             # alter Claim: der Tab claimt nicht neu (Guard start_um_gestartet_at is null) — nur wenn die Startzeit NACH dem Claim verlegt wurde (Prüfer KB1:
             # nachgeplant ohne Claim-Rücksetzung), zählt sie im Zweifel trotzdem
-            if KI_NUR_AKTIV:
-                continue
+            # Vorfall 03.12.2026 04:05 UTC (Plan f1ce094e, Echo/MT5 am PC pc-2zc2we): mit KI_NUR_AKTIV fehlte das Fenster VOR dem Start — Echo wärmte
+            # ab 04:04:03 das MT5 vor, Atlas klickte um 04:04:58 das Chrome nach vorn, 2 s vor dem Claim. Das Vorwärmen IST Puls-Arbeit: das Fenster
+            # vom ersten Handgriff bis zum Start bleibt deshalb immer; nur der lange „überfällig“-Schwanz (5 min) ist auf 20 s gekürzt.
             if su is not None and (gest is None or su > gest):
                 vorschlag = bool(p.get("auto_plan")) and not p.get("auto_bestaetigt_at")   # unbestätigt: startet nie verspätet von selbst
                 ab = su - timedelta(seconds=ki_vorwaerm_s(p.get("route"), z.get("vorwaerm_s"))) - vor
-                bis = su + (nach if vorschlag else timedelta(seconds=KI_UEBERFAELLIG_S))
+                bis = su + (timedelta(seconds=20) if KI_NUR_AKTIV else (nach if vorschlag else timedelta(seconds=KI_UEBERFAELLIG_S)))
                 fenster.append((ab, bis, "Start überfällig — der Tab kann jeden Moment nachholen" if su <= jetzt else
                                 f"Start in {int((su - jetzt).total_seconds())} s ({p.get('route') or '?'})"))
-        if KI_NUR_AKTIV:
-            continue
-        if sa is not None:
+        if sa is not None:   # direkt nach dem Start setzt Echo/Puls noch SL/TP — dieser Nachlauf bleibt auch mit KI_NUR_AKTIV
             fenster.append((sa - vor, sa + nach, f"Start eben fertig (Nachlauf {int(nach.total_seconds())} s)"))
-        if en is not None:
+        if en is not None and not KI_NUR_AKTIV:
             fenster.append((en, en + ende_s, f"Trade eben beendet — End-Lesung ({int(ende_s.total_seconds())} s)"))
-    if KI_NUR_AKTIV:
-        return "", jetzt + timedelta(seconds=KI_FENSTER_HORIZONT_S)
-    for s in z.get("signale_ende") or ():
+    for s in (() if KI_NUR_AKTIV else (z.get("signale_ende") or ())):
         u = _ap_ts(s.get("updated_at"))
         if u is not None:
             fenster.append((u, u + nach, f"Puls-Auftrag eben beendet (Nachlauf {int(nach.total_seconds())} s)"))
-    for a, b, g in z.get("zeitfenster") or ():
+    for a, b, g in (() if KI_NUR_AKTIV else (z.get("zeitfenster") or ())):
         fenster.append((a - vor, b + nach, g))
     aktiv = sorted((f for f in fenster if f[0] <= jetzt < f[1]), key=lambda f: f[1], reverse=True)
     if aktiv:

@@ -1,6 +1,6 @@
 {
- "version": "0.9.14",
- "hash": "31995ffa586bff3b19d8a6ea7297eda54498667a3aefabae6fe53f0fabc14acf",
+ "version": "0.9.15",
+ "hash": "ab85ca64eb2ad37f999ba3c49c85213dac12e419292daae9bea403fd89f66ae2",
  "dateien": [
   "helfer_kern.py",
   "windows_io.py",

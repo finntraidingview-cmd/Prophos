@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 
-VERSION = "0.9.14"   # 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
+VERSION = "0.9.15"   # 0.9.15 Puls-Vorrang: Handelsfenster vorn/unter dem Ziel → keine Eingabe, Atlas wartet (Vorfall 03.12.2026 04:05); 0.9.14 Adresse öffnen = neuer Tab im Atlas-Chrome (Strg+T), echter Profilname, Fenster zeigt „arbeitet“ solange ein Auftrag läuft (Finn 03.12.2026); 0.9.13 immer im Chrome-Profil „Atlas“ (neuer Tab statt KI-Chrome), auch ohne lokale Freigabe (Finn 03.12.2026); 0.9.12 ATLAS_FREI: alle Fenster-/Adress-/Tasten-Sperren aus, nur Puls-Vorrang bleibt (Finn 03.12.2026); 0.9.11 Prophos/lokal nicht mehr gesperrt (Finn 03.12.2026: „Atlas darf überall alles bedienen“); 0.9.10 Adresse öffnen trotz Prophos-Fenster vorn, Fenstertitel „Atlas-Helfer“ (Finn 03.12.2026); 0.9.9 Puls-Nachlauf 2–4 s statt 20–60 s (Finn 03.12.2026); 0.9.8 Mensch-Pause 5–10 s statt 3–5 min (Finn 03.12.2026); 0.9.7 AT3 keine lokale Adressliste mehr (Atlas darf alles, 03.12.2026); 0.9.6 ATC1b Seitenleiste (MetaMask) sperrt Tippen; 0.9.5 ATC1 Atlas-Chrome-Profil „Atlas“ (03.12.2026); 0.9.4 KL1 Anmeldung über gespeicherte Zugangsdaten (03.12.2026); 0.9.3 KT1 + KH1
 
 # ── Zeiten (Jitter-Regel: nie fest, immer gewürfelt) ─────────────────────────
 ABHOLEN_LEERLAUF_S = (8.0, 15.0)        # ohne Auftrag: so oft fragen
@@ -1555,6 +1555,19 @@ def ki_chrome_einstellungen(roh):
     return d
 
 
+def handel_vorrang(titel, prozess, cfg=None, art=None):
+    """REIN RECHNEND (Finn 03.12.2026: „Puls Prio 1 … dass sie sich nicht in die Quere kommen“): echtes Handelsfenster — Puls-Chrome, MT5/Orderfenster/
+    Chart am Titel oder Handels-Prozess → Grund, sonst ''. Anders als handels_fenster KEIN Stopp für fremde/unklare Browser (Atlas ist dort frei)."""
+    cfg = cfg or {}
+    if art == "puls_chrome":
+        return "Puls-Chrome vorn"
+    g = titel_gesperrt(titel, cfg.get("sperr_titel") or (), cfg.get("sperr_muster") or ())
+    if g:
+        return f"Handelsfenster „{str(titel)[:50]}“ vorn"
+    g = prozess_gesperrt(prozess, cfg.get("sperr_prozesse") or ())
+    return f"Handels-Prozess {str(prozess)[:30]} vorn" if g else ""
+
+
 def handels_fenster(titel, prozess, cfg=None, art=None):
     """REIN RECHNEND: liegt hier ein Handels-Fenster (Titel, Prozess oder Browser außerhalb des KI-Profils)? → Grund oder ''.
     art = browser_art(…) des Fensters; None = alte Aufrufer ohne Kennung (dann nur Titel/Prozess)."""
@@ -1642,6 +1655,14 @@ def sperre_entscheid(lage, aktion, jetzt, cfg=None):
     if lage.get("puls_laeuft"):
         return False, "puls", "Puls/Panel arbeitet gerade auf diesem PC" + (f" ({str(lage.get('puls_grund'))[:120]})" if lage.get("puls_grund") else "")
     if ATLAS_FREI:
+        # Vorfall 03.12.2026 04:04:58 UTC (Plan f1ce094e): Echo hatte das MT5 für den Start vorn, Atlas klickte das Chrome nach vorn. Vorrang heißt
+        # auch: steht ein Handelsfenster (MT5, Orderfenster, Chart, Puls-Chrome) vorn oder unter dem Ziel, gibt Atlas dort KEINE Eingabe — er wartet.
+        # Nur „Adresse öffnen“ bleibt möglich (klickt nicht hinein; ob Puls gerade arbeitet, ist oben schon geprüft).
+        if typ != "url_oeffnen":
+            for t, p, a in (("titel_vorn", "prozess_vorn", "art_vorn"), ("titel_ziel", "prozess_ziel", "art_ziel")):
+                g = handel_vorrang(lage.get(t), lage.get(p), cfg, lage.get(a))
+                if g:
+                    return False, "puls", g + " — Puls/Echo hat Vorrang, Atlas wartet"
         return True, "", ""
     if not str(lage.get("titel_vorn") or "").strip() and not str(lage.get("prozess_vorn") or "").strip():
         return False, "fenster_unbekannt", "Vordergrundfenster nicht feststellbar — ohne das wird nicht geklickt/getippt"

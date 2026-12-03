@@ -515,7 +515,15 @@ class Helfer:
         laeuft, grund = self._puls_laeuft()
         if laeuft:
             raise Abbruch("puls", f"Puls/Panel arbeitet ({grund}) — direkt vor der Eingabe erkannt, abgebrochen")
-        if K.ATLAS_FREI:                                                # Finn 03.12.2026: nur der Puls-Vorrang oben bleibt
+        if K.ATLAS_FREI:                                                # Finn 03.12.2026: nur der Puls-Vorrang bleibt — dazu gehört: kein
+            if (aktion or {}).get("typ") != "url_oeffnen" and getattr(self, "_akt_typ", None) != "url_oeffnen" and not getattr(self, "_oeffnet", False):   # Klick/Tippen in ein Handelsfenster
+                tv, pv, av = self.io.fenster_vorn()                     # (Vorfall 04:04:58 UTC, Plan f1ce094e)
+                g = K.handel_vorrang(tv, pv, self._cfg_jetzt(), av)
+                if not g and px is not None:
+                    tz, pz, az = self.io.fenster_bei(px, py)
+                    g = K.handel_vorrang(tz, pz, self._cfg_jetzt(), az)
+                if g:
+                    raise Abbruch("puls", g + " — Puls/Echo hat Vorrang, nichts geklickt/getippt")
             return
         tv, pv, av = self.io.fenster_vorn()
         if not str(tv or "").strip() and not str(pv or "").strip():
@@ -632,9 +640,13 @@ class Helfer:
             _tv, _pv, av_ = self.io.fenster_vorn()
             if av_ == "browser_fremd" and K.ist_atlas(self._kennung_vorn()[1], self.cfg):
                 u_ = str(aktion.get("text") or aktion.get("url"))
-                for a_ in ({"typ": "taste", "tasten": "ctrl+t"}, {"typ": "tippen", "text": u_}, {"typ": "taste", "tasten": "enter"}):
-                    self.ausfuehren(a_)
-                    self.schlaf(self.rnd.uniform(0.35, 0.8))
+                self._oeffnet = True                                    # neuer Tab im Atlas-Chrome: zählt als „Adresse öffnen“, nicht als Eingabe ins Fenster
+                try:
+                    for a_ in ({"typ": "taste", "tasten": "ctrl+t"}, {"typ": "tippen", "text": u_}, {"typ": "taste", "tasten": "enter"}):
+                        self.ausfuehren(a_)
+                        self.schlaf(self.rnd.uniform(0.35, 0.8))
+                finally:
+                    self._oeffnet = False
                 self._akt_typ = "url_oeffnen"
                 return
         if typ == "url_oeffnen":
