@@ -66,26 +66,37 @@ async function raumZu(schl: string | null): Promise<Raum | null> {
   return r || null;
 }
 
-async function push(R: Raum, an: string, titel: string, text: string, tag: string) {
+// Versand-Protokoll (04.12.2026, Finn: „noch nie eine Benachrichtigung bekommen"): bis dahin war nirgends zu sehen, OB und
+// WOHIN gesendet wurde — jede Runde landet jetzt in todo_push_log (sql/2026-12-04_todo_benachrichtigung.sql), mit Status je Gerät.
+// anlass/von stehen im Aufruf; das Protokoll darf den Versand nie kippen (Tabelle fehlt → nur Konsole).
+async function push(R: Raum, an: string, titel: string, text: string, tag: string, anlass = "", von = "") {
   const { data } = await sb.from("todo_push_geraete").select("endpoint, abo").eq("raum", R.raum).eq("wer", an);
   let gesendet = 0, fehler = 0;
+  const details: { dienst: string; status: number | null; fehler?: string }[] = [];
   await Promise.all((data || []).map(async (g) => {
+    const dienst = (() => { try { return new URL(g.endpoint).hostname; } catch { return "?"; } })();
     try {
       // url mit Schlüssel: ein Tipp auf die Meldung öffnet den richtigen Raum (die Nutzdaten sind Ende-zu-Ende verschlüsselt)
       await webpush.sendNotification(g.abo, JSON.stringify({ titel, text: text.slice(0, 160), tag, url: APP_URL + "#k=" + R.schluessel }), {
         vapidDetails: { subject: APP_URL, publicKey: VAPID!.pub, privateKey: VAPID!.priv },
         TTL: 86400, urgency: "high",
-      });
+      }).then((r: { statusCode?: number }) => details.push({ dienst, status: r?.statusCode ?? null }));
       gesendet++;
     } catch (e) {
       fehler++;
       // 404/410 = Abo gibt es nicht mehr (App gelöscht, Erlaubnis entzogen) → Gerät austragen
       const code = (e as { statusCode?: number }).statusCode;
+      details.push({ dienst, status: code ?? null, fehler: String((e as Error).message || e).slice(0, 200) });
       if (code === 404 || code === 410) await sb.from("todo_push_geraete").delete().eq("endpoint", g.endpoint).eq("raum", R.raum);
       else console.error("[todo-push]", code, (e as Error).message);
     }
   }));
-  return { an, geraete: (data || []).length, gesendet, fehler };
+  const geraete = (data || []).length;
+  const log = await sb.from("todo_push_log").insert({ raum: R.raum, anlass: anlass || tag, von: von || null, an,
+    todo_id: tag === "test" ? null : tag, titel, geraete, gesendet, fehler, details });
+  if (log.error) console.error("[todo-push-log]", log.error.message);
+  if (!geraete) console.warn("[todo-push] kein Gerät für", an, "in", R.raum);
+  return { an, geraete, gesendet, fehler };
 }
 
 // Spalten audio_pfad/audio_dauer gibt es erst mit sql/2026-11-30_todo_audio.sql — fehlen sie (Function vor dem SQL deployt),
@@ -190,13 +201,18 @@ Deno.serve(async (req) => {
         return antwort({ fehler: ins.error.message }, 500);
       }
       await gelesen(id, wer);
-      if (b.fuer !== wer) p = await push(R, b.fuer, `${hoch ? "Wichtig: " : ""}Neues To-do von ${wer}`, text, id);   // ohne Text: „🎤 Sprachnachricht"
+      // 04.12.2026 (Finn: „noch nie eine Benachrichtigung … beim Eintragen"): vorher NUR bei fuer ≠ wer — ein To-do für sich selbst
+      // löste gar nichts aus. Jetzt erfährt die andere Person jedes neue To-do im Raum; für sie selbst wie bisher „Neues To-do von …“.
+      if (b.fuer !== wer) p = await push(R, b.fuer, `${hoch ? "Wichtig: " : ""}Neues To-do von ${wer}`, text, id, "neu", wer);   // ohne Text: „🎤 Sprachnachricht"
+      else p = await push(R, anderer, `${hoch ? "Wichtig: " : ""}${wer} hat sich ein To-do eingetragen`, text, id, "neu", wer);
     } else if (b.a === "haken") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       if (b.zu) {
         await sb.from("todo_eintraege").update({ erledigt_at: new Date().toISOString(), erledigt_von: wer }).eq("id", t.id);
         await system("hat abgehakt");
-        if (t.von !== wer) p = await push(R, t.von, `${wer} hat erledigt`, t.text, t.id);
+        // 04.12.2026: vorher nur an den Ersteller und nur, wenn der nicht selbst abhakt — Finn hakt seine Aufträge an Pascal
+        // selbst ab (13× bis heute) bzw. eigene To-dos, beides blieb stumm. Jetzt geht „erledigt" immer an die andere Person.
+        p = await push(R, anderer, `${wer} hat erledigt`, t.text, t.id, "erledigt", wer);
       } else {
         await sb.from("todo_eintraege").update({ erledigt_at: null, erledigt_von: null }).eq("id", t.id);
         await system("hat wieder geöffnet");
@@ -214,12 +230,12 @@ Deno.serve(async (req) => {
         return antwort({ fehler: ins.error.message }, 500);
       }
       await gelesen(t.id, wer);
-      p = await push(R, anderer, b.frage ? `Rückfrage von ${wer}` : `${wer} schreibt`, text || "🎤 Sprachnachricht", t.id);
+      p = await push(R, anderer, b.frage ? `Rückfrage von ${wer}` : `${wer} schreibt`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
     } else if (b.a === "erinnern") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       await sb.from("todo_eintraege").update({ erinnert_at: new Date().toISOString() }).eq("id", t.id);
       await system("hat erinnert");
-      p = await push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}`, t.text, t.id);   // TD1: geflaggt → „Wichtig:“
+      p = await push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}`, t.text, t.id, "erinnern", wer);   // TD1: geflaggt → „Wichtig:“
     } else if (b.a === "flag") {
       // TD1: Hohe Priorität an/aus — wie Abhaken/Erinnern darf das jede Person des Raums (Ersteller und Empfänger)
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
@@ -230,7 +246,7 @@ Deno.serve(async (req) => {
         await system(an ? "hat als hohe Priorität markiert" : "hat die hohe Priorität entfernt");
         // Finn 03.12.2026: „wenn ich als hohe Priorität flagge, dass er das dann auch direkt sieht" — nur beim Anschalten, nur bei
         // offenen To-dos, an die jeweils andere Person. Nachfassen danach über „🔔 Erinnern" (a = erinnern, meldet „Wichtig: Erinnerung …").
-        if (an && !t.erledigt_at) p = await push(R, anderer, `Wichtig: ${wer} hat als hohe Priorität markiert`, t.text, t.id);
+        if (an && !t.erledigt_at) p = await push(R, anderer, `Wichtig: ${wer} hat als hohe Priorität markiert`, t.text, t.id, "flag", wer);
       }
     } else if (b.a === "gelesen") {
       const t = await todo(); if (t) await gelesen(t.id, wer);
@@ -250,7 +266,7 @@ Deno.serve(async (req) => {
     } else if (b.a === "abo_weg") {
       await sb.from("todo_push_geraete").delete().eq("endpoint", b.endpoint).eq("raum", R.raum);
     } else if (b.a === "push_test") {
-      p = await push(R, wer, R.kurz || "To-dos", "Benachrichtigungen funktionieren ✓", "test");
+      p = await push(R, wer, R.kurz || "To-dos", "Benachrichtigungen funktionieren ✓", "test", "test", wer);
     } else if (b.a !== "liste") {
       return antwort({ fehler: "unbekannt" }, 400);
     }
