@@ -6769,13 +6769,16 @@
      ihr Raster mit Ergebnis und Abhak-Knöpfen. Reihenfolge ID + Konto · Phase · Bestanden · Notiz · Atlas · → Funded · Review. Nur CSS: Zellen,
      Knöpfe und Klick-Wege (Nachfolger-Assistent, Notiz, Atlas-Zeitstrahl) bleiben dieselben. */
   @media (min-width:821px){
-    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf, #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst{grid-template-columns:minmax(150px,1fr) 150px 100px minmax(140px,1.1fr) minmax(200px,1fr) 108px 92px;column-gap:12px;grid-template-areas:"wer ri datum notiz atlas zeit pl"}
-    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst.wdl-z-sw-da{grid-template-areas:"wer ri datum notiz atlas zeit pl" "sw sw sw sw sw sw sw"}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf, #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst{grid-template-columns:minmax(150px,1fr) 150px 100px minmax(140px,1.1fr) minmax(200px,1fr) 92px;column-gap:12px;grid-template-areas:"wer ri datum notiz atlas pl"}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst.wdl-z-sw-da{grid-template-areas:"wer ri datum notiz atlas pl" "sw sw sw sw sw sw"}
     #dashboard-view .wdl-tab-sek-review .wdl-z-kopf .wdl-z-pl, #dashboard-view .wdl-tab-sek-review .wdl-z-bst .wdl-z-pl{text-align:right}
   }
   #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-mi, #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-konto,
   #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-mi, #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-konto,
-  #dashboard-view .wdl-tab-sek-review .wdl-z-bst .wdl-bst-fremd{display:none}
+  #dashboard-view .wdl-tab-sek-review .wdl-z-bst .wdl-bst-fremd,
+  /* „→ FUNDED" RAUS (Finn 04.12.2026, Build .2441 live: „den brauchen wir nicht mehr. Review ist das Gleiche"): die Zeit-Zelle mit dem Nachfolger-Knopf
+     ist in Review-Konto-Zeilen und im Kopf ausgeblendet, die Spalte ist aus dem Raster raus. bstZeilen/data-wdl-bst-um bleiben (Tage sammeln u. a.). */
+  #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-zeit, #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-zeit{display:none}
   #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-atlas{color:var(--ink);font-weight:700}
   #dashboard-view .wdl-tab-sek-review .wdl-bst-atlas{padding:4px 12px;font-size:12.5px;font-weight:700;color:var(--ink);border-color:var(--violet)}
   #dashboard-view .wdl-tab-sek-review .wdl-bst-atlas::before{flex-basis:8px;width:8px;height:8px}
@@ -66236,7 +66239,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2441'
+  const OS_TAB_BUILD = '2026-09-22.2442'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
