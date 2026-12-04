@@ -20,8 +20,12 @@
 --
 -- Was fehlt und hier dazukommt:
 --   1. Firmen-Zahlungsmittel ohne Kunde (Binance-Firmenkonto, Rise): zahlungsmittel.inhaber = 'firma', user_id leer.
---   2. EIN Journal zm_buchungen für alle Arten: kauf | transfer | einzahlung | auszahlung | korrektur.
+--   2. EIN Journal zm_buchungen für alle Arten: kauf | payout | transfer | einzahlung | auszahlung | korrektur.
 --      Transfers dürfen über Kunden-Grenzen gehen (Binance-Firmenkonto → Kunde · Revolut).
+--   4. Payout-Ziel (Nachtrag 04.12.2026, Finn: „Wenn man Payout anfragt, kann man immer gleich noch auswählen, auf welches Zahlungsmittel der
+--      Payout kommt. Das muss auch standardmäßig sein“): pending_payouts.ziel_zahlungsmittel_id schon beim Anfragen, Vorwahl je ID × Firma in
+--      zahlungsmittel_firma_payout (eigene Tabelle neben FI7, weil das Ziel ein anderes Zahlungsmittel sein kann als die Kaufquelle).
+--      Bisher: FI6 bank_zahlungsmittel_id (erst beim Ankommen, nur Bank-Firmen) und ZM1 payout_eingang (ein Ziel je ID, ohne Firma).
 --   3. View zm_saldo: Stand je Zahlungsmittel = jüngster Startstand + Σ Buchungen nach dessen Stichtag.
 --
 -- Bewusst einfach: der Stand hängt NICHT mehr an Bank-Auszügen/„vorgemerkt“ (FI9-Rechnung). Auszüge bleiben der Abgleich
@@ -59,7 +63,7 @@ alter table public.zahlungsmittel_stand alter column user_id drop not null;
 --   korrektur   genau eine Seite gesetzt; an = +, von = −
 create table if not exists public.zm_buchungen (
   id              uuid primary key default gen_random_uuid(),
-  art             text not null check (art in ('kauf','transfer','einzahlung','auszahlung','korrektur')),
+  art             text not null check (art in ('kauf','payout','transfer','einzahlung','auszahlung','korrektur')),
   von_zm          uuid references public.zahlungsmittel(id) on delete restrict,
   an_zm           uuid references public.zahlungsmittel(id) on delete restrict,
   betrag          numeric(16,2) not null check (betrag > 0),                 -- in waehrung (Quelle; bei einzahlung das Ziel)
@@ -70,12 +74,14 @@ create table if not exists public.zm_buchungen (
   notiz           text check (notiz is null or length(notiz) <= 300),
   gegenseite      text check (gegenseite is null or length(gegenseite) <= 120),  -- extern frei: „FTMO“, „Bank Pascal“
   transaction_id  uuid unique references public.transactions(id) on delete cascade, -- nur art kauf: Kauf löschen = Buchung weg
-  quelle          text not null default 'hand' check (quelle in ('hand','kauf','dragdrop','fi14','auszug')),
+  payout_id       uuid unique references public.pending_payouts(id) on delete cascade, -- nur art payout: „erhalten“ zurück = Buchung weg
+  quelle          text not null default 'hand' check (quelle in ('hand','kauf','payout','dragdrop','fi14','auszug')),
   angelegt_von    text,
   created_at      timestamptz not null default now(),
   constraint zm_buchungen_seiten check (
     case art
       when 'kauf'       then von_zm is not null and an_zm is null
+      when 'payout'     then von_zm is null     and an_zm is not null   -- von extern = Prop-Firma (gegenseite)
       when 'transfer'   then von_zm is not null and an_zm is not null and von_zm <> an_zm
       when 'einzahlung' then von_zm is null     and an_zm is not null
       when 'auszahlung' then von_zm is not null and an_zm is null
@@ -130,6 +136,71 @@ select 'kauf', t.zahlungsmittel_id, abs(t.amount), coalesce(t.currency, 'EUR'), 
   from public.transactions t
  where t.kind = 'account_purchase' and t.zahlungsmittel_id is not null
 on conflict (transaction_id) do nothing;
+
+-- ── 3b. Payout-Ziel je ID × Firma + Payout → Buchung ───────────────────────────────────────────────────────────────────────
+-- Vorwahl beim Anfragen: zahlungsmittel_firma_payout (ID × Firma) > payout_eingang (ZM1) > ★ standard > leer. Gebaut wie FI7.
+create table if not exists public.zahlungsmittel_firma_payout (
+  user_id           uuid not null references auth.users(id) on delete cascade,
+  firma             text not null check (length(btrim(firma)) between 1 and 80),
+  zahlungsmittel_id uuid not null references public.zahlungsmittel(id) on delete cascade,
+  updated_at        timestamptz not null default now(),
+  primary key (user_id, firma)
+);
+create unique index if not exists zahlungsmittel_firma_payout_norm on public.zahlungsmittel_firma_payout (user_id, lower(btrim(firma)));
+create index if not exists zahlungsmittel_firma_payout_zm on public.zahlungsmittel_firma_payout (zahlungsmittel_id);
+alter table public.zahlungsmittel_firma_payout enable row level security;
+revoke all on public.zahlungsmittel_firma_payout from anon, authenticated;
+grant all on public.zahlungsmittel_firma_payout to service_role;
+
+-- Ziel schon beim Anfragen. Leer bleibt erlaubt (alte Zeilen, Kunde ohne Zahlungsmittel) — dann fragt „erhalten“ wie bisher.
+alter table public.pending_payouts add column if not exists ziel_zahlungsmittel_id uuid references public.zahlungsmittel(id) on delete set null;
+
+create or replace function public.pending_payouts_ziel_setzen() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  -- gewähltes Ziel nur, wenn es dieser ID gehört und aktiv ist (sonst verworfen — eine Anfrage wird nie abgelehnt, wie FI4)
+  if new.ziel_zahlungsmittel_id is not null
+     and not exists (select 1 from public.zahlungsmittel z where z.id = new.ziel_zahlungsmittel_id and z.user_id = new.user_id and z.aktiv) then
+    new.ziel_zahlungsmittel_id := null;
+  end if;
+  if new.ziel_zahlungsmittel_id is null and new.user_id is not null then
+    select z.id into new.ziel_zahlungsmittel_id
+      from public.zahlungsmittel z
+      left join public.zahlungsmittel_firma_payout f
+        on f.zahlungsmittel_id = z.id and f.user_id = new.user_id and lower(btrim(f.firma)) = lower(btrim(coalesce(new.account_firm, '')))
+     where z.user_id = new.user_id and z.aktiv
+     order by (f.zahlungsmittel_id is not null) desc, z.payout_eingang desc, z.standard desc, z.created_at
+     limit 1;
+  end if;
+  return new;
+end $$;
+drop trigger if exists pending_payouts_ziel on public.pending_payouts;
+create trigger pending_payouts_ziel before insert on public.pending_payouts
+  for each row execute function public.pending_payouts_ziel_setzen();
+
+-- „Erhalten“ (status received) → Buchung „payout“ auf das Zahlungsmittel. Tatsächlich angekommen (FI6 bank_zahlungsmittel_id) schlägt das
+-- Anfrage-Ziel. Zurück auf angefragt → Buchung weg. Betrag in Payout-Währung; Umrechnung auf ein EUR-Ziel trägt das Backend beim Klick in betrag_an.
+create or replace function public.zm_buchung_aus_payout() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_zm uuid := coalesce(new.bank_zahlungsmittel_id, new.ziel_zahlungsmittel_id);
+begin
+  if new.status <> 'received' or v_zm is null then
+    delete from public.zm_buchungen where payout_id = new.id;
+    return new;
+  end if;
+  insert into public.zm_buchungen (art, an_zm, betrag, waehrung, datum, notiz, gegenseite, payout_id, quelle, angelegt_von)
+  values ('payout', v_zm, abs(new.amount), coalesce(new.currency, 'USD'),
+          coalesce(new.bank_angekommen_at, new.received_at, (now() at time zone 'Asia/Dubai')::date),
+          new.account_name, new.account_firm, new.id, 'payout', 'trigger')
+  on conflict (payout_id) do update
+     set an_zm = excluded.an_zm, betrag = excluded.betrag, waehrung = excluded.waehrung, datum = excluded.datum,
+         notiz = excluded.notiz, gegenseite = excluded.gegenseite;
+  return new;
+end $$;
+drop trigger if exists zm_buchung_aus_payout on public.pending_payouts;
+create trigger zm_buchung_aus_payout
+  after insert or update of status, amount, currency, received_at, bank_angekommen_at, bank_zahlungsmittel_id, ziel_zahlungsmittel_id
+  on public.pending_payouts for each row execute function public.zm_buchung_aus_payout();
 
 -- ── 4. FI14-Transfers einmalig übernehmen (zm_transfer bleibt als Archiv stehen) ────────────────────────────────────────────
 insert into public.zm_buchungen (id, art, von_zm, an_zm, betrag, waehrung, betrag_an, waehrung_an, datum, notiz, quelle, angelegt_von, created_at)

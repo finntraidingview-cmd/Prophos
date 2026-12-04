@@ -120,9 +120,13 @@
   /* Firmen-Vorwahl je Kunde (FI7 zahlungsmittel_firma) */
   .kunde[data-kunde]{cursor:pointer}
   .kunde[data-kunde]:hover{background:var(--surface-tint)}
-  .fv-zeile{display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--m-hair)}
+  .fv-zeile{display:grid;grid-template-columns:96px 1fr 1fr;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--m-hair)}
   .fv-zeile:last-child{border-bottom:0}
   .fv-zeile .fn{font-weight:500}
+  .fv-kopf{font-size:11px;color:var(--sub);font-weight:500;padding:0 0 4px}
+  .zmchip{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+  .zmchip .ic{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:10px;font-weight:700;background:var(--surface-tint);color:var(--sub)}
+  .btn.klein{height:28px;font-size:12px;padding:0 10px}
   .fv-zeile select{height:32px;border:1px solid var(--line);border-radius:9px;padding:0 8px;background:var(--surface);width:100%}
   .fv-zeile select.gesetzt{border-color:var(--violet);color:var(--violet);font-weight:500}
   .tot{text-align:right}
@@ -161,7 +165,7 @@
   .modal-bg{position:fixed;inset:0;background:rgba(8,12,20,.55);backdrop-filter:blur(2px);z-index:70;display:grid;place-items:center;animation:fade .15s}
   .modal-bg[hidden]{display:none}
   @keyframes fade{from{opacity:0}}
-  .modal{width:400px;max-width:calc(100vw - 24px);background:var(--surface);border-radius:var(--m-r-sheet);box-shadow:var(--m-shadow-raised);padding:16px 16px 14px;animation:pop .22s var(--m-spring)}
+  .modal{width:430px;max-width:calc(100vw - 24px);background:var(--surface);border-radius:var(--m-r-sheet);box-shadow:var(--m-shadow-raised);padding:16px 16px 14px;animation:pop .22s var(--m-spring)}
   .modal h3{margin:0 0 12px;font-size:15px}
   .seg{display:flex;background:var(--surface-tint);border-radius:10px;padding:3px;gap:2px;margin-bottom:10px}
   .seg button{flex:1;border:0;background:transparent;border-radius:8px;height:28px;cursor:pointer;font-size:12px;font-weight:500;color:var(--sub)}
@@ -183,6 +187,8 @@
   .tag{display:inline-block;font-size:11px;font-weight:600;border-radius:6px;padding:2px 7px}
   .tag.kauf{background:var(--danger-bg);color:var(--danger-ink)}
   .tag.transfer{background:var(--violet-tint);color:var(--violet)}
+  .tag.payout{background:rgba(22,200,198,.12);color:var(--teal)}
+  .tag.unterwegs{background:var(--warn-bg);color:var(--warn-ink)}
   .tag.einzahlung{background:var(--good-bg);color:var(--good-ink)}
   .tag.auszahlung{background:var(--warn-bg);color:var(--warn-ink)}
   .tag.korrektur{background:var(--surface-tint);color:var(--sub)}
@@ -233,6 +239,11 @@
   </div>
 
   <div class="grid2">
+    <!-- Payouts: angefragt (zählt nirgends) → angekommen (Buchung „Payout“ auf das Ziel-Zahlungsmittel). In Prophos: pending_payouts. -->
+    <div class="panel">
+      <div class="ph"><span class="t">Payouts</span><span class="s" id="po-s"></span><span class="sp"></span><button class="btn" id="b-payout">+ Payout anfragen</button></div>
+      <div id="payouts"></div>
+    </div>
     <div class="panel">
       <div class="ph"><span class="t">Buchungen</span><span class="s" id="j-s"></span><span class="sp"></span><div class="chips" id="j-chips"></div></div>
       <div id="journal"></div>
@@ -292,9 +303,43 @@
   </div>
 </div>
 
+<!-- Modal Payout anfragen (eigene Verdrahtung) -->
+<div class="modal-bg" id="m-po" hidden>
+  <div class="modal" role="dialog" aria-labelledby="m-po-t">
+    <h3 id="m-po-t">Payout anfragen</h3>
+    <div class="zwei">
+      <div class="f"><label>Kunde</label><select id="po-kunde"></select></div>
+      <div class="f"><label>Prop-Firma</label><select id="po-firma"></select></div>
+    </div>
+    <div class="f"><label>Konto</label><input id="po-konto" placeholder="z. B. 50k Funded"></div>
+    <div class="zwei">
+      <div class="f"><label>Betrag (USD)</label><input id="po-betrag" class="num gross" inputmode="decimal"></div>
+      <div class="f"><label>Angefragt am</label><input id="po-datum" type="date"></div>
+    </div>
+    <div class="f"><label>Payout an</label><select id="po-zm"></select><span class="klein" id="po-zm-s"></span></div>
+    <div class="fehler" id="po-err"></div>
+    <div class="knoepfe"><button class="btn ghost" id="po-ab">Abbrechen</button><button class="btn pri" id="po-ok">Payout anfragen</button></div>
+  </div>
+</div>
+
+<!-- Modal Payout angekommen (eigene Verdrahtung) -->
+<div class="modal-bg" id="m-pa" hidden>
+  <div class="modal" role="dialog" aria-labelledby="m-pa-t" style="width:380px">
+    <h3 id="m-pa-t">Payout angekommen</h3>
+    <div class="klein" id="pa-sub" style="margin:-8px 0 10px"></div>
+    <div class="f"><label>Angekommen auf</label><select id="pa-zm"></select></div>
+    <div class="zwei">
+      <div class="f"><label id="pa-betrag-l">Betrag</label><input id="pa-betrag" class="num gross" inputmode="decimal"></div>
+      <div class="f"><label>Datum</label><input id="pa-datum" type="date"></div>
+    </div>
+    <div class="fehler" id="pa-err"></div>
+    <div class="knoepfe"><button class="btn ghost" id="pa-ab">Abbrechen</button><button class="btn pri" id="pa-ok">Buchen</button></div>
+  </div>
+</div>
+
 <!-- Modal Zahlungsmittel je Firma (eigene Verdrahtung) -->
 <div class="modal-bg" id="m-fv" hidden>
-  <div class="modal" role="dialog" aria-labelledby="m-fv-t" style="width:380px">
+  <div class="modal" role="dialog" aria-labelledby="m-fv-t" style="width:470px">
     <h3 id="m-fv-t">Zahlungsmittel je Firma</h3>
     <div class="klein" id="fv-sub" style="margin:-8px 0 10px"></div>
     <div id="fv-liste"></div>
@@ -306,7 +351,7 @@
 'use strict'
 const $ = id => document.getElementById(id)
 const FX = { EUR: 1, USD: 0.85, USDT: 0.85, USDC: 0.85 }   // € je Einheit — in Prophos der EZB-Tageskurs (FI12, /zahlungsmittel/kurs)
-const SPEICHER = 'prophos-demo-zm-journal-v1'
+const SPEICHER = 'prophos-demo-zm-journal-v2'   // v2: Payouts + Payout-Vorwahl je Firma
 const HEUTE = new Date().toISOString().slice(0, 10)
 
 // ── Testdaten (erfunden) ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -337,17 +382,26 @@ function testdaten(){
     b('kauf', 'z-m-rise', null, 167, '2026-12-01', '50k Eval', 'Lucid'),
     b('transfer', 'z-bin', 'z-j-mm', 2500, '2026-12-02', 'Startkapital Käufe'),
     b('kauf', 'z-j-mm', null, 359, '2026-12-02', '150k Challenge', 'Apex'),
-    b('einzahlung', null, 'z-l-rise', 1840, '2026-12-03', 'Payout', 'Tradeify'),
+    b('payout', null, 'z-l-rise', 1840, '2026-12-03', '50k Funded', 'Tradeify', { id: 'b-po1' }),
     b('kauf', 'z-l-rev', null, 89, '2026-12-03', '25k Eval', 'The5%ers'),
     b('auszahlung', 'z-l-rev', null, 500, '2026-12-01', 'Kundenzahlung am 1.', 'Lena privat'),
     b('transfer', 'z-t-rise', 'z-t-ef', 800, '2026-12-04', 'Umschichten'),
   ]
   // Vorwahl je Kunde × Firma (in Prophos: zahlungsmittel_firma, FI7) — z. B. Lena: Apex → Rise, FTMO → Revolut
   const firmStd = { k1: { Apex: 'z-l-rise', FTMO: 'z-l-rev' }, k2: { Lucid: 'z-t-k' } }
-  return { kunden, zm, buch, firmStd, stichtag: '2026-11-30' }
+  // Payout-Ziel je Kunde × Firma — eigenes Feld, weil der Payout woanders ankommen kann als die Kaufquelle (Finn 04.12.2026)
+  const firmPayout = { k1: { Tradeify: 'z-l-rise' }, k2: { FTMO: 'z-t-ef' }, k3: { Apex: 'z-m-rev' } }
+  const payouts = [
+    { id: 'p1', k: 'k1', firma: 'Tradeify', konto: '50k Funded',  betrag: 1840, an: 'z-l-rise', angefragt: '2026-12-01', status: 'angekommen', am: '2026-12-03', buchung: 'b-po1' },
+    { id: 'p2', k: 'k2', firma: 'FTMO',     konto: '100k Funded', betrag: 2400, an: 'z-t-ef',   angefragt: '2026-12-02', status: 'angefragt' },
+    { id: 'p3', k: 'k3', firma: 'Apex',     konto: '150k PA',     betrag: 1150, an: 'z-m-rev',  angefragt: '2026-12-04', status: 'angefragt' },
+  ]
+  return { kunden, zm, buch, firmStd, firmPayout, payouts, stichtag: '2026-11-30' }
 }
 let D = (() => { try{ const s = JSON.parse(localStorage.getItem(SPEICHER)); if(s && s.zm) return s }catch(_){} return testdaten() })()
 if(!D.firmStd) D.firmStd = {}
+if(!D.firmPayout) D.firmPayout = {}
+if(!D.payouts) D.payouts = []
 const FIRMEN = ['FTMO', 'Lucid', 'Tradeify', 'Apex', 'FundingPips', 'The5%ers', 'FundedNext', 'Topstep']
 const sichern = () => { try{ localStorage.setItem(SPEICHER, JSON.stringify(D)) }catch(_){} }
 
@@ -411,7 +465,7 @@ function tabelle(){
     const sum = zms.reduce((s, z) => s + inEur(stand(z.id), z.w), 0)
     return `<div class="row${k.firma ? ' firma' : ''}">
       <div class="kunde" data-kunde="${k.id}"><div class="ava" style="background:${k.farbe}">${k.firma ? 'HT' : k.name[0]}</div>
-        <div><div class="kname">${k.name}</div><div class="kmeta">${k.firma ? 'Firma · ' : ''}${zms.length} Zahlungsmittel${(n => n ? ` · ${n} ${n === 1 ? 'Firma' : 'Firmen'}` : '')(Object.keys(D.firmStd[k.id] || {}).length)}</div></div></div>
+        <div><div class="kname">${k.name}</div><div class="kmeta">${k.firma ? 'Firma · ' : ''}${zms.length} Zahlungsmittel${(n => n ? ` · ${n} ${n === 1 ? 'Firma' : 'Firmen'}` : '')(new Set([...Object.keys(D.firmStd[k.id] || {}), ...Object.keys(D.firmPayout[k.id] || {})]).size)}</div></div></div>
       <div class="zms">${zms.map(z => {
         const st = stand(z.id)
         return `<div class="zm${auswahl === z.id ? ' sel' : ''}" data-zm="${z.id}" title="${z.name} · ${z.w}${z.std ? ' · ★ Standard für Käufe' : ''}">
@@ -428,7 +482,7 @@ function tabelle(){
 }
 
 // ── Journal ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-const ARTEN = [['alle', 'Alle'], ['kauf', 'Kauf'], ['transfer', 'Transfer'], ['einzahlung', 'Einzahlung'], ['auszahlung', 'Auszahlung'], ['korrektur', 'Korrektur']]
+const ARTEN = [['alle', 'Alle'], ['kauf', 'Kauf'], ['payout', 'Payout'], ['transfer', 'Transfer'], ['einzahlung', 'Einzahlung'], ['auszahlung', 'Auszahlung'], ['korrektur', 'Korrektur']]
 let artFilter = 'alle', neuId = null
 function seite(zid, geg){
   if(!zid) return `<span class="k">${geg || 'extern'}</span>`
@@ -455,13 +509,13 @@ function journal(){
       let betrag, kl = ''
       if(auswahl){ const x = wirkung(b, auswahl); betrag = geld(x, z.w, true); kl = x > 0 ? 'p' : 'm' }
       else if(b.art === 'kauf' || b.art === 'auszahlung'){ betrag = geld(-b.betrag, w, true); kl = 'm' }
-      else if(b.art === 'einzahlung'){ betrag = geld(b.betrag, w, true); kl = 'p' }
+      else if(b.art === 'einzahlung' || b.art === 'payout'){ betrag = geld(b.betrag, w, true); kl = 'p' }
       else if(b.art === 'korrektur'){ betrag = geld(b.an ? b.betrag : -b.betrag, w, true); kl = b.an ? 'p' : 'm' }
       else betrag = geld(b.betrag, w) + (b.betrag_an != null ? ` <span class="klein">→ ${geld(b.betrag_an, zmVon(b.an).w)}</span>` : '')
       const notiz = b.notiz   // Gegenseite (Prop-Firma, extern) steht schon in Von → An
       return `<tr class="${b.id === neuId ? 'neu' : ''}"${zaehlt(b) ? '' : ' style="opacity:.5" title="vor dem Stichtag — steckt schon im Startstand"'}>
         <td class="num">${datumDe(b.datum)}</td><td><span class="tag ${b.art}">${ARTEN.find(a => a[0] === b.art)[1]}</span></td>
-        <td><div class="vonan">${seite(b.von, b.art === 'einzahlung' || (b.art === 'korrektur' && !b.von) ? b.geg : '')}<span class="x">→</span>${seite(b.an, b.art === 'kauf' ? b.geg : b.geg)}</div></td>
+        <td><div class="vonan">${seite(b.von, b.art === 'einzahlung' || b.art === 'payout' || (b.art === 'korrektur' && !b.von) ? b.geg : '')}<span class="x">→</span>${seite(b.an, b.art === 'kauf' ? b.geg : b.geg)}</div></td>
         <td class="klein">${notiz}</td><td class="r num betr ${kl}">${betrag}</td>
         ${auswahl ? `<td class="r num">${geld(lauf[b.id], z.w)}</td>` : ''}
         <td><button class="del" data-del="${b.id}" title="Buchung löschen">×</button></td></tr>`
@@ -470,18 +524,18 @@ function journal(){
   </tbody></table>`
 }
 
-function alles(){ kpis(); tabelle(); journal(); sichern() }
+function alles(){ kpis(); tabelle(); payoutListe(); journal(); sichern() }
 
 // ── Buchen + Rückgängig ────────────────────────────────────────────────────────────────────────────────────────────────────
-function buchen(b){
+function buchen(b, rueckZusatz){
   b.id = Math.random().toString(36).slice(2, 10); b.t = Date.now()
   D.buch.push(b); neuId = b.id
   alles()
   const fl = (zid, x) => { const el = document.querySelector(`.zm[data-zm="${zid}"]`); if(!el || !x) return
     const f = document.createElement('span'); f.className = 'flash ' + (x > 0 ? 'p' : 'm'); f.textContent = geld(x, zmVon(zid).w, true); el.appendChild(f) }
   if(zaehlt(b)){ if(b.von) fl(b.von, wirkung(b, b.von)); if(b.an) fl(b.an, wirkung(b, b.an)) }
-  const txt = { kauf: 'Kauf gebucht', transfer: 'Transfer gebucht', einzahlung: 'Einzahlung gebucht', auszahlung: 'Auszahlung gebucht', korrektur: 'Korrektur gebucht' }[b.art]
-  toast(txt, () => { D.buch = D.buch.filter(x => x.id !== b.id); alles() })
+  const txt = { kauf: 'Kauf gebucht', transfer: 'Transfer gebucht', einzahlung: 'Einzahlung gebucht', payout: 'Payout gebucht', auszahlung: 'Auszahlung gebucht', korrektur: 'Korrektur gebucht' }[b.art]
+  toast(txt, () => { D.buch = D.buch.filter(x => x.id !== b.id); rueckZusatz?.(); alles() })
 }
 let toastTimer
 function toast(text, rueck){
@@ -619,7 +673,7 @@ function bfArtSetzen(a){
   bfArt = a
   document.querySelectorAll('#bf-art button').forEach(b => b.classList.toggle('on', b.dataset.a === a))
   $('bf-geg-l').textContent = a === 'einzahlung' ? 'Von (außerhalb)' : a === 'auszahlung' ? 'An (außerhalb)' : 'Grund'
-  $('bf-geg').placeholder = a === 'einzahlung' ? 'z. B. Payout FTMO' : a === 'auszahlung' ? 'z. B. Kundenzahlung am 1.' : 'z. B. Kontoauszug weicht ab'
+  $('bf-geg').placeholder = a === 'einzahlung' ? 'z. B. Einlage Finn' : a === 'auszahlung' ? 'z. B. Kundenzahlung am 1.' : 'z. B. Kontoauszug weicht ab'
   $('bf-betrag-l').textContent = a === 'korrektur' ? 'Betrag (+ oder −)' : 'Betrag'
 }
 document.querySelectorAll('#bf-art button').forEach(b => b.onclick = () => bfArtSetzen(b.dataset.a))
@@ -661,8 +715,11 @@ $('j-chips').addEventListener('click', e => {
 $('journal').addEventListener('click', e => {
   const id = e.target.dataset.del; if(!id) return
   const b = D.buch.find(x => x.id === id), i = D.buch.indexOf(b)
-  D.buch.splice(i, 1); neuId = null; alles()
-  toast('Buchung gelöscht', () => { D.buch.splice(i, 0, b); alles() })
+  D.buch.splice(i, 1); neuId = null
+  const po = D.payouts.find(x => x.buchung === id), poAlt = po && { ...po }
+  if(po){ po.status = 'angefragt'; delete po.am; delete po.buchung }   // Payout ist wieder unterwegs (wie „erhalten“ zurücknehmen)
+  alles()
+  toast(po ? 'Buchung gelöscht — Payout wieder unterwegs' : 'Buchung gelöscht', () => { D.buch.splice(i, 0, b); if(po) Object.assign(po, poAlt); alles() })
 })
 $('betrag').addEventListener('keydown', e => { if(e.key === 'Enter') e.target.blur() })
 // ── Zahlungsmittel anlegen / bearbeiten / entfernen ──────────────────────────────────────────────────────────────────────
@@ -734,15 +791,19 @@ $('zf-ok').onclick = () => {
 }
 $('zf-weg').onclick = () => {
   const z = zmVon(zf.id), n = D.buch.filter(b => b.von === z.id || b.an === z.id).length
+  const nPo = D.payouts.filter(p => p.status === 'angefragt' && p.an === z.id).length
+  if(nPo) return fehler('zf-err', `${nPo} Payout${nPo === 1 ? '' : 's'} unterwegs auf ${z.name} — erst umstellen`)
   if(n) return fehler('zf-err', `${z.name} hat ${n} ${n === 1 ? 'Buchung' : 'Buchungen'} — erst löschen, dann entfernen`)
   const i = D.zm.indexOf(z), k = z.k
   D.zm.splice(i, 1)
   const fvAlt = { ...(D.firmStd[k] || {}) }   // Vorwahlen auf dieses Zahlungsmittel gehen mit (SQL FI7: on delete cascade)
   for(const f in D.firmStd[k] || {}) if(D.firmStd[k][f] === z.id) delete D.firmStd[k][f]
+  const fpAlt = { ...(D.firmPayout[k] || {}) }
+  for(const f in D.firmPayout[k] || {}) if(D.firmPayout[k][f] === z.id) delete D.firmPayout[k][f]
   if(z.std){ const nx = D.zm.find(x => x.k === k); if(nx) nx.std = true }
   if(auswahl === z.id) auswahl = null
   zfZu(); alles()
-  toast(`${z.name} entfernt`, () => { D.zm.forEach(x => { if(x.k === k && z.std) x.std = false }); D.zm.splice(i, 0, z); D.firmStd[k] = fvAlt; alles() })
+  toast(`${z.name} entfernt`, () => { D.zm.forEach(x => { if(x.k === k && z.std) x.std = false }); D.zm.splice(i, 0, z); D.firmStd[k] = fvAlt; D.firmPayout[k] = fpAlt; alles() })
 }
 
 // ── Zahlungsmittel je Firma (Finn 04.12.2026: „Pro Propfirm, pro ID … ein favorisiertes Zahlungsmittel, standardmäßig ausgewählt“) ─────
@@ -751,17 +812,19 @@ let fvKunde = null
 function firmenVorwahl(kid){
   fvKunde = kid
   const k = kundeVon(kid), zms = D.zm.filter(z => z.k === kid), std = zms.find(z => z.std)
-  $('fv-sub').textContent = `${k.firma ? 'Firma · ' : ''}${k.name} — beim Kauf vorausgewählt, leer = ★ ${std ? std.name : 'Standard'}`
-  const v = D.firmStd[kid] || {}
-  $('fv-liste').innerHTML = zms.length ? FIRMEN.map(f => `<div class="fv-zeile"><span class="fn">${f}</span>
-      <select data-fv="${f}" class="${v[f] ? 'gesetzt' : ''}"><option value="">★ ${std ? std.name : 'Standard'}</option>
-      ${zms.map(z => `<option value="${z.id}"${v[f] === z.id ? ' selected' : ''}>${z.name} · ${z.w}</option>`).join('')}</select></div>`).join('')
+  $('fv-sub').textContent = `${k.firma ? 'Firma · ' : ''}${k.name} — beim Kauf bzw. Payout-Anfragen vorausgewählt, leer = ★ ${std ? std.name : 'Standard'}`
+  const v = D.firmStd[kid] || {}, vp = D.firmPayout[kid] || {}
+  const sel = (rolle, f, wert) => `<select data-fv="${f}" data-rolle="${rolle}" class="${wert ? 'gesetzt' : ''}"><option value="">★ ${std ? std.name : 'Standard'}</option>
+      ${zms.map(z => `<option value="${z.id}"${wert === z.id ? ' selected' : ''}>${z.name} · ${z.w}</option>`).join('')}</select>`
+  $('fv-liste').innerHTML = zms.length ? '<div class="fv-zeile fv-kopf"><span>Firma</span><span>Kauf mit</span><span>Payout an</span></div>'
+      + FIRMEN.map(f => `<div class="fv-zeile"><span class="fn">${f}</span>${sel('kauf', f, v[f])}${sel('payout', f, vp[f])}</div>`).join('')
     : '<div class="leer">Noch kein Zahlungsmittel — erst mit „+“ anlegen.</div>'
   $('m-fv').hidden = false
 }
 $('fv-liste').addEventListener('change', e => {
   const sel = e.target.closest('select[data-fv]'); if(!sel) return
-  const m = D.firmStd[fvKunde] = D.firmStd[fvKunde] || {}
+  const quelle = sel.dataset.rolle === 'payout' ? D.firmPayout : D.firmStd
+  const m = quelle[fvKunde] = quelle[fvKunde] || {}
   if(sel.value) m[sel.dataset.fv] = sel.value; else delete m[sel.dataset.fv]
   sel.classList.toggle('gesetzt', !!sel.value)
   alles()
@@ -770,6 +833,95 @@ const fvZu = () => { $('m-fv').hidden = true; fvKunde = null }
 $('fv-ok').onclick = fvZu
 $('m-fv').addEventListener('pointerdown', e => { if(e.target.id === 'm-fv') fvZu() })
 $('m-fv').addEventListener('keydown', e => { if(e.key === 'Escape') fvZu() })
+
+// ── Payouts (Finn 04.12.2026: „Wenn man Payout anfragt, kann man immer gleich noch auswählen, auf welches Zahlungsmittel der Payout kommt …
+// das kommt genau auf dieses Zahlungsmittel von genau diesem Kunden“). Angefragt zählt NIRGENDS als Geld (wie pending_payouts seit 02.09.2026);
+// erst „Angekommen“ bucht Art „Payout“ auf das Ziel-Zahlungsmittel. Vorwahl: Payout-Ziel je Kunde × Firma > ★ Standard des Kunden.
+function payoutVorwahl(k, firma){
+  const f = D.firmPayout[k]?.[firma]
+  if(f && zmVon(f)) return { id: f, grund: `Payout-Ziel für ${firma}` }
+  const std = D.zm.find(z => z.k === k && z.std)
+  return std ? { id: std.id, grund: '★ Standard' } : { id: D.zm.find(z => z.k === k)?.id, grund: '' }
+}
+const tageSeit = d => Math.max(0, Math.round((new Date(HEUTE) - new Date(d)) / 864e5))
+function zmChip(zid){ const z = zmVon(zid); return z ? `<span class="zmchip"><span class="ic">${z.ic}</span>${z.name} <span class="klein">${z.w}</span></span>` : '<span class="klein">–</span>' }
+function payoutListe(){
+  const offen = D.payouts.filter(p => p.status === 'angefragt').sort((a, b) => a.angefragt.localeCompare(b.angefragt))
+  const da = D.payouts.filter(p => p.status === 'angekommen').sort((a, b) => b.am.localeCompare(a.am)).slice(0, 4)
+  const sum = offen.reduce((s, p) => s + p.betrag, 0)
+  $('po-s').textContent = offen.length ? `${offen.length} unterwegs · ${geld(sum, 'USD')}` : 'nichts unterwegs'
+  const zeilen = [...offen, ...da]
+  if(!zeilen.length){ $('payouts').innerHTML = '<div class="leer">Keine Payouts.</div>'; return }
+  $('payouts').innerHTML = `<table><thead><tr><th style="width:74px">Angefragt</th><th>Kunde · Firma</th><th class="r">Betrag</th><th>Payout an</th><th>Status</th><th style="width:120px"></th></tr></thead><tbody>
+    ${zeilen.map(p => { const k = kundeVon(p.k); return `<tr>
+      <td class="num">${datumDe(p.angefragt)}</td>
+      <td><span class="p" style="font-weight:500">${k.name}</span> <span class="klein">· ${p.firma}${p.konto ? ' · ' + p.konto : ''}</span></td>
+      <td class="r num betr">${geld(p.betrag, 'USD')}</td>
+      <td>${zmChip(p.an)}</td>
+      <td>${p.status === 'angefragt' ? `<span class="tag unterwegs">unterwegs · ${tageSeit(p.angefragt)} ${tageSeit(p.angefragt) === 1 ? 'Tag' : 'Tage'}</span>` : `<span class="tag payout">angekommen ${datumDe(p.am)}</span>`}</td>
+      <td class="r">${p.status === 'angefragt' ? `<button class="btn klein" data-po-an="${p.id}">Angekommen ✓</button>` : ''}</td></tr>` }).join('')}
+  </tbody></table>`
+}
+
+// Modal Payout anfragen
+function poZmListe(){
+  const k = $('po-kunde').value, v = payoutVorwahl(k, $('po-firma').value)
+  $('po-zm').innerHTML = D.zm.filter(z => z.k === k).map(z => `<option value="${z.id}"${z.id === v.id ? ' selected' : ''}>${z.std ? '★ ' : ''}${z.name} · ${z.w}</option>`).join('')
+  poZmGrund()
+}
+function poZmGrund(){ const v = payoutVorwahl($('po-kunde').value, $('po-firma').value); $('po-zm-s').textContent = $('po-zm').value === v.id && v.grund ? v.grund + ' · dorthin wird der Payout gebucht, sobald er ankommt' : 'dorthin wird der Payout gebucht, sobald er ankommt' }
+$('po-firma').innerHTML = FIRMEN.map(f => `<option>${f}</option>`).join('')
+$('b-payout').onclick = () => {
+  $('po-kunde').innerHTML = D.kunden.filter(k => !k.firma).map(k => `<option value="${k.id}">${k.name}</option>`).join('')
+  if(auswahl && !kundeVon(zmVon(auswahl).k).firma) $('po-kunde').value = zmVon(auswahl).k
+  $('po-konto').value = ''; $('po-betrag').value = ''; $('po-datum').value = HEUTE; $('po-err').textContent = ''
+  poZmListe(); $('m-po').hidden = false; setTimeout(() => $('po-konto').focus(), 0)
+}
+$('po-kunde').onchange = poZmListe
+$('po-firma').onchange = poZmListe
+$('po-zm').onchange = poZmGrund
+const poZu = () => $('m-po').hidden = true
+$('po-ab').onclick = poZu
+$('m-po').addEventListener('pointerdown', e => { if(e.target.id === 'm-po') poZu() })
+$('m-po').addEventListener('keydown', e => { if(e.key === 'Escape') poZu(); if(e.key === 'Enter' && e.target.tagName === 'INPUT') $('po-ok').click() })
+$('po-ok').onclick = () => {
+  const b = zahl($('po-betrag').value)
+  if(!(b > 0)) return fehler('po-err', 'Betrag größer 0')
+  if(!$('po-zm').value) return fehler('po-err', 'Dieser Kunde hat kein Zahlungsmittel — erst mit „+“ anlegen')
+  const p = { id: 'p' + Math.random().toString(36).slice(2, 8), k: $('po-kunde').value, firma: $('po-firma').value, konto: $('po-konto').value.trim(),
+              betrag: b, an: $('po-zm').value, angefragt: $('po-datum').value || HEUTE, status: 'angefragt' }
+  D.payouts.push(p); poZu(); alles()
+  toast(`Payout angefragt → ${zmVon(p.an).name} · zählt erst, wenn er ankommt`, () => { D.payouts = D.payouts.filter(x => x !== p); alles() })
+}
+
+// Modal Payout angekommen
+let paPo = null
+function paBetrag(){ const z = zmVon($('pa-zm').value); $('pa-betrag-l').textContent = `Angekommen (${z.w})`
+  $('pa-betrag').value = String(Math.round(inEur(paPo.betrag, 'USD') / (FX[z.w] ?? 1) * 100) / 100).replace('.', ',') }   // $ → Währung des Ziels, überschreibbar
+$('payouts').addEventListener('click', e => {
+  const id = e.target.closest('[data-po-an]')?.dataset.poAn; if(!id) return
+  paPo = D.payouts.find(p => p.id === id)
+  const k = kundeVon(paPo.k)
+  $('pa-sub').textContent = `${k.name} · ${paPo.firma}${paPo.konto ? ' · ' + paPo.konto : ''} · angefragt ${geld(paPo.betrag, 'USD')}`
+  $('pa-zm').innerHTML = D.zm.filter(z => z.k === paPo.k).map(z => `<option value="${z.id}"${z.id === paPo.an ? ' selected' : ''}>${z.name} · ${z.w}${z.id === paPo.an ? ' (beim Anfragen gewählt)' : ''}</option>`).join('')
+  paBetrag(); $('pa-datum').value = HEUTE; $('pa-err').textContent = ''
+  $('m-pa').hidden = false; setTimeout(() => $('pa-betrag').focus(), 0)
+})
+$('pa-zm').onchange = paBetrag
+const paZu = () => { $('m-pa').hidden = true; paPo = null }
+$('pa-ab').onclick = paZu
+$('m-pa').addEventListener('pointerdown', e => { if(e.target.id === 'm-pa') paZu() })
+$('m-pa').addEventListener('keydown', e => { if(e.key === 'Escape') paZu(); if(e.key === 'Enter' && e.target.tagName === 'INPUT') $('pa-ok').click() })
+$('pa-ok').onclick = () => {
+  const b = zahl($('pa-betrag').value)
+  if(!(b > 0)) return fehler('pa-err', 'Betrag größer 0')
+  const p = paPo, alt = { ...p }, an = $('pa-zm').value, datum = $('pa-datum').value || HEUTE
+  paZu()
+  const buch = { art: 'payout', von: null, an, betrag: b, datum, notiz: p.konto, geg: p.firma }
+  Object.assign(p, { status: 'angekommen', am: datum, an })   // vor buchen(), damit die Liste gleich richtig malt und die Kachel-Anzeige (+…) bleibt
+  buchen(buch, () => { Object.keys(p).forEach(x => delete p[x]); Object.assign(p, alt) })
+  p.buchung = buch.id; sichern()
+}
 
 $('b-reset').onclick = () => { D = testdaten(); auswahl = null; artFilter = 'alle'; alles(); toast('Testdaten zurückgesetzt') }
 
