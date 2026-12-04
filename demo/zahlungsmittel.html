@@ -108,7 +108,7 @@
   .zm:hover .edit{opacity:1}
   .zm .edit:hover{color:var(--violet)}
   body.ziehen .zm .edit,body.start-modus .zm .edit,body.start-modus .zm-neu{display:none}
-  .arten{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+  .arten{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:10px}
   .arten button{height:54px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11.5px;font-weight:500}
   .arten button .ic{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:10.5px;font-weight:700;background:var(--surface-tint);color:var(--sub)}
   .arten button.on{border-color:var(--violet);background:var(--violet-tint);color:var(--violet)}
@@ -262,7 +262,7 @@
     </div>
     <div class="f"><label>Konto</label><input id="kf-konto" placeholder="z. B. 100k Challenge"></div>
     <div class="zwei">
-      <div class="f"><label>Betrag</label><input id="kf-betrag" class="num gross" inputmode="decimal"></div>
+      <div class="f"><label>Betrag ($)</label><input id="kf-betrag" class="num gross" inputmode="decimal"></div>
       <div class="f"><label>Datum</label><input id="kf-datum" type="date"></div>
     </div>
     <div class="f"><label>Bezahlt mit</label><select id="kf-zm"></select><span class="klein" id="kf-zm-s"></span></div>
@@ -278,7 +278,7 @@
     <div class="seg" id="bf-art"><button data-a="einzahlung" class="on">Einzahlung</button><button data-a="auszahlung">Auszahlung</button><button data-a="korrektur">Korrektur</button></div>
     <div class="f"><label>Zahlungsmittel</label><select id="bf-zm"></select></div>
     <div class="zwei">
-      <div class="f"><label id="bf-betrag-l">Betrag</label><input id="bf-betrag" class="num gross" inputmode="decimal"></div>
+      <div class="f"><label id="bf-betrag-l">Betrag ($)</label><input id="bf-betrag" class="num gross" inputmode="decimal"></div>
       <div class="f"><label>Datum</label><input id="bf-datum" type="date"></div>
     </div>
     <div class="f"><label id="bf-geg-l">Von (außerhalb)</label><input id="bf-geg" placeholder="z. B. Payout FTMO"></div>
@@ -295,7 +295,7 @@
     <div class="klein" id="zf-kunde" style="margin:-8px 0 10px"></div>
     <div class="arten" id="zf-arten"></div>
     <div class="f"><label>Name</label><input id="zf-name" placeholder="z. B. Revolut"></div>
-    <div class="f"><label>Währung</label><div class="seg" id="zf-w" style="margin:0"><button data-w="EUR">EUR</button><button data-w="USD">USD</button><button data-w="USDT">USDT</button><button data-w="USDC">USDC</button></div></div>
+    <div class="f"><label>Währung</label><div class="seg" id="zf-w" style="margin:0"><button data-w="USD">USD</button><button data-w="USDT">USDT</button><button data-w="USDC">USDC</button><button data-w="EUR">EUR</button></div></div>
     <div class="f"><label id="zf-start-l">Startstand</label><input id="zf-start" class="num gross" inputmode="decimal" placeholder="0"></div>
     <label class="haken"><input type="checkbox" id="zf-std"> ★ Standard für Käufe dieses Kunden</label>
     <div class="fehler" id="zf-err"></div>
@@ -350,8 +350,11 @@
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
-const FX = { EUR: 1, USD: 0.85, USDT: 0.85, USDC: 0.85 }   // € je Einheit — in Prophos der EZB-Tageskurs (FI12, /zahlungsmittel/kurs)
-const SPEICHER = 'prophos-demo-zm-journal-v2'   // v2: Payouts + Payout-Vorwahl je Firma
+// BASISWÄHRUNG $ (Finn 04.12.2026: „Wir machen nur Dollar … Man kann Zahlungsmitteln auch Euro geben, aber standardmäßig Dollar … dieses Euro
+// rechnen wir immer um“). Jede Buchung hat ihren Betrag in $; ein EUR-Zahlungsmittel bekommt ihn zum Kurs beim Buchen (b.fx) umgerechnet.
+// USDT/USDC zählen 1:1 als $. In Prophos: EZB-Tageskurs (FI12, /zahlungsmittel/kurs), hier fest.
+const FX = { EUR: 1.17, USD: 1, USDT: 1, USDC: 1 }   // $ je Einheit
+const SPEICHER = 'prophos-demo-zm-journal-v3'   // v2: Payouts + Payout-Vorwahl je Firma
 const HEUTE = new Date().toISOString().slice(0, 10)
 
 // ── Testdaten (erfunden) ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -365,16 +368,17 @@ function testdaten(){
   ]
   const zm = [
     { id: 'z-bin',  k: 'firma', name: 'Binance Firmenkonto', w: 'USDT', ic: 'B',  start: 48500, std: true },
-    { id: 'z-l-rev',k: 'k1', name: 'Revolut',     w: 'EUR',  ic: 'R',  start: 2140, std: true },
+    { id: 'z-l-rev',k: 'k1', name: 'Revolut',     w: 'USD',  ic: 'R',  start: 2140, std: true },
     { id: 'z-l-rise',k:'k1', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 3600 },
     { id: 'z-l-mm', k: 'k1', name: 'MetaMask',    w: 'USDT', ic: 'M',  start: 820 },
     { id: 'z-t-rise',k:'k2', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 5150, std: true },
     { id: 'z-t-ef', k: 'k2', name: 'Ether.fi',    w: 'USDC', ic: 'E',  start: 1200 },
-    { id: 'z-t-k',  k: 'k2', name: 'Karte',       w: 'EUR',  ic: 'K',  start: 300 },
+    { id: 'z-t-k',  k: 'k2', name: 'Karte',       w: 'USD',  ic: 'K',  start: 300 },
     { id: 'z-m-rev',k: 'k3', name: 'Revolut',     w: 'EUR',  ic: 'R',  start: 940 },
     { id: 'z-m-rise',k:'k3', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 2700, std: true },
     { id: 'z-j-mm', k: 'k4', name: 'MetaMask',    w: 'USDT', ic: 'M',  start: 0, std: true },
-    { id: 'z-j-rev',k: 'k4', name: 'Revolut',     w: 'EUR',  ic: 'R',  start: 410 },
+    { id: 'z-j-rev',k: 'k4', name: 'Revolut',     w: 'USD',  ic: 'R',  start: 410 },
+    { id: 'z-j-pay',k: 'k4', name: 'Payoneer',    w: 'USD',  ic: 'P',  start: 1250 },
   ]
   const b = (art, von, an, betrag, datum, notiz, geg, extra) => ({ id: Math.random().toString(36).slice(2, 10), art, von, an, betrag, datum, notiz: notiz || '', geg: geg || '', ...(extra || {}) })
   const buch = [
@@ -409,12 +413,15 @@ const sichern = () => { try{ localStorage.setItem(SPEICHER, JSON.stringify(D)) }
 const zmVon = id => D.zm.find(z => z.id === id)
 const kundeVon = id => D.kunden.find(k => k.id === id)
 const zaehlt = b => b.datum > D.stichtag          // Startstand = Stand am Ende des Stichtags (wie zm_saldo im SQL)
-const wirkung = (b, zid) => (b.an === zid ? (b.betrag_an ?? b.betrag) : 0) - (b.von === zid ? b.betrag : 0)
+const kursVon = (w, b) => w === 'EUR' ? (b?.fx || FX.EUR) : (FX[w] ?? 1)
+const ausUsd = (x, w, b) => x / kursVon(w, b)            // $ → Währung des Zahlungsmittels (Kurs der Buchung)
+const inUsd = (x, w) => x * (FX[w] ?? 1)                 // Stand → $ (Tageskurs)
+// b.betrag ist immer $; Wirkung auf ein Zahlungsmittel in dessen Währung
+const wirkung = (b, zid) => { const w = zmVon(zid)?.w; return (b.an === zid ? ausUsd(b.betrag, w, b) : 0) - (b.von === zid ? ausUsd(b.betrag, w, b) : 0) }
 function stand(zid){
   const z = zmVon(zid)
   return Math.round((z.start + D.buch.filter(zaehlt).reduce((s, b) => s + wirkung(b, zid), 0)) * 100) / 100
 }
-const inEur = (x, w) => x * (FX[w] ?? 1)
 const SYM = { EUR: '€', USD: '$' }
 function geld(x, w, vorz){
   const t = Math.abs(x).toLocaleString('de-DE', { minimumFractionDigits: Math.abs(x) % 1 ? 2 : 0, maximumFractionDigits: 2 })
@@ -440,18 +447,18 @@ const datumDe = d => { const [y, m, t] = d.split('-'); return `${t}.${m}.` + (y 
 
 // ── Kacheln oben ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 function kpis(){
-  const ges = D.zm.reduce((s, z) => s + inEur(stand(z.id), z.w), 0)
-  $('k-ges').textContent = geld(Math.round(ges), 'EUR')
-  $('k-ges-s').textContent = `${D.zm.length} Zahlungsmittel · $ zu 0,85 €`
+  const ges = D.zm.reduce((s, z) => s + inUsd(stand(z.id), z.w), 0)
+  $('k-ges').textContent = geld(Math.round(ges), 'USD')
+  $('k-ges-s').textContent = `${D.zm.length} Zahlungsmittel${D.zm.some(z => z.w === 'EUR') ? ' · 1 € = ' + String(FX.EUR).replace('.', ',') + ' $' : ''}`
   const bin = D.zm.find(z => z.k === 'firma')
   $('k-fir').textContent = geld(stand(bin.id), bin.w)
   $('k-fir-s').textContent = `Start ${geld(bin.start, bin.w)}`
   const k = D.buch.filter(b => zaehlt(b) && b.art === 'kauf')
-  $('k-kauf').textContent = geld(Math.round(k.reduce((s, b) => s + inEur(b.betrag, zmVon(b.von).w), 0)), 'EUR')
+  $('k-kauf').textContent = geld(Math.round(k.reduce((s, b) => s + b.betrag, 0)), 'USD')
   $('k-kauf-s').textContent = `${k.length} ${k.length === 1 ? 'Kauf' : 'Käufe'}`
   const t = D.buch.filter(b => zaehlt(b) && b.art === 'transfer')
   $('k-tr').textContent = String(t.length)
-  $('k-tr-s').textContent = geld(Math.round(t.reduce((s, b) => s + inEur(b.betrag, zmVon(b.von).w), 0)), 'EUR') + ' bewegt'
+  $('k-tr-s').textContent = geld(Math.round(t.reduce((s, b) => s + b.betrag, 0)), 'USD') + ' bewegt'
 }
 
 // ── Admin-Tabelle ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -462,7 +469,7 @@ function tabelle(){
   if(startModus) document.querySelectorAll('.start-in').forEach(i => startWerte[i.dataset.zm] = i.value)
   $('tabelle').innerHTML = D.kunden.map(k => {
     const zms = D.zm.filter(z => z.k === k.id)
-    const sum = zms.reduce((s, z) => s + inEur(stand(z.id), z.w), 0)
+    const sum = zms.reduce((s, z) => s + inUsd(stand(z.id), z.w), 0)
     return `<div class="row${k.firma ? ' firma' : ''}">
       <div class="kunde" data-kunde="${k.id}"><div class="ava" style="background:${k.farbe}">${k.firma ? 'HT' : k.name[0]}</div>
         <div><div class="kname">${k.name}</div><div class="kmeta">${k.firma ? 'Firma · ' : ''}${zms.length} Zahlungsmittel${(n => n ? ` · ${n} ${n === 1 ? 'Firma' : 'Firmen'}` : '')(new Set([...Object.keys(D.firmStd[k.id] || {}), ...Object.keys(D.firmPayout[k.id] || {})]).size)}</div></div></div>
@@ -472,10 +479,10 @@ function tabelle(){
           ${z.std ? '<span class="star">★</span>' : ''}<div class="ic">${z.ic}</div>
           <div><div class="zn">${z.name}</div>${startModus
             ? `<input class="start-in num" data-zm="${z.id}" value="${startWerte[z.id] ?? String(z.start).replace('.', ',')}" inputmode="decimal"> <span class="klein">${z.w}</span>`
-            : `<div class="zs num${st < 0 ? ' neg' : ''}">${geld(st, z.w)}</div>`}</div>
+            : `<div class="zs num${st < 0 ? ' neg' : ''}">${geld(st, z.w)}${z.w === 'EUR' ? ` <span class="klein">≈ ${geld(Math.round(inUsd(st, 'EUR')), 'USD')}</span>` : ''}</div>`}</div>
           <button class="edit" data-edit="${z.id}" title="Bearbeiten">✎</button></div>`
       }).join('')}<button class="zm-neu" data-neu="${k.id}" title="Zahlungsmittel hinzufügen">+${zms.length ? '' : ' Zahlungsmittel'}</button></div>
-      <div class="tot"><div class="v num">${geld(Math.round(sum), 'EUR')}</div><div class="l">gesamt in €</div></div>
+      <div class="tot"><div class="v num">${geld(Math.round(sum), 'USD')}</div><div class="l">gesamt in $</div></div>
     </div>`
   }).join('')
   $('ph-s').textContent = `${D.kunden.length - 1} Kunden + Firma`
@@ -505,13 +512,14 @@ function journal(){
   if(!rows.length && !auswahl){ $('journal').innerHTML = '<div class="leer">Keine Buchungen.</div>'; return }
   $('journal').innerHTML = `<table><thead><tr><th style="width:74px">Datum</th><th style="width:96px">Art</th><th>Von → An</th><th>Notiz</th><th class="r">Betrag</th>${auswahl ? '<th class="r">Stand</th>' : ''}<th style="width:34px"></th></tr></thead><tbody>
     ${rows.map(b => {
-      const w = b.von ? zmVon(b.von).w : zmVon(b.an).w
       let betrag, kl = ''
-      if(auswahl){ const x = wirkung(b, auswahl); betrag = geld(x, z.w, true); kl = x > 0 ? 'p' : 'm' }
-      else if(b.art === 'kauf' || b.art === 'auszahlung'){ betrag = geld(-b.betrag, w, true); kl = 'm' }
-      else if(b.art === 'einzahlung' || b.art === 'payout'){ betrag = geld(b.betrag, w, true); kl = 'p' }
-      else if(b.art === 'korrektur'){ betrag = geld(b.an ? b.betrag : -b.betrag, w, true); kl = b.an ? 'p' : 'm' }
-      else betrag = geld(b.betrag, w) + (b.betrag_an != null ? ` <span class="klein">→ ${geld(b.betrag_an, zmVon(b.an).w)}</span>` : '')
+      // immer $; bei einem EUR-Zahlungsmittel der umgerechnete €-Betrag klein dahinter
+      const eurNote = zid => zmVon(zid)?.w === 'EUR' ? ` <span class="klein">(${geld(ausUsd(b.betrag, 'EUR', b), 'EUR')})</span>` : ''
+      if(auswahl){ const x = wirkung(b, auswahl) > 0 ? b.betrag : -b.betrag; betrag = geld(x, 'USD', true) + eurNote(auswahl); kl = x > 0 ? 'p' : 'm' }
+      else if(b.art === 'kauf' || b.art === 'auszahlung'){ betrag = geld(-b.betrag, 'USD', true) + eurNote(b.von); kl = 'm' }
+      else if(b.art === 'einzahlung' || b.art === 'payout'){ betrag = geld(b.betrag, 'USD', true) + eurNote(b.an); kl = 'p' }
+      else if(b.art === 'korrektur'){ betrag = geld(b.an ? b.betrag : -b.betrag, 'USD', true) + eurNote(b.an || b.von); kl = b.an ? 'p' : 'm' }
+      else betrag = geld(b.betrag, 'USD')
       const notiz = b.notiz   // Gegenseite (Prop-Firma, extern) steht schon in Von → An
       return `<tr class="${b.id === neuId ? 'neu' : ''}"${zaehlt(b) ? '' : ' style="opacity:.5" title="vor dem Stichtag — steckt schon im Startstand"'}>
         <td class="num">${datumDe(b.datum)}</td><td><span class="tag ${b.art}">${ARTEN.find(a => a[0] === b.art)[1]}</span></td>
@@ -528,6 +536,7 @@ function alles(){ kpis(); tabelle(); payoutListe(); journal(); sichern() }
 
 // ── Buchen + Rückgängig ────────────────────────────────────────────────────────────────────────────────────────────────────
 function buchen(b, rueckZusatz){
+  b.fx = FX.EUR   // Kurs beim Buchen — ändert sich der Tageskurs, bleibt die €-Seite dieser Buchung gleich
   b.id = Math.random().toString(36).slice(2, 10); b.t = Date.now()
   D.buch.push(b); neuId = b.id
   alles()
@@ -588,14 +597,12 @@ document.addEventListener('keydown', e => { if(e.key === 'Escape' && zug?.aktiv)
 function transferPop(von, an, x, y){
   popZu()
   const zv = zmVon(von), za = zmVon(an), kv = kundeVon(zv.k), ka = kundeVon(za.k)
-  const n = zahl($('betrag').value), wechsel = zv.w !== za.w && !(FX[zv.w] === FX[za.w] && zv.w !== 'EUR' && za.w !== 'EUR')
+  const n = zahl($('betrag').value)
   const p = document.createElement('div'); p.className = 'pop'; p.id = 'pop'
   p.innerHTML = `<div class="weg"><div class="seite"><div class="k">${kv.firma ? 'Firma' : kv.name}</div><div class="n">${zv.name}</div></div><span class="pf">→</span>
       <div class="seite"><div class="k">${ka.firma ? 'Firma' : ka.name}</div><div class="n">${za.name}</div></div></div>
-    <div class="${wechsel ? 'zwei' : ''}">
-      <div class="f"><label>Betrag (${zv.w})</label><input id="tp-betrag" class="num gross" inputmode="decimal" value="${n > 0 ? n.toLocaleString('de-DE', { maximumFractionDigits: 2, useGrouping: false }) : ''}"></div>
-      ${wechsel ? `<div class="f"><label>Kommt an (${za.w})</label><input id="tp-an" class="num gross" inputmode="decimal"></div>` : ''}
-    </div>
+    <div class="f"><label>Betrag ($)</label><input id="tp-betrag" class="num gross" inputmode="decimal" value="${n > 0 ? n.toLocaleString('de-DE', { maximumFractionDigits: 2, useGrouping: false }) : ''}"></div>
+    <div class="klein" id="tp-eur"></div>
     <div class="zwei"><div class="f"><label>Datum</label><input id="tp-datum" type="date" value="${HEUTE}"></div>
       <div class="f"><label>Notiz</label><input id="tp-notiz" placeholder="optional"></div></div>
     <div class="klein">Stand ${zv.name}: ${geld(stand(von), zv.w)}</div>
@@ -605,20 +612,17 @@ function transferPop(von, an, x, y){
   const r = p.getBoundingClientRect()
   p.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x - r.width / 2)) + 'px'
   p.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y + 14)) + 'px'
-  // Umrechnung beim Währungswechsel: Vorschlag über € (wie FI14 ankunft_vorschlag), überschreibbar
-  let anHand = false
-  const vorschlag = () => { if(!wechsel || anHand) return; const b = zahl($('tp-betrag').value); $('tp-an').value = b > 0 ? String(Math.round(inEur(b, zv.w) / FX[za.w] * 100) / 100).replace('.', ',') : '' }
-  $('tp-betrag').addEventListener('input', vorschlag); vorschlag()
-  if(wechsel) $('tp-an').addEventListener('input', () => anHand = true)
+  // EUR-Seite: zeigen, wie viel € das ist (Basis bleibt $)
+  const eurZeigen = () => { const b = zahl($('tp-betrag').value), e = [zv, za].find(z => z.w === 'EUR')
+    $('tp-eur').textContent = e && b > 0 ? `= ${geld(ausUsd(b, 'EUR'), 'EUR')} bei ${e.name} (1 € = ${String(FX.EUR).replace('.', ',')} $)` : '' }
+  $('tp-betrag').addEventListener('input', eurZeigen); eurZeigen()
   const ok = () => {
     const b = zahl($('tp-betrag').value)
     if(!(b > 0)) return fehler('tp-err', Number.isNaN(b) ? 'Betrag nicht lesbar — z. B. 1.234,50 oder 1234' : 'Betrag größer 0')
-    let ban
-    if(wechsel){ ban = zahl($('tp-an').value); if(!(ban > 0)) return fehler('tp-err', `Angekommen (${za.w}) eintragen`) }
     if(!$('tp-datum').value) return fehler('tp-err', 'Datum fehlt')
     const datum = $('tp-datum').value, notiz = $('tp-notiz').value.trim()   // erst lesen, dann Popover schließen
     popZu(); $('betrag').value = ''
-    buchen({ art: 'transfer', von, an, betrag: b, ...(wechsel ? { betrag_an: ban } : {}), datum, notiz, geg: '' })
+    buchen({ art: 'transfer', von, an, betrag: b, datum, notiz, geg: '' })
   }
   $('tp-ok').onclick = ok; $('tp-ab').onclick = popZu
   p.addEventListener('keydown', e => { if(e.key === 'Enter') ok(); if(e.key === 'Escape') popZu() })
@@ -674,7 +678,7 @@ function bfArtSetzen(a){
   document.querySelectorAll('#bf-art button').forEach(b => b.classList.toggle('on', b.dataset.a === a))
   $('bf-geg-l').textContent = a === 'einzahlung' ? 'Von (außerhalb)' : a === 'auszahlung' ? 'An (außerhalb)' : 'Grund'
   $('bf-geg').placeholder = a === 'einzahlung' ? 'z. B. Einlage Finn' : a === 'auszahlung' ? 'z. B. Kundenzahlung am 1.' : 'z. B. Kontoauszug weicht ab'
-  $('bf-betrag-l').textContent = a === 'korrektur' ? 'Betrag (+ oder −)' : 'Betrag'
+  $('bf-betrag-l').textContent = a === 'korrektur' ? 'Betrag ($, + oder −)' : 'Betrag ($)'
 }
 document.querySelectorAll('#bf-art button').forEach(b => b.onclick = () => bfArtSetzen(b.dataset.a))
 $('b-buchung').onclick = () => {
@@ -727,8 +731,9 @@ $('betrag').addEventListener('keydown', e => { if(e.key === 'Enter') e.target.bl
 // (FI2) + Startstand in zahlungsmittel_stand (FI9). Kunden legt man hier NICHT an — sie kommen aus den IDs der Unternehmen in Prophos
 // (Finn 04.12.2026: „den Pluskunden brauchen wir gar nicht, weil immer nur die Kunden zu jeweiligen Unternehmen gehören“). Entfernen nur ohne Buchungen — sonst fehlten im Journal die Seiten (SQL: on delete restrict).
 const ZM_ARTEN = [
-  { a: 'Revolut', ic: 'R', w: 'EUR' }, { a: 'Rise', ic: 'Ri', w: 'USD' }, { a: 'MetaMask', ic: 'M', w: 'USDT' }, { a: 'Ether.fi', ic: 'E', w: 'USDC' },
-  { a: 'Karte', ic: 'K', w: 'EUR' }, { a: 'Binance', ic: 'B', w: 'USDT' }, { a: 'Bank', ic: 'Ba', w: 'EUR' }, { a: 'Sonstiges', ic: '·', w: 'EUR' },
+  { a: 'Revolut', ic: 'R', w: 'USD' }, { a: 'Rise', ic: 'Ri', w: 'USD' }, { a: 'MetaMask', ic: 'M', w: 'USDT' }, { a: 'Ether.fi', ic: 'E', w: 'USDC' },
+  { a: 'Payoneer', ic: 'P', w: 'USD' }, { a: 'Karte', ic: 'K', w: 'USD' }, { a: 'Binance', ic: 'B', w: 'USDT' }, { a: 'Bank', ic: 'Ba', w: 'USD' },
+  { a: 'Sonstiges', ic: '·', w: 'USD' },
 ]
 let zf = null   // { kunde, id? } — offenes Formular
 const zfArt = a => { zf.art = a; document.querySelectorAll('#zf-arten button').forEach(b => b.classList.toggle('on', b.dataset.a === a)) }
@@ -896,15 +901,15 @@ $('po-ok').onclick = () => {
 
 // Modal Payout angekommen
 let paPo = null
-function paBetrag(){ const z = zmVon($('pa-zm').value); $('pa-betrag-l').textContent = `Angekommen (${z.w})`
-  $('pa-betrag').value = String(Math.round(inEur(paPo.betrag, 'USD') / (FX[z.w] ?? 1) * 100) / 100).replace('.', ',') }   // $ → Währung des Ziels, überschreibbar
+function paBetrag(){ $('pa-betrag-l').textContent = 'Angekommen ($)'
+  if(!$('pa-betrag').value) $('pa-betrag').value = String(paPo.betrag).replace('.', ',') }   // angefragt vorbelegt, überschreibbar (Gebühren)
 $('payouts').addEventListener('click', e => {
   const id = e.target.closest('[data-po-an]')?.dataset.poAn; if(!id) return
   paPo = D.payouts.find(p => p.id === id)
   const k = kundeVon(paPo.k)
   $('pa-sub').textContent = `${k.name} · ${paPo.firma}${paPo.konto ? ' · ' + paPo.konto : ''} · angefragt ${geld(paPo.betrag, 'USD')}`
   $('pa-zm').innerHTML = D.zm.filter(z => z.k === paPo.k).map(z => `<option value="${z.id}"${z.id === paPo.an ? ' selected' : ''}>${z.name} · ${z.w}${z.id === paPo.an ? ' (beim Anfragen gewählt)' : ''}</option>`).join('')
-  paBetrag(); $('pa-datum').value = HEUTE; $('pa-err').textContent = ''
+  $('pa-betrag').value = ''; paBetrag(); $('pa-datum').value = HEUTE; $('pa-err').textContent = ''
   $('m-pa').hidden = false; setTimeout(() => $('pa-betrag').focus(), 0)
 })
 $('pa-zm').onchange = paBetrag

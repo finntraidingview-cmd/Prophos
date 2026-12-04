@@ -26,6 +26,10 @@
 --      Payout kommt. Das muss auch standardmäßig sein“): pending_payouts.ziel_zahlungsmittel_id schon beim Anfragen, Vorwahl je ID × Firma in
 --      zahlungsmittel_firma_payout (eigene Tabelle neben FI7, weil das Ziel ein anderes Zahlungsmittel sein kann als die Kaufquelle).
 --      Bisher: FI6 bank_zahlungsmittel_id (erst beim Ankommen, nur Bank-Firmen) und ZM1 payout_eingang (ein Ziel je ID, ohne Firma).
+--   5. BASISWÄHRUNG $ (Nachtrag 04.12.2026, Finn: „Wir machen nur Dollar … Man kann Zahlungsmitteln auch Euro geben, aber standardmäßig
+--      Dollar … dieses Euro rechnen wir immer um“): zm_buchungen.betrag ist IMMER in $. Ein EUR-Zahlungsmittel bekommt den Betrag zum Kurs
+--      der Buchung (kurs_eur = $ je €) umgerechnet; Summen über Zahlungsmittel nur in $ (zm_saldo.stand_usd). Neue Zahlungsmittel: USD.
+--      USDT/USDC zählen 1:1 als $. Kurs: zm_kurs (Tageswert, vom Backend aus dem EZB-Kurs FI12 geschrieben), Rückfall 1,17.
 --   3. View zm_saldo: Stand je Zahlungsmittel = jüngster Startstand + Σ Buchungen nach dessen Stichtag.
 --
 -- Bewusst einfach: der Stand hängt NICHT mehr an Bank-Auszügen/„vorgemerkt“ (FI9-Rechnung). Auszüge bleiben der Abgleich
@@ -51,6 +55,29 @@ end $$;
 -- Rise (zahlt fast alles für Finn) und die Karte stehen als normale Zahlungsmittel-Art 'konto' — Name frei („Rise“, „Karte“).
 -- Darum keine neue Art; die Währungsliste (EUR, USD, USDT, USDC, AED, GBP) bleibt wie in FI2.
 
+-- Basiswährung $: neue Zahlungsmittel standardmäßig USD (EUR bleibt wählbar). Bestehende Zeilen bleiben, wie sie sind.
+alter table public.zahlungsmittel alter column waehrung set default 'USD';
+
+-- Kurs $ je € (ein Wert je Tag). Das Backend schreibt ihn aus dem EZB-Referenzkurs (FI12 kurs_heute, dort € je $ → hier 1/fx).
+create table if not exists public.zm_kurs (
+  tag         date primary key,
+  usd_je_eur  numeric(12,6) not null check (usd_je_eur > 0),
+  quelle      text,
+  created_at  timestamptz not null default now()
+);
+alter table public.zm_kurs enable row level security;
+revoke all on public.zm_kurs from anon, authenticated;
+grant all on public.zm_kurs to service_role;
+create or replace function public.zm_kurs_eur(p_tag date default null) returns numeric
+language sql stable security definer set search_path = public as $$
+  select coalesce((select k.usd_je_eur from public.zm_kurs k where k.tag <= coalesce(p_tag, current_date) order by k.tag desc limit 1), 1.17)
+$$;
+-- Betrag in Währung w → $ (EUR zum Kurs des Tages, alles andere 1:1)
+create or replace function public.zm_in_usd(p_betrag numeric, p_waehrung text, p_tag date default null) returns numeric
+language sql stable security definer set search_path = public as $$
+  select round(abs(p_betrag) * case when upper(coalesce(p_waehrung, 'USD')) = 'EUR' then public.zm_kurs_eur(p_tag) else 1 end, 2)
+$$;
+
 -- zahlungsmittel_stand braucht für Firmen-Zahlungsmittel ebenfalls kein user_id
 alter table public.zahlungsmittel_stand alter column user_id drop not null;
 
@@ -66,10 +93,10 @@ create table if not exists public.zm_buchungen (
   art             text not null check (art in ('kauf','payout','transfer','einzahlung','auszahlung','korrektur')),
   von_zm          uuid references public.zahlungsmittel(id) on delete restrict,
   an_zm           uuid references public.zahlungsmittel(id) on delete restrict,
-  betrag          numeric(16,2) not null check (betrag > 0),                 -- in waehrung (Quelle; bei einzahlung das Ziel)
-  waehrung        text not null,
-  betrag_an       numeric(16,2) check (betrag_an is null or betrag_an > 0),  -- angekommen, nur bei Währungswechsel/Gebühr; leer = betrag
-  waehrung_an     text,
+  betrag          numeric(16,2) not null check (betrag > 0),                 -- IMMER in $ (Basiswährung)
+  betrag_orig     numeric(16,2),                                             -- so eingegeben, falls nicht in $ (z. B. Kauf in €)
+  waehrung_orig   text not null default 'USD',
+  kurs_eur        numeric(12,6) not null default public.zm_kurs_eur(),       -- $ je € beim Buchen — die €-Seite bleibt damit fest
   datum           date not null,
   notiz           text check (notiz is null or length(notiz) <= 300),
   gegenseite      text check (gegenseite is null or length(gegenseite) <= 120),  -- extern frei: „FTMO“, „Bank Pascal“
@@ -115,13 +142,16 @@ begin
     delete from public.zm_buchungen where transaction_id = new.id;
     return new;
   end if;
-  insert into public.zm_buchungen (art, von_zm, betrag, waehrung, datum, notiz, gegenseite, transaction_id, quelle, angelegt_von)
-  values ('kauf', new.zahlungsmittel_id, abs(new.amount), coalesce(new.currency, 'EUR'),
+  insert into public.zm_buchungen (art, von_zm, betrag, betrag_orig, waehrung_orig, kurs_eur, datum, notiz, gegenseite, transaction_id, quelle, angelegt_von)
+  values ('kauf', new.zahlungsmittel_id,
+          public.zm_in_usd(new.amount, new.currency, (coalesce(new.occurred_at, now()) at time zone 'Asia/Dubai')::date),
+          abs(new.amount), upper(coalesce(new.currency, 'USD')),
+          public.zm_kurs_eur((coalesce(new.occurred_at, now()) at time zone 'Asia/Dubai')::date),
           (coalesce(new.occurred_at, now()) at time zone 'Asia/Dubai')::date,
           nullif(btrim(coalesce(new.account_name, '')), ''), new.account_firm, new.id, 'kauf', 'trigger')
   on conflict (transaction_id) do update
-     set von_zm = excluded.von_zm, betrag = excluded.betrag, waehrung = excluded.waehrung,
-         datum = excluded.datum, notiz = excluded.notiz, gegenseite = excluded.gegenseite;
+     set von_zm = excluded.von_zm, betrag = excluded.betrag, betrag_orig = excluded.betrag_orig, waehrung_orig = excluded.waehrung_orig,
+         kurs_eur = excluded.kurs_eur, datum = excluded.datum, notiz = excluded.notiz, gegenseite = excluded.gegenseite;
   return new;
 end $$;
 drop trigger if exists zm_buchung_aus_kauf on public.transactions;
@@ -130,8 +160,10 @@ create trigger zm_buchung_aus_kauf
   for each row execute function public.zm_buchung_aus_kauf();
 
 -- Bestehende Käufe mit Zahlungsmittel einmalig übernehmen
-insert into public.zm_buchungen (art, von_zm, betrag, waehrung, datum, notiz, gegenseite, transaction_id, quelle, angelegt_von)
-select 'kauf', t.zahlungsmittel_id, abs(t.amount), coalesce(t.currency, 'EUR'), (t.occurred_at at time zone 'Asia/Dubai')::date,
+insert into public.zm_buchungen (art, von_zm, betrag, betrag_orig, waehrung_orig, kurs_eur, datum, notiz, gegenseite, transaction_id, quelle, angelegt_von)
+select 'kauf', t.zahlungsmittel_id, public.zm_in_usd(t.amount, t.currency, (t.occurred_at at time zone 'Asia/Dubai')::date),
+       abs(t.amount), upper(coalesce(t.currency, 'USD')), public.zm_kurs_eur((t.occurred_at at time zone 'Asia/Dubai')::date),
+       (t.occurred_at at time zone 'Asia/Dubai')::date,
        nullif(btrim(coalesce(t.account_name, '')), ''), t.account_firm, t.id, 'kauf', 'start-journal'
   from public.transactions t
  where t.kind = 'account_purchase' and t.zahlungsmittel_id is not null
@@ -179,22 +211,22 @@ create trigger pending_payouts_ziel before insert on public.pending_payouts
   for each row execute function public.pending_payouts_ziel_setzen();
 
 -- „Erhalten“ (status received) → Buchung „payout“ auf das Zahlungsmittel. Tatsächlich angekommen (FI6 bank_zahlungsmittel_id) schlägt das
--- Anfrage-Ziel. Zurück auf angefragt → Buchung weg. Betrag in Payout-Währung; Umrechnung auf ein EUR-Ziel trägt das Backend beim Klick in betrag_an.
+-- Anfrage-Ziel. Zurück auf angefragt → Buchung weg. Betrag in $ (Payout in € wird umgerechnet).
 create or replace function public.zm_buchung_aus_payout() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare v_zm uuid := coalesce(new.bank_zahlungsmittel_id, new.ziel_zahlungsmittel_id);
+        v_tag date := coalesce(new.bank_angekommen_at, new.received_at, (now() at time zone 'Asia/Dubai')::date);
 begin
   if new.status <> 'received' or v_zm is null then
     delete from public.zm_buchungen where payout_id = new.id;
     return new;
   end if;
-  insert into public.zm_buchungen (art, an_zm, betrag, waehrung, datum, notiz, gegenseite, payout_id, quelle, angelegt_von)
-  values ('payout', v_zm, abs(new.amount), coalesce(new.currency, 'USD'),
-          coalesce(new.bank_angekommen_at, new.received_at, (now() at time zone 'Asia/Dubai')::date),
-          new.account_name, new.account_firm, new.id, 'payout', 'trigger')
+  insert into public.zm_buchungen (art, an_zm, betrag, betrag_orig, waehrung_orig, kurs_eur, datum, notiz, gegenseite, payout_id, quelle, angelegt_von)
+  values ('payout', v_zm, public.zm_in_usd(new.amount, new.currency, v_tag), abs(new.amount), upper(coalesce(new.currency, 'USD')),
+          public.zm_kurs_eur(v_tag), v_tag, new.account_name, new.account_firm, new.id, 'payout', 'trigger')
   on conflict (payout_id) do update
-     set an_zm = excluded.an_zm, betrag = excluded.betrag, waehrung = excluded.waehrung, datum = excluded.datum,
-         notiz = excluded.notiz, gegenseite = excluded.gegenseite;
+     set an_zm = excluded.an_zm, betrag = excluded.betrag, betrag_orig = excluded.betrag_orig, waehrung_orig = excluded.waehrung_orig,
+         kurs_eur = excluded.kurs_eur, datum = excluded.datum, notiz = excluded.notiz, gegenseite = excluded.gegenseite;
   return new;
 end $$;
 drop trigger if exists zm_buchung_aus_payout on public.pending_payouts;
@@ -203,9 +235,12 @@ create trigger zm_buchung_aus_payout
   on public.pending_payouts for each row execute function public.zm_buchung_aus_payout();
 
 -- ── 4. FI14-Transfers einmalig übernehmen (zm_transfer bleibt als Archiv stehen) ────────────────────────────────────────────
-insert into public.zm_buchungen (id, art, von_zm, an_zm, betrag, waehrung, betrag_an, waehrung_an, datum, notiz, quelle, angelegt_von, created_at)
-select t.id, 'transfer', t.von_zm, t.nach_zm, t.betrag, t.waehrung,
-       nullif(t.betrag_an, t.betrag), case when t.waehrung_an <> t.waehrung then t.waehrung_an end,
+-- FI14 rechnete in € (fx_eur = € je $). In $: €-Betrag / fx_eur; Kurs der Buchung = 1 / fx_eur.
+insert into public.zm_buchungen (id, art, von_zm, an_zm, betrag, betrag_orig, waehrung_orig, kurs_eur, datum, notiz, quelle, angelegt_von, created_at)
+select t.id, 'transfer', t.von_zm, t.nach_zm,
+       case when upper(t.waehrung) = 'EUR' then round(t.betrag / coalesce(nullif(t.fx_eur, 0), 1 / public.zm_kurs_eur(t.datum)), 2) else t.betrag end,
+       t.betrag, upper(t.waehrung),
+       coalesce(1 / nullif(t.fx_eur, 0), public.zm_kurs_eur(t.datum)),
        t.datum, t.notiz, 'fi14', coalesce(t.angelegt_von, 'start-journal'), t.created_at
   from public.zm_transfer t
 on conflict (id) do nothing;
@@ -220,17 +255,20 @@ with start as (
     from public.zahlungsmittel_stand s
    order by s.zahlungsmittel_id, s.stichtag desc, s.created_at desc
 ),
-bew as (   -- jede Buchung aus Sicht eines Zahlungsmittels, mit Vorzeichen
-  select b.von_zm as zm, b.datum, -b.betrag as betrag from public.zm_buchungen b where b.von_zm is not null
+bew as (   -- jede Buchung aus Sicht eines Zahlungsmittels, mit Vorzeichen, in SEINER Währung ($-Betrag, bei EUR / Kurs der Buchung)
+  select b.von_zm as zm, b.datum, -b.betrag as usd, b.kurs_eur from public.zm_buchungen b where b.von_zm is not null
   union all
-  select b.an_zm,         b.datum,  coalesce(b.betrag_an, b.betrag) from public.zm_buchungen b where b.an_zm is not null
+  select b.an_zm,         b.datum,  b.betrag,         b.kurs_eur from public.zm_buchungen b where b.an_zm is not null
 )
 select z.id as zahlungsmittel_id, z.user_id, z.inhaber, z.firma, z.name, z.waehrung,
        coalesce(st.betrag, 0)                                          as startstand,
        st.stichtag,
        (st.zahlungsmittel_id is null)                                  as start_fehlt,
-       round(coalesce(st.betrag, 0) + coalesce(sum(bw.betrag), 0), 2)  as stand,
-       count(bw.betrag)                                                as n_buchungen
+       round(coalesce(st.betrag, 0) + coalesce(sum(case when upper(z.waehrung) = 'EUR' then bw.usd / bw.kurs_eur else bw.usd end), 0), 2) as stand,
+       -- Summen über Zahlungsmittel nur in $: EUR-Stand zum heutigen Kurs
+       round((coalesce(st.betrag, 0) + coalesce(sum(case when upper(z.waehrung) = 'EUR' then bw.usd / bw.kurs_eur else bw.usd end), 0))
+             * case when upper(z.waehrung) = 'EUR' then public.zm_kurs_eur() else 1 end, 2)                                        as stand_usd,
+       count(bw.usd)                                                   as n_buchungen
   from public.zahlungsmittel z
   left join start st on st.zahlungsmittel_id = z.id
   left join bew bw   on bw.zm = z.id and (st.stichtag is null or bw.datum > st.stichtag)
@@ -247,6 +285,6 @@ commit;
 -- select name, startstand, stichtag, stand, n_buchungen from public.zm_saldo order by stand desc limit 20;
 --
 -- ── Backend (nach OK, zahlungsmittel_app.py) ───────────────────────────────────────────────────────────────────────────────
--- POST/DELETE /admin/zahlungsmittel/buchung {art, von, an, betrag, waehrung, betrag_an?, datum, notiz, gegenseite?}
+-- POST/DELETE /admin/zahlungsmittel/buchung {art, von, an, betrag ($), datum, notiz, gegenseite?} — Betrag immer in $
 --   ersetzt /transfer: kein „derselben ID“-Riegel mehr, kein Bankkonto nötig. Gate wie bisher K._gate.
 -- GET /admin/zahlungsmittel/journal?zm=&user_id=&von=&bis= → Zeilen aus zm_buchungen + zm_saldo.
