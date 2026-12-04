@@ -6764,6 +6764,21 @@
   /* NOTIZ JE KONTO IN REVIEW (Finn 30.10.2026: „OK, warten auf KYC"): eigene Spalte neben dem Status; dafür Mitte, Tage und Status schmaler, Zeit breiter für „im Login von …" */
   #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z{grid-template-columns:minmax(90px,1fr) 140px 168px 36px 76px 68px 204px minmax(80px,1fr) 112px;column-gap:10px;grid-template-areas:"wer ri mi konto datum pl atlas notiz zeit"}
   #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z.wdl-z-sw-da{grid-template-areas:"wer ri mi konto datum pl atlas notiz zeit" "sw sw sw sw sw sw sw sw sw"}
+  /* REVIEW AUFGERÄUMT (Finn 04.12.2026, Radar → Review: „Balance → Ziel braucht man nicht, Tage weg, dann Notiz, dann Atlas fett und gut sichtbar,
+     ganz rechts nur der Review-Knopf, ‚im Login von …' weg"): nur Kopf + Konto-Zeilen (.wdl-z-bst) — die seltenen Trade-Zeilen „→ Review" behalten
+     ihr Raster mit Ergebnis und Abhak-Knöpfen. Reihenfolge ID + Konto · Phase · Bestanden · Notiz · Atlas · → Funded · Review. Nur CSS: Zellen,
+     Knöpfe und Klick-Wege (Nachfolger-Assistent, Notiz, Atlas-Zeitstrahl) bleiben dieselben. */
+  @media (min-width:821px){
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf, #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst{grid-template-columns:minmax(150px,1fr) 150px 100px minmax(140px,1.1fr) minmax(200px,1fr) 108px 92px;column-gap:12px;grid-template-areas:"wer ri datum notiz atlas zeit pl"}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst.wdl-z-sw-da{grid-template-areas:"wer ri datum notiz atlas zeit pl" "sw sw sw sw sw sw sw"}
+    #dashboard-view .wdl-tab-sek-review .wdl-z-kopf .wdl-z-pl, #dashboard-view .wdl-tab-sek-review .wdl-z-bst .wdl-z-pl{text-align:right}
+  }
+  #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-mi, #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-konto,
+  #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-mi, #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-konto,
+  #dashboard-view .wdl-tab-sek-review .wdl-z-bst .wdl-bst-fremd{display:none}
+  #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-atlas{color:var(--ink);font-weight:700}
+  #dashboard-view .wdl-tab-sek-review .wdl-bst-atlas{padding:4px 12px;font-size:12.5px;font-weight:700;color:var(--ink);border-color:var(--violet)}
+  #dashboard-view .wdl-tab-sek-review .wdl-bst-atlas::before{flex-basis:8px;width:8px;height:8px}
   /* ATLAS JE KONTO (Finn 03.12.2026: „so eine Spalte in ‚Unter Radar': Was macht Atlas gerade? Wenn ich darauf drücke, sehe ich so einen Zeitstrahl") —
      Chip mit dem Stand, Klick klappt den Zeitstrahl unter der Zeile auf. Farben wie die Zustände im Atlas-Reiter (violett läuft, amber Pending, rot braucht dich). */
   #dashboard-view .wdl-z-atlas{grid-area:atlas;min-width:0}
@@ -66221,7 +66236,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2440'
+  const OS_TAB_BUILD = '2026-09-22.2441'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
