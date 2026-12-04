@@ -25301,7 +25301,11 @@ def ki_ablauf_auftrag(a, bez, regel):
             f"Es geht NUR um das Konto mit der Nummer {ext or '?'} — fasse kein anderes Konto an. Erscheint dabei ein Preis, eine Zahlung, eine "
             f"Karten-Abfrage oder etwas anderes als das Hochstufen dieses Kontos: nichts bestätigen, braucht_finn melden. Ist das Konto schon "
             f"hochgestuft oder gibt es den Knopf nicht: nichts tun und genau das melden. Mach nach dem Absenden ein Foto, lies die Bestätigung und, "
-            f"falls das neue Funded-Konto schon auf dem Foto steht, seine Kontonummer direkt vom Foto ab (nicht zoomen, nichts extra öffnen). Melde in "
+            f"falls das neue Funded-Konto schon auf dem Foto steht, seine Kontonummer direkt vom Foto ab (nicht zoomen, nichts extra öffnen). "
+            # Finn 04.12.2026 (Lucid …0009): Nummer stand schon da, Konto noch „Pending“ — Atlas ließ sie weg („unscharf“). Pending ist egal;
+            # der Lese-Auftrag danach las sie per Zwischenablage sauber (LFF150100116260001) → gleich hier so machen.
+            f"Auch wenn das Konto noch „Pending“ o. ä. zeigt: die Nummer gilt schon — melden. Ist sie auf dem Foto zu klein oder unscharf: die Nummer "
+            f"markieren (Doppelklick oder ziehen), Strg+C, zwischenablage_lesen und WÖRTLICH übernehmen. Melde in "
             f"konto_neu die VOLLE neue Kontonummer (Prophos legt damit den Nachfolger an); steht sie noch nicht da, konto_neu weglassen (Prophos "
             f"liest dann später nach). Schließe am Ende nur diesen einen Tab. Melde fertig mit einem kurzen "
             f"Bericht und dem gelernten Weg als nummerierte Schritte.")
