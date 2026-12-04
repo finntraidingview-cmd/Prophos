@@ -56103,7 +56103,8 @@ def fdp_sl_rest(jg, balance, liq, rnd=None, tages_puffer=FDP_TAGES_PUFFER, liq_p
 # Dubai) und danach am selben Tag Trade 2 (Rest zum Ziel, fdp_pump_tick nach der genauen Lesung, Start bis t2_bis Dubai). SL-Würfel: sl_kein_pct % ohne SL, sonst aus der
 # Spanne; Trade 2 zu t2_sl_be_pct % SL = Gewinn aus Trade 1 (Break-even auf den Tagesstart), sonst ohne. Hedge = fester Satz hedge_eur ÷ hedge_auf_usd je $ Risiko
 # (nicht „offene Kosten“). Lucid: daily_usd (2.700 ab Tagesstart, weich) begrenzt SL und Risiko. Liquidation für Trade 2 nach Tagesend-Logik (liq_peak eod=True).
-FDP_PUMP_TP_TOL_USD = 100                 # Trade 1 gilt als am TP, wenn E1 ≥ TP − 100 (Schlupf am Fill)
+FDP_PUMP_TP_TOL_USD = 100                 # Trade 1 gilt als am TP, wenn E1 ≥ TP − max(100 $, 5 % des TP) (Schlupf am Fill, Gebühren)
+FDP_PUMP_TP_TOL_PCT = 5.0                 # 04.12.2026: 100 $ fest war bei 3 NQ zu knapp (…2952: +7.398 bei TP 7.549 → kein Trade 2)
 FDP_PUMP_BLOW_TOL_USD = 50                # Ende ≤ Liq + 50 = geblowt
 FDP_PUMP_TZ = "Asia/Dubai"                # t1_von / t1_bis / t2_bis sind Dubai-Zeiten (Finn: „3:00 Dubai … bis 16:00“, „vor 18:30 Dubai-Zeit“)
 FDP_PUMP_T2_MIN_TP_USD = 500              # bliebe für Trade 2 weniger Rest, ist es ein Trade bis zum Ziel (kein Mini-Trade 2)
@@ -56305,7 +56306,9 @@ def fdp_pump_trade2(jg, t1, balance_start, balance_end, liq_eod, ziel, rnd, star
         return None, f"Ergebnis von Trade 1 unplausibel ({e1:+.0f} $ bei TP {tp1:,.0f} $) — Tag zu, Balance prüfen".replace(",", ".")
     if balance_end >= ziel - 0.005 or fdp_ziel_tol_erreicht(jg, balance_end, start):   # FE1b: start = Zyklus-Start (Toleranz), None = ohne Toleranz
         return None, "Ziel schon mit Trade 1 erreicht — kein Trade 2"
-    if tp1 is None or e1 < tp1 - FDP_PUMP_TP_TOL_USD:
+    # Toleranz 5 % des TP, mindestens 100 $ (Finn 04.12.2026: „da gab’s doch eine Regel, dass die 2 Pump am gleichen Tag gemacht werden müssen“ — Vorfall
+    # Simon Tihar Tradeify …2952 am 02.12.: Trade 1 ging am TP raus, gelesen +7.398 $ bei TP 7.549 $ (Schlupf/Gebühren 3 NQ) → mit fest 100 $ „nicht am TP“, kein Trade 2)
+    if tp1 is None or e1 < tp1 - max(FDP_PUMP_TP_TOL_USD, tp1 * FDP_PUMP_TP_TOL_PCT / 100.0):
         return None, f"Trade 1 endete nicht am TP ({e1:+.0f} $) — Tag zu, morgen neu"
     be = _wd_num((jg or {}).get("t2_sl_be_pct"))
     be = 50.0 if be is None else be
