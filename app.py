@@ -19465,7 +19465,7 @@ def hand_review_notizen(zeilen, ein, ausgeblendet):
 # ‚Unter Radar': Was macht Atlas gerade? Wenn ich darauf drücke, sehe ich so einen Zeitstrahl: Was wurde bisher schon gemacht … Nicht nur ein dummer
 # Satz" und „Diese Aufgabe von Atlas ist weiterhin aktiv, nur jetzt auf Pending … bis die Bestätigungs-E-Mail kommt, und dann kommt der zweite Schritt").
 # Quelle: ki_auftraege mit account_id (letzte 60 Tage) + ki_firma_ablauf.freigabe. Reine Anzeige — plant nichts, startet nichts.
-ATLAS_AUFGABE_NAME = {"ftmo_futures_agreement": "Agreement zeichnen", "funded_aktivieren": "Funded aktivieren", "nachfolger_lesen": "Neue Kontonummer lesen", "freigabe_aktivieren": "Konto aktivieren",
+ATLAS_AUFGABE_NAME = {"ftmo_futures_agreement": "Agreement zeichnen", "funded_aktivieren": "Funded aktivieren", "nachfolger_lesen": "Neue Kontonummer lesen", "freigabe_aktivieren": "Konto aktivieren", "mail_fallback": "Stand nachsehen (keine Mail)",
                       "login_stand": "Anmeldung prüfen", "login_google": "Anmelden"}
 ATLAS_STATUS_NAME = {"fertig": "erledigt", "laeuft": "läuft gerade", "wartet": "eingeplant", "offen": "eingeplant", "braucht_finn": "braucht dich",
                      "abgebrochen": "abgebrochen", "fehler": "Fehler"}
@@ -25329,7 +25329,13 @@ def ki_ablauf_auftrag(a, bez, regel):
 KI_START_MAIL_VORLAUF_MIN = 30
 KI_START_MAIL_FENSTER_H = 6   # ohne Kontonummer zählt nur eine Mail bis 6 h nach dem eigenen Bestehen
 KI_NACHLAUF_START = ("funded_aktivieren", "ftmo_futures_agreement")
-KI_NACHLAUF_AUFGABEN = ("funded_aktivieren", "nachfolger_lesen", "ftmo_futures_agreement", "freigabe_aktivieren")
+KI_NACHLAUF_AUFGABEN = ("funded_aktivieren", "nachfolger_lesen", "ftmo_futures_agreement", "freigabe_aktivieren", "mail_fallback")
+# MAIL-FALLBACK (Finn 04.12.2026: „wenn keine E-Mail kommt … zwischen 24 und 48 Stunden gewartet. Wenn bis dahin nichts kommt, geht Atlas eigenständig
+# hin und holt sich ein eigenes Update … und wenn immer noch keine E-Mail kommt, wieder in diesen 24 Stunden … holt wieder das neueste Update“). Anlass:
+# eine ID ohne Postfach in Prophos (mails leer) → FTMO Futures …4158 hätte ewig auf die Freigabe-Mail gewartet. Die Mail bleibt der Trigger;
+# kommt sie nicht, sieht Atlas je Runde nach gestreuten 24–48 h selbst im Dashboard nach (Aufgabe mail_fallback). Meldet er dabei die neue Nummer,
+# läuft die Kette normal weiter (Nachfolger anlegen); sonst nächste Runde. Höchstens bis KI_NACHLAUF_MAIL_TAGE nach dem Aktivieren/Bestehen.
+KI_MAIL_FALLBACK_MIN = (1440, 2880)
 KI_NACHLAUF_VERSUCHE = 6
 KI_NACHLAUF_MAIL_TAGE = 10
 KI_NACHLAUF_TAKT_S = (60.0, 100.0)   # gestreut (Jitter-Regel)
@@ -25410,6 +25416,31 @@ def ki_ablauf_freigabe_auftrag(a, bez, regel):
             f"was du siehst. Schließe am Ende nur diesen einen Tab. Melde fertig mit einem kurzen Bericht und dem gelernten Weg als nummerierte Schritte.")
 
 
+def ki_ablauf_fallback_auftrag(a, bez, regel, runde, bekannt=None):
+    """REIN: Auftragstext „keine Mail der Firma gekommen — selbst im Dashboard nachsehen" (Mail-Fallback, Finn 04.12.2026). Als ZIEL formuliert."""
+    ext = str(a.get("external_id") or "").strip()
+    lz = str(regel.get("lesezeichen") or "").strip()
+    firma = str(a.get("firm") or "der Firma")
+    kopf = (f"STAND NACHSEHEN (Runde {runde}) — Prophos wartet für das Konto {bez} (alte Kontonummer {ext or '?'}) auf eine Nachricht von {firma}, die "
+            f"bisher nicht angekommen ist. Sieh deshalb selbst nach, wie der Stand ist. Steht ein anderes Fenster vorn: das Atlas-Chrome per Klick nach "
+            f"vorn holen — nie eine Adresse öffnen, nichts googeln. Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab und dann in der "
+            f"Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht eingeloggt bist: einmal ins Anmeldefeld "
+            f"klicken, den gespeicherten Vorschlag wählen, anmelden. ")
+    fuss = (" Nichts kaufen, nichts zurücksetzen, keine Auszahlung. Erscheint ein Preis, eine Zahlung, eine Karten-Abfrage oder die Frage nach persönlichen "
+            "Daten: nichts bestätigen, braucht_finn melden. Lies Nummern direkt vom Foto ab (nicht zoomen). Schließe am Ende nur diesen einen Tab. Melde "
+            "fertig mit einem kurzen Bericht, WIE DER STAND IST (z. B. „noch unter Prüfung“, „aktiviert“, „Phase 2 da“).")
+    if str(regel.get("start") or "") == "mail":
+        stufe = KI_PHASE_NAME.get(HAND_NACH.get(a.get("account_type")), "nächste Phase")
+        return (kopf + f"ZIEL: Ist bei {firma} schon ein frisches {stufe}-Konto derselben Größe da, das NOCH NICHT in Prophos steht? Diese Nummern stehen "
+                f"schon in Prophos und sind es NICHT: {', '.join(bekannt or []) or '—'}. Gibt es eins: anklicken. " + KI_ZUGANG_TEXT +
+                " Gibt es keins: fertig melden OHNE konto_neu und sagen, was du siehst." + fuss)
+    return (kopf + f"ZIEL: Finde heraus, wo das Konto {ext or '?'} steht, und bring es so weit, wie es gerade geht. Kann das Funded-Konto aktiviert "
+            f"werden (z. B. Knopf „Activate“): aktivieren und seine VOLLE neue Kontonummer in konto_neu melden. Ist es schon aktiv: nichts ändern, nur die "
+            f"neue Nummer in konto_neu melden. Wartet noch ein Agreement/Vertrag zum Zeichnen: vorgehen wie im Ablauf der Firma — "
+            f"{str(regel.get('schritte') or '').strip()} — danach fertig OHNE konto_neu. Steht es noch unter Prüfung oder ist sonst nichts zu tun: "
+            f"nichts ändern, fertig OHNE konto_neu. Es geht NUR um dieses eine Konto." + fuss)
+
+
 def ki_nachlauf_rechnen(d, jetzt):
     """REIN RECHNEND (testbar): → Liste von Schritten {art: anlegen|verknuepfen|lesen|notiz, …}. d: konten [accounts, nicht fertig archiviert],
     auftraege [ki_auftraege der zwei Aufgaben], regeln [ki_firma_ablauf], ext_alle {uid: {ext_norm: konto_id}}, mails [mails], namen/gruppe/gruppen_name."""
@@ -25428,7 +25459,7 @@ def ki_nachlauf_rechnen(d, jetzt):
     lese_belegt, gemeldet = set(), {}
     for x in d.get("auftraege") or ():
         k_ = x.get("kontext") if isinstance(x.get("kontext"), dict) else {}
-        if k_.get("aufgabe") != "nachfolger_lesen":
+        if k_.get("aufgabe") not in ("nachfolger_lesen", "mail_fallback"):   # mail_fallback liest bei Start per Mail genauso ein frisches Konto
             continue
         u_ = str(x.get("user_id") or "")
         if x.get("status") in KI_IMPULS_OFFEN:
@@ -25508,6 +25539,28 @@ def ki_nachlauf_rechnen(d, jetzt):
             # Start per Mail (Finn 03.12.2026, Tradeify CFD): „auch hier wieder 15 Minuten bis 24 Stunden, nachdem die E-Mail kam" — gestreut je Konto
             if mail_da and not frei and jetzt < min(mz) + timedelta(minutes=ki_ablauf_warte_min(kid, "freigabe", *((15, 1440) if start_mail else (60, 360)))):
                 continue
+        fb = [x for x in js if x["kontext"].get("aufgabe") == "mail_fallback"]
+        fb_hinweis = ""
+        if mail_noetig and not mail_da and not frei and jetzt - akt_at <= timedelta(days=KI_NACHLAUF_MAIL_TAGE):
+            if any(x.get("status") in KI_IMPULS_OFFEN for x in fb):
+                fb_hinweis = " — Atlas sieht gerade selbst nach"
+            else:
+                fb_letzt = max([akt_at] + [t for t in (zeit(x.get("updated_at")) for x in fb) if t])
+                fb_at = fb_letzt + timedelta(minutes=ki_ablauf_warte_min(kid, f"fallback{len(fb)}", *KI_MAIL_FALLBACK_MIN))
+                pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
+                if jetzt >= fb_at and pc and not (start_mail and uid in lese_belegt):
+                    bez = _ki_bez(a, d.get("namen") or {}, (d.get("gruppen_name") or {}).get((d.get("gruppe") or {}).get(uid)))
+                    bekannt = sorted((ext_alle_.get(uid) or {}).keys()) if start_mail else None
+                    out.append({"art": "lesen", "zeile": {"pc_id": pc, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["aktivieren"], "status": "offen",
+                                                          "auftrag": ki_ablauf_fallback_auftrag(a, bez, regel, len(fb) + 1, bekannt=bekannt),
+                                                          "kontext": {"quelle": "aktivieren", "anlass": f"mail_fallback:{kid}:{str(a['ziel_erreicht_at'])[:19]}:{len(fb) + 1}",
+                                                                      "account_id": kid, "firma": a.get("firm"), "aufgabe": "mail_fallback", "konto": bez,
+                                                                      "runde": len(fb) + 1, **({"zugang_lesen": True} if start_mail else {})}}})
+                    if start_mail:
+                        lese_belegt.add(uid)
+                    fb_hinweis = " — Atlas sieht jetzt selbst nach"
+                else:
+                    fb_hinweis = f" — sonst sieht Atlas am {(fb_at + timedelta(hours=4)).strftime('%d.%m. %H:%M')} selbst nach"
         if mail_noetig and mb and mail_da and not frei and not start_mail:
             pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
             if pc:
@@ -25520,10 +25573,11 @@ def ki_nachlauf_rechnen(d, jetzt):
         if mail_noetig and mb and frei and not any(x.get("status") == "fertig" for x in frei):
             continue   # Aktivierung läuft, braucht Finn oder ist abgebrochen — die Atlas-Spalte zeigt es; ohne Aktivierung gibt es keine Nummer zu lesen
         if any(x.get("status") in KI_IMPULS_OFFEN for x in js):
-            notiz = f"Atlas: {was} {wann} — liest gerade die neue Kontonummer"
+            notiz = (f"Atlas: {was} {wann} — keine Nachricht der Firma, Atlas sieht gerade selbst nach" if any(x.get("status") in KI_IMPULS_OFFEN for x in fb)
+                     else f"Atlas: {was} {wann} — liest gerade die neue Kontonummer")
         elif not mail_da:
             tage = (jetzt - akt_at).days
-            notiz = (f"Atlas: {was} {wann} — wartet auf die E-Mail der Firma ({'nächste Phase gestartet' if start_mail else 'Freigabe'})" if tage < KI_NACHLAUF_MAIL_TAGE
+            notiz = (f"Atlas: {was} {wann} — wartet auf die E-Mail der Firma ({'nächste Phase gestartet' if start_mail else 'Freigabe'}){fb_hinweis}" if tage < KI_NACHLAUF_MAIL_TAGE
                      else f"Atlas: {was} {wann} — seit {tage} Tagen keine E-Mail der Firma, bitte ansehen")
         elif len(lesen) >= KI_NACHLAUF_VERSUCHE:
             notiz = f"Atlas: {was} {wann} — neue Kontonummer nicht gefunden, bitte Nachfolger von Hand anlegen"
