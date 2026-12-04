@@ -9903,6 +9903,15 @@
   .kia-live .was{font-size:12.5px;color:var(--ink-2);margin-top:3px;overflow-wrap:anywhere}
   .kia-live .grund{font-size:12px;color:var(--sub);margin-top:2px;overflow-wrap:anywhere}
   .kia-live.arbeitet{background:rgba(16,185,129,.08)} .kia-live.pausiert{background:rgba(245,158,11,.09)} .kia-live.braucht{background:rgba(240,68,56,.08)}
+  /* Auftrag-Ebene über der Schritt-Zeile (04.12.2026): grün pulsierend solange ein Auftrag offen ist/läuft/pausiert, grau ohne Auftrag */
+  .kia-auftrag-leiste{grid-column:1/-1;display:flex;align-items:center;gap:7px;font-size:12.5px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--sub);min-width:0}
+  .kia-auftrag-leiste b{font-weight:650;color:var(--ink-2);white-space:nowrap}
+  .kia-auftrag-leiste span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kia-auftrag-leiste.an{border-color:rgba(16,185,129,.55);background:rgba(16,185,129,.12);animation:kiaAuftragBlink 2.4s ease-in-out infinite}
+  .kia-auftrag-leiste.an b{color:#059669}
+  .kia-auftrag-leiste.braucht{border-color:rgba(240,68,56,.45);background:rgba(240,68,56,.08)} .kia-auftrag-leiste.braucht b{color:var(--danger)}
+  .kia-prot-leiste{margin-bottom:12px}
+  @keyframes kiaAuftragBlink{0%,100%{background:rgba(16,185,129,.12)}50%{background:rgba(16,185,129,.24)}}
   .kia-live .mini{position:relative;border-radius:6px;overflow:hidden;border:1px solid var(--border);cursor:zoom-in;padding:0;background:var(--surface)}
   .kia-live .mini img{display:block;width:100%;height:auto}
   .kia-live .mini .kia-ziel{width:10px;height:10px;margin:-5px 0 0 -5px;border-width:1.5px}
@@ -92615,12 +92624,40 @@
       if(!hatXY(a) || !mass || !mass.b || !mass.h) return ''
       return `<span class="kia-ziel${puls ? ' puls' : ''}" style="left:${(a.x / mass.b * 100).toFixed(2)}%;top:${(a.y / mass.h * 100).toFixed(2)}%"></span>`
     }
+    /* AUFTRAG-EBENE (Finn 04.12.2026, Paint-Vorführung bb180c7a an Carstens PC: „von Anfang bis Ende … gerade eben ist ein Auftrag aktiv oder nicht … grün,
+     * aufblinkt“): die Schritt-Zeile darunter sagt nur, was Atlas JETZT tut, und war in Pausen (Puls-Vorrang, Warten auf den Helfer) leer oder gelb.
+     * Diese Leiste hängt am ganzen ki_auftraege-Lauf: offen/laeuft/wartet = „Auftrag aktiv“ (grün, pulsiert), braucht_finn = rot, sonst „Kein Auftrag aktiv“. */
+    const AUFTRAG_AKTIV = new Set(['offen', 'laeuft', 'wartet'])
+    function auftragLeiste(p){
+      const alle = ((k.liste && k.liste.auftraege) || []).filter(a => a.pc_id === p.pc_id)
+      const lauf = p.laufend && AUFTRAG_AKTIV.has(p.laufend.status) ? p.laufend : null
+      const au = lauf || alle.find(a => a.status === 'laeuft' || a.status === 'wartet') || alle.filter(a => a.status === 'offen').slice(-1)[0] || alle.find(a => a.status === 'braucht_finn') || null
+      if(!au) return { key: 'kein', html: '<div class="kia-auftrag-leiste aus"><span class="kia-punkt"></span><b>Kein Auftrag aktiv</b></div>' }
+      const voll = alle.find(a => a.id === au.id) || au, t = voll.erstellt_at ? new Date(voll.erstellt_at) : null
+      const seit = t && !isNaN(t) ? ' · seit ' + t.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }) : ''
+      const stand = au.status === 'braucht_finn' ? 'hält an, braucht dich' : au.status === 'offen' ? 'startet gleich' : (au.status === 'wartet' || !p.frei) ? 'läuft · gerade Pause' : 'läuft'
+      const art = au.status === 'braucht_finn' ? 'braucht' : 'an'
+      const titel = au.status === 'braucht_finn' ? 'Auftrag hält an' : 'Auftrag aktiv'
+      return { key: [art, au.id, stand].join('|'), html: `<div class="kia-auftrag-leiste ${art}" title="${kiaEsc(voll.auftrag || '')}"><span class="kia-punkt ${art === 'an' ? 'live' : 'rot'}"></span><b>${titel}</b><span>${kiaEsc(stand + seit)}</span></div>` }
+    }
+    // Dieselbe Auftrag-Ebene oben im Protokoll des gewählten Auftrags (Finn 04.12.2026): aktiv bis zum Endstatus, danach „beendet“ in Grau
+    function protLeiste(a){
+      if(!a) return ''
+      const p = pcEintrag(a.pc_id) || {}
+      if(AUFTRAG_AKTIV.has(a.status)){
+        const stand = a.status === 'offen' ? 'startet gleich' : (a.status === 'wartet' || p.frei === false) ? 'läuft · gerade Pause' : 'läuft'
+        return `<div class="kia-auftrag-leiste an kia-prot-leiste"><span class="kia-punkt live"></span><b>Auftrag aktiv</b><span>${kiaEsc(stand)}</span></div>`
+      }
+      if(a.status === 'braucht_finn') return '<div class="kia-auftrag-leiste braucht kia-prot-leiste"><span class="kia-punkt rot"></span><b>Auftrag hält an</b><span>braucht dich</span></div>'
+      const ende = { fertig: 'fertig', fehler: 'mit Fehler beendet', abgebrochen: 'abgebrochen' }[a.status] || a.status
+      return `<div class="kia-auftrag-leiste aus kia-prot-leiste"><span class="kia-punkt"></span><b>Kein Auftrag aktiv</b><span>${kiaEsc('dieser ist ' + ende)}</span></div>`
+    }
     function liveHtml(p){
-      const z = liveZustand(p), L = k.live[p.pc_id] || {}, f = L.foto
+      const z = liveZustand(p), L = k.live[p.pc_id] || {}, f = L.foto, al = auftragLeiste(p)
       const punkt = z.art === 'arbeitet' ? 'live' : z.art === 'pausiert' ? 'halb' : z.art === 'braucht' ? 'rot' : (z.titel === 'Bereit' ? 'an' : '')
       const bild = f && fotoOk(f.link) && z.art !== 'aus' ? `<button type="button" class="mini" data-live-foto="${kiaEsc(p.pc_id)}" title="Groß ansehen"><img src="${kiaEsc(f.link)}" alt="Letztes Foto">${f.punkt && z.art === 'arbeitet' ? zielPunkt(f.aktion, f.mass, true) : ''}</button>` : ''
-      return { key: [z.art, z.titel, z.was, z.grund, (f && f.pfad) || ''].join('|'), art: z.art, bild: !!bild,
-        html: `<div><div class="gross"><span class="kia-punkt ${punkt}"></span>${kiaEsc(z.titel)}</div>${z.grund ? `<div class="grund">${kiaEsc(z.grund)}</div>` : ''}${z.was ? `<div class="was">${kiaEsc(z.was)}</div>` : ''}</div>${bild}` }
+      return { key: [al.key, z.art, z.titel, z.was, z.grund, (f && f.pfad) || ''].join('|'), art: z.art, bild: !!bild,
+        html: `${al.html}<div><div class="gross"><span class="kia-punkt ${punkt}"></span>${kiaEsc(z.titel)}</div>${z.grund ? `<div class="grund">${kiaEsc(z.grund)}</div>` : ''}${z.was ? `<div class="was">${kiaEsc(z.was)}</div>` : ''}</div>${bild}` }
     }
     // Nur den Live-Teil tauschen, und nur wenn sich etwas geändert hat (kein Flackern, Foto bleibt stehen)
     function livePcs(){
@@ -92874,6 +92911,7 @@
         <div class="kia-prot-kopf"><div class="t">${kiaEsc(a.auftrag)}<div class="kia-prot-meta">${meta.map(kiaEsc).join(' · ')}</div></div>
           ${['braucht_finn', 'fehler', 'abgebrochen'].includes(a.status) ? `<button type="button" class="kia-btn kia-btn-p kia-btn-s" id="kia-weiter">${a.status === 'braucht_finn' ? 'Weiter' : 'Nochmal starten'}</button>` : ''}
           ${laeuftNoch ? `<button type="button" class="kia-btn kia-btn-g kia-btn-s kia-btn-weg${sicher ? ' sicher' : ''}" id="kia-abbrechen">${sicher ? 'Wirklich abbrechen?' : 'Abbrechen'}</button>` : ''}</div>
+        ${protLeiste(a)}
         ${strahl}
         ${kasten}
         ${folge ? `<div class="kia-folge">${folge}</div>` : ''}
