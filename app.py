@@ -19865,7 +19865,7 @@ def admin_handarbeit():
         antwort = {"ok": True, "at": datetime.now(timezone.utc).isoformat(), "n": sum(len(v) for v in gr.values()), "gruppen": gr,
                    "planer_gelesen": gelesen, "radar_bestanden": radar_best, "radar_waiting": radar_wait,
                    "review_notizen": hand_review_notizen(notiz_z, ein, ausgeblendet),
-                   "atlas": hand_atlas_aus_notiz(hand_atlas(*_atlas_konten_lesen(), ein, ausgeblendet, namen), notiz_z, ein, ausgeblendet, namen)}   # Atlas je Konto (03.12.2026)
+                   "atlas": ki_naechste_anhaengen(hand_atlas_aus_notiz(hand_atlas(*_atlas_konten_lesen(), ein, ausgeblendet, namen), notiz_z, ein, ausgeblendet, namen))}   # Atlas je Konto (03.12.2026)
     except Exception as e:
         print(f"[handarbeit] ⚠️ {type(e).__name__}: {e}", flush=True)
         alt = stand_alt_holen(("handarbeit", schluessel), e)    # Supabase kurz weg (09.10.2026) → letzter guter Stand dieser Sicht
@@ -25158,7 +25158,7 @@ def atlas_meine():
                                                         "order": "mail_datum.asc", "limit": "200"}) or []
         except Exception:
             pass
-        akt = hand_atlas(z, ab, {uid}, set())
+        akt = ki_naechste_anhaengen(hand_atlas(z, ab, {uid}, set()))
         kids = sorted(akt)
         if kids:   # Kontoname fürs Auge (der Auftrag kennt oft nur die Nummer)
             for a in sb_select("accounts", {"select": "id,name,firm", "user_id": f"eq.{uid}", "id": "in.(" + ",".join(kids) + ")"}) or []:
@@ -25376,6 +25376,10 @@ KI_NACHLAUF_TAKT_S = (60.0, 100.0)   # gestreut (Jitter-Regel)
 KI_PHASE_NAME = {"challenge": "Challenge", "phase1": "Phase 1", "phase2": "Phase 2", "funded": "Funded", "funded_cfd": "Funded",
                  "winning_days": "Winning Days", "live": "Live"}
 _ki_nachlauf = {"naechster": 0.0, "fehler": ""}
+# Nächste Aktion je Konto aus dem letzten Nachlauf-Takt (Finn 04.12.2026, Ketten-Fenster im Radar): {konto_id: {was, at, laeuft}} + Zeitpunkt des Takts.
+# Nur im Speicher (eine Railway-Instanz, --workers 1); nach einem Neustart steht es nach dem ersten Takt (60–100 s) wieder da.
+_ki_naechste = {"je": {}, "at": None}
+_ki_nachlauf_sperre = threading.Lock()   # Takt und „Jetzt Update" nie gleichzeitig (sonst zwei gleiche Aufträge)
 
 
 def ki_nachfolger_name(alt_name, ext_neu, typ_neu):
@@ -25485,6 +25489,15 @@ def ki_nachlauf_rechnen(d, jetzt):
             return None
 
     out = []
+    # „JETZT UPDATE" (Finn 04.12.2026: „dann einen Knopf ‚Jetzt Update' … geht nochmal Atlas hin und holt sich ein neues Update"): d["zwang"] = Konto-ID →
+    # für genau dieses Konto zählen die Wartezeiten (Mail-Fallback 24–48 h, Freigabe 1–6 h, Lese-Abstand, 10-Tage-/6-Versuche-Grenze) als abgelaufen.
+    # Sonst läuft alles wie im Takt (Puls-Vorrang, Login-Weg, ein Lese-Auftrag je ID). „naechste" (Schritt-Art) = was die Kette als Nächstes plant und
+    # wann — fürs Ketten-Fenster im Radar („wann kommt die nächste Aktion … in so und so Stunden/Minuten"), führt nichts aus.
+    zwang = str(d.get("zwang") or "")
+
+    def naechste(kid_, was_, at_=None, laeuft_=False):
+        out.append({"art": "naechste", "konto_id": kid_, "was": was_, "at": at_.isoformat() if at_ else None, "laeuft": laeuft_})
+
     # Mehrere Konten einer ID gleichzeitig bestanden (Finn 03.12.2026: „welcher Nachfolger gehört zu welchem Vorgänger … ist eigentlich egal … es sind drei
     # frische, dann die drei frischen hinzufügen"): je ID liest immer nur EIN Lese-Auftrag gleichzeitig, und eine Nummer, die schon ein anderes Konto
     # gemeldet hat, zählt kein zweites Mal — so bekommt jeder Vorgänger ein anderes frisches Konto.
@@ -25520,8 +25533,9 @@ def ki_nachlauf_rechnen(d, jetzt):
         nur_ = regel.get("nur_typ")
         if isinstance(nur_, list) and nur_ and a.get("account_type") not in nur_:
             continue
+        z_ = kid == zwang
         if start_mail:   # Start per Mail: kein Atlas-Schritt vorher — die Kette beginnt mit dem Bestehen, nur solange die Firmen-Zeile aktiv ist
-            if regel.get("aktiv") is not True or jetzt - ziel > timedelta(days=KI_NACHLAUF_MAIL_TAGE):
+            if regel.get("aktiv") is not True or (jetzt - ziel > timedelta(days=KI_NACHLAUF_MAIL_TAGE) and not z_):
                 continue
             akt = [{"pc_id": (d.get("pc_der_id") or {}).get(uid), "updated_at": (ziel - timedelta(minutes=KI_START_MAIL_VORLAUF_MIN)).isoformat(),
                     "kontext": {"aufgabe": "start_mail"}}]
@@ -25572,18 +25586,21 @@ def ki_nachlauf_rechnen(d, jetzt):
                 out.append({"art": "mail_pruefen", "konto": a, "seit": akt_at, "regel": regel, "marke": marke, "ohne_nummer": start_mail})
             # Finn 03.12.2026: „innerhalb von 1 bis 6 Stunden, nachdem die E-Mail da ist, loggst du dich dort ein und liest das neue Konto aus" — gestreut je Konto.
             # Start per Mail (Finn 03.12.2026, Tradeify CFD): „auch hier wieder 15 Minuten bis 24 Stunden, nachdem die E-Mail kam" — gestreut je Konto
-            if mail_da and not frei and jetzt < min(mz) + timedelta(minutes=ki_ablauf_warte_min(kid, "freigabe", *((15, 1440) if start_mail else (60, 360)))):
+            if mail_da and not frei and not z_ and jetzt < min(mz) + timedelta(minutes=ki_ablauf_warte_min(kid, "freigabe", *((15, 1440) if start_mail else (60, 360)))):
+                naechste(kid, "Atlas liest das neue Konto" if start_mail else "Atlas aktiviert das Konto",
+                         min(mz) + timedelta(minutes=ki_ablauf_warte_min(kid, "freigabe", *((15, 1440) if start_mail else (60, 360)))))
                 continue
         fb = [x for x in js if x["kontext"].get("aufgabe") == "mail_fallback"]
         fb_hinweis = ""
-        if mail_noetig and not mail_da and not frei and jetzt - akt_at <= timedelta(days=KI_NACHLAUF_MAIL_TAGE):
+        if mail_noetig and not mail_da and not frei and (jetzt - akt_at <= timedelta(days=KI_NACHLAUF_MAIL_TAGE) or z_):
             if any(x.get("status") in KI_IMPULS_OFFEN for x in fb):
                 fb_hinweis = " — Atlas sieht gerade selbst nach"
+                naechste(kid, "Atlas sieht gerade selbst nach", laeuft_=True)
             else:
                 fb_letzt = max([akt_at] + [t for t in (zeit(x.get("updated_at")) for x in fb) if t])
                 fb_at = fb_letzt + timedelta(minutes=ki_ablauf_warte_min(kid, f"fallback{len(fb)}", *KI_MAIL_FALLBACK_MIN))
                 pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
-                if jetzt >= fb_at and pc and not (start_mail and uid in lese_belegt):
+                if (jetzt >= fb_at or z_) and pc and not (start_mail and uid in lese_belegt):
                     bez = _ki_bez(a, d.get("namen") or {}, (d.get("gruppen_name") or {}).get((d.get("gruppe") or {}).get(uid)))
                     bekannt = sorted((ext_alle_.get(uid) or {}).keys()) if start_mail else None
                     out.append({"art": "lesen", "zeile": {"pc_id": pc, "user_id": uid, "account_id": kid, "art": KI_IMPULS_ARTEN["aktivieren"], "status": "offen",
@@ -25594,8 +25611,12 @@ def ki_nachlauf_rechnen(d, jetzt):
                     if start_mail:
                         lese_belegt.add(uid)
                     fb_hinweis = " — Atlas sieht jetzt selbst nach"
+                    naechste(kid, "Atlas sieht gleich selbst nach (keine Mail)", laeuft_=True)
                 else:
                     fb_hinweis = f" — sonst sieht Atlas am {(fb_at + timedelta(hours=4)).strftime('%d.%m. %H:%M')} selbst nach"
+                    naechste(kid, ("Atlas sieht selbst nach, sobald der andere Lese-Auftrag der ID fertig ist" if jetzt >= fb_at and pc else
+                                   "kein PC der ID bekannt — Atlas kann nicht selbst nachsehen" if not pc else "Atlas sieht selbst nach (falls keine Mail kommt)"),
+                             None if jetzt >= fb_at else fb_at)
         if mail_noetig and mb and mail_da and not frei and not start_mail:
             pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
             if pc:
@@ -25604,24 +25625,31 @@ def ki_nachlauf_rechnen(d, jetzt):
                                                       "auftrag": ki_ablauf_freigabe_auftrag(a, bez, regel),
                                                       "kontext": {"quelle": "aktivieren", "anlass": f"freigabe_aktivieren:{kid}:{str(a['ziel_erreicht_at'])[:19]}",
                                                                   "account_id": kid, "firma": a.get("firm"), "aufgabe": "freigabe_aktivieren", "konto": bez}}})
+                naechste(kid, "Atlas aktiviert gleich das Konto", laeuft_=True)
+            else:
+                naechste(kid, "kein PC der ID bekannt — Atlas kann nicht aktivieren")
             continue
         if mail_noetig and mb and frei and not any(x.get("status") == "fertig" for x in frei):
+            naechste(kid, "Atlas aktiviert gerade das Konto" if any(x.get("status") in KI_IMPULS_OFFEN for x in frei) else "Aktivieren braucht dich",
+                     laeuft_=any(x.get("status") in KI_IMPULS_OFFEN for x in frei))
             continue   # Aktivierung läuft, braucht Finn oder ist abgebrochen — die Atlas-Spalte zeigt es; ohne Aktivierung gibt es keine Nummer zu lesen
         if any(x.get("status") in KI_IMPULS_OFFEN for x in js):
+            if not any(x.get("status") in KI_IMPULS_OFFEN for x in fb):
+                naechste(kid, "Atlas ist gerade dran", laeuft_=True)
             notiz = (f"Atlas: {was} {wann} — keine Nachricht der Firma, Atlas sieht gerade selbst nach" if any(x.get("status") in KI_IMPULS_OFFEN for x in fb)
                      else f"Atlas: {was} {wann} — liest gerade die neue Kontonummer")
         elif not mail_da:
             tage = (jetzt - akt_at).days
             notiz = (f"Atlas: {was} {wann} — wartet auf die E-Mail der Firma ({'nächste Phase gestartet' if start_mail else 'Freigabe'}){fb_hinweis}" if tage < KI_NACHLAUF_MAIL_TAGE
                      else f"Atlas: {was} {wann} — seit {tage} Tagen keine E-Mail der Firma, bitte ansehen")
-        elif len(lesen) >= KI_NACHLAUF_VERSUCHE:
+        elif len(lesen) >= KI_NACHLAUF_VERSUCHE and not z_:
             notiz = f"Atlas: {was} {wann} — neue Kontonummer nicht gefunden, bitte Nachfolger von Hand anlegen"
         else:
             n = len(lesen)
             letzter = max([t for t in (zeit(x.get("updated_at")) for x in js) if t] + ([min(mz)] if mail_noetig and mb and mz else []) or [akt_at])
             warte = ki_ablauf_warte_min(kid, f"lesen{n}", 1 + 6 * n, 3 + 6 * n)   # gestreut, je Versuch länger; erster Versuch gleich (die Nummer steht schon bei „Pending“ da)
             pc = next((x.get("pc_id") for x in sorted(akt, key=lambda x: str(x.get("updated_at") or ""), reverse=True) if x.get("pc_id")), None)
-            if pc and jetzt >= letzter + timedelta(minutes=warte) and not (start_mail and uid in lese_belegt):
+            if pc and (jetzt >= letzter + timedelta(minutes=warte) or z_) and not (start_mail and uid in lese_belegt):
                 bez = _ki_bez(a, d.get("namen") or {}, (d.get("gruppen_name") or {}).get((d.get("gruppe") or {}).get(uid)))
                 anlass = f"aktivieren_lesen:{kid}:{str(a['ziel_erreicht_at'])[:19]}:{n + 1}"
                 bekannt = sorted((ext_alle_.get(uid) or {}).keys()) if start_mail else None
@@ -25632,6 +25660,10 @@ def ki_nachlauf_rechnen(d, jetzt):
                                                                   **({"zugang_lesen": True} if ki_mit_zugang(regel) else {})}}})
                 if start_mail:
                     lese_belegt.add(uid)
+                naechste(kid, "Atlas liest gleich die neue Kontonummer", laeuft_=True)
+            else:
+                naechste(kid, f"Atlas liest die neue Kontonummer (Versuch {n + 1})" if pc else "kein PC der ID bekannt — Atlas kann nicht lesen",
+                         letzter + timedelta(minutes=warte) if pc and jetzt < letzter + timedelta(minutes=warte) else None)
             notiz = f"Atlas: {was} {wann} — wartet auf die neue Kontonummer (Versuch {n + 1} von {KI_NACHLAUF_VERSUCHE})"
         alt = str(a.get("review_notiz") or "").strip()
         if not ohne_notiz and notiz != alt and (not alt or alt.startswith("Atlas:")):   # eine Notiz von Hand (z. B. „warten auf KYC“) bleibt
@@ -25764,8 +25796,14 @@ def _ki_mail_pruefen(s, urteile, jetzt):
     return n
 
 
-def _ki_nachlauf_tick(jetzt=None):
-    """Lädt, rechnet (ki_nachlauf_rechnen) und führt aus. Wirft nie. → {anlegen, verknuepfen, lesen, notiz} gezählt."""
+def _ki_nachlauf_tick(jetzt=None, zwang=None):
+    """Lädt, rechnet (ki_nachlauf_rechnen) und führt aus. Wirft nie. → {anlegen, verknuepfen, lesen, notiz} gezählt. zwang = Konto-ID für „Jetzt Update"
+    (Wartezeiten dieses Kontos gelten als abgelaufen); dann steht in n["zwang_auftrag"] der angelegte Auftrag bzw. None."""
+    with _ki_nachlauf_sperre:
+        return _ki_nachlauf_tick_innen(jetzt, zwang)
+
+
+def _ki_nachlauf_tick_innen(jetzt=None, zwang=None):
     jetzt = jetzt or datetime.now(timezone.utc)
     n = {"anlegen": 0, "verknuepfen": 0, "lesen": 0, "notiz": 0}
     try:
@@ -25782,13 +25820,17 @@ def _ki_nachlauf_tick(jetzt=None):
                 "select": "id", "firm": "in.(" + ",".join('"' + f.replace('"', '') + '"' for f in firmen_mail) + ")",
                 "account_type": "in.(" + ",".join(HAND_NACH) + ")",
                 "ziel_erreicht_at": f"gte.{(jetzt - timedelta(days=KI_NACHLAUF_MAIL_TAGE)).isoformat()}", "limit": "500"}) or [])})
+        if zwang and zwang not in kids:
+            kids = sorted(set(kids) | {zwang})
         if not kids:
+            _ki_naechste.update(je={}, at=jetzt.isoformat())
             return n
         info = _ki_archiv_info()
         konten = [a for a in (sb_select("accounts", {"select": "*", "id": "in.(" + ",".join(kids) + ")"}) or [])
                   if not a.get("deaktiviert_at") and not (info.get(str(a.get("id"))) or {}).get("successor")
                   and (info.get(str(a.get("id"))) or {}).get("reason", "") in ("", "passed", "passed_pending")]
         if not konten:
+            _ki_naechste.update(je={}, at=jetzt.isoformat())
             return n
         uids = sorted({str(a.get("user_id")) for a in konten})
         u = "in.(" + ",".join(uids) + ")"
@@ -25804,7 +25846,7 @@ def _ki_nachlauf_tick(jetzt=None):
         except Exception:
             urteile = []
         d = {"konten": konten, "auftraege": auftr, "regeln": regeln, "ext_alle": ext_alle, "mails": mails, "urteile": urteile, "namen": {}, "gruppe": {}, "gruppen_name": {},
-             "pc_der_id": {}}
+             "pc_der_id": {}, "zwang": zwang}
         if firmen_mail:   # Start per Mail: der Lese-Auftrag geht an den freigegebenen PC der ID (wie pc_von in ki_impulse_rechnen, Gruppe muss passen)
             try:
                 for pc in ki_speicher.einstellung_norm(_ki_einstellung_roh()).get("pcs") or ():
@@ -25822,8 +25864,12 @@ def _ki_nachlauf_tick(jetzt=None):
                 d["namen"][str(x.get("id"))] = str((x.get("user_metadata") or {}).get("name") or "").strip() or (m.split("@")[0] if "@" in m else "?")
         except Exception:
             pass
+        naechste_je = {}
         for s in ki_nachlauf_rechnen(d, jetzt):
             try:
+                if s["art"] == "naechste":
+                    naechste_je[s["konto_id"]] = {"was": s["was"], "at": s["at"], "laeuft": s["laeuft"]}
+                    continue
                 if s["art"] in ("anlegen", "verknuepfen"):
                     nid = _ki_nachfolger_anlegen(s["konto"], s["nummer"], s["typ"], jetzt, nachfolger_id=s.get("nachfolger_id"))
                     qa = s.get("quelle_auftrag") or {}
@@ -25870,7 +25916,9 @@ def _ki_nachlauf_tick(jetzt=None):
                         except Exception as ex:
                             print(f"[ki-nachlauf] ⚠️ Zeitstrahl-Marke: {type(ex).__name__}", flush=True)
                 elif s["art"] == "lesen":
-                    sb_insert("ki_auftraege", s["zeile"])
+                    neu_ = sb_insert("ki_auftraege", s["zeile"])
+                    if zwang and str(s["zeile"].get("account_id")) == zwang:
+                        n["zwang_auftrag"] = {"id": (neu_ or {}).get("id"), "aufgabe": s["zeile"]["kontext"].get("aufgabe")}
                 elif s["art"] == "mail_pruefen":
                     n["mail"] = n.get("mail", 0) + _ki_mail_pruefen(s, urteile, jetzt)
                     continue
@@ -25879,6 +25927,7 @@ def _ki_nachlauf_tick(jetzt=None):
                 n[s["art"]] += 1
             except Exception as ex:
                 print(f"[ki-nachlauf] ⚠️ {s['art']}: {type(ex).__name__}: {str(ex)[:160]}", flush=True)
+        _ki_naechste.update(je=naechste_je, at=jetzt.isoformat())
         if n["anlegen"] or n["verknuepfen"] or n["lesen"]:
             print(f"[ki-nachlauf] {n}", flush=True)
         _ki_nachlauf["fehler"] = ""
@@ -25886,6 +25935,55 @@ def _ki_nachlauf_tick(jetzt=None):
         _ki_nachlauf["fehler"] = f"{type(ex).__name__}: {str(ex)[:150]}"
         print(f"[ki-nachlauf] ⚠️ {_ki_nachlauf['fehler']}", flush=True)
     return n
+
+
+def ki_naechste_anhaengen(atlas):
+    """Hängt an jeden Atlas-Eintrag (hand_atlas) kid + die nächste geplante Aktion aus dem letzten Nachlauf-Takt (Finn 04.12.2026). naechste_stand None =
+    seit dem Neustart noch nicht gerechnet (Pop-up zeigt „wird berechnet“). Wirft nie."""
+    try:
+        for kid, e in (atlas or {}).items():
+            e["kid"] = kid
+            e["naechste"] = _ki_naechste["je"].get(kid)
+            e["naechste_stand"] = _ki_naechste["at"]
+    except Exception:
+        pass
+    return atlas
+
+
+def admin_ki_jetzt_update():
+    """POST /admin/ki/jetzt_update {account_id} → {ok, schon?, aufgabe?, msg} (Finn 04.12.2026: „wenn wir allgemein warten, wenn zum Beispiel die E-Mail nicht
+    kommt: dann einen Knopf ‚Jetzt Update' … geht nochmal Atlas hin und holt sich ein neues Update"). Legt über den Nachlauf (zwang = dieses Konto) sofort
+    den Auftrag an, den die Kette als Nächstes geplant hat — mail_fallback, freigabe_aktivieren oder nachfolger_lesen. Läuft schon ein offener Auftrag
+    für das Konto: nichts Neues, sagt das. Der Auftrag läuft wie jeder andere (Puls-Vorrang, Login-Weg je ID × Firma). Nur die volle Admin-ID."""
+    if request.method == "OPTIONS":
+        return "", 200
+    uid, err = _admin_voll()
+    if err:
+        return err
+    kid = str((request.get_json(silent=True) or {}).get("account_id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{8,40}", kid):
+        return jsonify({"ok": False, "msg": "Konto fehlt"}), 400
+    try:
+        offen = sb_select("ki_auftraege", {"select": "id,status,kontext->>aufgabe", "account_id": f"eq.{kid}", "status": "in.(" + ",".join(KI_IMPULS_OFFEN) + ")",
+                                           "limit": "5"}) or []
+        if offen:
+            x = offen[0]
+            return jsonify({"ok": True, "schon": True, "msg": f"Atlas ist schon dran: {ATLAS_AUFGABE_NAME.get(x.get('aufgabe'), x.get('aufgabe') or 'Auftrag')} · "
+                                                              f"{ATLAS_STATUS_NAME.get(x.get('status'), x.get('status'))}"})
+        n = _ki_nachlauf_tick(zwang=kid)
+        if _ki_nachlauf.get("fehler"):
+            return jsonify({"ok": False, "msg": f"Nachlauf: {_ki_nachlauf['fehler']}"}), 502
+        za = n.get("zwang_auftrag")
+        print(f"[ki-nachlauf] Jetzt Update {kid[:8]} von {str(uid)[:8]}: {za or n}", flush=True)
+        if za:
+            return jsonify({"ok": True, "aufgabe": za.get("aufgabe"), "id": za.get("id"),
+                            "msg": f"Atlas ist beauftragt: {ATLAS_AUFGABE_NAME.get(za.get('aufgabe'), za.get('aufgabe'))}"})
+        if n.get("anlegen") or n.get("verknuepfen"):
+            return jsonify({"ok": True, "msg": "Nachfolger angelegt"})
+        nx = _ki_naechste["je"].get(kid) or {}
+        return jsonify({"ok": False, "msg": f"Kein Auftrag möglich: {nx.get('was') or 'die Kette hat für dieses Konto nichts geplant'}"}), 409
+    except Exception as e:
+        return jsonify({"ok": False, "msg": f"nicht anlegbar ({type(e).__name__})"}), 502
 
 
 def ki_impulse_rechnen(d, jetzt, e, quellen=None):
@@ -63014,6 +63112,7 @@ def _ki_registrieren():
                                 ("/admin/ki/status", admin_ki_status, ["GET", "OPTIONS"]),   # KB1b: Oberfläche je PC
                                 ("/atlas/meine", atlas_meine, ["GET", "OPTIONS"]),              # Navigationspunkt Atlas: eigene Aktionen jeder ID (03.12.2026)
                                 ("/admin/ki/ablauf", admin_ki_ablauf, ["POST", "OPTIONS"]),     # Abläufe pflegen, nur Admin (03.12.2026)
+                                ("/admin/ki/jetzt_update", admin_ki_jetzt_update, ["POST", "OPTIONS"]),   # Ketten-Fenster „Jetzt Update“ (04.12.2026)
                                 ("/admin/ki/einstellung", admin_ki_einstellung, ["POST", "OPTIONS"]),   # KS1: Schalter + PC-Auswahl (Admin, mit Protokoll)
                                 ("/admin/ki/impulse", admin_ki_impulse, ["GET", "OPTIONS"]),   # KC1: Trockenlauf der Impulse
                                 ("/admin/ki/zonen", admin_ki_zonen, ["GET", "POST", "OPTIONS"]),   # Zonen je PC im Backend (Admin, mit Protokoll)

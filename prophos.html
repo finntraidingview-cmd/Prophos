@@ -9850,6 +9850,11 @@
   .atv-lauf{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--surface-tint);font-size:12.5px;line-height:1.45}
   .atv-lauf .k{display:flex;gap:8px;align-items:baseline;margin-bottom:3px} .atv-lauf .k b{font-weight:600} .atv-lauf .k span{color:var(--sub);font-size:11.5px;margin-left:auto;white-space:nowrap}
   .atv-lauf .t{color:var(--ink-2);overflow-wrap:anywhere}
+  /* NÄCHSTE AKTION + „JETZT UPDATE" (Finn 04.12.2026: „dass ich sehe: wann kommt die nächste Aktion … in so und so Stunden/Minuten" und „einen Knopf
+     ‚Jetzt Update' … geht nochmal Atlas hin und holt sich ein neues Update") — nur beim gelben Schritt, Zeit aus dem Backend (Nachlauf-Takt). */
+  .atv-nx{display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--surface-tint);font-size:12.5px;line-height:1.4}
+  .atv-nx .w{min-width:0;flex:1;color:var(--ink-2)} .atv-nx .w b{display:inline;font-size:inherit;font-weight:600;color:var(--ink)} .atv-nx .w em{font-style:normal;color:var(--sub);font-variant-numeric:tabular-nums}
+  .atv-nx .kia-btn{flex:0 0 auto} .atv-nx-msg{margin-top:6px;font-size:12px;color:var(--sub)} .atv-nx-msg.ok{color:var(--good)} .atv-nx-msg.fehler{color:var(--danger)}
   /* NAVIGATIONSPUNKT ATLAS (Finn 03.12.2026: „Jede eigene ID soll ihren eigenen Navigationsbereich Atlas haben, wo nur ihre eigenen Aktionen drin sind") */
   .atl-titel{font-size:14px;font-weight:650;margin:26px 0 12px} .atl-titel:first-child{margin-top:0}
   .atl-leer{background:var(--surface);border:1px dashed var(--border);border-radius:var(--r-lg);padding:22px;color:var(--sub);font-size:13.5px}
@@ -93186,10 +93191,37 @@
     }
     /* VERLAUF-POP-UP (Finn 03.12.2026): window._atlasVerlaufOeffnen(e) — e = Eintrag aus hand_atlas {wer, firma, konto, jetzt, art, stufen, punkte}.
      * Oben Fortschritt, dann die Stufen als Diagramm; ohne Stufen (einzelner Auftrag ohne Ablauf) stehen die Läufe selbst als Stufen da. */
-    const atv = { bg: document.getElementById('atv-modal') }
-    const atvZu = () => atv.bg && atv.bg.classList.remove('open')
+    const atv = { bg: document.getElementById('atv-modal'), uhr: null, e: null }
+    const atvZu = () => { if(atv.bg) atv.bg.classList.remove('open'); clearInterval(atv.uhr); atv.uhr = null }
+    // Nächste Aktion (Finn 04.12.2026): „in X h Y min (HH:MM Dubai)" — live heruntergezählt; ohne Zeit nur der Text, ohne Plan ehrlich „keine geplant"
+    const nxRest = at => { const m = Math.max(0, Math.round((new Date(at) - Date.now()) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : m > 0 ? `${m} min` : 'gleich' }
+    const nxUhr = at => new Date(at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }) + ' Dubai'
+    const nxText = e => {
+      const n = e.naechste
+      if(!n) return e.naechste_stand || !e.kid ? '<b>Nächste Aktion:</b> keine geplant' : '<b>Nächste Aktion:</b> wird berechnet …'
+      if(!n.at) return `<b>Nächste Aktion:</b> ${esc(n.was)}`
+      return `<b>Nächste Aktion:</b> ${esc(n.was)} <em data-atv-cd="${esc(n.at)}">in ${nxRest(n.at)} (${nxUhr(n.at)})</em>`
+    }
+    const nxHtml = e => `<div class="atv-nx"><span class="w">${nxText(e)}</span>${e.kid ? '<button type="button" class="kia-btn kia-btn-g kia-btn-s" data-atv-jetzt title="Atlas geht jetzt sofort hin und holt den neuesten Stand">Jetzt Update</button>' : ''}</div><div class="atv-nx-msg" data-atv-msg></div>`
+    async function atvJetzt(btn){
+      const e = atv.e, msg = atv.bg.querySelector('[data-atv-msg]'); if(!e || !e.kid) return
+      btn.disabled = true; msg.className = 'atv-nx-msg'; msg.textContent = 'Atlas wird beauftragt …'
+      try{
+        let d
+        if(typeof window._atvJetztStub === 'function') d = await window._atvJetztStub(e.kid)
+        else {
+          const { data: { session } } = await supabase.auth.getSession(); const tok = session?.access_token; if(!tok) throw new Error('nicht angemeldet')
+          const r = await fetch(`${WATCHER_HOME}/admin/ki/jetzt_update`, { method: 'POST', headers: { 'sb-token': tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ account_id: e.kid }) })
+          d = await r.json().catch(() => ({})); if(r.status === 403) d = { ok: false, msg: 'nur die Admin-ID' }
+        }
+        msg.className = 'atv-nx-msg ' + (d.ok ? 'ok' : 'fehler'); msg.textContent = (d.ok && !d.schon ? '✓ ' : '') + (d.msg || (d.ok ? 'erledigt' : 'nicht möglich'))
+        if(d.ok && !d.schon){ e.naechste = { was: 'Atlas ist beauftragt, läuft gleich (Puls-Vorrang gilt)', at: null, laeuft: true }; const w = atv.bg.querySelector('.atv-nx .w'); if(w) w.innerHTML = nxText(e) }
+        else btn.disabled = false
+      }catch(err){ btn.disabled = false; msg.className = 'atv-nx-msg fehler'; msg.textContent = 'Nicht beauftragt: ' + ((err && err.message) || err) }
+    }
     window._atlasVerlaufOeffnen = e => {
       if(!atv.bg || !e) return
+      atv.e = e
       const artVon = p => p.art === 'ok' ? 'ok' : p.art === 'rot' ? 'rot' : p.art === 'lauf' || p.art === 'pending' ? 'jetzt' : 'offen'
       const stufen = (e.stufen && e.stufen.length) ? e.stufen : (e.punkte || []).map(p => ({ t: p.titel, art: artVon(p), at: p.at, kurz: p.status }))
       const fertig = stufen.filter(x => x.art === 'ok').length
@@ -93198,10 +93230,13 @@
       const laeufe = (e.punkte || []).filter(p => p.id || p.text)
       document.getElementById('atv-inhalt').innerHTML =
         `<div class="atv-stand"><div class="atv-balken"><i style="width:${stufen.length ? Math.round(fertig / stufen.length * 100) : 0}%"></i></div><span>${fertig} von ${stufen.length} erledigt</span></div>`
-        + stufen.map(x => `<div class="atv-s ${esc(x.art || 'offen')}"><div class="atv-p">${x.art === 'ok' ? '✓' : x.art === 'rot' ? '!' : ''}</div><div class="atv-t"><b>${esc(x.t || '')}</b><small>${esc(x.kurz || '')}</small></div>${x.at ? `<div class="atv-z">${esc(zeit(x.at))}</div>` : ''}</div>`).join('')
+        + stufen.map((x, i) => `<div class="atv-s ${esc(x.art || 'offen')}"><div class="atv-p">${x.art === 'ok' ? '✓' : x.art === 'rot' ? '!' : ''}</div><div class="atv-t"><b>${esc(x.t || '')}</b><small>${esc(x.kurz || '')}</small>${x.art === 'jetzt' && i === stufen.findIndex(y => y.art === 'jetzt') ? nxHtml(e) : ''}</div>${x.at ? `<div class="atv-z">${esc(zeit(x.at))}</div>` : ''}</div>`).join('')
         + (laeufe.length ? `<details class="atv-det"><summary>Was Atlas dabei gemeldet hat (${laeufe.length})</summary>${laeufe.map(p => `<div class="atv-lauf"><div class="k"><b>${esc(p.titel || '')}</b><small>${esc(p.status || '')}</small><span>${esc(zeit(p.at))}</span></div>${p.text ? `<div class="t">${esc(p.text)}</div>` : ''}</div>`).join('')}</details>` : '')
       atv.bg.classList.add('open')
+      clearInterval(atv.uhr)
+      atv.uhr = setInterval(() => atv.bg.querySelectorAll('[data-atv-cd]').forEach(c => { c.textContent = `in ${nxRest(c.dataset.atvCd)} (${nxUhr(c.dataset.atvCd)})` }), 20000)
     }
+    atv.bg?.addEventListener('click', ev => { const b = ev.target.closest('[data-atv-jetzt]'); if(b) atvJetzt(b) })
     document.getElementById('atv-x')?.addEventListener('click', atvZu)
     atv.bg?.addEventListener('click', ev => { if(ev.target === atv.bg) atvZu() })
     document.addEventListener('keydown', ev => { if(ev.key === 'Escape' && atv.bg && atv.bg.classList.contains('open')) atvZu() })

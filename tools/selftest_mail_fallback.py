@@ -80,5 +80,16 @@ f = fb(o)
 check(len(f) == 1 and f[0]["zeile"]["kontext"].get("zugang_lesen") is True and "frisches Phase 2-Konto" in f[0]["zeile"]["auftrag"],
       "Start per Mail ohne Mail: Fallback sucht das frische Phase-2-Konto mit Zugangsdaten")
 print()
+# „Jetzt Update" + nächste Aktion (Finn 04.12.2026): vor Ablauf nennt die Kette den Fallback-Zeitpunkt; mit zwang = Konto sofort ein mail_fallback
+o = rechnen([START], jetzt=AKT + timedelta(hours=1))
+nx = [s for s in o if s["art"] == "naechste"]
+check(len(nx) == 1 and nx[0]["at"] == (AKT + timedelta(minutes=w0)).isoformat() and not nx[0]["laeuft"], "nächste Aktion = Mail-Fallback zum gewürfelten Zeitpunkt")
+d_ = {"konten": [KONTO], "auftraege": [START], "regeln": [REGEL], "ext_alle": {"u1": {}}, "mails": [], "urteile": [], "namen": {}, "gruppe": {},
+      "gruppen_name": {}, "pc_der_id": {"u1": "pc-x"}, "zwang": "k1"}
+f = fb(app.ki_nachlauf_rechnen(d_, AKT + timedelta(hours=1)))
+check(len(f) == 1 and f[0]["zeile"]["kontext"]["runde"] == 1, "Jetzt Update: sofort ein mail_fallback trotz Wartezeit")
+f = fb(app.ki_nachlauf_rechnen(dict(d_, zwang="anderes"), AKT + timedelta(hours=1)))
+check(not f, "Jetzt Update für ein anderes Konto: hier nichts")
+
 print(f"{len(FEHLER)} ROT" + (": " + " | ".join(FEHLER) if FEHLER else " — alles grün"))
 sys.exit(1 if FEHLER else 0)
