@@ -65302,6 +65302,23 @@
   }
   document.getElementById('tp-dir-buy')?.addEventListener('click', () => tpDirSet('buy'))
   document.getElementById('tp-dir-sell')?.addEventListener('click', () => tpDirSet('sell'))
+  // Riegel-Abfrage für Plan-Popup UND Speichern (04.12.2026, Vorfall Ina/„Ida“): GENAU die Funktion, die der Start-Trigger
+  // order_signale_gegenrichtung ruft (prophos_gegenrichtung_frei_konto, Umfang laut Riegel — bei '*' über ALLE Firmen der ID).
+  // Besitzer = Plan-ID beim Bearbeiten, sonst Konto-Besitzer, sonst die eingeloggte ID. → { buy:{frei,grund,plan…}, sell:… } oder null
+  async function tpRiegelRichtungen(master, ohnePlanId, richtungen){
+    if(!master || !master.firm) return null
+    try{
+      let uid = null
+      if(ohnePlanId){ const r = await supabase.from('trade_plans').select('user_id').eq('id', ohnePlanId).maybeSingle(); uid = r.data?.user_id || null }
+      if(!uid){ const r = await supabase.from('accounts').select('user_id').eq('id', master.id).maybeSingle(); uid = r.data?.user_id || null }
+      if(!uid && typeof currentUserId !== 'undefined') uid = currentUserId || null
+      if(!uid) return null
+      const antw = await Promise.all(richtungen.map(r => supabase.rpc('prophos_gegenrichtung_frei_konto', { p_user: uid, p_firma: master.firm,
+        p_richtung: r, p_ausser_plan: ohnePlanId || null, p_ausser_konto: master.id })))
+      if(antw.some(x => x.error)) return null
+      const out = {}; richtungen.forEach((r, i) => { out[r] = antw[i].data || {} }); return out
+    }catch(_){ return null }   // Riegel nicht erreichbar → der Trigger sperrt beim Ausführen trotzdem
+  }
   async function tpV2RichtungSchutz(){
     const b = document.getElementById('tp-dir-buy'), sl = document.getElementById('tp-dir-sell'), hint = document.getElementById('tp-dir-konflikt')
     const frei = () => { _tpDirSperre = null; for(const x of [b, sl]) if(x){ x.disabled = false; x.classList.remove('tp-dir-gesperrt'); x.title = '' }; if(hint){ hint.hidden = true; hint.textContent = '' } }
@@ -65319,21 +65336,7 @@
     // UNKLARE Starts, gerade startende Pläne und Hand-Positionen. Damit Hinweis und Riegel nie auseinanderlaufen, ruft das
     // Popup GENAU die Funktion, die der Trigger ruft (prophos_gegenrichtung_frei_konto), je Richtung einmal. Reine Anzeige der
     // bestehenden Sperre — keine eigene Regel.
-    let db = null
-    if(master && master.firm){
-      try{
-        let uid = null
-        if(_editingPlanId){ const r = await supabase.from('trade_plans').select('user_id').eq('id', _editingPlanId).maybeSingle(); uid = r.data?.user_id || null }
-        if(!uid){ const r = await supabase.from('accounts').select('user_id').eq('id', master.id).maybeSingle(); uid = r.data?.user_id || null }
-        if(!uid && typeof currentUserId !== 'undefined') uid = currentUserId || null
-        if(uid){
-          const frag = r => supabase.rpc('prophos_gegenrichtung_frei_konto', { p_user: uid, p_firma: master.firm, p_richtung: r,
-            p_ausser_plan: _editingPlanId || null, p_ausser_konto: master.id })
-          const [rb, rs] = await Promise.all([frag('buy'), frag('sell')])
-          if(!rb.error && !rs.error) db = { buy: rb.data || {}, sell: rs.data || {} }
-        }
-      }catch(_){ /* Riegel nicht erreichbar → nur die JS-Prüfung, der Trigger sperrt beim Ausführen trotzdem */ }
-    }
+    const db = await tpRiegelRichtungen(master, _editingPlanId, ['buy', 'sell'])
     if(lauf !== _tpDirSchutzLauf || !V2_SCHUTZ.includes(_tpRoute)) return
     frei()
     const dbZu = db ? ['buy', 'sell'].filter(r => db[r].frei === false) : []
@@ -66213,7 +66216,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2438'
+  const OS_TAB_BUILD = '2026-09-22.2439'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -81529,6 +81532,18 @@
     const v2Extra = !v2 ? {} : {
       master_symbol: (_tpRoute === 'tvv2' || _tpRoute === 'tsv2') ? (((typeof _tpNqMode !== 'undefined' && _tpNqMode === 'nq') ? 'NQ' : 'MNQ') + tpFuturesFrontcode()) : null,
       start_um: startUmVal ? tpStartUmAusZeit(startUmVal).toISOString() : null
+    }
+    // Richtungsschutz beim SPEICHERN über den echten Riegel (04.12.2026, Finn nach Vorfall Ina/„Ida“: „Wenn halt ein Trade schon long
+    // ist bei Ina, dann kannst du keinen short Trade speichern … wie es immer war“). Die Firmen-Prüfungen darunter sehen nur dieselbe
+    // Firma; der Start-Riegel prüft inzwischen über alle Firmen der ID — dieselbe Funktion hier, sonst ließe sich speichern, was
+    // beim Start mit „Gegenrichtung gesperrt“ scheitert. Nicht erreichbar → speichern wie bisher, der Trigger sperrt beim Start.
+    if(planObj.richtung === 'buy' || planObj.richtung === 'sell'){
+      const rg = await tpRiegelRichtungen(master, _editingPlanId, [planObj.richtung])
+      const x = rg && rg[planObj.richtung]
+      if(x && x.frei === false){
+        msg(`Nicht gespeichert — ${planObj.richtung === 'buy' ? 'LONG' : 'SHORT'} ist gesperrt (Richtungsschutz): ${x.grund || 'bei dieser ID läuft ein Trade in Gegenrichtung'}${x.plan ? ` · Plan ${String(x.plan).slice(0, 8)}` : ''}`, 'err')
+        return
+      }
     }
     // Richtungs-Schutz auch für Echo V2 und Topstep V2 (25.09.2026 nachmittags, Finn-Fund bei Mike: zweiter FundedNext-Plan in
     // Gegenrichtung ließ sich speichern) — dieselbe Prüfung wie für Orbit V2 direkt darunter.
