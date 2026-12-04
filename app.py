@@ -23962,6 +23962,13 @@ KI_NACH_ENDE_S = 300                # Trade eben beendet (ended_at) → End-Lesu
 KI_FREI_CACHE_S = 4.0               # Sperre je PC so lange gemerkt (Helfer fragt alle paar Sekunden; die Sperre bleibt trotzdem bei jedem Ruf aktuell genug)
 _ki_frei_cache = {}                 # pc_id → (bis, (frei, grund, frei_bis))
 _ki_helfer = {}                     # pc_id → {version, bildschirm, at, uid} — nur Anzeige (GET /admin/ki/auftraege)
+# ABGELEHNTER START GIBT ATLAS FREI (Finn 04.12.2026: „Atlas kann die ganze Zeit arbeiten, nur vor dem Puls und nach dem Puls nicht … immer dieses
+# 10-Minuten-Warten“). Vorfall pc-8uf5j1 08:03–08:45 UTC: Plan 07ad858d (zweiter Big Trade) claimte alle paar Minuten, die Heim-/Zweit-Prüfung
+# lehnte ab (Big Trade Apex …0008 offen, „nichts gesendet“), der Claim sperrte Atlas trotzdem je 5½ min (KI_CLAIM_MAX_S). Lehnt die Prüfung ab, merkt
+# sich der Server den Plan; solange der Tab weiter fragt (Sofort-Start-Wächter alle 20–40 s), zählt der Claim NICHT als laufender Start. Antwortet die
+# Prüfung frei, fällt der Plan heraus → der Claim sperrt wieder wie immer. Nur Arbeitsspeicher: nach einem Neustart gilt wieder der alte Claim.
+_puls_heim_abgelehnt = {}          # plan_id → time.time() der letzten Ablehnung „nichts gesendet“
+KI_HEIM_ABGELEHNT_S = 90
 _ki_helfer_panel = {}               # KE1: pc_id → {version, zustand, grund, at} — Herzschlag des Panel-Autostarts (/code/tab-stand ?ki_helfer=), nur Anzeige
 _ki_pcs_cache = {"bis": 0.0, "pcs": None}
 KI_PCS_CACHE_S = 60.0
@@ -24116,7 +24123,7 @@ def ki_sperre_rechnen(z, jetzt, e, pc=""):
                 return "Hedge-Vorgang läuft (wartet auf neuen Versuch)", None
         gest, su, sa, en = (_ap_ts(p.get(k)) for k in ("start_um_gestartet_at", "start_um", "started_at", "ended_at"))
         if st == "planned" and sa is None:
-            if gest is not None and (jetzt - gest).total_seconds() < KI_CLAIM_MAX_S:
+            if gest is not None and (jetzt - gest).total_seconds() < KI_CLAIM_MAX_S and str(p.get("id") or "") not in (z.get("heim_wartet") or ()):
                 return "Start läuft (geclaimt, noch nicht gestartet)", None
             # alter Claim: der Tab claimt nicht neu (Guard start_um_gestartet_at is null) — nur wenn die Startzeit NACH dem Claim verlegt wurde (Prüfer KB1:
             # nachgeplant ohne Claim-Rücksetzung), zählt sie im Zweifel trotzdem
@@ -24190,7 +24197,7 @@ def ki_pc_unruhe(pc_id, uid, e, jetzt):
                                             "limit": "5"}) or [])
     ende += sb_select("order_signale", {"select": "updated_at", "status": "in.(fertig,fehler)", "user_id": u, "updated_at": f"gte.{iso(-nach_s)}", "limit": "5"}) or []
     # (a)/(d) Pläne: geplante Starts im Horizont (auch überfällige bis 90 min), laufende/geprüfte (nur ihr Hedge-VORGANG sperrt), eben gestartete/beendete
-    sel = ("user_id,status,route,start_um,start_um_gestartet_at,started_at,ended_at,auto_plan,auto_bestaetigt_at,"
+    sel = ("id,user_id,status,route,start_um,start_um_gestartet_at,started_at,ended_at,auto_plan,auto_bestaetigt_at,"
            "hedge_status:mt5_baseline->hedge->>status,hedge_pc:mt5_baseline->hedge->>pc,hedge_at:mt5_baseline->hedge->>at,"
            "spur_at:mt5_baseline->puls_spur->>at")
     hv = "in.(" + ",".join(KI_HEDGE_VORGANG + ("wartet",)) + ")"
@@ -24220,7 +24227,8 @@ def ki_pc_unruhe(pc_id, uid, e, jetzt):
                     and any(ki_ac_route_passt(p.get("route"), r.get("routen")) for p in offen if str(p.get("user_id")) == i):
                 zf += [(a, b, "Auto-Close vor Market Close") for a, b in ki_tageszeit_fenster(jetzt, r.get("tz") or "Asia/Dubai", r["start_hhmm"], r["ende_hhmm"])]
     z = {"plaene": plaene, "signale_offen": sig, "signale_ende": ende, "polar": polar, "doktor": doktor, "vorwaerm_s": phr.get("echo_vorwaermen_s"),
-         "zeitfenster": zf}
+         "zeitfenster": zf,
+         "heim_wartet": {k for k, t in list(_puls_heim_abgelehnt.items()) if time.time() - t < KI_HEIM_ABGELEHNT_S}}
     return ki_sperre_rechnen(z, jetzt, e, pc_id)
 
 
@@ -27014,7 +27022,12 @@ def admin_zweit_frei():
             return jsonify({"ok": False, "msg": "nur eigene Pläne"}), 403
     if isinstance(plan.get("apex_hedge"), dict):
         plan["ah_status"] = plan["apex_hedge"].get("status")
-    out = jsonify(dict({"ok": True}, **puls_heim_zweit_pruefen(plan)))
+    zw_ = puls_heim_zweit_pruefen(plan)
+    if zw_.get("frei"):
+        _puls_heim_abgelehnt.pop(str(pid), None)   # gleich startet Puls → der Claim sperrt Atlas wieder
+    else:
+        _puls_heim_abgelehnt[str(pid)] = time.time()
+    out = jsonify(dict({"ok": True}, **zw_))
     out.headers["Cache-Control"] = "no-store"
     return out
 
@@ -27150,6 +27163,7 @@ def richtung_frei():
                            zweit=zw, zweit_code=heim.get("code") if zw else None, bis=heim.get("bis"))
             if zw and (heim.get("code") != PULS_HEIM_CODE_ZWEIT or int(heim.get("max_je_id") or 1) >= 2):
                 zweit_wartet_melden(pid, heim.get("code"), heim.get("grund"))   # Z6: einmal je Plan aufs Handy (Hintergrund); „voll“ bei Schalter 1 = heute, kein Alarm
+            _puls_heim_abgelehnt[str(pid)] = time.time()   # Atlas darf weiterarbeiten, solange der Start so abgelehnt bleibt (s. _puls_heim_abgelehnt)
             print(f"[puls-heim] ⛔ PC {wer[1]} Plan {pid[:8]}: {heim.get('grund')}", flush=True)
     out = jsonify(antwort)
     out.headers["Cache-Control"] = "no-store"
