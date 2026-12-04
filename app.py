@@ -24521,6 +24521,17 @@ def _ki_helfer_pause_uebernehmen(pc, b):
         print(f"[ki] ⚠️ Helfer-Pause {pc}: {type(e).__name__}", flush=True)
 
 
+def _ki_auftrag_stand(pc):
+    """Badge am PC (Finn 04.12.2026: „dieses kleine Badge … mit dem A … wann Atlas gerade arbeitet und wann Pause ist“): Stand der ki_auftraege dieses PCs
+    → "aktiv" (offen/laeuft/wartet) · "braucht" (braucht_finn) · "" (kein Auftrag) · None (nicht lesbar — Helfer bleibt beim alten Bild). Nur Anzeige."""
+    try:
+        z = sb_select("ki_auftraege", {"select": "status", "pc_id": f"eq.{pc}", "status": "in.(offen,laeuft,wartet,braucht_finn)", "limit": "5"}) or []
+    except Exception:
+        return None
+    st = {a.get("status") for a in z}
+    return "aktiv" if st & {"offen", "laeuft", "wartet"} else ("braucht" if "braucht_finn" in st else "")
+
+
 def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt bleibt ohne app ausführbar (Selbsttest-Lader wie selftest_pc_backend)
     """POST {pc_id, helfer_version, bildschirm:{b,h}} → {frei, grund, frei_bis, schritt: {id, aktion} | null}. Sperre bei JEDEM Ruf; unfrei → offene Schritte
     verworfen, Auftrag wartet."""
@@ -24543,11 +24554,13 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
     frei, grund, bis = ki_pc_frei(pc, wer[0])
     if not frei:
         _ki_verwerfen(pc, grund)
-        return jsonify({"frei": False, "grund": grund, "frei_bis": bis, "schritt": None, "zonen_backend": _ki_zonen_backend(pc)})
+        return jsonify({"frei": False, "grund": grund, "frei_bis": bis, "schritt": None, "zonen_backend": _ki_zonen_backend(pc),
+                        "auftrag_stand": _ki_auftrag_stand(pc)})
     rest = ki_speicher.fenster_rest_s(bis)
     if rest is not None and rest < KI_ABHOL_REST_S:   # Prüfer KB1: kurz vor dem nächsten Vorgang keinen Schritt mehr ausliefern (er bleibt liegen)
         return jsonify({"frei": True, "grund": f"Fenster schließt in {int(rest)} s — kein neuer Schritt", "frei_bis": bis, "schritt": None,
-                        "neustart_erlaubt": False, "neustart_grund": "Fenster schließt gleich", "zonen_backend": _ki_zonen_backend(pc)})
+                        "neustart_erlaubt": False, "neustart_grund": "Fenster schließt gleich", "zonen_backend": _ki_zonen_backend(pc),
+                        "auftrag_stand": _ki_auftrag_stand(pc)})
     nf = dict(_ki_neustart_feld(pc, wer[0], frei), zonen_backend=_ki_zonen_backend(pc))
     try:
         laufend = sb_select("ki_auftraege", {"select": "id", "pc_id": f"eq.{pc}", "status": "eq.laeuft", "order": "erstellt_at.asc", "limit": "5"}) or []
@@ -24563,11 +24576,12 @@ def ki_helfer_abholen():   # Route unten (_ki_registrieren) — dieser Abschnitt
                           {"status": "verworfen", "erledigt_at": jetzt.isoformat(), "ergebnis": {"ok": False, "grund": "zu alt — nicht ausgeliefert"}})
                 continue
             if sb_update("ki_schritte", {"id": f"eq.{s['id']}", "status": "eq.wartet_helfer"}, {"status": "beim_helfer"}):
-                return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": {"id": s["id"], "aktion": s.get("aktion")}}, **nf))
+                return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": {"id": s["id"], "aktion": s.get("aktion")}, "auftrag_stand": "aktiv"}, **nf))
     except Exception as e:
         return jsonify({"frei": False, "grund": f"Schritt nicht lesbar ({type(e).__name__})", "frei_bis": None, "schritt": None}), 502
     # Finn 03.12.2026: auftrag_laeuft — der Helfer zeigt oben rechts „arbeitet“, solange ein Auftrag läuft, auch wenn der Kopf gerade denkt
-    return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": None, "auftrag_laeuft": bool(laufend)}, **nf))
+    return jsonify(dict({"frei": True, "grund": "", "frei_bis": bis, "schritt": None, "auftrag_laeuft": bool(laufend),
+                         "auftrag_stand": "aktiv" if laufend else _ki_auftrag_stand(pc)}, **nf))
 
 
 _ki_maus_wunsch = {}                # pc_id → (gültig bis time.time(), sekunden) — „Maus aufnehmen“ aus dem Atlas-Reiter, einmalig

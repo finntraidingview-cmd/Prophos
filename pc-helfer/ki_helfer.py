@@ -349,6 +349,7 @@ class Helfer:
         self._weiter_bis, self._weiter_melden = 0.0, False   # KH1: „Weiter“ im Statusfenster — Frist zum Maus-Wegnehmen, Meldung ans Backend
         self.weiter_ereignis = threading.Event()             # KH1: setzt der Knopf im Statusfenster (Fenster-Thread), abgeholt in _weiter_pruefen
         self._zustand, self._anz_aktion, self._anz_grund = "wartet", None, None
+        self.auftrag_stand = None   # 0.9.42: "aktiv" | "braucht" | "" vom Backend (abholen); None = altes Backend → Badge wie bis 0.9.41
         self.status = K.status_zeile("wartet")
         self.stop_grund = None
         self._knopf_unten = None
@@ -454,7 +455,9 @@ class Helfer:
             except Exception:
                 pass
             noch = bis - jetzt
-        return K.anzeige_zustand(self._zustand, self._anz_aktion, self._anz_grund, noch_s=noch)
+        d = K.anzeige_zustand(self._zustand, self._anz_aktion, self._anz_grund, noch_s=noch)
+        d["auftrag"] = self.auftrag_stand   # 0.9.42: Badge zeigt den Auftrag als Ganzes (arbeitet · Pause · braucht dich · kein Auftrag)
+        return d
 
     def _weiter_pruefen(self):
         """KH1: Knopf „Weiter“ gedrückt, während wegen Mensch am PC pausiert ist → nach gestreuter Frist (WEITER_FRIST_S) weitermachen.
@@ -1154,6 +1157,8 @@ class Helfer:
             self._status("fehler", grund=str(e))
             return K.gestreut(K.ABHOLEN_FEHLER_S, self.rnd)
         self._zonen_setzen((antwort or {}).get("zonen_backend"))
+        st_ = (antwort or {}).get("auftrag_stand")   # None = Backend konnte nicht lesen oder ist älter → altes Badge-Bild
+        self.auftrag_stand = st_ if st_ in ("aktiv", "braucht", "") else None
         self._frei_merken(antwort)
         self._browser_loggen()
         if (antwort or {}).get("maus_aufnahme"):                       # 0.9.20: Finn zeichnet selbst — nur mitlesen, keine Eingabe
@@ -1445,14 +1450,28 @@ def statusfenster(helfer, faden):
     def bild_von(d):
         """Anzeige (anzeige_jetzt: punkt + „Kopf — Detail“) → (Symbol, Ringfarbe, wer, pulsiert). Nur Anzeige, keine Logik."""
         t = str(d.get("text") or "")
+        st = d.get("auftrag")
+        # 0.9.42 (Finn 04.12.2026, Badge mit dem „A“: „wann Atlas gerade arbeitet und wann Pause ist“): kennt das Backend den Auftrag, entscheidet
+        # ER über die Farbe — grün pulsiert = Atlas arbeitet am Auftrag, gelb ruhig = Auftrag läuft, wartet aber gerade (Puls-Vorrang, Mensch,
+        # Wartezeit), rot = hält an/braucht dich, grau = kein Auftrag (auch wenn Puls gerade handelt). Vorher: bei Puls-Vorrang blau „P“ mitten
+        # im Auftrag, ohne Auftrag gelb „pausiert“. Not-Aus (aus) und Backend weg (rot) bleiben wie gehabt.
+        if st in ("aktiv", "braucht", "") and not t.startswith("aus") and d.get("farbe") != "rot":
+            wer = "P" if "Puls" in t else ("M" if ("Mensch am PC" in t or "gleich weiter" in t) else "A")
+            if st == "braucht":
+                return "frage", "rot", "A", True
+            if st == "aktiv":
+                if t.startswith("arbeitet"):
+                    return ("foto" if "macht ein Foto" in t else "ki" if "KI wertet aus" in t else "tut"), "gruen", "A", True
+                return "pause", "gelb", wer, False
+            return ("puls" if wer == "P" else "leer"), "grau", wer, False
         if "KI wertet aus" in t:
             return "ki", "violett", "A", True
         if "macht ein Foto" in t:
             return "foto", "gruen", "A", True
         if t.startswith("arbeitet"):
             return "tut", "gruen", "A", True
-        if "Puls arbeitet" in t:
-            return "puls", "blau", "P", False
+        if "Puls arbeitet" in t:   # 0.9.42: „pausiert — Puls arbeitet“ ist eine Pause (gelb), nicht blau
+            return "pause", "gelb", "P", False
         if "Mensch am PC" in t or "gleich weiter" in t:
             return "mensch", "gelb", "M", False
         if t.startswith("braucht dich"):
