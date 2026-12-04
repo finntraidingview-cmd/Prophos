@@ -41724,7 +41724,10 @@
         ? chart.addCandlestickSeries({ upColor: '#26a69a', downColor: '#ef5350', wickUpColor: '#26a69a', wickDownColor: '#ef5350', borderVisible: false, lastValueVisible: true, priceLineVisible: true, priceFormat: fmt })
         : chart.addLineSeries({ color: '#7C3AED', lineWidth: 2, lastValueVisible: true, priceLineVisible: true, priceFormat: fmt })
       _mklLw = { chart, serie, art, wurzel: mkl.wurzel, n: 0, erste: 0, letzte: 0, vorletzte: '', linien: [], ro: null }
-      try{ _mklLw.ro = new ResizeObserver(() => { if(!_mklLw || !_mklLw.chart) return; const h = mklChartHoehe(); if(box.style.height !== h + 'px') box.style.height = h + 'px'; _mklLw.chart.applyOptions({ width: box.clientWidth || 600, height: h }) }); _mklLw.ro.observe(box) }catch(_){}
+      // VERSTECKT = NICHTS TUN (04.12.2026, Finn: „beim Wechsel auf den Radar springt der Chart jedes Mal zurück"): wird die View
+      // ausgeblendet, meldet der Beobachter Breite 0 — bis dahin setzte er dann die Ersatzbreite 600 px, Lightweight Charts rechnete
+      // den Ausschnitt auf diese falsche Breite um und beim Zurückkehren auf die echte Breite noch einmal. Bei 0 bleibt alles stehen.
+      try{ _mklLw.ro = new ResizeObserver(() => { if(!_mklLw || !_mklLw.chart) return; if(!box.clientWidth) return; const h = mklChartHoehe(); if(box.style.height !== h + 'px') box.style.height = h + 'px'; _mklLw.chart.applyOptions({ width: box.clientWidth || 600, height: h }) }); _mklLw.ro.observe(box) }catch(_){}
       serie.setData(daten)
       _mklLw.n = daten.length; _mklLw.nEcht = echt.length; _mklLw.erste = daten.length ? daten[0].time : 0; _mklLw.letzte = daten.length ? daten[daten.length - 1].time : 0
       _mklLw.vorletzte = daten.length > 1 ? JSON.stringify(daten[daten.length - 2]) : ''
@@ -48136,7 +48139,22 @@
     pcStandLaden()   // PC-Tab-Lebenszeichen je ID, höchstens alle 60 s (08.10.2026)
     wdl.timer = setTimeout(wdlTakt, 15000)
   }
-  window.wdlOnEnter = () => { wdlChartHolen(); wdlRender(); wdlTakt(); try{ if(!_hand.d && typeof handLaden === 'function') handLaden() }catch(_){}   /* .1480: Bestanden-Abschnitt braucht _hand sofort, nicht erst nach 60 s */ try{ setTimeout(() => mklTick(true), 80) }catch(_){} }
+  /* RADAR BLEIBT STEHEN (04.12.2026, Finn: „jedes Mal, wenn ich auf den Radar wechsle, lädt alles neu, der Chart verliert Zoom und
+   * Einstellung, die laufenden Trades brauchen einen Moment"). Bis .2441 baute das Betreten die Liste per innerHTML komplett neu
+   * (wdlRender) und lud die 24 h Kerzen voll nach (mklTick(true)). Jetzt: steht schon eine Liste mit Daten, bleibt sie, wie sie ist —
+   * nur die Live-Zahlen werden sofort nachgeschrieben (wdlLiveTick/wdlEchoLive/wdlFusionLive, sonst erst nach 2 s), der Abruf läuft im
+   * Hintergrund (wdlTakt → wdlLaden baut nur bei geänderten Daten oder nach 60 s neu, wie im normalen Takt). Der Chart wird nie neu
+   * erzeugt (_mklLw bleibt), Kerzen nur nachgetragen — Lücken erkennt mklLaden selbst und lädt dann voll. Erstes Betreten wie bisher. */
+  window.wdlOnEnter = () => {
+    wdlChartHolen()
+    const liste = document.getElementById('wdl-liste')
+    const steht = !!(wdl.daten && liste && liste.firstElementChild && !liste.querySelector(':scope > .mwd-leer'))
+    if(steht){ try{ wdlLiveTick() }catch(_){} try{ wdlEchoLive() }catch(_){} try{ wdlFusionLive() }catch(_){} }
+    else wdlRender()
+    wdlTakt()
+    try{ if(!_hand.d && typeof handLaden === 'function') handLaden() }catch(_){}   /* .1480: Bestanden-Abschnitt braucht _hand sofort, nicht erst nach 60 s */
+    try{ setTimeout(() => mklTick(!mkl.kerzen.length), 80) }catch(_){}
+  }
   document.getElementById('wdl-refresh')?.addEventListener('click', () => wdlLaden(true))
   document.querySelectorAll('#wdl-tage [data-wdl-tage]').forEach(b => b.addEventListener('click', () => {
     wdl.tage = Number(b.dataset.wdlTage) || 2
@@ -66239,7 +66257,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2442'
+  const OS_TAB_BUILD = '2026-09-22.2443'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
