@@ -1,0 +1,175 @@
+-- ============================================================================
+-- Prophos: ZAHLUNGSMITTEL-JOURNAL — jede Transaktion jedes Kunden (ENTWURF, 04.12.2026)
+--
+-- !!! ENTWURF — NOCH NICHT AUSFÜHREN. Erst nach Finns OK zur Demo demo/zahlungsmittel.html. !!!
+--
+-- Finn 04.12.2026: „Jede einzelne Transaktion jedes Kunden tracken, damit die Buchhaltung darauf aufbauen kann.“
+-- Grundsatz: jede Buchung hat Von, An, Betrag, Währung, Datum, Art, Notiz. Stand = Startstand + Buchungen.
+--
+-- Was es schon gibt (wird weiterbenutzt, nicht doppelt gebaut):
+--   zahlungsmittel          (FI2/FI3)  je ID: Name, Art wallet|konto, Währung, ★ Standard
+--   zahlungsmittel_stand    (FI9)      Startstand je Zahlungsmittel mit Stichtag  → bleibt der „Startstand“
+--   transactions.zahlungsmittel_id (FI4) Kauf mit Zahlungsmittel                  → Kauf-Buchung per Trigger (unten)
+--   zm_transfer             (FI14)     Transfer, aber NUR innerhalb einer ID und nur mit Bankkonto dahinter
+--
+-- Was fehlt und hier dazukommt:
+--   1. Firmen-Zahlungsmittel ohne Kunde (Binance-Firmenkonto, Rise): zahlungsmittel.inhaber = 'firma', user_id leer.
+--   2. EIN Journal zm_buchungen für alle Arten: kauf | transfer | einzahlung | auszahlung | korrektur.
+--      Transfers dürfen über Kunden-Grenzen gehen (Binance-Firmenkonto → Kunde · Revolut).
+--   3. View zm_saldo: Stand je Zahlungsmittel = jüngster Startstand + Σ Buchungen nach dessen Stichtag.
+--
+-- Bewusst einfach: der Stand hängt NICHT mehr an Bank-Auszügen/„vorgemerkt“ (FI9-Rechnung). Auszüge bleiben der Abgleich
+-- (stimmt der Prophos-Stand mit der Bank?), nicht die Quelle. zm_transfer wird unten einmalig ins Journal übernommen und
+-- danach nicht mehr beschrieben (Backend schreibt nur noch zm_buchungen).
+--
+-- Idempotent. Im Supabase SQL Editor ausführen (Projekt gxhkannmzpyuepxlepta).
+-- ============================================================================
+begin;
+
+-- ── 1. Firmen-Zahlungsmittel ────────────────────────────────────────────────────────────────────────────────────────────────
+-- Binance-Firmenkonto gehört Hermann Technologies, keinem Kunden. inhaber='firma' + firma (Gruppe), user_id darf dann leer sein.
+alter table public.zahlungsmittel add column if not exists inhaber text not null default 'kunde';
+alter table public.zahlungsmittel add column if not exists firma   text;                       -- z. B. 'Hermann Technologies'
+alter table public.zahlungsmittel alter column user_id drop not null;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'zahlungsmittel_inhaber_check' and conrelid = 'public.zahlungsmittel'::regclass) then
+    alter table public.zahlungsmittel add constraint zahlungsmittel_inhaber_check check (
+      (inhaber = 'kunde' and user_id is not null) or (inhaber = 'firma' and firma is not null));
+  end if;
+end $$;
+-- Rise (zahlt fast alles für Finn) und die Karte stehen als normale Zahlungsmittel-Art 'konto' — Name frei („Rise“, „Karte“).
+-- Darum keine neue Art; die Währungsliste (EUR, USD, USDT, USDC, AED, GBP) bleibt wie in FI2.
+
+-- zahlungsmittel_stand braucht für Firmen-Zahlungsmittel ebenfalls kein user_id
+alter table public.zahlungsmittel_stand alter column user_id drop not null;
+
+-- ── 2. Das Journal ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- Eine Zeile = eine Bewegung. von_zm / an_zm zeigen auf Zahlungsmittel; leer = außerhalb von Prophos:
+--   kauf        von_zm = Zahlungsmittel des Kunden, an_zm leer (extern = Prop-Firma), transaction_id = der Kauf
+--   transfer    von_zm und an_zm gesetzt (auch verschiedene Kunden / Firma)
+--   einzahlung  an_zm gesetzt, von_zm leer (Geld kommt von außen, z. B. Payout, Kunde zahlt ein)
+--   auszahlung  von_zm gesetzt, an_zm leer (Geld geht raus, z. B. Kundenzahlung am 1.)
+--   korrektur   genau eine Seite gesetzt; an = +, von = −
+create table if not exists public.zm_buchungen (
+  id              uuid primary key default gen_random_uuid(),
+  art             text not null check (art in ('kauf','transfer','einzahlung','auszahlung','korrektur')),
+  von_zm          uuid references public.zahlungsmittel(id) on delete restrict,
+  an_zm           uuid references public.zahlungsmittel(id) on delete restrict,
+  betrag          numeric(16,2) not null check (betrag > 0),                 -- in waehrung (Quelle; bei einzahlung das Ziel)
+  waehrung        text not null,
+  betrag_an       numeric(16,2) check (betrag_an is null or betrag_an > 0),  -- angekommen, nur bei Währungswechsel/Gebühr; leer = betrag
+  waehrung_an     text,
+  datum           date not null,
+  notiz           text check (notiz is null or length(notiz) <= 300),
+  gegenseite      text check (gegenseite is null or length(gegenseite) <= 120),  -- extern frei: „FTMO“, „Bank Pascal“
+  transaction_id  uuid unique references public.transactions(id) on delete cascade, -- nur art kauf: Kauf löschen = Buchung weg
+  quelle          text not null default 'hand' check (quelle in ('hand','kauf','dragdrop','fi14','auszug')),
+  angelegt_von    text,
+  created_at      timestamptz not null default now(),
+  constraint zm_buchungen_seiten check (
+    case art
+      when 'kauf'       then von_zm is not null and an_zm is null
+      when 'transfer'   then von_zm is not null and an_zm is not null and von_zm <> an_zm
+      when 'einzahlung' then von_zm is null     and an_zm is not null
+      when 'auszahlung' then von_zm is not null and an_zm is null
+      when 'korrektur'  then (von_zm is null) <> (an_zm is null)
+    end)
+);
+create index if not exists zm_buchungen_von_idx   on public.zm_buchungen (von_zm, datum desc) where von_zm is not null;
+create index if not exists zm_buchungen_an_idx    on public.zm_buchungen (an_zm,  datum desc) where an_zm  is not null;
+create index if not exists zm_buchungen_datum_idx on public.zm_buchungen (datum desc, created_at desc);
+
+-- Zugriff wie alle zm-Tabellen: nur Backend (service_role) — das Gate sitzt in zahlungsmittel_app.py (K._gate)
+alter table public.zm_buchungen enable row level security;
+revoke all on public.zm_buchungen from anon, authenticated;
+grant all on public.zm_buchungen to service_role;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'backup_reader') then
+    execute 'grant select on public.zm_buchungen to backup_reader';
+    execute 'drop policy if exists backup_reader_select on public.zm_buchungen';
+    execute 'create policy backup_reader_select on public.zm_buchungen for select to backup_reader using (true)';
+  end if;
+end $$;
+
+-- ── 3. Kauf → Buchung (Trigger auf transactions) ───────────────────────────────────────────────────────────────────────────
+-- Wie bisher bekommt jeder Kauf ein Zahlungsmittel (FI4, ★ Standard vorausgewählt). Ist eines gesetzt, steht der Kauf als
+-- Buchung im Journal; Zahlungsmittel geändert → Buchung zieht mit; Zahlungsmittel weg → Buchung weg.
+create or replace function public.zm_buchung_aus_kauf() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.kind <> 'account_purchase' or new.zahlungsmittel_id is null then
+    delete from public.zm_buchungen where transaction_id = new.id;
+    return new;
+  end if;
+  insert into public.zm_buchungen (art, von_zm, betrag, waehrung, datum, notiz, gegenseite, transaction_id, quelle, angelegt_von)
+  values ('kauf', new.zahlungsmittel_id, abs(new.amount), coalesce(new.currency, 'EUR'),
+          (coalesce(new.occurred_at, now()) at time zone 'Asia/Dubai')::date,
+          nullif(btrim(coalesce(new.account_name, '')), ''), new.account_firm, new.id, 'kauf', 'trigger')
+  on conflict (transaction_id) do update
+     set von_zm = excluded.von_zm, betrag = excluded.betrag, waehrung = excluded.waehrung,
+         datum = excluded.datum, notiz = excluded.notiz, gegenseite = excluded.gegenseite;
+  return new;
+end $$;
+drop trigger if exists zm_buchung_aus_kauf on public.transactions;
+create trigger zm_buchung_aus_kauf
+  after insert or update of zahlungsmittel_id, amount, currency, occurred_at, kind on public.transactions
+  for each row execute function public.zm_buchung_aus_kauf();
+
+-- Bestehende Käufe mit Zahlungsmittel einmalig übernehmen
+insert into public.zm_buchungen (art, von_zm, betrag, waehrung, datum, notiz, gegenseite, transaction_id, quelle, angelegt_von)
+select 'kauf', t.zahlungsmittel_id, abs(t.amount), coalesce(t.currency, 'EUR'), (t.occurred_at at time zone 'Asia/Dubai')::date,
+       nullif(btrim(coalesce(t.account_name, '')), ''), t.account_firm, t.id, 'kauf', 'start-journal'
+  from public.transactions t
+ where t.kind = 'account_purchase' and t.zahlungsmittel_id is not null
+on conflict (transaction_id) do nothing;
+
+-- ── 4. FI14-Transfers einmalig übernehmen (zm_transfer bleibt als Archiv stehen) ────────────────────────────────────────────
+insert into public.zm_buchungen (id, art, von_zm, an_zm, betrag, waehrung, betrag_an, waehrung_an, datum, notiz, quelle, angelegt_von, created_at)
+select t.id, 'transfer', t.von_zm, t.nach_zm, t.betrag, t.waehrung,
+       nullif(t.betrag_an, t.betrag), case when t.waehrung_an <> t.waehrung then t.waehrung_an end,
+       t.datum, t.notiz, 'fi14', coalesce(t.angelegt_von, 'start-journal'), t.created_at
+  from public.zm_transfer t
+on conflict (id) do nothing;
+
+-- ── 5. Stand je Zahlungsmittel ─────────────────────────────────────────────────────────────────────────────────────────────
+-- Startstand = jüngster Eintrag in zahlungsmittel_stand (gleicher Stichtag: zuletzt gesetzt, wie FI9 stand_aktiv).
+-- Es zählen Buchungen NACH dem Stichtag (Startstand = Stand am Ende des Stichtags, z. B. Sonntag 06.12. abends).
+-- Ohne Startstand: Stand = Σ aller Buchungen, start_fehlt = true (Anzeige „Start fehlt“).
+create or replace view public.zm_saldo with (security_invoker = true) as
+with start as (
+  select distinct on (s.zahlungsmittel_id) s.zahlungsmittel_id, s.betrag, s.stichtag
+    from public.zahlungsmittel_stand s
+   order by s.zahlungsmittel_id, s.stichtag desc, s.created_at desc
+),
+bew as (   -- jede Buchung aus Sicht eines Zahlungsmittels, mit Vorzeichen
+  select b.von_zm as zm, b.datum, -b.betrag as betrag from public.zm_buchungen b where b.von_zm is not null
+  union all
+  select b.an_zm,         b.datum,  coalesce(b.betrag_an, b.betrag) from public.zm_buchungen b where b.an_zm is not null
+)
+select z.id as zahlungsmittel_id, z.user_id, z.inhaber, z.firma, z.name, z.waehrung,
+       coalesce(st.betrag, 0)                                          as startstand,
+       st.stichtag,
+       (st.zahlungsmittel_id is null)                                  as start_fehlt,
+       round(coalesce(st.betrag, 0) + coalesce(sum(bw.betrag), 0), 2)  as stand,
+       count(bw.betrag)                                                as n_buchungen
+  from public.zahlungsmittel z
+  left join start st on st.zahlungsmittel_id = z.id
+  left join bew bw   on bw.zm = z.id and (st.stichtag is null or bw.datum > st.stichtag)
+ where z.aktiv
+ group by z.id, z.user_id, z.inhaber, z.firma, z.name, z.waehrung, st.betrag, st.stichtag, st.zahlungsmittel_id;
+
+revoke all on public.zm_saldo from anon, authenticated;
+grant select on public.zm_saldo to service_role;
+
+commit;
+
+-- ── Nach dem Ausführen prüfen ──────────────────────────────────────────────────────────────────────────────────────────────
+-- select art, quelle, count(*) from public.zm_buchungen group by 1, 2 order by 1, 2;
+-- select name, startstand, stichtag, stand, n_buchungen from public.zm_saldo order by stand desc limit 20;
+--
+-- ── Backend (nach OK, zahlungsmittel_app.py) ───────────────────────────────────────────────────────────────────────────────
+-- POST/DELETE /admin/zahlungsmittel/buchung {art, von, an, betrag, waehrung, betrag_an?, datum, notiz, gegenseite?}
+--   ersetzt /transfer: kein „derselben ID“-Riegel mehr, kein Bankkonto nötig. Gate wie bisher K._gate.
+-- GET /admin/zahlungsmittel/journal?zm=&user_id=&von=&bis= → Zeilen aus zm_buchungen + zm_saldo.
