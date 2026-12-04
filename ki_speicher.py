@@ -560,6 +560,14 @@ def ki_wissen_schreiben(firma, aufgabe, inhalt, quelle_auftrag=None):
 ki_wissen_start = ki_wissen_schreiben
 
 
+def ki_login_weg(user_id, firma):
+    """→ {art, weg} | None — Login-Methode dieser ID bei dieser Firma (Tabelle ki_login_weg, Finn 04.12.2026: „Jede einzelne ID bekommt bei jeder
+    einzelnen Propfirma ihre eigene Login-Methode, und die gebe ich dir immer“). Firma ohne Groß/Klein verglichen."""
+    z = _f("select")("ki_login_weg", {"select": "art,weg", "user_id": f"eq.{user_id}", "firma": f"ilike.{str(firma or '').strip()}",
+                                      "limit": "1"}) or []
+    return z[0] if z else None
+
+
 def ki_auftrag_lesen(auftrag_id):
     """Kopf (W3): → {id, status, wartet_bis, updated_at, pause} | None — der Lauf hört still auf, wenn status ≠ laeuft (Neustart/Aufräumen/Abbrechen).
     KP1: pause = ergebnis.pause (der Helfer verlängert/beendet die Mensch-Pause über abholen → ki_helfer_pause)."""

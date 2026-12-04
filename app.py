@@ -25298,9 +25298,10 @@ def ki_ablauf_warte_min(konto_id, ziel_at, mn, mx):
 
 # NUR GOOGLE (Finn 04.12.2026, Topstep-Lauf b453b45e: „Der Login ist über Google … einfach Google draufdrücken, fertig“ — Atlas klickte nach
 # diesem Auftragstext E-Mail-Feld → Vorschlag → Continue, Finn brach viermal ab). Der Kopf lehnt auf Anmeldeseiten jeden Klick ohne Google ab.
-KI_LOGIN_TEXT = ("Falls du nicht eingeloggt bist: NUR den Google-Knopf („Continue with Google“/„Mit Google anmelden“) EINMAL klicken, 7–13 s warten, "
-                 "neu ansehen; auf Googles Seite das Konto anklicken. Nie ins E-Mail-Feld, nie den gespeicherten Vorschlag, nie Continue, nie tippen. "
-                 "Gibt es keinen Google-Knopf: braucht_finn.")
+# Finn 04.12.2026 danach: „Jede einzelne ID bekommt bei jeder einzelnen Propfirma ihre eigene Login-Methode“ → Tabelle ki_login_weg, der Kopf
+# nennt sie als LOGIN-WEG und prüft sie hart (ki_kopf.login_schritt).
+KI_LOGIN_TEXT = ("Falls du nicht eingeloggt bist: genau so anmelden, wie es unter LOGIN-WEG für diese ID bei dieser Firma steht (z. B. nur den "
+                 "Google-Knopf), nie tippen; ist kein Login-Weg hinterlegt: braucht_finn.")
 
 
 def ki_ablauf_auftrag(a, bez, regel):
