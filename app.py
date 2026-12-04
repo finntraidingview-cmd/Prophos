@@ -25296,6 +25296,13 @@ def ki_ablauf_warte_min(konto_id, ziel_at, mn, mx):
     return mn + (h % (mx - mn + 1))
 
 
+# NUR GOOGLE (Finn 04.12.2026, Topstep-Lauf b453b45e: „Der Login ist über Google … einfach Google draufdrücken, fertig“ — Atlas klickte nach
+# diesem Auftragstext E-Mail-Feld → Vorschlag → Continue, Finn brach viermal ab). Der Kopf lehnt auf Anmeldeseiten jeden Klick ohne Google ab.
+KI_LOGIN_TEXT = ("Falls du nicht eingeloggt bist: NUR den Google-Knopf („Continue with Google“/„Mit Google anmelden“) EINMAL klicken, 7–13 s warten, "
+                 "neu ansehen; auf Googles Seite das Konto anklicken. Nie ins E-Mail-Feld, nie den gespeicherten Vorschlag, nie Continue, nie tippen. "
+                 "Gibt es keinen Google-Knopf: braucht_finn.")
+
+
 def ki_ablauf_auftrag(a, bez, regel):
     """REIN: Auftragstext „bestandenes Konto bei der Firma hochstufen“ aus der Firmen-Zeile (ki_firma_ablauf). Finns Weg steht grob drin — den genauen
     Weg sucht Atlas selbst und meldet ihn als gelernten Weg. Immer: nur DIESES Konto, bei Geld/Zahlung stoppen, am Ende nur den einen Tab schließen."""
@@ -25304,8 +25311,8 @@ def ki_ablauf_auftrag(a, bez, regel):
     firma = str(a.get("firm") or "der Firma")
     return (f"Das Konto {bez} (Kontonummer {ext or '?'}) hat die Challenge bestanden. Stufe es bei {firma} zum Funded-Konto hoch. "
             f"Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab und dann in der Lesezeichenleiste auf das Lesezeichen "
-            f"{('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht eingeloggt bist: einmal ins E-Mail-Feld klicken, den gespeicherten "
-            f"Vorschlag wählen, anmelden. Der Weg grob: {str(regel.get('schritte') or '').strip()} "
+            f"{('„' + lz + '“') if lz else 'von ' + firma} (Favoritenleiste = die Lesezeichen-Zeile UNTER der Adressleiste; nie in die "
+            f"Adressleiste klicken oder tippen). {KI_LOGIN_TEXT} Der Weg grob: {str(regel.get('schritte') or '').strip()} "
             f"Es geht NUR um das Konto mit der Nummer {ext or '?'} — fasse kein anderes Konto an. Erscheint dabei ein Preis, eine Zahlung, eine "
             f"Karten-Abfrage oder etwas anderes als das Hochstufen dieses Kontos: nichts bestätigen, braucht_finn melden. Ist das Konto schon "
             f"hochgestuft oder gibt es den Knopf nicht: nichts tun und genau das melden. Mach nach dem Absenden ein Foto, lies die Bestätigung und, "
@@ -25394,8 +25401,8 @@ def ki_ablauf_lese_auftrag(a, bez, regel, versuch, bekannt=None):
                 f"ist. Finde das NEUE {stufe}-Konto und lies seine Kontonummer ab (Versuch {versuch}). Steht ein anderes Fenster vorn: das Atlas-Chrome "
                 f"per Klick nach vorn holen — NIE eine Adresse öffnen, nicht nach Google oder sonst etwas suchen (Finn 03.12.2026: „neuen Tab öffnen, zur "
                 f"Propfirm, fertig“). Klicke im Atlas-Chrome mit der Maus auf das Plus "
-                f"für einen neuen Tab und dann in der Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht "
-                f"eingeloggt bist: einmal ins E-Mail-Feld klicken, den gespeicherten Vorschlag wählen, anmelden. Gehe zur Kontenliste. Gesucht ist ein "
+                f"für einen neuen Tab und dann in der Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. "
+                f"{KI_LOGIN_TEXT} Gehe zur Kontenliste. Gesucht ist ein "
                 f"frisches {stufe}-Konto derselben Größe, das NOCH NICHT in Prophos steht — welches der frischen es ist, ist egal (Finn 03.12.2026: „es "
                 f"sind drei frische, dann einfach die drei frischen hinzufügen“). Diese Nummern stehen schon in Prophos und sind es NICHT: "
                 f"{', '.join(bekannt or []) or '—'}. Klicke dieses Konto an. " + KI_ZUGANG_TEXT + " Gibt es kein frisches Konto: fertig melden OHNE "
@@ -25403,8 +25410,8 @@ def ki_ablauf_lese_auftrag(a, bez, regel, versuch, bekannt=None):
     return (f"NUR ANSEHEN — nichts kaufen, nichts hochstufen, nichts zurücksetzen, keine Auszahlung, keine Einstellungen ändern, kein Formular absenden. "
             f"Das Konto {bez} (alte Kontonummer {ext or '?'}) wurde bei {firma} zum Funded-Konto hochgestuft. Finde das NEUE Funded-Konto, das dadurch "
             f"entstanden ist, und lies seine Kontonummer ab (Versuch {versuch}). Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab "
-            f"und dann in der Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht eingeloggt bist: "
-            f"einmal ins E-Mail-Feld klicken, den gespeicherten Vorschlag wählen, anmelden. Gehe zur Kontenliste, dort zu den Funded-Konten "
+            f"und dann in der Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. "
+            f"{KI_LOGIN_TEXT} Gehe zur Kontenliste, dort zu den Funded-Konten "
             f"(bei Lucid: Accounts → LucidFunded). Das neue Konto ist das zuletzt hinzugekommene derselben Größe (Status evtl. noch „Pending“). "
             f"Finn 03.12.2026: „einfach Foto machen, ablesen, fertig“ — sobald das Konto auf dem Foto steht, lies die Nummer direkt vom Foto ab; "
             f"nicht zoomen, keine Detailansicht, kein Dropdown. "
@@ -25436,8 +25443,7 @@ def ki_ablauf_fallback_auftrag(a, bez, regel, runde, bekannt=None):
     kopf = (f"STAND NACHSEHEN (Runde {runde}) — Prophos wartet für das Konto {bez} (alte Kontonummer {ext or '?'}) auf eine Nachricht von {firma}, die "
             f"bisher nicht angekommen ist. Sieh deshalb selbst nach, wie der Stand ist. Steht ein anderes Fenster vorn: das Atlas-Chrome per Klick nach "
             f"vorn holen — nie eine Adresse öffnen, nichts googeln. Klicke im Atlas-Chrome mit der Maus auf das Plus für einen neuen Tab und dann in der "
-            f"Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. Falls du nicht eingeloggt bist: einmal ins Anmeldefeld "
-            f"klicken, den gespeicherten Vorschlag wählen, anmelden. ")
+            f"Lesezeichenleiste auf das Lesezeichen {('„' + lz + '“') if lz else 'von ' + firma}. {KI_LOGIN_TEXT} ")
     fuss = (" Nichts kaufen, nichts zurücksetzen, keine Auszahlung. Erscheint ein Preis, eine Zahlung, eine Karten-Abfrage oder die Frage nach persönlichen "
             "Daten: nichts bestätigen, braucht_finn melden. Lies Nummern direkt vom Foto ab (nicht zoomen). Schließe am Ende nur diesen einen Tab. Melde "
             "fertig mit einem kurzen Bericht, WIE DER STAND IST (z. B. „noch unter Prüfung“, „aktiviert“, „Phase 2 da“).")
