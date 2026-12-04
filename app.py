@@ -25476,6 +25476,8 @@ def ki_nachlauf_rechnen(d, jetzt):
     for a in d.get("konten") or ():
         kid, uid = str(a.get("id") or ""), str(a.get("user_id") or "")
         ziel, typ_neu = zeit(a.get("ziel_erreicht_at")), HAND_NACH.get(a.get("account_type"))
+        if typ_neu == "funded" and "topstep" in str(a.get("firm") or "").lower():
+            typ_neu = "winning_days"   # Topstep Express Funded läuft in Prophos als Winning Days (Puls tsv2, liq_regeln Topstep winning_days) — Finn 04.12.2026, Topstep-Ablauf
         if not kid or not ziel or not typ_neu:
             continue
         js = [x for x in d.get("auftraege") or () if isinstance(x.get("kontext"), dict) and x["kontext"].get("aufgabe") in KI_NACHLAUF_AUFGABEN
