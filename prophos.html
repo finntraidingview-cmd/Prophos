@@ -33357,7 +33357,12 @@
       const { data: { session } } = await supabase.auth.getSession(); const tok = session?.access_token
       if(!tok) return { ok:false, code:'big_trade_unklar', retry_ok:true, gesendet:false, msg:'Big Trade läuft auf diesem PC, Riegel nicht prüfbar (kein Login-Token) — Lesung verschoben' }
       const ctrl = new AbortController(), tm = setTimeout(() => ctrl.abort(), 15000)
-      const r = await fetch(`${WATCHER_HOME}/admin/puls-heim?pc=${encodeURIComponent(pc)}`, { headers: { 'sb-token': tok }, cache: 'no-store', signal: ctrl.signal }).finally(() => clearTimeout(tm))
+      // FENSTER MITSCHICKEN (04.12.2026, Carsten Topstep …1981: Trade 1 endete 04:38 Dubai im TP, die TopstepX-Endlesung stand 2 h auf „Lesung verloren“ —
+      // 33× „Big Trade Apex Trader …0008 (BUY 1 MNQ) ist 307 $ vor dem TP — Puls bleibt im Konto“). Der Tab sucht den Big Trade schon im eigenen Fenster
+      // (bigTradePlan(fenster)), fragte Railway aber OHNE route → puls_heim_pruefen prüfte alle Fenster und ein TradingView-Trade sperrte die
+      // TopstepX-Lesung, obwohl dort kein Kontowechsel im TV-Fenster passiert. Mit route sieht der Riegel nur das Fenster der Lesung (wie beim Klick).
+      const route = fenster === 'tsx' ? 'tsv2' : fenster === 'tv' ? 'tvv2' : ''
+      const r = await fetch(`${WATCHER_HOME}/admin/puls-heim?pc=${encodeURIComponent(pc)}${route ? '&route=' + route : ''}`, { headers: { 'sb-token': tok }, cache: 'no-store', signal: ctrl.signal }).finally(() => clearTimeout(tm))
       const d = r.ok ? await r.json().catch(() => null) : null
       if(!d || d.ok !== true) return { ok:false, code:'big_trade_unklar', retry_ok:true, gesendet:false, msg:`Big Trade läuft auf diesem PC, Riegel nicht erreichbar (HTTP ${r.status}) — Lesung verschoben` }
       if(d.frei === true) return null
@@ -66216,7 +66221,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2439'
+  const OS_TAB_BUILD = '2026-09-22.2440'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
