@@ -80,7 +80,7 @@
   .ph .t{font-weight:600;font-size:14px}
   .ph .s{color:var(--sub);font-size:12px}
   .ph .sp{flex:1}
-  .row{display:grid;grid-template-columns:190px 1fr 120px;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--m-hair);transition:background .15s}
+  .row{display:grid;grid-template-columns:220px 1fr 120px;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--m-hair);transition:background .15s}
   .row:last-child{border-bottom:0}
   .row.firma{background:linear-gradient(90deg,var(--violet-tint),transparent 70%)}
   .kunde{display:flex;align-items:center;gap:9px;border-radius:10px;padding:6px 8px;margin:-6px -8px;transition:background .15s,box-shadow .15s}
@@ -117,6 +117,14 @@
   .haken input{width:16px;height:16px;accent-color:var(--violet)}
   .btn.rot{color:var(--danger-ink);border-color:transparent}
   .btn.rot:hover{background:var(--danger-bg)}
+  /* Firmen-Vorwahl je Kunde (FI7 zahlungsmittel_firma) */
+  .kunde[data-kunde]{cursor:pointer}
+  .kunde[data-kunde]:hover{background:var(--surface-tint)}
+  .fv-zeile{display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--m-hair)}
+  .fv-zeile:last-child{border-bottom:0}
+  .fv-zeile .fn{font-weight:500}
+  .fv-zeile select{height:32px;border:1px solid var(--line);border-radius:9px;padding:0 8px;background:var(--surface);width:100%}
+  .fv-zeile select.gesetzt{border-color:var(--violet);color:var(--violet);font-weight:500}
   .tot{text-align:right}
   .tot .v{font-weight:700;font-size:14px}
   .tot .l{font-size:11px;color:var(--sub)}
@@ -219,7 +227,7 @@
   </div>
 
   <div class="panel">
-    <div class="ph"><span class="t">Kunden</span><span class="s" id="ph-s"></span><span class="sp"></span><span class="klein">Klick = Buchungen · ✎ oder Rechtsklick = bearbeiten</span><button class="btn" id="b-kunde">+ Kunde</button></div>
+    <div class="ph"><span class="t">Kunden</span><span class="s" id="ph-s"></span><span class="sp"></span><span class="klein">Kunde anklicken = Zahlungsmittel je Firma · Kachel: Klick = Buchungen, ✎/Rechtsklick = bearbeiten</span></div>
     <div class="startleiste">Startstände eintragen — Stand am Ende von <input type="date" id="stichtag"> · danach zählen nur Buchungen ab dem Folgetag. <span class="sp" style="flex:1"></span><button class="btn pri" id="b-start-fertig">Fertig</button></div>
     <div id="tabelle"></div>
   </div>
@@ -239,7 +247,7 @@
     <h3 id="m-kauf-t">Account-Kauf</h3>
     <div class="zwei">
       <div class="f"><label>Kunde</label><select id="kf-kunde"></select></div>
-      <div class="f"><label>Prop-Firma</label><select id="kf-firma"><option>FTMO</option><option>Lucid</option><option>Tradeify</option><option>Apex</option><option>FundingPips</option><option>The5%ers</option></select></div>
+      <div class="f"><label>Prop-Firma</label><select id="kf-firma"></select></div>
     </div>
     <div class="f"><label>Konto</label><input id="kf-konto" placeholder="z. B. 100k Challenge"></div>
     <div class="zwei">
@@ -284,14 +292,13 @@
   </div>
 </div>
 
-<!-- Modal Kunde anlegen (eigene Verdrahtung) -->
-<div class="modal-bg" id="m-kunde" hidden>
-  <div class="modal" role="dialog" aria-labelledby="m-kunde-t" style="width:340px">
-    <h3 id="m-kunde-t">Neuer Kunde</h3>
-    <div class="f"><label>Name</label><input id="kn-name" placeholder="Vor- und Nachname"></div>
-    <div class="klein">Danach am Ende seiner Zeile mit „+“ die Zahlungsmittel anlegen.</div>
-    <div class="fehler" id="kn-err"></div>
-    <div class="knoepfe"><button class="btn ghost" id="kn-ab">Abbrechen</button><button class="btn pri" id="kn-ok">Anlegen</button></div>
+<!-- Modal Zahlungsmittel je Firma (eigene Verdrahtung) -->
+<div class="modal-bg" id="m-fv" hidden>
+  <div class="modal" role="dialog" aria-labelledby="m-fv-t" style="width:380px">
+    <h3 id="m-fv-t">Zahlungsmittel je Firma</h3>
+    <div class="klein" id="fv-sub" style="margin:-8px 0 10px"></div>
+    <div id="fv-liste"></div>
+    <div class="knoepfe" style="margin-top:12px"><button class="btn pri" id="fv-ok">Fertig</button></div>
   </div>
 </div>
 
@@ -335,9 +342,13 @@ function testdaten(){
     b('auszahlung', 'z-l-rev', null, 500, '2026-12-01', 'Kundenzahlung am 1.', 'Lena privat'),
     b('transfer', 'z-t-rise', 'z-t-ef', 800, '2026-12-04', 'Umschichten'),
   ]
-  return { kunden, zm, buch, stichtag: '2026-11-30' }
+  // Vorwahl je Kunde × Firma (in Prophos: zahlungsmittel_firma, FI7) — z. B. Lena: Apex → Rise, FTMO → Revolut
+  const firmStd = { k1: { Apex: 'z-l-rise', FTMO: 'z-l-rev' }, k2: { Lucid: 'z-t-k' } }
+  return { kunden, zm, buch, firmStd, stichtag: '2026-11-30' }
 }
 let D = (() => { try{ const s = JSON.parse(localStorage.getItem(SPEICHER)); if(s && s.zm) return s }catch(_){} return testdaten() })()
+if(!D.firmStd) D.firmStd = {}
+const FIRMEN = ['FTMO', 'Lucid', 'Tradeify', 'Apex', 'FundingPips', 'The5%ers', 'FundedNext', 'Topstep']
 const sichern = () => { try{ localStorage.setItem(SPEICHER, JSON.stringify(D)) }catch(_){} }
 
 // ── Rechnen ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -400,7 +411,7 @@ function tabelle(){
     const sum = zms.reduce((s, z) => s + inEur(stand(z.id), z.w), 0)
     return `<div class="row${k.firma ? ' firma' : ''}">
       <div class="kunde" data-kunde="${k.id}"><div class="ava" style="background:${k.farbe}">${k.firma ? 'HT' : k.name[0]}</div>
-        <div><div class="kname">${k.name}</div><div class="kmeta">${k.firma ? 'Firma' : 'Kunde'} · ${zms.length} Zahlungsmittel</div></div></div>
+        <div><div class="kname">${k.name}</div><div class="kmeta">${k.firma ? 'Firma · ' : ''}${zms.length} Zahlungsmittel${(n => n ? ` · ${n} ${n === 1 ? 'Firma' : 'Firmen'}` : '')(Object.keys(D.firmStd[k.id] || {}).length)}</div></div></div>
       <div class="zms">${zms.map(z => {
         const st = stand(z.id)
         return `<div class="zm${auswahl === z.id ? ' sel' : ''}" data-zm="${z.id}" title="${z.name} · ${z.w}${z.std ? ' · ★ Standard für Käufe' : ''}">
@@ -565,19 +576,31 @@ function popZu(){ $('pop')?.remove(); document.removeEventListener('pointerdown'
 function fehler(id, t){ $(id).textContent = t }
 
 // ── Modal Kauf ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Vorwahl wie der Kauf-Trigger in Prophos (FI7): Zahlungsmittel der Firma für diesen Kunden > ★ Standard des Kunden
+function kaufVorwahl(k, firma){
+  const f = D.firmStd[k]?.[firma]
+  if(f && zmVon(f)) return { id: f, grund: `Vorwahl für ${firma}` }
+  const std = D.zm.find(z => z.k === k && z.std)
+  return std ? { id: std.id, grund: '★ Standard' } : { id: D.zm.find(z => z.k === k)?.id, grund: '' }
+}
 function kaufZmListe(){
-  const k = $('kf-kunde').value, zms = D.zm.filter(z => z.k === k)
-  $('kf-zm').innerHTML = zms.map(z => `<option value="${z.id}"${z.std ? ' selected' : ''}>${z.std ? '★ ' : ''}${z.name} · ${z.w}</option>`).join('')
+  const k = $('kf-kunde').value, zms = D.zm.filter(z => z.k === k), v = kaufVorwahl(k, $('kf-firma').value)
+  $('kf-zm').innerHTML = zms.map(z => `<option value="${z.id}"${z.id === v.id ? ' selected' : ''}>${z.std ? '★ ' : ''}${z.name} · ${z.w}</option>`).join('')
   kaufZmStand()
 }
-function kaufZmStand(){ const z = zmVon($('kf-zm').value); $('kf-zm-s').textContent = z ? `Stand ${geld(stand(z.id), z.w)} — der Kauf wird hier abgebucht` : '' }
+function kaufZmStand(){
+  const z = zmVon($('kf-zm').value), v = kaufVorwahl($('kf-kunde').value, $('kf-firma').value)
+  $('kf-zm-s').textContent = z ? `${z.id === v.id && v.grund ? v.grund + ' · ' : ''}Stand ${geld(stand(z.id), z.w)} — der Kauf wird hier abgebucht` : ''
+}
 $('b-kauf').onclick = () => {
   $('kf-kunde').innerHTML = D.kunden.filter(k => !k.firma).map(k => `<option value="${k.id}">${k.name}</option>`).join('')
   if(auswahl && !kundeVon(zmVon(auswahl).k).firma) $('kf-kunde').value = zmVon(auswahl).k
   $('kf-konto').value = ''; $('kf-betrag').value = $('betrag').value; $('kf-datum').value = HEUTE; $('kf-err').textContent = ''
   kaufZmListe(); $('m-kauf').hidden = false; setTimeout(() => $('kf-konto').focus(), 0)
 }
+$('kf-firma').innerHTML = FIRMEN.map(f => `<option>${f}</option>`).join('')
 $('kf-kunde').onchange = kaufZmListe
+$('kf-firma').onchange = kaufZmListe
 $('kf-zm').onchange = kaufZmStand
 $('kf-ab').onclick = () => $('m-kauf').hidden = true
 $('m-kauf').addEventListener('pointerdown', e => { if(e.target.id === 'm-kauf') $('m-kauf').hidden = true })
@@ -644,7 +667,8 @@ $('journal').addEventListener('click', e => {
 $('betrag').addEventListener('keydown', e => { if(e.key === 'Enter') e.target.blur() })
 // ── Zahlungsmittel anlegen / bearbeiten / entfernen ──────────────────────────────────────────────────────────────────────
 // Art = Vorlage für Name, Kürzel und Währung; der Name bleibt frei (z. B. „Revolut USD“, „Karte Cast“). In Prophos: Tabelle zahlungsmittel
-// (FI2) + Startstand in zahlungsmittel_stand (FI9). Entfernen nur ohne Buchungen — sonst fehlten im Journal die Seiten (SQL: on delete restrict).
+// (FI2) + Startstand in zahlungsmittel_stand (FI9). Kunden legt man hier NICHT an — sie kommen aus den IDs der Unternehmen in Prophos
+// (Finn 04.12.2026: „den Pluskunden brauchen wir gar nicht, weil immer nur die Kunden zu jeweiligen Unternehmen gehören“). Entfernen nur ohne Buchungen — sonst fehlten im Journal die Seiten (SQL: on delete restrict).
 const ZM_ARTEN = [
   { a: 'Revolut', ic: 'R', w: 'EUR' }, { a: 'Rise', ic: 'Ri', w: 'USD' }, { a: 'MetaMask', ic: 'M', w: 'USDT' }, { a: 'Ether.fi', ic: 'E', w: 'USDC' },
   { a: 'Karte', ic: 'K', w: 'EUR' }, { a: 'Binance', ic: 'B', w: 'USDT' }, { a: 'Bank', ic: 'Ba', w: 'EUR' }, { a: 'Sonstiges', ic: '·', w: 'EUR' },
@@ -682,6 +706,7 @@ function zmFormular(kundeId, zid){
 $('tabelle').addEventListener('click', e => {
   const ed = e.target.closest('[data-edit]'); if(ed){ e.stopPropagation(); return zmFormular(null, ed.dataset.edit) }
   const nu = e.target.closest('[data-neu]'); if(nu) return zmFormular(nu.dataset.neu)
+  const ku = e.target.closest('.kunde[data-kunde]'); if(ku) return firmenVorwahl(ku.dataset.kunde)
 })
 $('tabelle').addEventListener('contextmenu', e => {
   const el = e.target.closest('.zm'); if(!el || startModus) return
@@ -712,28 +737,39 @@ $('zf-weg').onclick = () => {
   if(n) return fehler('zf-err', `${z.name} hat ${n} ${n === 1 ? 'Buchung' : 'Buchungen'} — erst löschen, dann entfernen`)
   const i = D.zm.indexOf(z), k = z.k
   D.zm.splice(i, 1)
+  const fvAlt = { ...(D.firmStd[k] || {}) }   // Vorwahlen auf dieses Zahlungsmittel gehen mit (SQL FI7: on delete cascade)
+  for(const f in D.firmStd[k] || {}) if(D.firmStd[k][f] === z.id) delete D.firmStd[k][f]
   if(z.std){ const nx = D.zm.find(x => x.k === k); if(nx) nx.std = true }
   if(auswahl === z.id) auswahl = null
   zfZu(); alles()
-  toast(`${z.name} entfernt`, () => { D.zm.forEach(x => { if(x.k === k && z.std) x.std = false }); D.zm.splice(i, 0, z); alles() })
+  toast(`${z.name} entfernt`, () => { D.zm.forEach(x => { if(x.k === k && z.std) x.std = false }); D.zm.splice(i, 0, z); D.firmStd[k] = fvAlt; alles() })
 }
 
-// ── Kunde anlegen (Pascal liefert am Wochenende die echte Liste) ─────────────────────────────────────────────────────────
-const FARBEN = ['#16A3B8', '#E07A2E', '#2E9E5B', '#C2417A', '#3B82F6', '#A16207', '#7C3AED', '#0F766E']
-$('b-kunde').onclick = () => { $('kn-name').value = ''; $('kn-err').textContent = ''; $('m-kunde').hidden = false; setTimeout(() => $('kn-name').focus(), 0) }
-const knZu = () => $('m-kunde').hidden = true
-$('kn-ab').onclick = knZu
-$('m-kunde').addEventListener('pointerdown', e => { if(e.target.id === 'm-kunde') knZu() })
-$('m-kunde').addEventListener('keydown', e => { if(e.key === 'Escape') knZu(); if(e.key === 'Enter') $('kn-ok').click() })
-$('kn-ok').onclick = () => {
-  const name = $('kn-name').value.trim()
-  if(!name) return fehler('kn-err', 'Name fehlt')
-  if(D.kunden.some(k => k.name.toLowerCase() === name.toLowerCase())) return fehler('kn-err', `„${name}“ gibt es schon`)
-  const id = 'k-' + Math.random().toString(36).slice(2, 8)
-  D.kunden.push({ id, name, farbe: FARBEN[(D.kunden.length - 1) % FARBEN.length] })
-  knZu(); alles()
-  zmFormular(id)   // direkt weiter: erstes Zahlungsmittel
+// ── Zahlungsmittel je Firma (Finn 04.12.2026: „Pro Propfirm, pro ID … ein favorisiertes Zahlungsmittel, standardmäßig ausgewählt“) ─────
+// Eine Zeile je Firma; leer = ★ Standard des Kunden. Speichert sofort bei Auswahl. In Prophos: zahlungsmittel_firma (FI7), Trigger wählt beim Kauf.
+let fvKunde = null
+function firmenVorwahl(kid){
+  fvKunde = kid
+  const k = kundeVon(kid), zms = D.zm.filter(z => z.k === kid), std = zms.find(z => z.std)
+  $('fv-sub').textContent = `${k.firma ? 'Firma · ' : ''}${k.name} — beim Kauf vorausgewählt, leer = ★ ${std ? std.name : 'Standard'}`
+  const v = D.firmStd[kid] || {}
+  $('fv-liste').innerHTML = zms.length ? FIRMEN.map(f => `<div class="fv-zeile"><span class="fn">${f}</span>
+      <select data-fv="${f}" class="${v[f] ? 'gesetzt' : ''}"><option value="">★ ${std ? std.name : 'Standard'}</option>
+      ${zms.map(z => `<option value="${z.id}"${v[f] === z.id ? ' selected' : ''}>${z.name} · ${z.w}</option>`).join('')}</select></div>`).join('')
+    : '<div class="leer">Noch kein Zahlungsmittel — erst mit „+“ anlegen.</div>'
+  $('m-fv').hidden = false
 }
+$('fv-liste').addEventListener('change', e => {
+  const sel = e.target.closest('select[data-fv]'); if(!sel) return
+  const m = D.firmStd[fvKunde] = D.firmStd[fvKunde] || {}
+  if(sel.value) m[sel.dataset.fv] = sel.value; else delete m[sel.dataset.fv]
+  sel.classList.toggle('gesetzt', !!sel.value)
+  alles()
+})
+const fvZu = () => { $('m-fv').hidden = true; fvKunde = null }
+$('fv-ok').onclick = fvZu
+$('m-fv').addEventListener('pointerdown', e => { if(e.target.id === 'm-fv') fvZu() })
+$('m-fv').addEventListener('keydown', e => { if(e.key === 'Escape') fvZu() })
 
 $('b-reset').onclick = () => { D = testdaten(); auswahl = null; artFilter = 'alle'; alles(); toast('Testdaten zurückgesetzt') }
 

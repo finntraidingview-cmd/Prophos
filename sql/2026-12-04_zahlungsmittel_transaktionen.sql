@@ -11,6 +11,12 @@
 --   zahlungsmittel_stand    (FI9)      Startstand je Zahlungsmittel mit Stichtag  → bleibt der „Startstand“
 --   transactions.zahlungsmittel_id (FI4) Kauf mit Zahlungsmittel                  → Kauf-Buchung per Trigger (unten)
 --   zm_transfer             (FI14)     Transfer, aber NUR innerhalb einer ID und nur mit Bankkonto dahinter
+--   zahlungsmittel_firma    (FI7)      Vorwahl je ID × Prop-Firma; Trigger transactions_zahlungsmittel wählt beim Kauf:
+--                                      gewählt > Firmen-Vorwahl > ★ Standard > leer. Bleibt so — die Kauf-Buchung unten (Trigger
+--                                      zm_buchung_aus_kauf, AFTER) übernimmt einfach das Zahlungsmittel, das dieser BEFORE-Trigger gesetzt hat.
+--                                      Nachtrag 04.12.2026: Finn will die Vorwahl je Kunde × Firma auch in der neuen Übersicht pflegen
+--                                      (Demo: Kunde anklicken) — dafür ist keine neue Tabelle nötig. Firmen-Zahlungsmittel (inhaber 'firma',
+--                                      ohne user_id) haben keine Vorwahl je Firma, Käufe laufen immer über einen Kunden.
 --
 -- Was fehlt und hier dazukommt:
 --   1. Firmen-Zahlungsmittel ohne Kunde (Binance-Firmenkonto, Rise): zahlungsmittel.inhaber = 'firma', user_id leer.
