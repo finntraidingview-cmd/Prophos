@@ -1462,7 +1462,7 @@ def statusfenster(helfer, faden):
             if st == "aktiv":
                 if t.startswith("arbeitet"):
                     return ("foto" if "macht ein Foto" in t else "ki" if "KI wertet aus" in t else "tut"), "gruen", "A", True
-                return "pause", "gelb", wer, False
+                return "pause", "gelb", wer, True   # 0.9.43 (Finn 04.12.2026: „so lang, wie der Auftrag läuft, blinkt er“): Pause pulsiert weiter, nur gelb
             return ("puls" if wer == "P" else "leer"), "grau", wer, False
         if "KI wertet aus" in t:
             return "ki", "violett", "A", True
