@@ -65313,8 +65313,49 @@
     const masterId = document.getElementById('tp-master')?.value
     const master = (accounts || []).find(a => String(a.id) === String(masterId)) || null
     let k = null; try{ k = await v2RichtungKonflikt({ firm: master ? master.firm : '', ohneId: _editingPlanId, geplanteHand: true }) }catch(_){}
+    // DB-Riegel direkt fragen (04.12.2026, Vorfall Ina (Finn: „Ida“): das Popup zeigte LONG und SHORT frei, erst beim Ausführen kam
+    // „Gegenrichtung gesperrt" vom Trigger order_signale_gegenrichtung). Die JS-Prüfung oben vergleicht Firmennamen exakt und
+    // kennt nur open/planned — der Riegel rechnet mit prophos_firma_key + Firmen-Verbund, zählt „zu Ende, aber ungelesen",
+    // UNKLARE Starts, gerade startende Pläne und Hand-Positionen. Damit Hinweis und Riegel nie auseinanderlaufen, ruft das
+    // Popup GENAU die Funktion, die der Trigger ruft (prophos_gegenrichtung_frei_konto), je Richtung einmal. Reine Anzeige der
+    // bestehenden Sperre — keine eigene Regel.
+    let db = null
+    if(master && master.firm){
+      try{
+        let uid = null
+        if(_editingPlanId){ const r = await supabase.from('trade_plans').select('user_id').eq('id', _editingPlanId).maybeSingle(); uid = r.data?.user_id || null }
+        if(!uid){ const r = await supabase.from('accounts').select('user_id').eq('id', master.id).maybeSingle(); uid = r.data?.user_id || null }
+        if(!uid && typeof currentUserId !== 'undefined') uid = currentUserId || null
+        if(uid){
+          const frag = r => supabase.rpc('prophos_gegenrichtung_frei_konto', { p_user: uid, p_firma: master.firm, p_richtung: r,
+            p_ausser_plan: _editingPlanId || null, p_ausser_konto: master.id })
+          const [rb, rs] = await Promise.all([frag('buy'), frag('sell')])
+          if(!rb.error && !rs.error) db = { buy: rb.data || {}, sell: rs.data || {} }
+        }
+      }catch(_){ /* Riegel nicht erreichbar → nur die JS-Prüfung, der Trigger sperrt beim Ausführen trotzdem */ }
+    }
     if(lauf !== _tpDirSchutzLauf || !V2_SCHUTZ.includes(_tpRoute)) return
     frei()
+    const dbZu = db ? ['buy', 'sell'].filter(r => db[r].frei === false) : []
+    if(dbZu.length){
+      const planKurz = x => x.plan ? ` · Plan ${String(x.plan).slice(0, 8)}` : ''
+      const wort = r => r === 'buy' ? 'LONG' : 'SHORT'
+      for(const r of dbZu){
+        const btn = r === 'sell' ? sl : b
+        if(btn){ btn.disabled = true; btn.classList.add('tp-dir-gesperrt'); btn.title = `Gegenrichtung gesperrt: ${db[r].grund || ''}` }
+      }
+      if(dbZu.length === 1){
+        const zu = dbZu[0], offen = zu === 'buy' ? 'sell' : 'buy'
+        _tpDirSperre = zu
+        if(hint){ hint.hidden = false; hint.textContent = `Achtung: gerade nur ${wort(offen)} möglich — ${db[zu].grund || 'bei dieser ID × Firma läuft ein Trade in Gegenrichtung'}${planKurz(db[zu])}` }
+        if(!_tpDir || _tpDir === zu) tpDirSet(offen)
+      }else if(hint){
+        // Beide Seiten vom Riegel gesperrt (z. B. ein LONG ungelesen + ein SHORT unklar): beide markieren, nichts vorwählen
+        hint.hidden = false
+        hint.textContent = `Achtung: gerade keine Richtung möglich — LONG: ${db.buy.grund || ''}${planKurz(db.buy)} · SHORT: ${db.sell.grund || ''}${planKurz(db.sell)}`
+      }
+      return
+    }
     if(!k) return
     if(hint){ hint.hidden = false; hint.textContent = k.text }
     if(!k.lauf) return
@@ -66172,7 +66213,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2437'
+  const OS_TAB_BUILD = '2026-09-22.2438'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
