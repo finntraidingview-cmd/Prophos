@@ -56103,8 +56103,7 @@ def fdp_sl_rest(jg, balance, liq, rnd=None, tages_puffer=FDP_TAGES_PUFFER, liq_p
 # Dubai) und danach am selben Tag Trade 2 (Rest zum Ziel, fdp_pump_tick nach der genauen Lesung, Start bis t2_bis Dubai). SL-Würfel: sl_kein_pct % ohne SL, sonst aus der
 # Spanne; Trade 2 zu t2_sl_be_pct % SL = Gewinn aus Trade 1 (Break-even auf den Tagesstart), sonst ohne. Hedge = fester Satz hedge_eur ÷ hedge_auf_usd je $ Risiko
 # (nicht „offene Kosten“). Lucid: daily_usd (2.700 ab Tagesstart, weich) begrenzt SL und Risiko. Liquidation für Trade 2 nach Tagesend-Logik (liq_peak eod=True).
-FDP_PUMP_TP_TOL_USD = 100                 # Trade 1 gilt als am TP, wenn E1 ≥ TP − max(100 $, 5 % des TP) (Schlupf am Fill, Gebühren)
-FDP_PUMP_TP_TOL_PCT = 5.0                 # 04.12.2026: 100 $ fest war bei 3 NQ zu knapp (…2952: +7.398 bei TP 7.549 → kein Trade 2)
+FDP_PUMP_TP_TOL_USD = 100                 # nur noch Altlast für Tests/Anzeige — Trade 2 hängt seit 04.12.2026 nicht mehr am TP von Trade 1
 FDP_PUMP_BLOW_TOL_USD = 50                # Ende ≤ Liq + 50 = geblowt
 FDP_PUMP_TZ = "Asia/Dubai"                # t1_von / t1_bis / t2_bis sind Dubai-Zeiten (Finn: „3:00 Dubai … bis 16:00“, „vor 18:30 Dubai-Zeit“)
 FDP_PUMP_T2_MIN_TP_USD = 500              # bliebe für Trade 2 weniger Rest, ist es ein Trade bis zum Ziel (kein Mini-Trade 2)
@@ -56306,10 +56305,12 @@ def fdp_pump_trade2(jg, t1, balance_start, balance_end, liq_eod, ziel, rnd, star
         return None, f"Ergebnis von Trade 1 unplausibel ({e1:+.0f} $ bei TP {tp1:,.0f} $) — Tag zu, Balance prüfen".replace(",", ".")
     if balance_end >= ziel - 0.005 or fdp_ziel_tol_erreicht(jg, balance_end, start):   # FE1b: start = Zyklus-Start (Toleranz), None = ohne Toleranz
         return None, "Ziel schon mit Trade 1 erreicht — kein Trade 2"
-    # Toleranz 5 % des TP, mindestens 100 $ (Finn 04.12.2026: „da gab’s doch eine Regel, dass die 2 Pump am gleichen Tag gemacht werden müssen“ — Vorfall
-    # Simon Tihar Tradeify …2952 am 02.12.: Trade 1 ging am TP raus, gelesen +7.398 $ bei TP 7.549 $ (Schlupf/Gebühren 3 NQ) → mit fest 100 $ „nicht am TP“, kein Trade 2)
-    if tp1 is None or e1 < tp1 - max(FDP_PUMP_TP_TOL_USD, tp1 * FDP_PUMP_TP_TOL_PCT / 100.0):
-        return None, f"Trade 1 endete nicht am TP ({e1:+.0f} $) — Tag zu, morgen neu"
+    # KEINE TP-PRÜFUNG MEHR (Finn 04.12.2026: „Es sollte eigentlich gar keine Toleranz geben … angenommen, es wäre jetzt nur +6.000, dann müsste trotzdem
+    # der zweite Trade gemacht werden“). Vorfall Tradeify …2952 am 02.12.: Trade 1 am TP raus, gelesen +7.398 $ bei TP 7.549 $ → galt als „nicht am TP“,
+    # Tag zu, kein Trade 2. Jetzt: Trade 1 im Plus, nicht geblowt, Ziel nicht erreicht → Trade 2 am selben Tag mit dem Rest bis zum Ziel (Fenster t2_bis bleibt).
+    # Trade 1 im Minus → Tag zu wie bisher (kein zweiter Pump nach einem Verlust am selben Tag; das Zielniveau bleibt für morgen).
+    if e1 <= 0:
+        return None, f"Trade 1 endete im Minus ({e1:+.0f} $) — Tag zu, morgen neu"
     be = _wd_num((jg or {}).get("t2_sl_be_pct"))
     be = 50.0 if be is None else be
     sl = float(e1) if rnd.random() * 100 < be else None
@@ -58235,7 +58236,8 @@ def fdp_pump_tick(jetzt=None, rnd=None):
             _tt_patch(pid, {"tagesende": True, "grund": grund})   # PC-Tab hört auf nachzulesen (tpKetteLesenWeiter), Radar zeigt den Grund
             erg["ende"].append((pid, grund))
             if melden:
-                alarm_senden(3, "fdp_pump_tag_zu", "Pump-Tag zu — kein Trade 2", f"{p.get('master_name') or 'Konto'}: {grund}"[:300], uid=p.get("user_id"), plan_id=pid)
+                # 04.12.2026 Finn: „wenn irgendwas schief läuft, dass der zweite Trade nicht startet … direkt eine Nachricht übers Handy“ → 🔴 mit Push statt ⚪
+                alarm_senden(1, "fdp_pump_tag_zu", "Pump-Tag zu — kein Trade 2", f"{p.get('master_name') or 'Konto'}: {grund}"[:300], uid=p.get("user_id"), plan_id=pid)
 
     # PA3 Stufe 2: PC der ID aus → Trade 2 in diesem Takt NICHT anlegen und den Tag NICHT schließen (kein ende) — der nächste Takt versucht es wieder, sobald
     # der PC erreichbar ist; ist das Pump-Fenster bis dahin vorbei, schließt der vorhandene Zweig „Pump-Tag vorbei“ den Tag beim ersten Takt mit PC (bleibt der PC
@@ -58434,6 +58436,84 @@ def fdp_pump_offen_tick(jetzt=None):
     return faellig
 
 
+FDP_PUMP_T1_KNAPP_MIN = 60               # 04.12.2026: Trade 1 noch offen ab t2_bis − 60 min Dubai → 🔴 (Trade 2 wird knapp, EOD-Drawdown)
+FDP_PUMP_T2_SPAET_MIN = 10               # 04.12.2026: Trade 2 angelegt, aber 10 min nach seinem Start noch nicht gestartet → 🔴
+
+
+def fdp_pump_zwei_faellig(plan, jetzt, t2_bis=None):
+    """REIN RECHNEND (testbar, Finn 04.12.2026: „wenn der erste Trade länger läuft, als er eigentlich laufen sollte, oder wenn irgendwas schief läuft, dass der zweite
+    Trade nicht startet, oder Zeitversatz … beim Tradeify-Pump in zwei Trades, dass ich direkt eine Nachricht übers Handy kriege“). Nur 2-Trade-Weg.
+    → 't1_lang' (Trade 1 offen ab t2_bis − FDP_PUMP_T1_KNAPP_MIN Dubai) | 't2_spaet' (Trade 2 geplant, Start + FDP_PUMP_T2_SPAET_MIN vorbei, nicht gestartet) | None"""
+    p = plan or {}
+    mb = p.get("mt5_baseline") if isinstance(p.get("mt5_baseline"), dict) else {}
+    pm = ((mb.get("funded_plan") or {}).get("pump") or {}) if isinstance(mb.get("funded_plan"), dict) else {}
+    if not isinstance(pm, dict) or pm.get("weg") != "zwei":
+        return None
+    tz = _ap_tz(FDP_PUMP_TZ)
+    if pm.get("nr") == 1 and p.get("status") == "open":
+        st = _ap_ts(p.get("started_at"))
+        if st is None:
+            return None
+        try:
+            hh, mm = (int(x) for x in str(t2_bis or "18:30").split(":"))
+        except (TypeError, ValueError):
+            hh, mm = 18, 30
+        s = st.astimezone(tz)
+        grenze = s.replace(hour=hh, minute=mm, second=0, microsecond=0) - timedelta(minutes=FDP_PUMP_T1_KNAPP_MIN)
+        if s.hour < FDP_PUMP_TAG_AB_H:
+            grenze -= timedelta(days=1)
+        return "t1_lang" if jetzt.astimezone(tz) >= grenze else None
+    if pm.get("nr") == 2 and p.get("status") == "planned" and not p.get("started_at"):
+        su = _ap_ts(p.get("start_um"))
+        if su is not None and jetzt >= su + timedelta(minutes=FDP_PUMP_T2_SPAET_MIN):
+            return "t2_spaet"
+    return None
+
+
+def fdp_pump_zwei_tick(jetzt=None):
+    """04.12.2026: 🔴 mit Push an die Master-IDs, einmal je Plan × Art (entprellt über alarm_log), für den 2-Trade-Pump: Trade 1 läuft zu lange · Trade 2 startet
+    nicht. Nur Meldung, schließt nie. → [(plan_id, art)]"""
+    jetzt = jetzt or datetime.now(timezone.utc)
+    rows = sb_select("trade_plans", {"select": "id,user_id,master_account_id,master_firm,master_name,status,start_um,started_at,mt5_baseline",
+                                     "status": "in.(open,planned)", "route": "in.(tvv2,tsv2)", "mt5_baseline->funded_plan->pump->>weg": "eq.zwei"}) or []
+    out = []
+    if not rows:
+        return out
+    reg = _fdp_regeln_laden() or {}
+    firmen = [f for f in (reg.get("firmen") or []) if isinstance(f, dict)]
+    ids = sorted({str(p.get("master_account_id")) for p in rows if p.get("master_account_id")})
+    konten = {str(a["id"]): a for a in (sb_select("accounts", {"select": "id,name,firm,starting_balance", "id": "in.(" + ",".join(ids) + ")"}) or [])} if ids else {}
+    try:
+        namen = _ap_namen()[0]
+    except Exception:
+        namen = {}
+    for p in rows:
+        try:
+            a = konten.get(str(p.get("master_account_id"))) or {}
+            regel = ap_regel_finden(firmen, p.get("master_firm")) or {}
+            jg = fdp_je_groesse(regel, _wd_konto_groesse(a)) if a else None
+            art = fdp_pump_zwei_faellig(p, jetzt, (jg or {}).get("t2_bis"))
+            if not art:
+                continue
+            key = f"fdp_pump_{art}|{p['id']}"
+            if not _tm_melde_frei(key):
+                continue
+            wer = namen.get(str(p.get("user_id"))) or str(p.get("user_id") or "")[:8]
+            konto = p.get("master_name") or a.get("name") or "Konto"
+            if art == "t1_lang":
+                titel = "Pump: Trade 1 läuft zu lange"
+                text = f"{wer} · {konto} · Trade 1 noch offen — Trade 2 muss bis {(jg or {}).get('t2_bis') or '18:30'} Dubai starten → bitte ansehen"
+            else:
+                su = _ap_ts(p.get("start_um"))
+                titel = "Pump: Trade 2 startet nicht"
+                text = f"{wer} · {konto} · Trade 2 sollte {su.astimezone(_ap_tz(FDP_PUMP_TZ)).strftime('%H:%M') if su else '?'} Dubai starten, läuft noch nicht → bitte ansehen"
+            alarm_senden(1, f"fdp_pump_{art}", titel, text[:300], uid=p.get("user_id"), plan_id=str(p["id"]), schluessel=key)
+            out.append((str(p["id"]), art))
+        except Exception as e:
+            print(f"[funded-pump] ⚠️ Alarm 2-Trade {str(p.get('id'))[:8]}: {type(e).__name__}: {e}", flush=True)
+    return out
+
+
 def fdp_tick(jetzt=None):
     """Takt aus ap_loop: alle FDP_TAKT_S, nur wenn funded_plan_regeln.aktiv. Legt Pläne an (scharf); außerhalb des Fensters plant fdp_planen
     nichts (kein Slot), Ziel-Konten wechseln trotzdem auf Winning Days."""
@@ -58444,6 +58524,10 @@ def fdp_tick(jetzt=None):
         fdp_pump_offen_tick(jetzt)
     except Exception as e:
         print(f"[funded-pump] ⚠️ Alarm-Takt: {type(e).__name__}: {e}", flush=True)
+    try:   # 04.12.2026: 2-Trade-Pump — Trade 1 zu lange / Trade 2 startet nicht → 🔴 aufs Handy
+        fdp_pump_zwei_tick(jetzt)
+    except Exception as e:
+        print(f"[funded-pump] ⚠️ Alarm 2-Trade-Takt: {type(e).__name__}: {e}", flush=True)
     reg = _fdp_regeln_laden()
     if not reg or not reg.get("aktiv"):
         return None

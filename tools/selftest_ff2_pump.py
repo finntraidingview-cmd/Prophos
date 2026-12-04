@@ -146,13 +146,13 @@ check(w is not None and w["tp"] == 15000, f"Fall C: Ziel 19.000, T1 +4.000 → T
 w, g = ruf("fdp_pump_trade2", A, {"tp": 6000}, START, LIQ, LIQ, z16, R())
 check(w is None and g, f"Fall D: Trade 1 an der Liq → kein Trade 2 ({g})")
 w, g = ruf("fdp_pump_trade2", A, {"tp": 6000}, START, 152000, LIQ, z16, R())
-check(w is None and "Tag zu" in str(g), f"T1 endet weder am TP noch an der Liq (+2.000) → Tag zu ({g})")
+check(w is not None and w["tp"] == z16 - 152000, f"04.12.2026: T1 endet im Plus, aber weit vor dem TP (+2.000) → trotzdem Trade 2 mit dem Rest ({w or g})")
 w, g = ruf("fdp_pump_trade2", A, {"tp": 6000}, START, 147000, LIQ, z16, R())
 check(w is None and "Tag zu" in str(g), f"T1 endet im Minus, nicht an der Liq → Tag zu ({g})")
 w, g = ruf("fdp_pump_trade2", A, {"tp": 6000}, START, 155950, LIQ, z16, R())
 check(w is not None and w["tp"] == 10050, f"T1 knapp am TP (−50 $ Schlupf) zählt als TP → T2 TP 10.050 ({w or g})")
 w, g = ruf("fdp_pump_trade2", A, None, START, 156000, LIQ, z16, R())
-check(w is None and g, f"Trade 1 ohne bekannten TP → kein Trade 2 ({g})")
+check(w is not None, f"04.12.2026: Trade 1 ohne bekannten TP, im Plus → Trade 2 ({w or g})")
 w, g = ruf("fdp_pump_trade2", A, {"tp": 16000}, START, z16, LIQ, z16, R())
 check(w is None and g, f"Ziel schon mit Trade 1 erreicht → kein Trade 2 ({g})")
 
@@ -306,9 +306,9 @@ if not os.environ.get("SELFTEST_APP"):
     check(abs((z.get("slave_risk") or 0) - 850 / 4500 * 10500) < 0.05 and z.get("orbit_v3") is True and z.get("route") == "tvv2", f"Takt: Fusion auf 10.500 $ Risiko (Satz × Liq-Abstand) ({z.get('slave_risk')})")
     check(any(k == "funded_plan" and (pa.get("pump") or {}).get("t2", {}).get("status") == "angelegt" for _p, k, pa in log["patch"]) and not log["alarm"],
           "Takt: Entscheidung an Trade 1 (pump.t2 angelegt), keine Meldung")
-    e, log = lauf([t1("t1-b", "2026-11-12T07:50:00Z", 152000)])
+    e, log = lauf([t1("t1-b", "2026-11-12T07:50:00Z", 147000)])
     check(not log["insert"] and any(k == "kette" and pa.get("tagesende") for _p, k, pa in log["patch"]) and len(log["alarm"]) == 1,
-          "Takt: Trade 1 nicht am TP → kein Trade 2, Tagesende an Trade 1, eine ⚪-Meldung")
+          "Takt: Trade 1 im Minus → kein Trade 2, Tagesende an Trade 1, eine Meldung (04.12.2026: nicht mehr „nicht am TP“)")
     e, log = lauf([t1("t1-c", "2026-11-12T07:50:00Z", None)])
     check(not log["insert"] and not log["patch"] and not log["alarm"], "Takt: Lesung fehlt noch (lesen_bis in der Zukunft) → warten, nichts schreiben")
     e, log = lauf([t1("t1-d", "2026-11-12T07:50:00Z", None, lesen_bis="2026-11-12T07:55:00Z")])
