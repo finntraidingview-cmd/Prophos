@@ -101,6 +101,22 @@
   .zm .flash.p{color:var(--good-ink);box-shadow:0 0 0 1px var(--good)} .zm .flash.m{color:var(--danger-ink);box-shadow:0 0 0 1px var(--danger)}
   @keyframes flash{0%{opacity:0;transform:translateY(4px)}12%{opacity:1;transform:none}80%{opacity:1}100%{opacity:0}}
   .zm .start-in{width:96px;height:26px;border:1px solid var(--line);border-radius:7px;padding:0 6px;background:var(--surface-tint);font-weight:600;font-size:12.5px;text-align:right}
+  /* + Zahlungsmittel / ✎ auf der Kachel (Finn 04.12.2026: „Wie kann ich hier ein Zahlungsmittel hinzufügen?“) */
+  .zm-neu{display:flex;align-items:center;justify-content:center;gap:6px;min-width:44px;height:40px;padding:0 12px;border:1px dashed var(--line);border-radius:12px;background:transparent;color:var(--sub);cursor:pointer;font-size:12px;font-weight:500;transition:border-color .15s,color .15s,background .15s}
+  .zm-neu:hover{border-color:var(--violet);color:var(--violet);background:var(--violet-tint)}
+  .zm .edit{position:absolute;right:3px;bottom:3px;width:18px;height:18px;border:0;border-radius:5px;background:var(--surface-tint);color:var(--sub);font-size:10px;cursor:pointer;opacity:0;transition:opacity .15s;display:grid;place-items:center;padding:0}
+  .zm:hover .edit{opacity:1}
+  .zm .edit:hover{color:var(--violet)}
+  body.ziehen .zm .edit,body.start-modus .zm .edit,body.start-modus .zm-neu{display:none}
+  .arten{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+  .arten button{height:54px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11.5px;font-weight:500}
+  .arten button .ic{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:10.5px;font-weight:700;background:var(--surface-tint);color:var(--sub)}
+  .arten button.on{border-color:var(--violet);background:var(--violet-tint);color:var(--violet)}
+  .arten button.on .ic{background:var(--violet);color:#fff}
+  .haken{display:flex;align-items:center;gap:8px;font-size:12.5px;margin:2px 0 8px;cursor:pointer}
+  .haken input{width:16px;height:16px;accent-color:var(--violet)}
+  .btn.rot{color:var(--danger-ink);border-color:transparent}
+  .btn.rot:hover{background:var(--danger-bg)}
   .tot{text-align:right}
   .tot .v{font-weight:700;font-size:14px}
   .tot .l{font-size:11px;color:var(--sub)}
@@ -203,7 +219,7 @@
   </div>
 
   <div class="panel">
-    <div class="ph"><span class="t">Kunden</span><span class="s" id="ph-s"></span><span class="sp"></span><span class="klein">Klick = Buchungen dieses Zahlungsmittels</span></div>
+    <div class="ph"><span class="t">Kunden</span><span class="s" id="ph-s"></span><span class="sp"></span><span class="klein">Klick = Buchungen · ✎ oder Rechtsklick = bearbeiten</span><button class="btn" id="b-kunde">+ Kunde</button></div>
     <div class="startleiste">Startstände eintragen — Stand am Ende von <input type="date" id="stichtag"> · danach zählen nur Buchungen ab dem Folgetag. <span class="sp" style="flex:1"></span><button class="btn pri" id="b-start-fertig">Fertig</button></div>
     <div id="tabelle"></div>
   </div>
@@ -250,6 +266,32 @@
     <div class="f"><label>Notiz</label><input id="bf-notiz"></div>
     <div class="fehler" id="bf-err"></div>
     <div class="knoepfe"><button class="btn ghost" id="bf-ab">Abbrechen</button><button class="btn pri" id="bf-ok">Buchen</button></div>
+  </div>
+</div>
+
+<!-- Modal Zahlungsmittel anlegen / bearbeiten (eigene Verdrahtung) -->
+<div class="modal-bg" id="m-zm" hidden>
+  <div class="modal" role="dialog" aria-labelledby="m-zm-t">
+    <h3 id="m-zm-t">Zahlungsmittel</h3>
+    <div class="klein" id="zf-kunde" style="margin:-8px 0 10px"></div>
+    <div class="arten" id="zf-arten"></div>
+    <div class="f"><label>Name</label><input id="zf-name" placeholder="z. B. Revolut"></div>
+    <div class="f"><label>Währung</label><div class="seg" id="zf-w" style="margin:0"><button data-w="EUR">EUR</button><button data-w="USD">USD</button><button data-w="USDT">USDT</button><button data-w="USDC">USDC</button></div></div>
+    <div class="f"><label id="zf-start-l">Startstand</label><input id="zf-start" class="num gross" inputmode="decimal" placeholder="0"></div>
+    <label class="haken"><input type="checkbox" id="zf-std"> ★ Standard für Käufe dieses Kunden</label>
+    <div class="fehler" id="zf-err"></div>
+    <div class="knoepfe"><button class="btn rot" id="zf-weg" style="margin-right:auto">Entfernen</button><button class="btn ghost" id="zf-ab">Abbrechen</button><button class="btn pri" id="zf-ok">Speichern</button></div>
+  </div>
+</div>
+
+<!-- Modal Kunde anlegen (eigene Verdrahtung) -->
+<div class="modal-bg" id="m-kunde" hidden>
+  <div class="modal" role="dialog" aria-labelledby="m-kunde-t" style="width:340px">
+    <h3 id="m-kunde-t">Neuer Kunde</h3>
+    <div class="f"><label>Name</label><input id="kn-name" placeholder="Vor- und Nachname"></div>
+    <div class="klein">Danach am Ende seiner Zeile mit „+“ die Zahlungsmittel anlegen.</div>
+    <div class="fehler" id="kn-err"></div>
+    <div class="knoepfe"><button class="btn ghost" id="kn-ab">Abbrechen</button><button class="btn pri" id="kn-ok">Anlegen</button></div>
   </div>
 </div>
 
@@ -365,8 +407,9 @@ function tabelle(){
           ${z.std ? '<span class="star">★</span>' : ''}<div class="ic">${z.ic}</div>
           <div><div class="zn">${z.name}</div>${startModus
             ? `<input class="start-in num" data-zm="${z.id}" value="${startWerte[z.id] ?? String(z.start).replace('.', ',')}" inputmode="decimal"> <span class="klein">${z.w}</span>`
-            : `<div class="zs num${st < 0 ? ' neg' : ''}">${geld(st, z.w)}</div>`}</div></div>`
-      }).join('')}</div>
+            : `<div class="zs num${st < 0 ? ' neg' : ''}">${geld(st, z.w)}</div>`}</div>
+          <button class="edit" data-edit="${z.id}" title="Bearbeiten">✎</button></div>`
+      }).join('')}<button class="zm-neu" data-neu="${k.id}" title="Zahlungsmittel hinzufügen">+${zms.length ? '' : ' Zahlungsmittel'}</button></div>
       <div class="tot"><div class="v num">${geld(Math.round(sum), 'EUR')}</div><div class="l">gesamt in €</div></div>
     </div>`
   }).join('')
@@ -441,6 +484,7 @@ function toast(text, rueck){
 // ── Ziehen (Pointer-Events: Maus + Touch, ein Weg) ─────────────────────────────────────────────────────────────────────────
 let zug = null
 $('tabelle').addEventListener('pointerdown', e => {
+  if(e.target.closest('.edit, .zm-neu')) return            // ✎ / + sind Knöpfe, kein Ziehen
   const el = e.target.closest('.zm'); if(!el || startModus || e.button > 0) return
   zug = { von: el.dataset.zm, el, x: e.clientX, y: e.clientY, aktiv: false, ziel: null }
   el.setPointerCapture(e.pointerId)
@@ -598,6 +642,99 @@ $('journal').addEventListener('click', e => {
   toast('Buchung gelöscht', () => { D.buch.splice(i, 0, b); alles() })
 })
 $('betrag').addEventListener('keydown', e => { if(e.key === 'Enter') e.target.blur() })
+// ── Zahlungsmittel anlegen / bearbeiten / entfernen ──────────────────────────────────────────────────────────────────────
+// Art = Vorlage für Name, Kürzel und Währung; der Name bleibt frei (z. B. „Revolut USD“, „Karte Cast“). In Prophos: Tabelle zahlungsmittel
+// (FI2) + Startstand in zahlungsmittel_stand (FI9). Entfernen nur ohne Buchungen — sonst fehlten im Journal die Seiten (SQL: on delete restrict).
+const ZM_ARTEN = [
+  { a: 'Revolut', ic: 'R', w: 'EUR' }, { a: 'Rise', ic: 'Ri', w: 'USD' }, { a: 'MetaMask', ic: 'M', w: 'USDT' }, { a: 'Ether.fi', ic: 'E', w: 'USDC' },
+  { a: 'Karte', ic: 'K', w: 'EUR' }, { a: 'Binance', ic: 'B', w: 'USDT' }, { a: 'Bank', ic: 'Ba', w: 'EUR' }, { a: 'Sonstiges', ic: '·', w: 'EUR' },
+]
+let zf = null   // { kunde, id? } — offenes Formular
+const zfArt = a => { zf.art = a; document.querySelectorAll('#zf-arten button').forEach(b => b.classList.toggle('on', b.dataset.a === a)) }
+const zfW = w => { zf.w = w; document.querySelectorAll('#zf-w button').forEach(b => b.classList.toggle('on', b.dataset.w === w)); $('zf-start-l').textContent = `Startstand (${w})` }
+$('zf-arten').innerHTML = ZM_ARTEN.map(x => `<button type="button" data-a="${x.a}"><span class="ic">${x.ic}</span>${x.a}</button>`).join('')
+$('zf-arten').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b) return
+  const alt = ZM_ARTEN.find(x => x.a === zf.art), neu = ZM_ARTEN.find(x => x.a === b.dataset.a)
+  // Name folgt der Art, solange er nicht von Hand geändert wurde
+  if(!$('zf-name').value.trim() || $('zf-name').value.trim() === alt?.a) $('zf-name').value = neu.a === 'Sonstiges' ? '' : neu.a
+  zfArt(neu.a); if(!zf.id) zfW(neu.w)
+  if(neu.a === 'Sonstiges') $('zf-name').focus()
+})
+$('zf-w').addEventListener('click', e => { const b = e.target.closest('button'); if(b) zfW(b.dataset.w) })
+function zmFormular(kundeId, zid){
+  const z = zid && zmVon(zid), k = kundeVon(z ? z.k : kundeId)
+  zf = { kunde: k.id, id: zid || null }
+  $('m-zm-t').textContent = z ? 'Zahlungsmittel bearbeiten' : 'Zahlungsmittel hinzufügen'
+  $('zf-kunde').textContent = k.firma ? 'Firma · ' + k.name : k.name
+  const art = z ? (z.art || (ZM_ARTEN.find(x => x.a === z.name || x.ic === z.ic)?.a) || 'Sonstiges') : 'Revolut'
+  zfArt(art); zfW(z ? z.w : ZM_ARTEN.find(x => x.a === art).w)
+  $('zf-name').value = z ? z.name : art
+  $('zf-start').value = z ? String(z.start).replace('.', ',') : ''
+  const ohneStd = !D.zm.some(x => x.k === k.id && x.std && x.id !== zid)
+  $('zf-std').checked = z ? !!z.std : ohneStd   // erstes Zahlungsmittel eines Kunden ist automatisch ★
+  const n = z ? D.buch.filter(b => b.von === zid || b.an === zid).length : 0
+  $('zf-weg').hidden = !z
+  $('zf-weg').title = n ? `${n} Buchungen — erst die Buchungen löschen` : ''
+  $('zf-err').textContent = ''
+  $('m-zm').hidden = false; setTimeout(() => (z ? $('zf-start') : $('zf-name')).focus(), 0)
+}
+$('tabelle').addEventListener('click', e => {
+  const ed = e.target.closest('[data-edit]'); if(ed){ e.stopPropagation(); return zmFormular(null, ed.dataset.edit) }
+  const nu = e.target.closest('[data-neu]'); if(nu) return zmFormular(nu.dataset.neu)
+})
+$('tabelle').addEventListener('contextmenu', e => {
+  const el = e.target.closest('.zm'); if(!el || startModus) return
+  e.preventDefault(); zmFormular(null, el.dataset.zm)
+})
+const zfZu = () => { $('m-zm').hidden = true; zf = null }
+$('zf-ab').onclick = zfZu
+$('m-zm').addEventListener('pointerdown', e => { if(e.target.id === 'm-zm') zfZu() })
+$('m-zm').addEventListener('keydown', e => { if(e.key === 'Escape') zfZu(); if(e.key === 'Enter' && e.target.tagName === 'INPUT') $('zf-ok').click() })
+$('zf-ok').onclick = () => {
+  const name = $('zf-name').value.trim(), start = $('zf-start').value.trim() ? zahl($('zf-start').value) : 0
+  if(!name) return fehler('zf-err', 'Name fehlt')
+  if(start == null || Number.isNaN(start)) return fehler('zf-err', 'Startstand nicht lesbar — z. B. 1.234,50 oder 1234')
+  if(D.zm.some(x => x.k === zf.kunde && x.id !== zf.id && x.name.toLowerCase() === name.toLowerCase() && x.w === zf.w)) return fehler('zf-err', `„${name}“ (${zf.w}) gibt es bei diesem Kunden schon`)
+  const art = ZM_ARTEN.find(x => x.a === zf.art)
+  const ic = art.a === 'Sonstiges' ? name.slice(0, 2).replace(/^(.)(.)$/, (m, a, b) => a.toUpperCase() + b.toLowerCase()) : art.ic
+  let z = zf.id && zmVon(zf.id)
+  if(!z){ z = { id: 'z-' + Math.random().toString(36).slice(2, 8), k: zf.kunde }; D.zm.push(z) }
+  Object.assign(z, { name, w: zf.w, start, ic, art: art.a })
+  const std = $('zf-std').checked || !D.zm.some(x => x.k === zf.kunde && x.std && x.id !== z.id)   // ohne ★ bliebe der Kunde ohne Standard
+  if(std) D.zm.forEach(x => { if(x.k === zf.kunde) x.std = x.id === z.id })
+  else z.std = false
+  const neu = !zf.id; zfZu(); alles()
+  toast(neu ? `${name} angelegt` : `${name} gespeichert`)
+}
+$('zf-weg').onclick = () => {
+  const z = zmVon(zf.id), n = D.buch.filter(b => b.von === z.id || b.an === z.id).length
+  if(n) return fehler('zf-err', `${z.name} hat ${n} ${n === 1 ? 'Buchung' : 'Buchungen'} — erst löschen, dann entfernen`)
+  const i = D.zm.indexOf(z), k = z.k
+  D.zm.splice(i, 1)
+  if(z.std){ const nx = D.zm.find(x => x.k === k); if(nx) nx.std = true }
+  if(auswahl === z.id) auswahl = null
+  zfZu(); alles()
+  toast(`${z.name} entfernt`, () => { D.zm.forEach(x => { if(x.k === k && z.std) x.std = false }); D.zm.splice(i, 0, z); alles() })
+}
+
+// ── Kunde anlegen (Pascal liefert am Wochenende die echte Liste) ─────────────────────────────────────────────────────────
+const FARBEN = ['#16A3B8', '#E07A2E', '#2E9E5B', '#C2417A', '#3B82F6', '#A16207', '#7C3AED', '#0F766E']
+$('b-kunde').onclick = () => { $('kn-name').value = ''; $('kn-err').textContent = ''; $('m-kunde').hidden = false; setTimeout(() => $('kn-name').focus(), 0) }
+const knZu = () => $('m-kunde').hidden = true
+$('kn-ab').onclick = knZu
+$('m-kunde').addEventListener('pointerdown', e => { if(e.target.id === 'm-kunde') knZu() })
+$('m-kunde').addEventListener('keydown', e => { if(e.key === 'Escape') knZu(); if(e.key === 'Enter') $('kn-ok').click() })
+$('kn-ok').onclick = () => {
+  const name = $('kn-name').value.trim()
+  if(!name) return fehler('kn-err', 'Name fehlt')
+  if(D.kunden.some(k => k.name.toLowerCase() === name.toLowerCase())) return fehler('kn-err', `„${name}“ gibt es schon`)
+  const id = 'k-' + Math.random().toString(36).slice(2, 8)
+  D.kunden.push({ id, name, farbe: FARBEN[(D.kunden.length - 1) % FARBEN.length] })
+  knZu(); alles()
+  zmFormular(id)   // direkt weiter: erstes Zahlungsmittel
+}
+
 $('b-reset').onclick = () => { D = testdaten(); auswahl = null; artFilter = 'alle'; alles(); toast('Testdaten zurückgesetzt') }
 
 alles()
