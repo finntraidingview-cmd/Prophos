@@ -5433,10 +5433,10 @@
   #adm-f-cal-panel .t td{padding-top:7px;padding-bottom:7px;vertical-align:middle}
   #adm-f-cal-panel .t td.adm-num{font-variant-numeric:tabular-nums}
   /* KS2 (20.11.2026): Notiz-Feld je Kasse-Zeile — immer sichtbar, ruhig bis Hover/Fokus; „Heute getradet“ klein */
-  #adm-f-cal-panel .adm-kn-feld{width:100%;min-width:140px;max-width:240px;box-sizing:border-box;font:inherit;font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--ink);outline:none}
-  #adm-f-cal-panel .adm-kn-feld::placeholder{color:var(--sub)}
-  #adm-f-cal-panel .adm-kn-feld:hover{border-color:var(--sub)}
-  #adm-f-cal-panel .adm-kn-feld:focus{border-color:var(--violet);background:var(--surface)}
+  #adm-f-cal-panel .adm-kn-feld, #adm-f-pend-panel .adm-kn-feld{width:100%;min-width:140px;max-width:240px;box-sizing:border-box;font:inherit;font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--ink);outline:none}
+  #adm-f-cal-panel .adm-kn-feld::placeholder, #adm-f-pend-panel .adm-kn-feld::placeholder{color:var(--sub)}
+  #adm-f-cal-panel .adm-kn-feld:hover, #adm-f-pend-panel .adm-kn-feld:hover{border-color:var(--sub)}
+  #adm-f-cal-panel .adm-kn-feld:focus, #adm-f-pend-panel .adm-kn-feld:focus{border-color:var(--violet);background:var(--surface)}
   #adm-f-cal-panel .c-heute{font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
   :is(#adm-pane-planer,#tpl-view) .ap-konto{background:none;border:0;padding:0;font:inherit;color:var(--ink);cursor:pointer;text-align:left;white-space:nowrap}
   :is(#adm-pane-planer,#tpl-view) .ap-konto:hover{color:var(--violet);text-decoration:underline;text-underline-offset:3px}
@@ -15589,6 +15589,7 @@
                     <th>Angefragt</th>
                     <th>Account</th>
                     <th>Status</th><!-- PU4 (Finn 18.11.2026): „Liegt bei“ → „Status“, Notiz steht klein darunter (eigene Spalte entfällt) -->
+                    <th>Notiz</th><!-- PU5 (Finn 04.12.2026): eigene Spalte mit immer sichtbarem Feld wie in der Kasse (KS2) — dieselbe Konto-Notiz -->
                     <th class="adm-num">Betrag</th>
                     <th></th>
                   </tr></thead>
@@ -21993,6 +21994,7 @@
     }
     function admKasseNotizSetzen(id, wert){
       for(const x of ((admData && admData.payout_ready) || [])) if(String(x.account_id) === id) x.payout_notiz = wert
+      for(const x of ((admData && admData.pending_payouts) || [])) if(String(x.account_id) === id) x.payout_notiz = wert   // PU5: dieselbe Notiz in „Payouts unterwegs“
     }
     async function admKasseNotizSpeichern(r, wert){
       const id = String((r && r.account_id) || '')
@@ -22025,7 +22027,7 @@
     // KS2: Notiz-Felder eines Kontos in der Kasse auf den Stand setzen — nie ein Feld, in dem gerade getippt wird (Fokus bzw. Merker auf diesem Konto)
     function admKasseNotizFelder(id, wert){
       if(_admKasseNotizEdit && _admKasseNotizEdit.id === id) return
-      for(const i of document.querySelectorAll('#adm-f-cal-rows .adm-kn-feld')){
+      for(const i of document.querySelectorAll('#adm-f-cal-rows .adm-kn-feld, #adm-f-pend-rows .adm-kn-feld')){   // PU5: auch „Payouts unterwegs“
         if(i.dataset.kid !== id || document.activeElement === i) continue
         i.value = wert; i.title = wert || 'Payout-Notiz zu diesem Konto — Enter oder Feld verlassen speichert, leeren = löschen'
       }
@@ -22803,7 +22805,7 @@
             const kopf = document.createElement('tr')
             kopf.className = 'pp-block'
             kopf.dataset.art = b.k
-            kopf.innerHTML = '<td colspan="4" style="padding-top:12px;background:var(--bg2)"><span style="font-weight:700;font-size:13px"></span> <span style="color:var(--sub);font-size:11.5px;margin-left:6px"></span></td>'
+            kopf.innerHTML = '<td colspan="5" style="padding-top:12px;background:var(--bg2)"><span style="font-weight:700;font-size:13px"></span> <span style="color:var(--sub);font-size:11.5px;margin-left:6px"></span></td>'
               + '<td class="adm-num tnum pp-block-sum" style="background:var(--bg2);font-weight:700;padding-top:12px;color:var(--warn-ink, #b45309)"></td>'
               + '<td style="background:var(--bg2);text-align:right;padding-top:12px"><span class="pp-block-m tnum" style="font-weight:700;color:var(--warn-ink, #b45309)"></span></td>'
             kopf.children[0].children[0].textContent = b.titel
@@ -22824,7 +22826,8 @@
               `<td style="color:var(--sub);font-size:12.5px">${d ? d.toLocaleDateString('de-DE', { day:'2-digit', month:'short' }) : '—'}` +
               (daysStr ? ` <span style="color:${days >= 14 ? 'var(--danger)' : 'var(--sub)'};font-size:11px">· ${daysStr}</span>` : '') + '</td>' +
               '<td><span class="pp-acc" style="font-size:12.5px"></span></td>' +
-              '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-note-box"></div></td>' +   // PU4: Status-Chip + Datum, darunter klein „+ Notiz“
+              '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-note-box"></div></td>' +   // PU4: Status-Chip + Datum (PU5: „+ Notiz“ darunter nur noch, wenn eine Anfrage-Notiz existiert)
+              '<td class="pp-kn-td"></td>' +   // PU5: Konto-Notiz (accounts.payout_notiz), dasselbe Feld wie in der Kasse
               `<td class="adm-num" style="font-weight:600;color:var(--warn-ink, #b45309)">${admEur.format(Number(t.amount) || 0)}</td>` +
               `<td style="text-align:right;white-space:nowrap">${admPayoutSchrittHtml(t)}</td>`
             // PA1 (Finn 12.11.2026): erst [Approved] (Konto fährt wieder, keine Buchung), dann „Approved am …“ + [✓ erhalten] (bucht wie bisher, Modal);
@@ -22836,7 +22839,13 @@
             // PU4: automatischer Text (notes, „Aus Admin angefragt · vorher: …“) nicht mehr sichtbar — nur im Tooltip des Status, unter dem Mail-Text
             const beiEl = tr.querySelector('.pp-bei')
             if(beiEl) beiEl.title = [String(t.liegt_bei || '').trim(), String(t.notes || '').trim()].filter(Boolean).join('\n')
-            admPendNotizZelle(tr.querySelector('.pp-note-box'), t)   // PU3/PU4: Hand-Notiz klein unter dem Chip
+            /* PU5 (Finn 04.12.2026, Screenshot „Payouts unterwegs“: „füg hier auch Notizen hinzu“): wie KS2 in der Kasse — der blasse Link „+ Notiz“ unter dem
+             * Status wurde nie benutzt (04.12. per SQL: keine einzige admin_notiz an offenen Anfragen), dafür stand an Apex …0004 die Kasse-Notiz „Warten auf
+             * support“, die hier unsichtbar war. Jetzt eigene Spalte „Notiz“ mit immer sichtbarem Feld = DIESELBE Konto-Notiz wie in der Kasse
+             * (accounts.payout_notiz, PATCH /admin/kasse-notiz, admKasseNotizZelle) — eine Notiz je Konto, wandert mit von „anfragbar“ zu „unterwegs“.
+             * Die alte Anfrage-Notiz (PU3, pending_payouts.admin_notiz) bleibt nur sichtbar/bearbeitbar, wo es schon eine gibt — kein zweites „+ Notiz“. */
+            if(String(t.admin_notiz || '') || (_admPendNotizEdit && _admPendNotizEdit.id === String(t.id))) admPendNotizZelle(tr.querySelector('.pp-note-box'), t)
+            if(t.account_id) admKasseNotizZelle(tr.querySelector('.pp-kn-td'), t)
             tb.appendChild(tr)
           }
         }
@@ -66163,7 +66172,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2436'
+  const OS_TAB_BUILD = '2026-09-22.2437'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

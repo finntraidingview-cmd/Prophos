@@ -9580,6 +9580,10 @@ def admin_build_overview(kapitel_id=None):
 
     payout_ready = []
     kasse_notiz = _kasse_notizen_lesen()   # KN1 (19.11.2026): Hand-Notiz je Konto in der Kasse (accounts.payout_notiz)
+    # PU5 (Finn 04.12.2026, „Payouts unterwegs“: „füg hier auch Notizen hinzu“): dieselbe Konto-Notiz auch an jeder offenen Anfrage — sonst
+    # verschwindet sie aus dem Blick, sobald das Konto von der Kasse zu „unterwegs“ wandert (Befund: Apex …0004 „Warten auf support“ nur in der Kasse)
+    for _pr in pending_rows:
+        _pr["payout_notiz"] = kasse_notiz.get(_pr.get("account_id") or "", "")
     # WINNING DAYS AUTOMATISCH (03.11.2026): Stand aus den Trades (wd_auto_staende), sonst goal_done_offset wie bisher
     try:
         wd_auto = wd_auto_staende([a["id"] for a in accounts if (a.get("account_type") or "") == "winning_days" or str(a.get("waiting_payout_since") or "").strip()])
