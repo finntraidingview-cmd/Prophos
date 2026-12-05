@@ -34,7 +34,8 @@ A = {}            # Namensraum von app.py — gefüllt in registrieren()
 B = None          # bank_app (Gruppen-, Mitglieder-, Namens-Helfer)
 
 WAEHRUNGEN = ("EUR", "USD", "EUR+USD", "USDT", "USDC", "AED", "GBP")   # FI12: 'EUR+USD' = beides (SQL fi12_waehrung_beides)   # wie der check in sql/2026-11-30_fi2_zahlungsmittel.sql
-FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at"
+FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at,anbieter"   # anbieter: SQL 2026-12-05_zahlungsmittel_erfassung (eingespielt)
+ANBIETER = ("revolut", "karte", "metamask", "etherfi", "rise", "binance", "payoneer", "bank", "sonstiges")   # wie der check im SQL
 ARTEN = ("wallet", "konto")
 KONTO_WAEHRUNGEN = ("EUR", "USD", "EUR+USD")   # FI12: „beides“ — das Bankkonto dahinter führt EUR (bank_konten kennt nur EUR/USD)
 BEIDES = "EUR+USD"
@@ -69,7 +70,7 @@ def felder(body, neu):
             return None, "Name höchstens 80 Zeichen"
         f["name"] = n
     if "waehrung" in body or neu:
-        w = str(body.get("waehrung") or "EUR").strip().upper()
+        w = str(body.get("waehrung") or ("USD" if neu else "EUR")).strip().upper()   # 05.12.2026: Basiswährung Dollar
         if w not in WAEHRUNGEN:
             return None, "Währung: " + ", ".join(WAEHRUNGEN)
         f["waehrung"] = w
@@ -77,6 +78,11 @@ def felder(body, neu):
         f["kennung"] = _txt(body.get("kennung"), 120)
     if "notiz" in body:
         f["notiz"] = _txt(body.get("notiz"), 300)
+    if "anbieter" in body:   # ZM-Erfassung 05.12.2026: Art (Revolut, Karte …) für die Übersicht je Kunde; leer = keine Angabe
+        a = str(body.get("anbieter") or "").strip().lower() or None
+        if a is not None and a not in ANBIETER:
+            return None, "Art: " + ", ".join(ANBIETER)
+        f["anbieter"] = a
     if "konto_gruppe" in body:   # FI10: gleicher Name bei derselben ID = ein Konto (EUR + USD …); leer = eigenes
         g = re.sub(r"\s+", " ", str(body.get("konto_gruppe") or "")).strip()
         if len(g) > 40:
