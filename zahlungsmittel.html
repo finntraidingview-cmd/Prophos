@@ -14,6 +14,10 @@
   (GET /admin/zahlungsmittel, POST/DELETE …/eintrag, POST …/stand; Spalte zahlungsmittel.anbieter aus sql/2026-12-05_zahlungsmittel_erfassung.sql).
   Was hier eingetragen wird, steht sofort auch in Prophos. Rechte wie dort: Gate ADMIN_EMAILS bzw. admin_mail_leser (Finn + Pascal, Pascal).
   Login: dieselbe Supabase-Sitzung wie /prophos (gleiche Adresse prophos.pages.dev → gleicher Speicher), sonst E-Mail + Passwort.
+  Finn 05.12.2026 (2): „MetaWallets komplett weg … kein einziger Kunde soll bis jetzt irgendein Zahlungsmittel haben … auch dieses Revolut-Konto
+  weglassen … einfach Plus, und dann kann er jeweils hinzufügen, was für ein Ding es ist.“ → Hier zählen nur Zahlungsmittel, die über diese Erfassung
+  angelegt sind (Konto mit anbieter gesetzt). Wallets und der Altbestand vom 30.11. bleiben in der DB unverändert (Prophos nutzt sie für Käufe/Payouts),
+  erscheinen hier aber nicht. Keine vorgegebenen Arten mehr: „+ Zahlungsmittel“ → Name, Währung, Kontostand.
   Liegt als eigene Datei neben prophos.html — keine js/css-Nachbardateien (siehe CLAUDE.md, Weg 2 über localhost:5000).
 -->
 <style>
@@ -78,10 +82,6 @@
   /* Detail */
   .detail{padding:16px}
   .detail h2{font-size:17px;margin:0;font-weight:700}
-  .arten{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
-  .arten button{border:1px solid var(--line);border-radius:999px;padding:4px 11px;background:none;color:var(--sub);cursor:pointer;font-size:12.5px}
-  .arten button:hover{border-color:var(--violet);color:var(--violet)}
-  .arten button.da{border-color:transparent;background:var(--good-bg);color:var(--good-ink);cursor:default}
   .zm{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--m-hair)}
   .zm:first-child{border-top:0}
   .zm .name{font-weight:600}
@@ -138,7 +138,7 @@
     <div class="kopf">
       <div>
         <h1>Zahlungsmittel erfassen</h1>
-        <div class="sub">Je Kunde jede Zahlungsmethode mit dem aktuellen Kontostand. Was ein Kunde nicht hat, einfach weglassen.</div>
+        <div class="sub">Je Kunde jedes Zahlungsmittel mit dem aktuellen Kontostand: Kunde anklicken → „+ Zahlungsmittel“.</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <select class="btn" id="a-gruppe" hidden title="Unternehmen"></select>
@@ -174,20 +174,11 @@
   const $ = id => document.getElementById(id)
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
-  // Arten wie der check in sql/2026-12-05_zahlungsmittel_erfassung.sql und ZM_ARTEN in prophos.html. MetaMask = Wallet (braucht Adresse, Stand
-  // kommt live von der Chain), alles andere = Konto mit eingetragenem Kontostand. Alte Zeilen ohne anbieter: Art aus dem Namen raten (nur Anzeige).
-  const ARTEN = [
-    { k: 'revolut', t: 'Revolut', re: /revolut/i },
-    { k: 'karte', t: 'Karte', re: /karte|kast|card|visa|master/i },
-    { k: 'metamask', t: 'MetaMask', wallet: true, re: /meta ?mask|meta[- ]?wallet/i },
-    { k: 'etherfi', t: 'Ether.fi', re: /ether\.?fi/i },
-    { k: 'rise', t: 'Rise', re: /\brise\b/i },
-    { k: 'binance', t: 'Binance', re: /binance/i },
-    { k: 'payoneer', t: 'Payoneer', re: /payoneer/i }
-  ]
-  const EXTRA = [ { k: 'bank', t: 'Bank' }, { k: 'sonstiges', t: 'Sonstiges' } ]   // nicht in der ✅-Übersicht, aber wählbar
-  const artVon = z => z.anbieter || ARTEN.find(a => a.re.test(String(z.name || '')))?.k || (z.art === 'wallet' ? 'metamask' : '')
-  const artText = k => [...ARTEN, ...EXTRA].find(a => a.k === k)?.t || ''
+  // anbieter aus dem Namen (Check in sql/2026-12-05_zahlungsmittel_erfassung.sql); passt nichts → 'sonstiges'. Gesetzter anbieter = über die
+  // Erfassung angelegt — nur diese zeigt die Seite (Finn 05.12.2026: Altbestand und Wallets weglassen)
+  const ANBIETER = [ ['revolut', /revolut/i], ['karte', /karte|kast|card|visa|master/i], ['etherfi', /ether\.?fi/i], ['rise', /\brise\b/i],
+    ['binance', /binance/i], ['payoneer', /payoneer/i], ['bank', /bank|iban|wise|n26|sparkasse|volksbank|wio/i] ]
+  const anbieterVon = name => ANBIETER.find(([, re]) => re.test(String(name || '')))?.[0] || 'sonstiges'
 
   let daten = null, gruppe = '', offen = '', neu = null, suche = '', laeuft = new Set()
 
@@ -232,9 +223,8 @@
   const wsVon = z => z.waehrung === 'EUR+USD' ? ['EUR', 'USD'] : [String(z.waehrung || 'USD').toUpperCase()]
   // echter eingetragener Stand je Währung (neueste Zeile aus zahlungsmittel_stand; der Server liefert neueste zuerst) — ein gedachter Startsaldo zählt nicht
   const standVon = (z, w) => (z.staende || []).find(r => r && !r.aus_start && (z.waehrung !== 'EUR+USD' || String(r.waehrung || 'EUR').toUpperCase() === w)) || null
-  const zmsVon = uid => (daten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv !== false)
-  // erledigt = Konto hat einen Stand, Wallet zählt immer (Stand live von der Chain)
-  const zmFertig = z => z.art === 'wallet' || wsVon(z).every(w => standVon(z, w))
+  const zmsVon = uid => (daten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv !== false && z.anbieter && z.art !== 'wallet')
+  const zmFertig = z => wsVon(z).every(w => standVon(z, w))
   function kundeStatus(uid){
     const zms = zmsVon(uid)
     if(!zms.length) return { k: '', n: 0, text: 'noch nichts' }
@@ -278,24 +268,17 @@
     if(!p){ box.innerHTML = '<div class="leerbox">Links einen Kunden anklicken.</div>'; return }
     // offene Eingaben überstehen das Neuzeichnen
     const werte = {}; box.querySelectorAll('input[data-stand]').forEach(i => { if(i.value) werte[i.dataset.stand] = i.value })
-    const zms = zmsVon(p.user_id), da = new Set(zms.map(artVon))
+    const zms = zmsVon(p.user_id)
     const zuletzt = zms.flatMap(z => (z.staende || []).filter(r => !r.aus_start)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
-    box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap">
+    box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px">
         <h2>${esc(p.name)}</h2><span class="sub">${zms.length} Zahlungsmittel${zuletzt ? ' · zuletzt aktualisiert ' + esc(wann(zuletzt)) : ''}</span></div>
-      <div class="arten">${ARTEN.map(a => da.has(a.k) ? `<button type="button" class="da">✅ ${esc(a.t)}</button>` : `<button type="button" data-neu="${a.k}" title="${esc(a.t)} hinzufügen">+ ${esc(a.t)}</button>`).join('')}</div>
-      <div>${zms.length ? zms.map(z => zmZeile(z, werte)).join('') : '<div class="leerbox" style="padding:18px">Noch kein Zahlungsmittel — oben eine Art anklicken.</div>'}</div>
-      ${neu ? neuForm(p) : `<div style="margin-top:12px"><button type="button" class="btn" data-neu="">+ Zahlungsmittel</button></div>`}
+      <div>${zms.length ? zms.map(z => zmZeile(z, werte)).join('') : '<div class="leerbox" style="padding:18px">Noch kein Zahlungsmittel.</div>'}</div>
+      ${neu ? neuForm() : `<div style="margin-top:12px"><button type="button" class="btn" data-neu="">+ Zahlungsmittel</button></div>`}
       <div class="msg" id="d-msg"></div>`
-    if(neu){ neuPruefen(); const f = box.querySelector(neu.fokus || '#n-stand'); if(f && document.activeElement?.tagName !== 'INPUT') f.focus() }
+    if(neu){ neuPruefen(); const f = box.querySelector('#n-name'); if(f && document.activeElement?.tagName !== 'INPUT') f.focus() }
   }
   function zmZeile(z, werte){
-    const t = artText(artVon(z)), dopp = t && String(z.name || '').toLowerCase().includes(t.toLowerCase())
-    const kopf = `<div><span class="name">${esc(z.name)}</span>${t && !dopp ? `<span class="tag">${esc(t)}</span>` : ''}<span class="tag">${esc(z.waehrung || '')}</span></div>`
-    if(z.art === 'wallet'){
-      const live = z.quelle?.saldo
-      return `<div class="zm">${kopf}<div><div class="stand num">${live != null ? esc(geld(live, 'USDT')) : '–'}</div><div class="wann">live von der Chain · ${esc(z.quelle?.text || '')}</div></div>
-        <div class="eingabe"><button type="button" class="btn ghost klein" data-weg="${esc(z.id)}">entfernen</button></div></div>`
-    }
+    const kopf = `<div><span class="name">${esc(z.name)}</span>${z.waehrung && z.waehrung !== 'USD' ? `<span class="tag">${esc(z.waehrung)}</span>` : ''}</div>`
     return wsVon(z).map((w, i) => {
       const r = standVon(z, w), key = `${z.id}|${w}`, lf = laeuft.has(key)
       return `<div class="zm">${i ? `<div class="sub">… ${esc(w)}-Teil</div>` : kopf}
@@ -306,69 +289,32 @@
   }
 
   // ── „+ Zahlungsmittel“ ──
-  function neuAuf(k){
-    const a = [...ARTEN, ...EXTRA].find(x => x.k === k)
-    neu = { k: k || '', name: a ? a.t : '', w: 'USD', fokus: k ? (a?.wallet ? '#n-adr' : '#n-stand') : '#n-name', laeuft: false }
+  function neuAuf(){
+    neu = { name: '', w: 'USD', laeuft: false }   // Finn 05.12.2026: „Alles in Dollar, so simpel“ — keine Währungswahl
     detailZeichnen()
   }
-  function neuForm(p){
-    const wal = ARTEN.find(a => a.k === neu.k)?.wallet
-    const frei = ((daten?.frei || {})[p.user_id] || []).filter(f => f.wallet_adresse)
+  function neuForm(){
     return `<div class="neu" id="n-box">
       <b>Zahlungsmittel hinzufügen</b>
-      <div class="zeile"><span>Art</span><div class="chips">${[...ARTEN, ...EXTRA].map(a => `<button type="button" data-n-art="${a.k}" class="${a.k === neu.k ? 'an' : ''}">${esc(a.t)}</button>`).join('')}</div></div>
-      <div class="zeile"><span>Name</span><input type="text" id="n-name" maxlength="80" value="${esc(neu.name)}" placeholder="z. B. Revolut, Ether.fi Karte"></div>
-      ${wal ? `
-        ${frei.length ? `<div class="zeile"><span>Adresse</span><select id="n-frei"><option value="">neue Adresse …</option>${frei.map((f, i) => `<option value="${i}">${esc(f.text)}</option>`).join('')}</select></div>` : ''}
-        <div class="zeile" id="n-adr-zeile"><span>${frei.length ? 'Neue Adresse' : 'Adresse'}</span><input type="text" id="n-adr" autocomplete="off" spellcheck="false" placeholder="0x…"></div>
-        <div class="zeile"><span></span><span class="sub" style="font-size:12px">Der Stand kommt live von der Chain (Ethereum + Arbitrum).</span></div>`
-      : `
-        <div class="zeile"><span>Währung</span><div class="chips">${['USD', 'EUR'].map(w => `<button type="button" data-n-w="${w}" class="${w === neu.w ? 'an' : ''}">${w}</button>`).join('')}</div></div>
-        <div class="zeile"><span>Kontostand jetzt</span><div class="eingabe" style="justify-content:flex-start"><input type="text" id="n-stand" inputmode="decimal" autocomplete="off" placeholder="z. B. 1.234,56"><span class="w">${esc(neu.w)}</span></div></div>`}
+      <div class="zeile"><span>Was ist es?</span><input type="text" id="n-name" maxlength="80" value="${esc(neu.name)}" placeholder="z. B. Revolut-Konto, Cash, Ether.fi-Karte"></div>
+      <div class="zeile"><span>Kontostand jetzt</span><div class="eingabe" style="justify-content:flex-start"><input type="text" id="n-stand" inputmode="decimal" autocomplete="off" placeholder="z. B. 1.234,56"><span class="w">USD</span></div></div>
       <div class="msg" id="n-msg"></div>
       <div class="fuss"><button type="button" class="btn ghost" data-n-zu>Abbrechen</button><button type="button" class="btn pri" id="n-ok" disabled>Hinzufügen</button></div>
     </div>`
   }
-  function neuWerte(){
-    const v = id => ($(id)?.value || '').trim()
-    return { name: v('n-name'), stand: v('n-stand'), adr: v('n-adr'), frei: v('n-frei') }
-  }
+  const neuWerte = () => ({ name: ($('n-name')?.value || '').trim(), stand: ($('n-stand')?.value || '').trim() })
   function neuPruefen(){
     const b = $('n-ok'); if(!b || !neu) return
-    const f = neuWerte(), wal = ARTEN.find(a => a.k === neu.k)?.wallet
-    const ok = !!neu.k && !!f.name && (wal ? (f.frei !== '' || /^0x[0-9a-fA-F]{40}$/.test(f.adr)) : true)
-    b.disabled = !ok || neu.laeuft
-    const az = $('n-adr-zeile'); if(az) az.hidden = f.frei !== ''
+    b.disabled = !neuWerte().name || neu.laeuft
   }
   async function neuSenden(p){
-    const f = neuWerte(), wal = ARTEN.find(a => a.k === neu.k)?.wallet, m = $('n-msg')
+    const f = neuWerte(), m = $('n-msg')
     m.textContent = ''
     let betrag = null
-    if(!wal && f.stand !== ''){ betrag = zahl(f.stand); if(betrag == null || isNaN(betrag)){ m.textContent = 'Kontostand: nur eine Zahl, z. B. 1.234,56'; return } }
+    if(f.stand !== ''){ betrag = zahl(f.stand); if(betrag == null || isNaN(betrag)){ m.textContent = 'Kontostand: nur eine Zahl, z. B. 1.234,56'; return } }
     neu.laeuft = true; neuPruefen()
     try{
-      let body
-      if(wal){
-        let adr
-        if(f.frei !== '') adr = (((daten?.frei || {})[p.user_id] || []).filter(x => x.wallet_adresse))[Number(f.frei)]?.wallet_adresse
-        else {
-          adr = f.adr.toLowerCase()
-          // Wallet zuerst in id_wallets (wie zmWalletNeu in prophos.html: EVM = Ethereum + Arbitrum) — das Backend prüft, dass die Adresse zur ID gehört
-          const { data: vorh, error: e1 } = await supabase.from('id_wallets').select('chain,person_uid').ilike('address', adr)
-          if(e1) throw e1
-          const fremd = (vorh || []).find(w => String(w.person_uid || '') !== p.user_id)
-          if(fremd) throw new Error('Diese Adresse steht schon bei einer anderen ID — nichts gespeichert.')
-          const fehlt = ['ethereum', 'arbitrum'].filter(ch => !(vorh || []).some(w => w.chain === ch))
-          if(fehlt.length){
-            let { error } = await supabase.from('id_wallets').insert(fehlt.map(chain => ({ person_uid: p.user_id, person_name: p.name, chain, address: adr, label: f.name })))
-            if(error && (error.code === 'PGRST204' || /'label' column/i.test(error.message || '')))
-              ({ error } = await supabase.from('id_wallets').insert(fehlt.map(chain => ({ person_uid: p.user_id, person_name: p.name, chain, address: adr }))))
-            if(error && error.code === '23505') throw new Error('Adresse ist schon bei einer anderen ID eingetragen — nichts gespeichert.')
-            if(error) throw error
-          }
-        }
-        body = { user_id: p.user_id, art: 'wallet', name: f.name, waehrung: 'USDT', wallet_adresse: adr, anbieter: neu.k }
-      } else body = { user_id: p.user_id, art: 'konto', name: f.name, waehrung: neu.w, anbieter: neu.k }
+      const body = { user_id: p.user_id, art: 'konto', name: f.name, waehrung: neu.w, anbieter: anbieterVon(f.name) }
       const d = await api('/admin/zahlungsmittel/eintrag?ansicht=admin', { method: 'POST', body: JSON.stringify(body) })
       let hinweis = ''
       if(betrag != null && d.zahlungsmittel?.id){
@@ -420,14 +366,8 @@
   $('a-ab').addEventListener('click', async () => { await supabase.auth.signOut(); location.reload() })
   $('a-detail').addEventListener('click', ev => {
     const p = personen().find(x => x.user_id === offen); if(!p) return
-    const t = ev.target.closest('[data-neu],[data-n-art],[data-n-w],[data-n-zu],#n-ok,[data-speichern],[data-weg]'); if(!t) return
-    if('neu' in t.dataset){ neuAuf(t.dataset.neu); return }
-    if('nArt' in t.dataset){
-      const a = [...ARTEN, ...EXTRA].find(x => x.k === t.dataset.nArt), alt = neuWerte().name
-      neu.k = a.k; neu.name = (!alt || [...ARTEN, ...EXTRA].some(x => x.t === alt)) ? a.t : alt; neu.fokus = a.wallet ? '#n-adr' : '#n-stand'
-      detailZeichnen(); return
-    }
-    if('nW' in t.dataset){ const f = neuWerte(); neu.w = t.dataset.nW; neu.name = f.name; detailZeichnen(); const s = $('n-stand'); if(s) s.value = f.stand; return }
+    const t = ev.target.closest('[data-neu],[data-n-zu],#n-ok,[data-speichern],[data-weg]'); if(!t) return
+    if('neu' in t.dataset){ neuAuf(); return }
     if('nZu' in t.dataset){ neu = null; detailZeichnen(); return }
     if(t.id === 'n-ok'){ neuSenden(p); return }
     if('speichern' in t.dataset){ standSpeichern(t.dataset.speichern); return }
@@ -437,7 +377,6 @@
     if(ev.target.closest('#n-box')){ if(ev.target.id === 'n-name' && neu) neu.name = ev.target.value; neuPruefen() }
     ev.target.classList?.remove('fehler')
   })
-  $('a-detail').addEventListener('change', ev => { if(ev.target.id === 'n-frei') neuPruefen() })
   $('a-detail').addEventListener('keydown', ev => {
     if(ev.key !== 'Enter') return
     const i = ev.target.closest('input[data-stand]'); if(i){ ev.preventDefault(); standSpeichern(i.dataset.stand); return }
