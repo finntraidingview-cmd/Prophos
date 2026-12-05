@@ -18,7 +18,6 @@
   weglassen … einfach Plus, und dann kann er jeweils hinzufügen, was für ein Ding es ist.“ → Hier zählen nur Zahlungsmittel, die über diese Erfassung
   angelegt sind (Konto mit anbieter gesetzt). Wallets und der Altbestand vom 30.11. bleiben in der DB unverändert (Prophos nutzt sie für Käufe/Payouts),
   erscheinen hier aber nicht. Keine vorgegebenen Arten mehr: „+ Zahlungsmittel“ → Name, Währung, Kontostand.
-  Finn 05.12.2026 (3): Meta Wallets wieder zeigen (nur lesen, live von der Chain) + unten eine einfache Übersicht: wie viel jeder Kunde hat und wo das Geld liegt.
   Liegt als eigene Datei neben prophos.html — keine js/css-Nachbardateien (siehe CLAUDE.md, Weg 2 über localhost:5000).
 -->
 <style>
@@ -98,24 +97,6 @@
   @media (max-width:560px){ .zm{grid-template-columns:1fr} .eingabe{justify-content:flex-start} }
   .leerbox{padding:30px 16px;text-align:center;color:var(--sub)}
 
-  /* Übersicht unten (Finn 05.12.2026: „wie viel welcher Kunde hat und wo das ganze Geld ist … richtig schön einfach und sauber“) */
-  .ueb{margin-top:var(--m-gap);padding:16px}
-  .ueb-kopf{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
-  .ueb-kopf h2{font-size:15px;margin:0;font-weight:700}
-  .ueb-ges{font-size:22px;font-weight:700;letter-spacing:-.01em}
-  .ueb-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:24px;margin-top:12px}
-  @media (max-width:820px){ .ueb-grid{grid-template-columns:1fr} }
-  .ueb table{width:100%;border-collapse:collapse}
-  .ueb th{font-size:11px;font-weight:500;color:var(--sub);text-align:right;padding:6px 0;border-bottom:1px solid var(--m-hair)}
-  .ueb th:first-child,.ueb td:first-child{text-align:left}
-  .ueb td{padding:8px 0;border-bottom:1px solid var(--m-hair);text-align:right;font-variant-numeric:tabular-nums}
-  .ueb tfoot td{font-weight:700;border-bottom:0}
-  .ueb td.null{color:var(--sub-2)}
-  .wo{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
-  .wo .bar{grid-column:1 / -1;height:6px;border-radius:99px;background:var(--surface-tint);overflow:hidden;margin-bottom:8px}
-  .wo .bar > div{height:100%;background:var(--violet);border-radius:99px}
-  .wo .betrag{font-weight:600;font-variant-numeric:tabular-nums}
-
   /* Formular „+ Zahlungsmittel“ */
   .neu{margin-top:14px;padding:14px;border:1px dashed var(--line);border-radius:var(--m-r-card);background:var(--bg)}
   .neu .zeile{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center;margin-top:10px}
@@ -180,8 +161,6 @@
       </div>
       <div class="panel detail" id="a-detail"><div class="leerbox">Links einen Kunden anklicken.</div></div>
     </div>
-
-    <div class="panel ueb" id="a-ueb"></div>
   </div>
 </div>
 
@@ -246,12 +225,6 @@
   const standVon = (z, w) => (z.staende || []).find(r => r && !r.aus_start && (z.waehrung !== 'EUR+USD' || String(r.waehrung || 'EUR').toUpperCase() === w)) || null
   const zmsVon = uid => (daten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv !== false && z.anbieter && z.art !== 'wallet')
   const zmFertig = z => wsVon(z).every(w => standVon(z, w))
-  // Meta Wallets (Finn 05.12.2026: „Meta Wallet kannst du auch schauen lassen“) — nur anzeigen, Stand live von der Chain (USDT ≈ $), nicht erfassen
-  const walletsVon = uid => (daten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv !== false && z.art === 'wallet')
-  const walletWert = z => Number(z.quelle?.saldo) || 0
-  // Konto-Wert in $ = zuletzt eingetragener Stand (Erfassung ist nur Dollar; ein EUR-Teil zählt hier nicht mit)
-  const kontoWert = z => { const r = standVon(z, 'USD'); return r && String(r.waehrung || 'USD').toUpperCase() === 'USD' ? Number(r.betrag) || 0 : 0 }
-  const summeVon = uid => { const w = walletsVon(uid).reduce((a, z) => a + walletWert(z), 0), k = zmsVon(uid).reduce((a, z) => a + kontoWert(z), 0); return { w, k, ges: w + k } }
   function kundeStatus(uid){
     const zms = zmsVon(uid)
     if(!zms.length) return { k: '', n: 0, text: 'noch nichts' }
@@ -285,28 +258,9 @@
     $('a-kunden').innerHTML = st.filter(x => !q || String(x.p.name).toLowerCase().includes(q))
       .sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'de'))
       .map(({ p, s }) => `<button type="button" class="kunde${p.user_id === offen ? ' an' : ''}" data-kunde="${esc(p.user_id)}"><span class="ampel ${s.k}"></span>
-        <span style="min-width:0"><b>${esc(p.name)}</b><span class="klein">${esc(s.text)}</span></span><span class="zahl num">${(() => { const g = summeVon(p.user_id).ges; return g ? esc(geld(g, 'USD')) : '' })()}</span></button>`).join('')
+        <span style="min-width:0"><b>${esc(p.name)}</b><span class="klein">${esc(s.text)}</span></span><span class="zahl">${s.n || ''}</span></button>`).join('')
       || '<div class="leerbox">Keine Kunden.</div>'
-    uebersicht(ps)
     detailZeichnen()
-  }
-  // Übersicht: je Kunde Meta Wallet | Konten | Gesamt, daneben „Wo liegt das Geld“ (gleich benannte Zahlungsmittel zusammen, alle Meta Wallets zusammen)
-  function uebersicht(ps){
-    const box = $('a-ueb'); if(!box) return
-    const zeilen = ps.map(p => ({ p, ...summeVon(p.user_id) })).filter(x => x.ges).sort((a, b) => b.ges - a.ges)
-    const ges = zeilen.reduce((a, x) => a + x.ges, 0), sw = zeilen.reduce((a, x) => a + x.w, 0), sk = zeilen.reduce((a, x) => a + x.k, 0)
-    const wo = new Map(), add = (k, v) => { if(!v) return; const n = k.trim(), key = n.toLowerCase(); const e = wo.get(key) || { n, v: 0 }; e.v += v; wo.set(key, e) }
-    for(const p of ps){ walletsVon(p.user_id).forEach(z => add('Meta Wallet', walletWert(z))); zmsVon(p.user_id).forEach(z => add(z.name, kontoWert(z))) }
-    const woL = [...wo.values()].sort((a, b) => b.v - a.v), max = woL[0]?.v || 1
-    const g = v => v ? esc(geld(v, 'USD')) : '–'
-    box.innerHTML = `<div class="ueb-kopf"><h2>Übersicht</h2><span class="ueb-ges num">${esc(geld(ges, 'USD'))}</span></div>
-      ${zeilen.length ? `<div class="ueb-grid">
-        <div><table><thead><tr><th>Kunde</th><th>Meta Wallet</th><th>Konten</th><th>Gesamt</th></tr></thead>
-          <tbody>${zeilen.map(x => `<tr><td>${esc(x.p.name)}</td><td class="${x.w ? '' : 'null'}">${g(x.w)}</td><td class="${x.k ? '' : 'null'}">${g(x.k)}</td><td><b>${g(x.ges)}</b></td></tr>`).join('')}</tbody>
-          <tfoot><tr><td>Summe</td><td>${g(sw)}</td><td>${g(sk)}</td><td>${g(ges)}</td></tr></tfoot></table></div>
-        <div><div class="sub" style="font-size:11px;font-weight:500;padding:6px 0;border-bottom:1px solid var(--m-hair);margin-bottom:10px">Wo liegt das Geld</div>
-          <div class="wo">${woL.map(e => `<span>${esc(e.n)}</span><span class="betrag">${esc(geld(e.v, 'USD'))}</span><div class="bar"><div style="width:${(100 * e.v / max).toFixed(1)}%"></div></div>`).join('')}</div></div>
-      </div>` : '<div class="sub" style="margin-top:8px">Noch keine Beträge.</div>'}`
   }
   function detailZeichnen(){
     const box = $('a-detail')
@@ -318,9 +272,7 @@
     const zuletzt = zms.flatMap(z => (z.staende || []).filter(r => !r.aus_start)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
     box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px">
         <h2>${esc(p.name)}</h2><span class="sub">${zms.length} Zahlungsmittel${zuletzt ? ' · zuletzt aktualisiert ' + esc(wann(zuletzt)) : ''}</span></div>
-      <div>${walletsVon(p.user_id).map(z => `<div class="zm"><div><span class="name">${esc(z.name)}</span>${/meta/i.test(z.name || '') ? '' : '<span class="tag">Meta Wallet</span>'}</div>
-          <div><div class="stand num">${z.quelle?.saldo != null ? esc(geld(z.quelle.saldo, 'USD')) : '–'}</div><div class="wann">live von der Chain</div></div><div></div></div>`).join('')}
-        ${zms.length ? zms.map(z => zmZeile(z, werte)).join('') : '<div class="leerbox" style="padding:18px">Noch kein Zahlungsmittel.</div>'}</div>
+      <div>${zms.length ? zms.map(z => zmZeile(z, werte)).join('') : '<div class="leerbox" style="padding:18px">Noch kein Zahlungsmittel.</div>'}</div>
       ${neu ? neuForm() : `<div style="margin-top:12px"><button type="button" class="btn" data-neu="">+ Zahlungsmittel</button></div>`}
       <div class="msg" id="d-msg"></div>`
     if(neu){ neuPruefen(); const f = box.querySelector('#n-name'); if(f && document.activeElement?.tagName !== 'INPUT') f.focus() }
