@@ -47762,7 +47762,9 @@
             + zelle('mi', `${bal != null ? de(bal) : '–'}${ziel ? ` → <b class="wdl-bst-ziel">${de(ziel)} ✓</b>` : ''}`, { tip: `Balance → Ziel${seit ? ' · Ziel erreicht seit ' + seit : ''}` })
             + zelle('konto', mt ? `${mt.count}/${mt.target}` : '–', { tip: mt ? `Mindesttage: ${mt.count} von ${mt.target} Tagen mit Trade` : (x.eigen ? 'keine Mindesttage hinterlegt' : 'Mindesttage nur im Login des Kontos sichtbar') })
             + (fehlt ? bstHeuteZelle(x.uid, x.kid, x.e4) : bstDatumZelle(x.seit, bstLetzterTrade(x.uid, x.kid, x.e4), x.firma))   // Tage sammeln: „Heute getradet" statt Bestanden (22.10.2026)
-            + `<span class="wdl-z-pl ${fehlt ? 'wdl-bst-warte' : 'wdl-bst-ok'}" title="${escapeHtml(statusTip)}">${x.eigen ? zielStationChipHtml(x.a).replace(/>Tage sammeln \d+\/\d+</, '>Tage sammeln<').replace(/^<span class="type-badge acc-ziel-chip"/, m => (neu && !fehlt) ? `<span role="button" tabindex="0" class="type-badge acc-ziel-chip wdl-bst-review-knopf" data-wdl-bst-um="${escapeHtml(String(x.a.id))}"` : m) : fehlt ? `<span class="type-badge acc-ziel-chip acc-tage-chip" title="Mindesttage: ${Math.min(mt.count, mt.target)} von ${mt.target}">Tage sammeln</span>` : `<span class="type-badge acc-ziel-chip">Review</span>`}${mini ? `<small class="wdl-bst-mini">${escapeHtml(mini.status === 'open' ? 'Mini läuft' : 'Mini ' + miniUhr)}</small>` : ''}</span>`
+            // REVIEW NUR AUF DER EIGENEN ID (Finn 06.12.2026: „so das nur da review steht auf der id wo ich grad bin sonst ist so unübersichtlich") —
+            // fremde Konten in Review zeigen keinen Chip mehr (nur „Tage sammeln" bleibt bei allen)
+            + `<span class="wdl-z-pl ${fehlt ? 'wdl-bst-warte' : 'wdl-bst-ok'}" title="${escapeHtml(statusTip)}">${x.eigen ? zielStationChipHtml(x.a).replace(/>Tage sammeln \d+\/\d+</, '>Tage sammeln<').replace(/^<span class="type-badge acc-ziel-chip"/, m => (neu && !fehlt) ? `<span role="button" tabindex="0" class="type-badge acc-ziel-chip wdl-bst-review-knopf" data-wdl-bst-um="${escapeHtml(String(x.a.id))}"` : m) : fehlt ? `<span class="type-badge acc-ziel-chip acc-tage-chip" title="Mindesttage: ${Math.min(mt.count, mt.target)} von ${mt.target}">Tage sammeln</span>` : ''}${mini ? `<small class="wdl-bst-mini">${escapeHtml(mini.status === 'open' ? 'Mini läuft' : 'Mini ' + miniUhr)}</small>` : ''}</span>`
             + `<span class="wdl-z-zeit">${knopf}</span>`
             + (fehlt ? '' : bstAtlasZelle(x.kid) + bstNotizZelle(x.kid, x.uid))
             + '</div>' + (fehlt ? '' : bstAtlasStrahl(x.kid)) }
@@ -66381,7 +66383,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2448'
+  const OS_TAB_BUILD = '2026-09-22.2449'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
