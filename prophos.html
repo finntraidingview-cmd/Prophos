@@ -27414,9 +27414,10 @@
       $('zk-k-po').textContent = zkGeld(Math.round(po.reduce((s, p) => s + (zkInUsd(p.betrag, p.waehrung) || 0), 0)), 'USD')
       $('zk-k-po-s').textContent = `${po.length} angefragt`
       const n = zms.reduce((s, z) => s + (Number(z.kaeufe?.n) || 0), 0)
-      $('zk-k-kauf').textContent = String(n); $('zk-k-kauf-s').textContent = n === 1 ? 'Kauf gebucht' : 'Käufe gebucht'
-      const st = zms.filter(z => z.art !== 'wallet' && !z.stand).length
-      $('zk-k-st').textContent = String(st); $('zk-k-st-s').textContent = st ? 'Konten ohne Kontostand' : 'alle Konten mit Stand'
+      $('zk-k-kauf').textContent = String(n); $('zk-k-kauf-s').textContent = n === 1 ? 'Kauf gebucht' : n ? 'Käufe gebucht' : 'noch keine — Zahlungsmethode beim Account wählen'
+      // Neustart 06.12.2026 (Finn: „alles jetzt von null aufsetzen“): ohne Konten sauber „noch keine Konten“ statt „alle mit Stand“
+      const nK = zms.filter(z => z.art !== 'wallet').length, st = zms.filter(z => z.art !== 'wallet' && !z.stand).length
+      $('zk-k-st').textContent = String(st); $('zk-k-st-s').textContent = !nK ? 'noch keine Konten — mit „+“ anlegen' : st ? 'Konten ohne Kontostand' : 'alle Konten mit Stand'
     }
     function zkTabelle(){
       const startWerte = {}
@@ -66887,7 +66888,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2450'
+  const OS_TAB_BUILD = '2026-09-22.2451'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
