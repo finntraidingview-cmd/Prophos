@@ -17567,7 +17567,10 @@
         </div>
       </div>
 
-      <!-- Trade-Limits — bewusst eigener Block ganz unten, getrennt vom Rest (gilt für ALLE Accounts des Batches) -->
+      <!-- Trade-Limits — bewusst eigener Block ganz unten, getrennt vom Rest (gilt für ALLE Accounts des Batches).
+           Ausgeblendet (06.12.2026, Finn: „das bitte visuell weg, brauch ich ja nicht mehr“) — nur unsichtbar, die Felder bleiben im DOM:
+           Vorlagen füllen bulk-max-* weiter vor und der Speichern-Code liest sie unverändert (max_daily_drawdown nutzen Planer/Liq). -->
+      <div id="bulk-trade-limits" style="display:none">
       <div class="modal-divider" style="color:var(--warn-ink, #b45309)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         Trade-Limits (optional — gelten für alle Accounts)
@@ -17589,6 +17592,7 @@
         <!-- „Im WD-Farm" raus (27.09.2026, F17-Ergänzung, Finn: „das nie hier rein, das kommt erst später, nie bei Account hinzufügen") —
              neue Konten immer wd_farm = false; gepflegt wird der Haken im Farmer/IDs und im Bearbeiten-Popup -->
       </div>
+      </div><!-- /#bulk-trade-limits -->
 
       <div class="modal-msg" id="bulk-msg" style="margin-top:12px"></div>
 
@@ -66314,7 +66318,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2444'
+  const OS_TAB_BUILD = '2026-09-22.2445'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
