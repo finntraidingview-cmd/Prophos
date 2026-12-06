@@ -6786,6 +6786,11 @@
      ist in Review-Konto-Zeilen und im Kopf ausgeblendet, die Spalte ist aus dem Raster raus. bstZeilen/data-wdl-bst-um bleiben (Tage sammeln u. a.). */
   #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-zeit, #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-zeit{display:none}
   #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-atlas{color:var(--ink);font-weight:700}
+  /* REVIEW = NACHFOLGER (Finn 06.12.2026, Build .2443: „dass ich auch manuell wie immer auf Review drücken kann und den Nachfolger anlegen kann" — seit .2442
+     war „→ Funded" ausgeblendet und der Review-Chip nur Anzeige): eigene Konten mit nächstem Typ tragen data-wdl-bst-um am Review-Chip selbst,
+     derselbe #wdl-liste-Handler öffnet den Nachfolger-Assistenten. Fremde Konten bleiben Anzeige (Assistent legt nur im eigenen Login an). */
+  #dashboard-view .wdl-bst-review-knopf{cursor:pointer;transition:border-color .12s,box-shadow .12s}
+  #dashboard-view .wdl-bst-review-knopf:hover, #dashboard-view .wdl-bst-review-knopf:focus-visible{border-color:#15803d;box-shadow:0 0 0 2px rgba(21,128,61,.15);outline:none}
   #dashboard-view .wdl-tab-sek-review .wdl-bst-atlas{padding:4px 12px;font-size:12.5px;font-weight:700;color:var(--ink);border-color:var(--violet)}
   #dashboard-view .wdl-tab-sek-review .wdl-bst-atlas::before{flex-basis:8px;width:8px;height:8px}
   /* ATLAS JE KONTO (Finn 03.12.2026: „so eine Spalte in ‚Unter Radar': Was macht Atlas gerade? Wenn ich darauf drücke, sehe ich so einen Zeitstrahl") —
@@ -47692,7 +47697,7 @@
             + zelle('mi', `${bal != null ? de(bal) : '–'}${ziel ? ` → <b class="wdl-bst-ziel">${de(ziel)} ✓</b>` : ''}`, { tip: `Balance → Ziel${seit ? ' · Ziel erreicht seit ' + seit : ''}` })
             + zelle('konto', mt ? `${mt.count}/${mt.target}` : '–', { tip: mt ? `Mindesttage: ${mt.count} von ${mt.target} Tagen mit Trade` : (x.eigen ? 'keine Mindesttage hinterlegt' : 'Mindesttage nur im Login des Kontos sichtbar') })
             + (fehlt ? bstHeuteZelle(x.uid, x.kid, x.e4) : bstDatumZelle(x.seit, bstLetzterTrade(x.uid, x.kid, x.e4), x.firma))   // Tage sammeln: „Heute getradet" statt Bestanden (22.10.2026)
-            + `<span class="wdl-z-pl ${fehlt ? 'wdl-bst-warte' : 'wdl-bst-ok'}" title="${escapeHtml(statusTip)}">${x.eigen ? zielStationChipHtml(x.a).replace(/>Tage sammeln \d+\/\d+</, '>Tage sammeln<') : fehlt ? `<span class="type-badge acc-ziel-chip acc-tage-chip" title="Mindesttage: ${Math.min(mt.count, mt.target)} von ${mt.target}">Tage sammeln</span>` : `<span class="type-badge acc-ziel-chip">Review</span>`}${mini ? `<small class="wdl-bst-mini">${escapeHtml(mini.status === 'open' ? 'Mini läuft' : 'Mini ' + miniUhr)}</small>` : ''}</span>`
+            + `<span class="wdl-z-pl ${fehlt ? 'wdl-bst-warte' : 'wdl-bst-ok'}" title="${escapeHtml(statusTip)}">${x.eigen ? zielStationChipHtml(x.a).replace(/>Tage sammeln \d+\/\d+</, '>Tage sammeln<').replace(/^<span class="type-badge acc-ziel-chip"/, m => (neu && !fehlt) ? `<span role="button" tabindex="0" class="type-badge acc-ziel-chip wdl-bst-review-knopf" data-wdl-bst-um="${escapeHtml(String(x.a.id))}"` : m) : fehlt ? `<span class="type-badge acc-ziel-chip acc-tage-chip" title="Mindesttage: ${Math.min(mt.count, mt.target)} von ${mt.target}">Tage sammeln</span>` : `<span class="type-badge acc-ziel-chip">Review</span>`}${mini ? `<small class="wdl-bst-mini">${escapeHtml(mini.status === 'open' ? 'Mini läuft' : 'Mini ' + miniUhr)}</small>` : ''}</span>`
             + `<span class="wdl-z-zeit">${knopf}</span>`
             + (fehlt ? '' : bstAtlasZelle(x.kid) + bstNotizZelle(x.kid, x.uid))
             + '</div>' + (fehlt ? '' : bstAtlasStrahl(x.kid)) }
@@ -66309,7 +66314,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2443'
+  const OS_TAB_BUILD = '2026-09-22.2444'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
