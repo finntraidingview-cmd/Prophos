@@ -96,7 +96,6 @@
   .zm .zn{font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap}
   .zm .zs{font-size:13px;font-weight:600;line-height:1.25}
   .zm .zs.neg{color:var(--danger-ink)}
-  .zm .star{position:absolute;top:2px;right:5px;font-size:10px;color:var(--warn)}
   .zm .flash{position:absolute;right:8px;bottom:-9px;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:999px;background:var(--surface);animation:flash 2.2s ease forwards;pointer-events:none}
   .zm .flash.p{color:var(--good-ink);box-shadow:0 0 0 1px var(--good)} .zm .flash.m{color:var(--danger-ink);box-shadow:0 0 0 1px var(--danger)}
   @keyframes flash{0%{opacity:0;transform:translateY(4px)}12%{opacity:1;transform:none}80%{opacity:1}100%{opacity:0}}
@@ -226,7 +225,7 @@
 
   <div class="bar">
     <div class="betrag-feld"><span class="lab">Betrag</span><input id="betrag" class="num" inputmode="decimal" placeholder="3.000" autocomplete="off"></div>
-    <div class="hint" id="hint">Betrag eingeben, dann ein Zahlungsmittel auf ein anderes <b>ziehen</b> — oder auf einen Kunden (geht an sein ★).</div>
+    <div class="hint" id="hint">Betrag eingeben, dann ein Zahlungsmittel auf ein anderes <b>ziehen</b> — oder auf einen Kunden (dann kurz wählen, an welches Zahlungsmittel).</div>
     <button class="btn" id="b-kauf">+ Kauf</button>
     <button class="btn" id="b-buchung">+ Buchung</button>
     <button class="btn" id="b-start">Startstände</button>
@@ -297,7 +296,6 @@
     <div class="f"><label>Name</label><input id="zf-name" placeholder="z. B. Revolut"></div>
     <div class="f"><label>Währung</label><div class="seg" id="zf-w" style="margin:0"><button data-w="USD">USD</button><button data-w="USDT">USDT</button><button data-w="USDC">USDC</button><button data-w="EUR">EUR</button></div></div>
     <div class="f"><label id="zf-start-l">Startstand</label><input id="zf-start" class="num gross" inputmode="decimal" placeholder="0"></div>
-    <label class="haken"><input type="checkbox" id="zf-std"> ★ Standard für Käufe dieses Kunden</label>
     <div class="fehler" id="zf-err"></div>
     <div class="knoepfe"><button class="btn rot" id="zf-weg" style="margin-right:auto">Entfernen</button><button class="btn ghost" id="zf-ab">Abbrechen</button><button class="btn pri" id="zf-ok">Speichern</button></div>
   </div>
@@ -348,16 +346,16 @@ function testdaten(){
     { id: 'k4', name: 'Jonas (Test)', farbe: '#C2417A' },
   ]
   const zm = [
-    { id: 'z-bin',  k: 'firma', name: 'Binance Firmenkonto', w: 'USDT', ic: 'B',  start: 48500, std: true },
-    { id: 'z-l-rev',k: 'k1', name: 'Revolut',     w: 'USD',  ic: 'R',  start: 2140, std: true },
+    { id: 'z-bin',  k: 'firma', name: 'Binance Firmenkonto', w: 'USDT', ic: 'B',  start: 48500 },
+    { id: 'z-l-rev',k: 'k1', name: 'Revolut',     w: 'USD',  ic: 'R',  start: 2140 },
     { id: 'z-l-rise',k:'k1', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 3600 },
     { id: 'z-l-mm', k: 'k1', name: 'MetaMask',    w: 'USDT', ic: 'M',  start: 820 },
-    { id: 'z-t-rise',k:'k2', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 5150, std: true },
+    { id: 'z-t-rise',k:'k2', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 5150 },
     { id: 'z-t-ef', k: 'k2', name: 'Ether.fi',    w: 'USDC', ic: 'E',  start: 1200 },
     { id: 'z-t-k',  k: 'k2', name: 'Karte',       w: 'USD',  ic: 'K',  start: 300 },
     { id: 'z-m-rev',k: 'k3', name: 'Revolut',     w: 'EUR',  ic: 'R',  start: 940 },
-    { id: 'z-m-rise',k:'k3', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 2700, std: true },
-    { id: 'z-j-mm', k: 'k4', name: 'MetaMask',    w: 'USDT', ic: 'M',  start: 0, std: true },
+    { id: 'z-m-rise',k:'k3', name: 'Rise',        w: 'USD',  ic: 'Ri', start: 2700 },
+    { id: 'z-j-mm', k: 'k4', name: 'MetaMask',    w: 'USDT', ic: 'M',  start: 0 },
     { id: 'z-j-rev',k: 'k4', name: 'Revolut',     w: 'USD',  ic: 'R',  start: 410 },
     { id: 'z-j-pay',k: 'k4', name: 'Payoneer',    w: 'USD',  ic: 'P',  start: 1250 },
   ]
@@ -456,8 +454,8 @@ function tabelle(){
         <div><div class="kname">${k.name}</div><div class="kmeta">${k.firma ? 'Firma · ' : ''}${zms.length} Zahlungsmittel${(n => n ? ` · ${n} ${n === 1 ? 'Firma' : 'Firmen'}` : '')(new Set([...Object.keys(D.firmStd[k.id] || {}), ...Object.keys(D.firmPayout[k.id] || {})]).size)}</div></div></div>
       <div class="zms">${zms.map(z => {
         const st = stand(z.id)
-        return `<div class="zm${auswahl === z.id ? ' sel' : ''}" data-zm="${z.id}" title="${z.name} · ${z.w}${z.std ? ' · ★ Standard für Käufe' : ''}">
-          ${z.std ? '<span class="star">★</span>' : ''}<div class="ic">${z.ic}</div>
+        return `<div class="zm${auswahl === z.id ? ' sel' : ''}" data-zm="${z.id}" title="${z.name} · ${z.w}">
+          <div class="ic">${z.ic}</div>
           <div><div class="zn">${z.name}</div>${startModus
             ? `<input class="start-in num" data-zm="${z.id}" value="${startWerte[z.id] ?? String(z.start).replace('.', ',')}" inputmode="decimal"> <span class="klein">${z.w}</span>`
             : `<div class="zs num${st < 0 ? ' neg' : ''}">${geld(st, z.w)}${z.w === 'EUR' ? ` <span class="klein">≈ ${geld(Math.round(inUsd(st, 'EUR')), 'USD')}</span>` : ''}</div>`}</div>
@@ -558,7 +556,7 @@ $('tabelle').addEventListener('pointermove', e => {
   const unter = document.elementFromPoint(e.clientX, e.clientY)
   let ziel = unter?.closest('.zm, .kunde')
   if(ziel?.dataset.zm === zug.von) ziel = null
-  if(ziel?.dataset.kunde){ const std = D.zm.find(z => z.k === ziel.dataset.kunde && z.std) || D.zm.find(z => z.k === ziel.dataset.kunde); if(!std || std.id === zug.von) ziel = null }
+  if(ziel?.dataset.kunde && !D.zm.some(z => z.k === ziel.dataset.kunde && z.id !== zug.von)) ziel = null   // Kunde ohne (anderes) Zahlungsmittel = kein Ziel
   if(ziel !== zug.ziel){ zug.ziel?.classList.remove('ziel'); ziel?.classList.add('ziel'); zug.ziel = ziel }
 })
 function zugEnde(e, abbruch){
@@ -567,8 +565,29 @@ function zugEnde(e, abbruch){
   if(!z.aktiv){ if(!abbruch){ auswahl = auswahl === z.von ? null : z.von; tabelle(); journal() } return }
   z.geist.remove(); document.body.classList.remove('ziehen'); z.el.classList.remove('quelle'); z.ziel?.classList.remove('ziel')
   if(abbruch || !z.ziel) return
-  const an = z.ziel.dataset.zm || (D.zm.find(x => x.k === z.ziel.dataset.kunde && x.std) || D.zm.find(x => x.k === z.ziel.dataset.kunde)).id
-  transferPop(z.von, an, e.clientX, e.clientY)
+  if(z.ziel.dataset.zm) return transferPop(z.von, z.ziel.dataset.zm, e.clientX, e.clientY)
+  // Auf einen Kunden gezogen (Finn 06.12.2026: kein ★ je Kunde mehr) → nur eins da = direkt dorthin, sonst kurz fragen, an welches
+  const zms = D.zm.filter(x => x.k === z.ziel.dataset.kunde && x.id !== z.von)
+  if(zms.length === 1) return transferPop(z.von, zms[0].id, e.clientX, e.clientY)
+  zielWahl(z.von, z.ziel.dataset.kunde, zms, e.clientX, e.clientY)
+}
+// Kleines Auswahl-Popover: an welches Zahlungsmittel des Kunden? (eigene Verdrahtung, schließt wie das Transfer-Popover)
+function zielWahl(von, kid, zms, x, y){
+  popZu()
+  const p = document.createElement('div'); p.className = 'pop'; p.id = 'pop'; p.style.width = '260px'
+  p.innerHTML = `<div style="font-weight:600;margin-bottom:8px">An welches Zahlungsmittel von ${kundeVon(kid).name}?</div>
+    <div style="display:grid;gap:6px">${zms.map(z => `<button class="btn" data-zw="${z.id}" style="justify-content:space-between;display:flex;align-items:center">
+      <span>${z.name} · ${z.w}</span><span class="klein num">${geld(stand(z.id), z.w)}</span></button>`).join('')}</div>
+    <div class="knoepfe"><button class="btn ghost" id="zw-ab">Abbrechen</button></div>`
+  document.body.appendChild(p)
+  const r = p.getBoundingClientRect()
+  p.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x - r.width / 2)) + 'px'
+  p.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y + 14)) + 'px'
+  p.addEventListener('click', ev => { const b = ev.target.closest('[data-zw]'); if(b) transferPop(von, b.dataset.zw, x, y) })
+  $('zw-ab').onclick = popZu
+  p.addEventListener('keydown', ev => { if(ev.key === 'Escape') popZu() })
+  p.querySelector('[data-zw]')?.focus()
+  setTimeout(() => document.addEventListener('pointerdown', popAussen), 0)
 }
 $('tabelle').addEventListener('pointerup', e => zugEnde(e, false))
 $('tabelle').addEventListener('pointercancel', e => zugEnde(e, true))
@@ -615,16 +634,18 @@ function popZu(){ $('pop')?.remove(); document.removeEventListener('pointerdown'
 function fehler(id, t){ $(id).textContent = t }
 
 // ── Modal Kauf ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// Vorwahl wie der Kauf-Trigger in Prophos (FI7): Zahlungsmittel der Firma für diesen Kunden > ★ Standard des Kunden
+// Vorwahl: nur noch das Zahlungsmittel der Firma für diesen Kunden (Finn 06.12.2026: „Stern als Fav bei jeder ID macht keinen Sinn, weil es
+// mehrere Propfirmen gibt und jede andere Zahlungswege hat“). Nicht festgelegt → beim Kauf wählen; hat der Kunde nur eins, steht das drin.
 function kaufVorwahl(k, firma){
   const f = D.firmStd[k]?.[firma]
   if(f && zmVon(f)) return { id: f, grund: `Vorwahl für ${firma}` }
-  const std = D.zm.find(z => z.k === k && z.std)
-  return std ? { id: std.id, grund: '★ Standard' } : { id: D.zm.find(z => z.k === k)?.id, grund: '' }
+  const zms = D.zm.filter(z => z.k === k)
+  return { id: zms.length === 1 ? zms[0].id : '', grund: '' }
 }
 function kaufZmListe(){
   const k = $('kf-kunde').value, zms = D.zm.filter(z => z.k === k), v = kaufVorwahl(k, $('kf-firma').value)
-  $('kf-zm').innerHTML = zms.map(z => `<option value="${z.id}"${z.id === v.id ? ' selected' : ''}>${z.std ? '★ ' : ''}${z.name} · ${z.w}</option>`).join('')
+  $('kf-zm').innerHTML = (v.id ? '' : '<option value="">— für diese Firma nicht festgelegt, bitte wählen —</option>')
+    + zms.map(z => `<option value="${z.id}"${z.id === v.id ? ' selected' : ''}>${z.name} · ${z.w}</option>`).join('')
   kaufZmStand()
 }
 function kaufZmStand(){
@@ -647,7 +668,7 @@ $('m-kauf').addEventListener('keydown', e => { if(e.key === 'Escape') $('m-kauf'
 $('kf-ok').onclick = () => {
   const b = zahl($('kf-betrag').value)
   if(!(b > 0)) return fehler('kf-err', 'Betrag größer 0')
-  if(!$('kf-zm').value) return fehler('kf-err', 'Dieser Kunde hat kein Zahlungsmittel')
+  if(!$('kf-zm').value) return fehler('kf-err', D.zm.some(z => z.k === $('kf-kunde').value) ? 'Zahlungsmittel wählen' : 'Dieser Kunde hat kein Zahlungsmittel')
   $('m-kauf').hidden = true; $('betrag').value = ''
   buchen({ art: 'kauf', von: $('kf-zm').value, an: null, betrag: b, datum: $('kf-datum').value || HEUTE, notiz: $('kf-konto').value.trim(), geg: $('kf-firma').value })
 }
@@ -738,8 +759,6 @@ function zmFormular(kundeId, zid){
   zfArt(art); zfW(z ? z.w : ZM_ARTEN.find(x => x.a === art).w)
   $('zf-name').value = z ? z.name : art
   $('zf-start').value = z ? String(z.start).replace('.', ',') : ''
-  const ohneStd = !D.zm.some(x => x.k === k.id && x.std && x.id !== zid)
-  $('zf-std').checked = z ? !!z.std : ohneStd   // erstes Zahlungsmittel eines Kunden ist automatisch ★
   const n = z ? D.buch.filter(b => b.von === zid || b.an === zid).length : 0
   $('zf-weg').hidden = !z
   $('zf-weg').title = n ? `${n} Buchungen — erst die Buchungen löschen` : ''
@@ -769,9 +788,6 @@ $('zf-ok').onclick = () => {
   let z = zf.id && zmVon(zf.id)
   if(!z){ z = { id: 'z-' + Math.random().toString(36).slice(2, 8), k: zf.kunde }; D.zm.push(z) }
   Object.assign(z, { name, w: zf.w, start, ic, art: art.a })
-  const std = $('zf-std').checked || !D.zm.some(x => x.k === zf.kunde && x.std && x.id !== z.id)   // ohne ★ bliebe der Kunde ohne Standard
-  if(std) D.zm.forEach(x => { if(x.k === zf.kunde) x.std = x.id === z.id })
-  else z.std = false
   const neu = !zf.id; zfZu(); alles()
   toast(neu ? `${name} angelegt` : `${name} gespeichert`)
 }
@@ -786,21 +802,20 @@ $('zf-weg').onclick = () => {
   for(const f in D.firmStd[k] || {}) if(D.firmStd[k][f] === z.id) delete D.firmStd[k][f]
   const fpAlt = { ...(D.firmPayout[k] || {}) }
   for(const f in D.firmPayout[k] || {}) if(D.firmPayout[k][f] === z.id) delete D.firmPayout[k][f]
-  if(z.std){ const nx = D.zm.find(x => x.k === k); if(nx) nx.std = true }
   if(auswahl === z.id) auswahl = null
   zfZu(); alles()
-  toast(`${z.name} entfernt`, () => { D.zm.forEach(x => { if(x.k === k && z.std) x.std = false }); D.zm.splice(i, 0, z); D.firmStd[k] = fvAlt; D.firmPayout[k] = fpAlt; alles() })
+  toast(`${z.name} entfernt`, () => { D.zm.splice(i, 0, z); D.firmStd[k] = fvAlt; D.firmPayout[k] = fpAlt; alles() })
 }
 
 // ── Zahlungsmittel je Firma (Finn 04.12.2026: „Pro Propfirm, pro ID … ein favorisiertes Zahlungsmittel, standardmäßig ausgewählt“) ─────
-// Eine Zeile je Firma; leer = ★ Standard des Kunden. Speichert sofort bei Auswahl. In Prophos: zahlungsmittel_firma (FI7), Trigger wählt beim Kauf.
+// Eine Zeile je Firma; leer = nicht festgelegt (Kauf: wählen; Payout: beim Eintragen wählen). Speichert sofort bei Auswahl. In Prophos: zahlungsmittel_firma (FI7), Trigger wählt beim Kauf.
 let fvKunde = null
 function firmenVorwahl(kid){
   fvKunde = kid
-  const k = kundeVon(kid), zms = D.zm.filter(z => z.k === kid), std = zms.find(z => z.std)
-  $('fv-sub').textContent = `${k.firma ? 'Firma · ' : ''}${k.name} — beim Kauf bzw. Payout-Anfragen vorausgewählt, leer = ★ ${std ? std.name : 'Standard'}`
+  const k = kundeVon(kid), zms = D.zm.filter(z => z.k === kid)
+  $('fv-sub').textContent = `${k.firma ? 'Firma · ' : ''}${k.name} — je Firma vorausgewählt; leer = nicht festgelegt, beim Kauf wählen`
   const v = D.firmStd[kid] || {}, vp = D.firmPayout[kid] || {}
-  const sel = (rolle, f, wert) => `<select data-fv="${f}" data-rolle="${rolle}" class="${wert ? 'gesetzt' : ''}"><option value="">★ ${std ? std.name : 'Standard'}</option>
+  const sel = (rolle, f, wert) => `<select data-fv="${f}" data-rolle="${rolle}" class="${wert ? 'gesetzt' : ''}"><option value="">— nicht festgelegt —</option>
       ${zms.map(z => `<option value="${z.id}"${wert === z.id ? ' selected' : ''}>${z.name} · ${z.w}</option>`).join('')}</select>`
   $('fv-liste').innerHTML = zms.length ? '<div class="fv-zeile fv-kopf"><span>Firma</span><span>Kauf mit</span><span>Payout an</span></div>'
       + FIRMEN.map(f => `<div class="fv-zeile"><span class="fn">${f}</span>${sel('kauf', f, v[f])}${sel('payout', f, vp[f])}</div>`).join('')
@@ -822,12 +837,12 @@ $('m-fv').addEventListener('keydown', e => { if(e.key === 'Escape') fvZu() })
 
 // ── Payouts (Finn 04.12.2026: „Wenn man Payout anfragt, kann man immer gleich noch auswählen, auf welches Zahlungsmittel der Payout kommt …
 // das kommt genau auf dieses Zahlungsmittel von genau diesem Kunden“). Angefragt zählt NIRGENDS als Geld (wie pending_payouts seit 02.09.2026);
-// erst „Angekommen“ bucht Art „Payout“ auf das Ziel-Zahlungsmittel. Vorwahl: Payout-Ziel je Kunde × Firma > ★ Standard des Kunden.
+// erst „Angekommen“ bucht Art „Payout“ auf das Ziel-Zahlungsmittel. Vorwahl: Payout-Ziel je Kunde × Firma (kein ★ je Kunde mehr, 06.12.2026).
 function payoutVorwahl(k, firma){
   const f = D.firmPayout[k]?.[firma]
   if(f && zmVon(f)) return { id: f, grund: `Payout-Ziel für ${firma}` }
-  const std = D.zm.find(z => z.k === k && z.std)
-  return std ? { id: std.id, grund: '★ Standard' } : { id: D.zm.find(z => z.k === k)?.id, grund: '' }
+  const zms = D.zm.filter(z => z.k === k)
+  return { id: zms.length === 1 ? zms[0].id : '', grund: '' }
 }
 const tageSeit = d => Math.max(0, Math.round((new Date(HEUTE) - new Date(d)) / 864e5))
 function zmChip(zid){ const z = zmVon(zid); return z ? `<span class="zmchip"><span class="ic">${z.ic}</span>${z.name} <span class="klein">${z.w}</span></span>` : '<span class="klein">–</span>' }
