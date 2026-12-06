@@ -241,7 +241,7 @@
   <div class="grid2">
     <!-- Payouts: angefragt (zählt nirgends) → angekommen (Buchung „Payout“ auf das Ziel-Zahlungsmittel). In Prophos: pending_payouts. -->
     <div class="panel">
-      <div class="ph"><span class="t">Payouts</span><span class="s" id="po-s"></span><span class="sp"></span><button class="btn" id="b-payout">+ Payout anfragen</button></div>
+      <div class="ph"><span class="t">Payouts</span><span class="s" id="po-s"></span></div><!-- Finn 06.12.2026: kein „+ Payout anfragen“ hier — angefragt wird weiter im Payouts-Bereich von Prophos, hier nur die Übersicht unterwegs/angekommen -->
       <div id="payouts"></div>
     </div>
     <div class="panel">
@@ -300,25 +300,6 @@
     <label class="haken"><input type="checkbox" id="zf-std"> ★ Standard für Käufe dieses Kunden</label>
     <div class="fehler" id="zf-err"></div>
     <div class="knoepfe"><button class="btn rot" id="zf-weg" style="margin-right:auto">Entfernen</button><button class="btn ghost" id="zf-ab">Abbrechen</button><button class="btn pri" id="zf-ok">Speichern</button></div>
-  </div>
-</div>
-
-<!-- Modal Payout anfragen (eigene Verdrahtung) -->
-<div class="modal-bg" id="m-po" hidden>
-  <div class="modal" role="dialog" aria-labelledby="m-po-t">
-    <h3 id="m-po-t">Payout anfragen</h3>
-    <div class="zwei">
-      <div class="f"><label>Kunde</label><select id="po-kunde"></select></div>
-      <div class="f"><label>Prop-Firma</label><select id="po-firma"></select></div>
-    </div>
-    <div class="f"><label>Konto</label><input id="po-konto" placeholder="z. B. 50k Funded"></div>
-    <div class="zwei">
-      <div class="f"><label>Betrag (USD)</label><input id="po-betrag" class="num gross" inputmode="decimal"></div>
-      <div class="f"><label>Angefragt am</label><input id="po-datum" type="date"></div>
-    </div>
-    <div class="f"><label>Payout an</label><select id="po-zm"></select><span class="klein" id="po-zm-s"></span></div>
-    <div class="fehler" id="po-err"></div>
-    <div class="knoepfe"><button class="btn ghost" id="po-ab">Abbrechen</button><button class="btn pri" id="po-ok">Payout anfragen</button></div>
   </div>
 </div>
 
@@ -866,37 +847,6 @@ function payoutListe(){
       <td>${p.status === 'angefragt' ? `<span class="tag unterwegs">unterwegs · ${tageSeit(p.angefragt)} ${tageSeit(p.angefragt) === 1 ? 'Tag' : 'Tage'}</span>` : `<span class="tag payout">angekommen ${datumDe(p.am)}</span>`}</td>
       <td class="r">${p.status === 'angefragt' ? `<button class="btn klein" data-po-an="${p.id}">Angekommen ✓</button>` : ''}</td></tr>` }).join('')}
   </tbody></table>`
-}
-
-// Modal Payout anfragen
-function poZmListe(){
-  const k = $('po-kunde').value, v = payoutVorwahl(k, $('po-firma').value)
-  $('po-zm').innerHTML = D.zm.filter(z => z.k === k).map(z => `<option value="${z.id}"${z.id === v.id ? ' selected' : ''}>${z.std ? '★ ' : ''}${z.name} · ${z.w}</option>`).join('')
-  poZmGrund()
-}
-function poZmGrund(){ const v = payoutVorwahl($('po-kunde').value, $('po-firma').value); $('po-zm-s').textContent = $('po-zm').value === v.id && v.grund ? v.grund + ' · dorthin wird der Payout gebucht, sobald er ankommt' : 'dorthin wird der Payout gebucht, sobald er ankommt' }
-$('po-firma').innerHTML = FIRMEN.map(f => `<option>${f}</option>`).join('')
-$('b-payout').onclick = () => {
-  $('po-kunde').innerHTML = D.kunden.filter(k => !k.firma).map(k => `<option value="${k.id}">${k.name}</option>`).join('')
-  if(auswahl && !kundeVon(zmVon(auswahl).k).firma) $('po-kunde').value = zmVon(auswahl).k
-  $('po-konto').value = ''; $('po-betrag').value = ''; $('po-datum').value = HEUTE; $('po-err').textContent = ''
-  poZmListe(); $('m-po').hidden = false; setTimeout(() => $('po-konto').focus(), 0)
-}
-$('po-kunde').onchange = poZmListe
-$('po-firma').onchange = poZmListe
-$('po-zm').onchange = poZmGrund
-const poZu = () => $('m-po').hidden = true
-$('po-ab').onclick = poZu
-$('m-po').addEventListener('pointerdown', e => { if(e.target.id === 'm-po') poZu() })
-$('m-po').addEventListener('keydown', e => { if(e.key === 'Escape') poZu(); if(e.key === 'Enter' && e.target.tagName === 'INPUT') $('po-ok').click() })
-$('po-ok').onclick = () => {
-  const b = zahl($('po-betrag').value)
-  if(!(b > 0)) return fehler('po-err', 'Betrag größer 0')
-  if(!$('po-zm').value) return fehler('po-err', 'Dieser Kunde hat kein Zahlungsmittel — erst mit „+“ anlegen')
-  const p = { id: 'p' + Math.random().toString(36).slice(2, 8), k: $('po-kunde').value, firma: $('po-firma').value, konto: $('po-konto').value.trim(),
-              betrag: b, an: $('po-zm').value, angefragt: $('po-datum').value || HEUTE, status: 'angefragt' }
-  D.payouts.push(p); poZu(); alles()
-  toast(`Payout angefragt → ${zmVon(p.an).name} · zählt erst, wenn er ankommt`, () => { D.payouts = D.payouts.filter(x => x !== p); alles() })
 }
 
 // Modal Payout angekommen
