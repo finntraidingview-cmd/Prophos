@@ -279,7 +279,8 @@
   <div class="s-kopf"><h2 id="det-titel">To-do</h2><button class="s-zu" id="det-zu">×</button></div>
   <div class="s-leib" id="det-leib"></div>
   <div class="c-zeile">
-    <button class="c-frage" id="det-frage" title="Nachricht als Rückfrage markieren">? Rückfrage</button>
+    <!-- „? Rückfrage“-Knopf entfernt (Finn 06.12.2026: „Der Chat sind die Rückfragen, also Rückfragen kann man weglassen“).
+         Alte Rückfragen bleiben im Verlauf mit ihrer Marke sichtbar; neue Nachrichten gehen immer als normale Chat-Nachricht raus. -->
     <textarea class="feld" id="det-eingabe" rows="1" placeholder="Nachricht …"></textarea>
     <div class="aufn" id="det-aufn" hidden></div>
     <button class="mikro" id="det-mikro" aria-label="Sprachnachricht aufnehmen" title="Tippen = Aufnahme starten/stoppen · gedrückt halten = sprechen, loslassen = fertig"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
@@ -598,7 +599,6 @@ function detailZeichnen(nachUnten, auchBeimBearbeiten){
   const t = S.todos.find(x => x.id === DET); if (!t) return detailZu();
   if (BEARB && BEARB.id === t.id && !auchBeimBearbeiten) return;   // Formular offen → Getipptes nicht überzeichnen
   $('det-titel').textContent = `Für ${t.fuer === S.ich ? 'mich' : t.fuer}`;   // textContent → kein esc nötig
-  $('det-frage').classList.toggle('an', FRAGE);
   const alt = !t.erledigt_am && Date.now() - t.erstellt > ALT_AB;
   const l = $('det-leib'), warUnten = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
   l.innerHTML = `
@@ -622,7 +622,7 @@ function detailZeichnen(nachUnten, auchBeimBearbeiten){
     <div class="chat">${t.chat.length ? t.chat.map(m => m.system
       ? `<div class="sys">${esc(m.von)} ${esc(m.text)} · ${uhr(m.ts)}</div>`
       : `<div class="blase ${m.von === S.ich ? 'ich' : ''} ${m.frage ? 'frage' : ''}">${m.frage ? '<span class="f-marke">Rückfrage</span>' : ''}${m.audio ? tonKnopf(m.audio, m.dauer) : ''}${m.text ? (m.audio ? '<br>' : '') + esc(m.text) : ''}<small>${m.von === S.ich ? '' : esc(m.von) + ' · '}${uhr(m.ts)}</small></div>`).join('')
-      : `<div class="sys">Noch keine Nachrichten — unten schreiben oder „? Rückfrage“ antippen.</div>`}</div>`;
+      : `<div class="sys">Noch keine Nachrichten — unten schreiben, die andere Person bekommt eine Benachrichtigung.</div>`}</div>`;
   // Nur nach unten springen, wenn man dort schon war (oder gerade geöffnet/gesendet hat) — sonst reißt es einen beim Lesen weg
   if (nachUnten === true || warUnten) l.scrollTop = l.scrollHeight;
 }
@@ -674,7 +674,6 @@ function bearbSpeichern(){
   t.text = text; t.fuer = fuer; SIG = ''; zeichnen(); detailZeichnen(false, true);
   tun('bearbeiten', { id:t.id, text, fuer });
 }
-$('det-frage').addEventListener('click', () => { FRAGE = !FRAGE; $('det-frage').classList.toggle('an', FRAGE); $('det-eingabe').placeholder = FRAGE ? 'Rückfrage …' : 'Nachricht …'; $('det-eingabe').focus(); });
 function senden(){
   if (REC.ziel === 'chat') return aufnahmeStopp();          // Senden während der Aufnahme = erst stoppen, dann Vorschau
   if (CHAT_TON) return tonSenden();

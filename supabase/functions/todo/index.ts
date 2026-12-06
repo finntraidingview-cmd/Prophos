@@ -230,7 +230,10 @@ Deno.serve(async (req) => {
         return antwort({ fehler: ins.error.message }, 500);
       }
       await gelesen(t.id, wer);
-      p = await push(R, anderer, b.frage ? `Rückfrage von ${wer}` : `${wer} schreibt`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
+      // 06.12.2026 (Finn: „dass man auch Benachrichtigungen bekommt, wenn man Chats schreibt“): Titel nennt jetzt das To-do (gekürzt),
+      // damit man ohne Öffnen sieht, worum es geht; Text = die Nachricht. Geht an die andere Person des Raums, nie an sich selbst.
+      const zuTodo = t.text.length > 40 ? t.text.slice(0, 39) + "…" : t.text;
+      p = await push(R, anderer, `${b.frage ? "Rückfrage" : "Chat"} von ${wer} · ${zuTodo}`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
     } else if (b.a === "erinnern") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       await sb.from("todo_eintraege").update({ erinnert_at: new Date().toISOString() }).eq("id", t.id);
