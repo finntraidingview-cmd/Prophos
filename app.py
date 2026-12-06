@@ -28312,6 +28312,32 @@ def _admin_konto_gate():
     return None, nein
 
 
+def kauf_zm_aufloesen(uid, firma, zm):
+    """Zahlungsmethode beim Kauf ist Pflicht (Finn 06.12.2026: „bei jeder einzelnen Kauftransaktion muss es ein Pflichtfeld sein, mit welchem
+    Zahlungsmittel das Ganze gekauft wird“). → (zm_id | None, fehler | None). Gegebene UUID gewinnt (Besitz/aktiv prüft der Trigger
+    transactions_zahlungsmittel_setzen); sonst die Vorwahl „Kauf mit“ der Firma (zahlungsmittel_firma), sonst das EINE aktive Zahlungsmittel der ID.
+    Hat die ID Zahlungsmittel, aber keins ist eindeutig → fehler (Weg lehnt ab). Hat sie gar keins (oder Lesefehler) → (None, None): der Weg bucht
+    weiter und warnt — der Kauf steht dann unter „Käufe ohne Zahlungsmittel“ zum Nachtragen."""
+    zm = str(zm or "").strip().lower()
+    if ADMIN_MAIL_UID_RE.fullmatch(zm):
+        return zm, None
+    try:
+        aktiv = [str(z.get("id")) for z in (sb_select("zahlungsmittel", {"select": "id", "user_id": f"eq.{uid}", "aktiv": "eq.true"}) or [])]
+        if not aktiv:
+            return None, None
+        f = str(firma or "").strip().lower()
+        if f:
+            for r in sb_select("zahlungsmittel_firma", {"select": "firma,zahlungsmittel_id", "user_id": f"eq.{uid}"}) or []:
+                if str(r.get("firma") or "").strip().lower() == f and str(r.get("zahlungsmittel_id")) in aktiv:
+                    return str(r.get("zahlungsmittel_id")), None
+        if len(aktiv) == 1:
+            return aktiv[0], None
+        return None, "Zahlungsmethode fehlt — bitte auswählen, mit welchem Zahlungsmittel gekauft wurde"
+    except Exception as e:
+        print(f"[kauf-zm] ⚠️ Zahlungsmittel nicht lesbar ({type(e).__name__}) — Kauf ohne Prüfung", flush=True)
+        return None, None
+
+
 @app.route("/admin/konto-anlegen", methods=["POST", "OPTIONS"])
 def admin_konto_anlegen():
     """POST /admin/konto-anlegen {user_id, name, firm, account_type, external_id, …, tv_name?} → {ok, account, markiert} | 409 {ok:false, msg,
@@ -28350,6 +28376,12 @@ def admin_konto_anlegen():
     except Exception as e:
         print(f"[admin-konto] ⚠️ Max DD nicht ergänzt: {type(e).__name__}: {e}", flush=True)
     hinweis = []
+    _zm, _zm_fehler = (kauf_zm_aufloesen(ziel, zeile.get("firm"), b.get("zahlungsmittel_id")) if zeile.get("purchase_cost") else (None, None))
+    if _zm_fehler:   # Finn 06.12.2026: ohne Zahlungsmethode kein Kauf (vor dem Anlegen, damit kein Konto ohne Kauf-Buchung entsteht)
+        return jsonify({"ok": False, "msg": _zm_fehler + " (Account hinzufügen)"}), 400
+    if zeile.get("purchase_cost") and not _zm:
+        print(f"[kauf-zm] ⚠️ {ziel[:8]} hat kein Zahlungsmittel — Kauf {zeile.get('name')} ohne Zahlungsmethode (Weg: /admin/konto-anlegen)", flush=True)
+        hinweis.append("ohne Zahlungsmethode gebucht — die ID hat noch kein Zahlungsmittel")
     try:
         try:
             neu = sb_insert("accounts", dict(zeile, user_id=ziel))
@@ -28368,12 +28400,11 @@ def admin_konto_anlegen():
     if zeile.get("purchase_cost"):   # wie saveAccount: Auto-Transaktion für den Kaufpreis (USD seit 06.12.2026, negativ)
         # FI4 (30.11.2026): „bezahlt mit“ aus dem Dialog — nur eine UUID weiterreichen; ob sie dieser ID gehört und aktiv ist, prüft der Trigger
         # transactions_zahlungsmittel (sonst Standard der ID, sonst leer — der Kauf wird nie abgelehnt)
-        _zm = str(b.get("zahlungsmittel_id") or "").strip().lower()
         try:
             sb_insert("transactions", {"user_id": ziel, "account_id": acc_id, "account_name": zeile["name"], "account_firm": zeile["firm"],
                                        "kind": "account_purchase", "amount": -abs(zeile["purchase_cost"]), "currency": "USD",   # 06.12.2026: Finn kauft in Dollar
                                        "occurred_at": datetime.now(timezone.utc).date().isoformat(), "notes": "Account-Kauf (auto)",
-                                       "auto_generated": True, **({"zahlungsmittel_id": _zm} if ADMIN_MAIL_UID_RE.fullmatch(_zm) else {})})
+                                       "auto_generated": True, **({"zahlungsmittel_id": _zm} if _zm else {})})
         except Exception as e:
             hinweis.append(f"Kauf-Transaktion nicht gebucht ({type(e).__name__})")
     markiert = False
@@ -29001,6 +29032,12 @@ def konto_reset_bestaetigen():
     except Exception as e:
         print(f"[konto-reset] ⚠️ Max DD nicht ergänzt: {type(e).__name__}: {e}", flush=True)
     hinweis = []
+    # Reset = Kauf (Finn 06.12.2026: Zahlungsmethode Pflicht) — vor dem Anlegen prüfen, damit kein Konto ohne Kauf-Buchung entsteht
+    _zm, _zm_fehler = (kauf_zm_aufloesen(ziel, zeile.get("firm"), b.get("zahlungsmittel_id")) if zeile.get("purchase_cost") else (None, None))
+    if _zm_fehler:
+        return jsonify({"ok": False, "msg": _zm_fehler + " (Reset)"}), 400
+    if zeile.get("purchase_cost") and not _zm:
+        print(f"[kauf-zm] ⚠️ {ziel[:8]} hat kein Zahlungsmittel — Reset {zeile.get('name')} ohne Zahlungsmethode (Weg: /konto-reset-bestaetigen)", flush=True)
     try:
         try:
             neu = sb_insert("accounts", dict(zeile, user_id=ziel))
@@ -29020,7 +29057,7 @@ def konto_reset_bestaetigen():
             sb_insert("transactions", {"user_id": ziel, "account_id": acc_id, "account_name": zeile["name"], "account_firm": zeile.get("firm"),
                                        "kind": "account_purchase", "amount": -abs(float(zeile["purchase_cost"])), "currency": "USD",   # 06.12.2026: Finn kauft in Dollar
                                        "occurred_at": datetime.now(timezone.utc).date().isoformat(), "notes": f"Reset von {alt_ext} (auto)",
-                                       "auto_generated": True})
+                                       "auto_generated": True, **({"zahlungsmittel_id": _zm} if _zm else {})})
         except Exception as e:
             hinweis.append(f"Kauf-Transaktion nicht gebucht ({type(e).__name__})")
     archiviert = False
@@ -30743,10 +30780,12 @@ def _pa1_anlegen(uid, a, namen, vorlage, zm=None):
     """Legt je Kennung ein Konto für uid an (Riegel zuerst, dann accounts, Kauf-Buchung, tv_konten markiert). → [{id, ext, name}]. Wirft nie;
     eine Kennung mit Fehler fällt raus (Riegel wieder frei, damit eine spätere Prüfung sie anlegen kann). zm (ZM1) = beim Klick bestätigtes
     Zahlungsmittel → zahlungsmittel_id der Kauf-Buchung (wie FI4 in /admin/konto-anlegen; ohne → Trigger setzt den Standard der ID)."""
-    zm = str(zm or "").strip().lower()
-    zm_feld = {"zahlungsmittel_id": zm} if ADMIN_MAIL_UID_RE.fullmatch(zm) else {}
-    aus = []
     firma = a.get("firma")
+    zm, _zm_fehler = kauf_zm_aufloesen(uid, firma, zm)   # Finn 06.12.2026: Pflicht — Automatik-Weg bricht nie ab, warnt nur
+    if not zm:
+        print(f"[kauf-zm] ⚠️ {str(uid)[:8]} · {firma}: Kauf ohne Zahlungsmethode ({_zm_fehler or 'ID hat kein Zahlungsmittel'}) — Weg: Gekauft-Knopf/Konto-Suche (_pa1_anlegen)", flush=True)
+    zm_feld = {"zahlungsmittel_id": zm} if zm else {}
+    aus = []
     for k in namen or ():
         try:
             sb_insert("konto_suche_riegel", {"firma": firma, "ext_norm": k, "user_id": uid, "auftrag_id": a.get("id")})

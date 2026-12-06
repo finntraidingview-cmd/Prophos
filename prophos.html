@@ -3628,6 +3628,11 @@
   .kl-sp-menu{position:fixed;z-index:400;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 30px -8px rgba(16,24,40,.3);padding:4px;display:flex;flex-direction:column;min-width:170px}
   .kl-sp-menu button{border:0;background:none;text-align:left;font:inherit;font-size:12.5px;color:var(--ink);padding:7px 10px;border-radius:7px;cursor:pointer}
   /* ZM1 „Bezahlt mit?“ — eigenes kleines Popup der Kaufliste */
+  .wal-kauf{display:block;font-size:11px;font-weight:600;color:var(--violet);margin-bottom:2px;white-space:nowrap}
+  .wal-kauf.ohne{font-weight:400;color:var(--sub)} .wal-kauf.vor{color:var(--warn-ink, #b45309)}
+  .wal-kauf button,.fin-kette button{font:inherit;font-size:11px;border:1px solid var(--border);border-radius:999px;background:none;padding:0 6px;cursor:pointer;color:var(--violet)}
+  .fin-kette{display:block;font-size:11px;color:var(--violet);text-decoration:none;margin-top:2px} .fin-kette.vor{color:var(--warn-ink, #b45309)}
+  .zm-pflicht-fehler{border-color:var(--danger, #d92d20) !important;box-shadow:0 0 0 2px rgba(217,45,32,.15)} .zm-pflicht-msg{font-size:12px;color:var(--danger, #d92d20);margin-top:4px}
   .kl-zm-ov{position:fixed;inset:0;z-index:450;background:rgba(16,24,40,.28);display:flex;align-items:center;justify-content:center;padding:16px}
   .kl-zm-box{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 16px 40px -10px rgba(16,24,40,.35);padding:14px;width:min(320px,100%)}
   .kl-zm-t{font-weight:600;font-size:14px;color:var(--ink)} .kl-zm-sub{font-size:12px;color:var(--ink-soft,#667085);margin:2px 0 10px}
@@ -12716,6 +12721,10 @@
               <label>Kosten ($)</label><!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
               <input type="number" class="input mono" id="suc-cost" step="1" value="0" placeholder="0">
             </div>
+            <div class="field" id="suc-zm-feld" hidden><!-- .2457: Zahlungsmethode (Pflicht, sobald Kosten > 0) -->
+              <label>Zahlungsmethode <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
+              <select class="input" id="suc-zm"></select>
+            </div>
             <div class="field">
               <label>Max Drawdown ($)</label>
               <input type="number" class="input mono" id="suc-maxdd" step="1" placeholder="4500">
@@ -13461,6 +13470,12 @@
             <div class="field" id="fin-next-payout-row" style="grid-column:span 2;display:none">
               <label>Nächster Payout ab</label>
               <input type="date" class="input" id="fin-next-payout">
+            </div>
+            <div id="fin-zm-wrap" data-zm-aus hidden><!-- .2457: Zahlungsmethode bei „Account-Kauf“ (Pflicht) -->
+              <div class="field" id="fin-zm-feld" hidden>
+                <label>Zahlungsmethode <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
+                <select class="input" id="fin-zm"></select>
+              </div>
             </div>
             <div class="field">
               <label>Betrag (<span id="fin-cur-label">$</span>)</label> <!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
@@ -17261,7 +17276,7 @@
         <!-- FI4 (30.11.2026): „bezahlt mit“ — Zahlungsmittel der ID, vorausgewählt Standard; ohne Zahlungsmittel bleibt das Feld weg (Kauf wie bisher) -->
         <div class="field" id="ac-zm-feld" hidden>
           <label>Zahlungsmethode <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
-          <select class="input" id="ac-zm"></select>
+          <select class="input" id="ac-zm"></select><!-- .2457 Pflicht, sobald ein Kaufpreis steht -->
         </div>
         <div class="field">
           <label>Max Drawdown ($, optional)</label>
@@ -24120,6 +24135,8 @@
     let walErlaubt = new Set()  // B37: wallet_ids, die nach dem Ausblenden sichtbar sind (walLoad)
     let walKats = []            // Vorlagen aus wallet_tx_kategorien
     let walTxDbOk = true        // false = SQL noch nicht eingespielt (Tabellen fehlen)
+    // .2457 Kauf ↔ Wallet-Ausgang: Explorer-Link aus einem tx_key („chain|hash|wallet_id“), auch für Finanzen
+    window._walTxLink = key => { const [ch, h] = String(key || '').split('|'); const c = WAL_CHAINS[ch]; return c && h ? { url: c.tx(h), kurz: '…' + h.slice(-4), chain: c.label } : null }
     const walTxKey = (w, e) => [
       w.chain,
       e.hash || ('ts' + Math.round((e.ts || 0) / 60000)),
@@ -25257,16 +25274,38 @@
      * dem Schlüssel wieder Wallet + Transfer bekommt (bewusst nicht geleert:
      * die Einzel-Panel-Tabelle und der Feed füllen dieselbe Map). */
     const walTxIndex = new Map()   // tx_key → { w, e, intern }
+    // .2457 (Finn 06.12.2026: „die Transaktion in Prophos mit dem Meta Wallet verlinken“): am Ausgang „Kauf: <Konto>“, bei Mehrdeutigkeit
+    // Vorschlag zum Bestätigen (RPC kauf_wallet_bestaetigen), sonst „ohne Zuordnung“. Verknüpft wird in der DB (sql/2026-12-06_kauf_wallet_tx.sql).
+    function walKaufHtml(key, e, intern){
+      if(intern || e.dir !== 'raus') return ''
+      const r = walTxDb.get(key)
+      if(r && r.kauf_name) return `<span class="wal-kauf" title="Account-Kauf in Prophos">🛒 Kauf: ${escapeHtml(r.kauf_name)}</span>`
+      const vs = r && Array.isArray(r.kauf_vorschlag) ? r.kauf_vorschlag : []
+      if(vs.length) return `<span class="wal-kauf vor">Kauf? ${vs.map(v => `<button type="button" data-wal-kauf-ok="${escapeHtml(v.tx_id)}" data-key="${escapeHtml(key)}" title="Diesen Ausgang mit dem Kauf verknüpfen">${escapeHtml(v.name || 'Kauf')} ✓</button>`).join(' ')}</span>`
+      return walTxStable(e.sym) ? '<span class="wal-kauf ohne">ohne Zuordnung</span>' : ''
+    }
+    document.addEventListener('click', async ev => {
+      const b = ev.target.closest?.('[data-wal-kauf-ok]'); if(!b) return
+      ev.preventDefault(); ev.stopPropagation(); b.disabled = true
+      try{
+        const { data, error } = await supabase.rpc('kauf_wallet_bestaetigen', { p_tx: b.dataset.walKaufOk, p_key: b.dataset.key })
+        if(error || !data?.ok) throw new Error(error?.message || data?.error || 'nicht verknüpft')
+        const { data: neu } = await supabase.from('wallet_tx').select('*').in('tx_key', [b.dataset.key])
+        for(const r of (neu || [])) walTxDb.set(r.tx_key, r)
+        walFeedRender()
+        if(typeof atToast === 'function') atToast('Ausgang mit dem Kauf verknüpft', 'ok')
+      }catch(e){ b.disabled = false; if(typeof atToast === 'function') atToast('Nicht verknüpft — ' + (e.message || e), 'end') }
+    }, true)
     function walKommZelle(w, e, intern){
       if(!walTxDbOk) return '<td style="color:var(--sub);font-size:11.5px" title="Tabellen wallet_tx / wallet_tx_kategorien fehlen — sql/2026-09-18_wallet_tx.sql im Supabase SQL-Editor ausführen">–</td>'
       const key = walTxKey(w, e)
       walTxIndex.set(key, { w, e, intern: intern || null })
-      const r = walKommVon(w, e, intern)
+      const r = walKommVon(w, e, intern), kauf = walKaufHtml(key, e, intern)
       if(!r || (!r.kategorie && !r.kommentar)){
-        return `<td><button type="button" class="wal-komm" data-key="${escapeHtml(key)}" title="Zweck/Kommentar setzen" style="border:1px dashed var(--border);background:none;border-radius:999px;padding:2px 9px;font-size:11.5px;color:var(--sub);cursor:pointer">＋ Zweck</button></td>`
+        return `<td>${kauf}<button type="button" class="wal-komm" data-key="${escapeHtml(key)}" title="Zweck/Kommentar setzen" style="border:1px dashed var(--border);background:none;border-radius:999px;padding:2px 9px;font-size:11.5px;color:var(--sub);cursor:pointer">＋ Zweck</button></td>`
       }
       const titel = [r.kategorie, r.kommentar].filter(Boolean).join(' · ')
-      return `<td><button type="button" class="wal-komm" data-key="${escapeHtml(key)}" title="${escapeHtml(titel)} — klicken zum Ändern" style="border:none;background:none;padding:0;cursor:pointer;text-align:left;max-width:240px">` +
+      return `<td>${kauf}<button type="button" class="wal-komm" data-key="${escapeHtml(key)}" title="${escapeHtml(titel)} — klicken zum Ändern" style="border:none;background:none;padding:0;cursor:pointer;text-align:left;max-width:240px">` +
         (r.kategorie ? `<span class="chip" style="background:${walKatTint(r.kategorie)};color:${walKatFarbe(r.kategorie)};padding:1px 8px;font-size:10.5px">${escapeHtml(r.kategorie)}</span>` : '') +
         (r.kommentar ? `<span style="display:block;font-size:11.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.kommentar)}</span>` : '') +
         '</button></td>'
@@ -52393,6 +52432,7 @@ ${arten}
     const sucMaxProfitTrade = parseFloat(document.getElementById('suc-max-profit-trade').value)
     const externalId = document.getElementById('suc-extid').value.trim() || null
     const msgEl = document.getElementById('successorMsg')
+    if(cost > 0){ const zf = window._zmPflicht?.('suc-zm'); if(zf){ msgEl.textContent = zf; msgEl.className = 'modal-msg err'; return } }   // .2457 Zahlungsmethode Pflicht
 
     if(!name || !firm){
       msgEl.textContent = 'Name und Firma sind nötig.'
@@ -52464,7 +52504,8 @@ ${arten}
           currency: 'USD',   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufpreis in $
           occurred_at: new Date().toISOString().slice(0,10),
           notes: 'Account-Kauf (auto)',
-          auto_generated: true
+          auto_generated: true,
+          zahlungsmittel_id: window._zmGewaehlt?.('suc-zm') || null   // .2457 Nachfolger: Zahlungsmethode
         })
       }
 
@@ -56205,6 +56246,7 @@ ${arten}
 
     if(!name){ setModalMsg('Name ist Pflicht.', 'err'); return }
     if(!firm){ setModalMsg('Firm ist Pflicht.', 'err'); return }
+    if(!_editingAccountId && !isNaN(purchaseCost) && purchaseCost > 0){ const zf = window._zmPflicht?.('ac-zm'); if(zf){ setModalMsg(zf, 'err'); return } }   // .2457 Zahlungsmethode Pflicht
     // Namensregel .1472: ohne External ID gibt es keinen regelkonformen Namen — beim Anlegen eines Prop-Firm-Kontos Pflicht
     if(!isEdit && type !== 'live' && !(accEls.extId?.value || '').trim()){ setModalMsg('External ID ist Pflicht — der Name wird daraus gebaut (Größe · External ID → Phase).', 'err'); accEls.extId?.focus(); return }
     if(!isEdit && type !== 'live' && !(parseFloat(accEls.groesse?.value) > 0)){ setModalMsg('Größe (k) ist Pflicht — z. B. 150.', 'err'); accEls.groesse?.focus(); return }
@@ -58411,6 +58453,7 @@ ${arten}
       let wahl = bulkWahl()
       if(!wahl.length){ setBulkMsg('External IDs ist Pflicht — mindestens eine neue Kennung einfügen.', 'err'); return }
       if(wahl.length > 50){ setBulkMsg('Maximal 50 auf einmal.', 'err'); return }
+      if(costRaw > 0){ const zf = window._zmPflicht?.('bulk-zm'); if(zf){ setBulkMsg(zf, 'err'); return } }   // .2457 Zahlungsmethode Pflicht
       // Consistency (07.10.2026): nur wenn das Feld sichtbar ist; Wert geht nur an Futures-Challenges des Batches
       const consRow = document.getElementById('bulk-cons-row')
       const consB = (consRow && !consRow.hidden) ? accConsLesen(document.getElementById('bulk-cons'), document.getElementById('bulk-cons-frei')) : { ok: true, wert: null }
@@ -90268,7 +90311,10 @@ ${arten}
       notes:      row.notes,
       autoGenerated: row.auto_generated,
       createdAt:  row.created_at,
-      kapitelId:  row.kapitel_id ?? null   // Kapitel (24.09.2026), per DB-Trigger nach occurred_at
+      kapitelId:  row.kapitel_id ?? null,   // Kapitel (24.09.2026), per DB-Trigger nach occurred_at
+      zahlungsmittelId: row.zahlungsmittel_id || null,
+      walletTxKey: row.wallet_tx_key || null, walletTxStatus: row.wallet_tx_status || null,   // .2457 Kauf ↔ Meta-Wallet-Ausgang
+      walletTxVorschlag: Array.isArray(row.wallet_tx_vorschlag) ? row.wallet_tx_vorschlag : []
     }
   }
 
@@ -90486,29 +90532,55 @@ ${arten}
   const _zmAuswahlStand = {}   // select-id → user_id, für die zuletzt gefüllt wurde
   // FI7: nur eine von Hand geänderte Wahl wird mitgeschickt — sonst entscheidet der Trigger je Konto: Firmen-Standard der ID > allgemeiner Standard
   // (im Bulk kann jede Zeile eine andere Firma haben; die Vorauswahl im Feld zeigt nur, was der Trigger nehmen wird)
-  window._zmGewaehlt = selId => { const el = document.getElementById(selId); return el && !el.closest('[hidden]') && el.dataset.manuell === '1' && /^[0-9a-f-]{36}$/i.test(el.value) ? el.value : '' }
+  // .2457 Pflichtfeld (Finn 06.12.2026: „bei jeder einzelnen Kauftransaktion muss es ein Pflichtfeld sein, mit welchem Zahlungsmittel das Ganze gekauft
+  // wird“): mitgeschickt wird jetzt jede sichtbare Wahl (Vorwahl je Firma oder das eine Zahlungsmittel der ID zählt als Wahl), kein ★-Standard mehr
+  window._zmGewaehlt = selId => { const el = document.getElementById(selId); return el && !el.closest('[hidden]') && /^[0-9a-f-]{36}$/i.test(el.value) ? el.value : '' }
+  // → '' = darf speichern, sonst die Meldung (am Feld rot markiert). Lädt noch → warten; ID ohne Zahlungsmittel oder nicht ladbar → speichern erlaubt
+  // (Backend warnt, der Kauf steht dann unter „Käufe ohne Zahlungsmittel“ zum Nachtragen)
+  window._zmPflicht = selId => {
+    const sel = document.getElementById(selId); if(!sel || sel.closest('[data-zm-aus]')) return ''
+    const st = sel._zmStatus
+    if(st === 'laedt'){ zmPflichtZeigen(sel, 'Zahlungsmittel laden noch — gleich nochmal speichern.'); return 'Zahlungsmittel laden noch — gleich nochmal speichern.' }
+    if(st === 'ok' && !/^[0-9a-f-]{36}$/i.test(sel.value)){ const t = 'Zahlungsmethode wählen — mit welchem Zahlungsmittel wurde gekauft?'; zmPflichtZeigen(sel, t); sel.focus(); return t }
+    zmPflichtZeigen(sel, ''); return ''
+  }
+  function zmPflichtZeigen(sel, text){
+    sel.classList.toggle('zm-pflicht-fehler', !!text)
+    let m = sel.parentElement?.querySelector('.zm-pflicht-msg')
+    if(!m && text){ m = document.createElement('div'); m.className = 'zm-pflicht-msg'; sel.insertAdjacentElement('afterend', m) }
+    if(m){ m.textContent = text; m.hidden = !text }
+  }
   // Vorauswahl nach Firma: Firmen-Standard (firmen_std aus /zahlungsmittel/auswahl), sonst der allgemeine Standard — nie über eine Hand-Wahl
   function zmVorauswahl(sel, firma){
     if(!sel || sel.dataset.manuell === '1' || !sel._zm) return
+    // .2457: Vorwahl = „Kauf mit“ der Firma, sonst das EINE Zahlungsmittel der ID, sonst leer (dann muss gewählt werden) — kein ★-Standard
     const f = String(firma || '').trim().toLowerCase(), ziel = (f && sel._zm.fstd[f]) || sel._zm.std
-    if(ziel && [...sel.options].some(o => o.value === ziel)) sel.value = ziel
+    sel.value = ziel && [...sel.options].some(o => o.value === ziel) ? ziel : ''
     const hinw = sel.parentElement?.querySelector('.zm-firma-hinweis')
-    if(hinw) hinw.textContent = f && sel._zm.fstd[f] ? `hinterlegt für ${String(firma).trim()}` : ''
+    if(hinw) hinw.textContent = f && sel._zm.fstd[f] ? `hinterlegt für ${String(firma).trim()}` : sel._zm.std ? 'einziges Zahlungsmittel' : ''
   }
   async function zmAuswahlFuellen(selId, feldId, uid){
     const sel = document.getElementById(selId), feld = document.getElementById(feldId)
     if(!sel || !feld) return
-    feld.hidden = true; sel.innerHTML = ''; _zmAuswahlStand[selId] = uid; sel.dataset.manuell = ''; sel._zm = null
-    if(!uid || typeof WATCHER_HOME === 'undefined') return
+    feld.hidden = true; sel.innerHTML = ''; _zmAuswahlStand[selId] = uid; sel.dataset.manuell = ''; sel._zm = null; sel._zmStatus = 'laedt'; zmPflichtZeigen(sel, '')
+    if(!uid || typeof WATCHER_HOME === 'undefined'){ sel._zmStatus = 'fehler'; return }
     try{
       const { data: { session } } = await supabase.auth.getSession()
-      if(!session?.access_token) return
+      if(!session?.access_token){ sel._zmStatus = 'fehler'; return }
       const q = uid === currentUserId ? '' : '?ansicht=admin&user_id=' + encodeURIComponent(uid)
       const r = await fetch(`${WATCHER_HOME}/zahlungsmittel/auswahl${q}`, { cache: 'no-store', headers: { 'sb-token': session.access_token } })
       const d = await r.json().catch(() => ({}))
-      if(_zmAuswahlStand[selId] !== uid || !r.ok || !d.ok || !Array.isArray(d.zahlungsmittel) || !d.zahlungsmittel.length) return   // inzwischen andere ID / nichts da
-      sel.innerHTML = d.zahlungsmittel.map(z => `<option value="${escapeHtml(z.id)}"${z.standard ? ' selected' : ''}>${escapeHtml(z.name)} · ${z.art === 'wallet' ? 'Wallet' : 'Konto'}${z.standard ? ' (Standard)' : ''}</option>`).join('')
-      sel._zm = { std: (d.zahlungsmittel.find(z => z.standard) || {}).id || '', fstd: (d.firmen_std && typeof d.firmen_std === 'object') ? d.firmen_std : {} }
+      if(_zmAuswahlStand[selId] !== uid) return   // inzwischen andere ID
+      if(!r.ok || !d.ok || !Array.isArray(d.zahlungsmittel)){ sel._zmStatus = 'fehler'; return }
+      if(!d.zahlungsmittel.length){   // .2457: Feld zeigen, damit klar ist, warum ohne gebucht wird
+        sel._zmStatus = 'leer'; sel.innerHTML = '<option value="">— diese ID hat noch kein Zahlungsmittel —</option>'; sel.disabled = true; feld.hidden = false
+        const h = sel.parentElement?.querySelector('.zm-firma-hinweis'); if(h) h.textContent = 'Kauf wird ohne gebucht (Admin → Finanzen → Kunden)'
+        return
+      }
+      sel.disabled = false
+      sel.innerHTML = '<option value="">— bitte wählen —</option>' + d.zahlungsmittel.map(z => `<option value="${escapeHtml(z.id)}">${escapeHtml(z.name)} · ${z.art === 'wallet' ? 'Wallet' : 'Konto'}</option>`).join('')
+      sel._zm = { std: d.zahlungsmittel.length === 1 ? String(d.zahlungsmittel[0].id) : '', fstd: (d.firmen_std && typeof d.firmen_std === 'object') ? d.firmen_std : {} }
+      sel._zmStatus = 'ok'
       feld.hidden = false
       zmVorauswahl(sel, document.getElementById(feld.dataset.firmaFeld || '')?.value)   // Firma steht evtl. schon (Vorbefüllen / Vorlage)
       // ZM1: Wahl aus „Bezahlt mit?“ (Kaufliste → Gekauft) — nur für dieses Feld, dieselbe ID und frisch (≤ 30 s), einmal verbraucht
@@ -90518,15 +90590,17 @@ ${arten}
         const h = sel.parentElement?.querySelector('.zm-firma-hinweis'); if(h) h.textContent = 'bei „Gekauft“ bestätigt'
       }
       if(vw && vw.sel === selId) window._zmVorwahl = null
-    }catch(_){ /* Feld bleibt weg — Kauf geht über den Standard */ }
+    }catch(_){ if(_zmAuswahlStand[selId] === uid) sel._zmStatus = 'fehler' /* Feld bleibt weg — Kauf geht ohne Prüfung, Backend warnt */ }
   }
   for(const [modalId, selId, feldId, ziel, firmaId] of [['addAccountModal', 'ac-zm', 'ac-zm-feld', () => window._kontoFuer?.uid || currentUserId, 'ac-firm'],
-                                                         ['bulkAddModal', 'bulk-zm', 'bulk-zm-feld', () => window._bulkZielUid?.() || currentUserId, 'bulk-firm']]){
+                                                         ['bulkAddModal', 'bulk-zm', 'bulk-zm-feld', () => window._bulkZielUid?.() || currentUserId, 'bulk-firm'],
+                                                         ['successorModal', 'suc-zm', 'suc-zm-feld', () => currentUserId, 'suc-firm'],   // .2457 Nachfolger-Assistent
+                                                         ['finModal', 'fin-zm', 'fin-zm-feld', () => currentUserId, '']]){   // .2457 „Account-Kauf buchen“
     const m = document.getElementById(modalId)
     if(!m) continue
     const sel = document.getElementById(selId), fEl = document.getElementById(firmaId)
     if(document.getElementById(feldId)) document.getElementById(feldId).dataset.firmaFeld = firmaId
-    sel?.addEventListener('change', () => { sel.dataset.manuell = '1'; const h = sel.parentElement?.querySelector('.zm-firma-hinweis'); if(h) h.textContent = 'von Hand gewählt' })   // FI7
+    sel?.addEventListener('change', () => { sel.dataset.manuell = '1'; zmPflichtZeigen(sel, ''); const h = sel.parentElement?.querySelector('.zm-firma-hinweis'); if(h) h.textContent = 'von Hand gewählt' })   // FI7
     for(const ev of ['input', 'change', 'zm-firma']) fEl?.addEventListener(ev, () => zmVorauswahl(sel, fEl.value))   // FI7: Firma getippt/gewählt → Firmen-Standard zeigen
     // eigene Verdrahtung je Fenster: beim Öffnen (Klasse open) einen Takt warten — Ziel-ID (_kontoFuer / Kaufliste) wird direkt danach gesetzt
     let warOffen = m.classList.contains('open')   // nur beim Übergang zu → offen füllen (sonst setzte ein späterer Klassenwechsel die Wahl zurück)
@@ -91034,11 +91108,15 @@ ${arten}
       const amountStr = `${sign}${currencySign(t.currency)}${Math.abs(t.amount).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2})}`
       const accStr = t.accountName ? `${escapeHtml(t.accountName)}<div style="font-size:11px;color:var(--sub)">${escapeHtml(t.accountFirm||'–')}</div>` : '<span style="color:var(--sub)">—</span>'
       const autoBadge = t.autoGenerated ? '<span style="font-size:10px;color:var(--sub);margin-left:4px">auto</span>' : ''
+      // .2457: Kauf ↔ Meta-Wallet-Ausgang — „⛓ tx …abcd“ (Explorer), mehrdeutig → Vorschläge zum Bestätigen
+      const txL = t.kind === 'account_purchase' && t.walletTxKey ? window._walTxLink?.(t.walletTxKey) : null
+      const kette = txL ? `<a class="fin-kette" href="${escapeHtml(txL.url)}" target="_blank" rel="noopener" title="${escapeHtml(txL.chain)} · ${t.walletTxStatus === 'bestaetigt' ? 'bestätigt' : 'automatisch verknüpft'}">⛓ tx ${escapeHtml(txL.kurz)}</a>`
+        : t.kind === 'account_purchase' && t.walletTxVorschlag.length ? `<span class="fin-kette vor">⛓ ${t.walletTxVorschlag.map(k => { const l = window._walTxLink?.(k); return `<button type="button" data-fin-kette-ok="${escapeHtml(t.id)}" data-key="${escapeHtml(k)}" title="Mit diesem Wallet-Ausgang verknüpfen">${escapeHtml(l ? l.kurz : '?')} ✓</button>` }).join(' ')}</span>` : ''
       return `
         <tr>
           <td style="padding-left:20px;font-family:var(--mono);font-size:12.5px">${dateStr}</td>
           <td><span class="chip ${kindCls}">${kindLabel(t.kind)}</span>${autoBadge}</td>
-          <td>${accStr}</td>
+          <td>${accStr}${kette}</td>
           <td class="mono" style="color:${amountColor};font-weight:500">${amountStr}</td>
           <td style="color:var(--sub);font-size:12.5px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(t.notes||'')}">${escapeHtml(t.notes||'')}</td>
           <td style="padding-right:20px;text-align:right">
@@ -91050,6 +91128,16 @@ ${arten}
       `
     }).join('')
 
+    tbody.querySelectorAll('[data-fin-kette-ok]').forEach(btn => btn.addEventListener('click', async () => {   // .2457 Vorschlag bestätigen
+      btn.disabled = true
+      try{
+        const { data, error } = await supabase.rpc('kauf_wallet_bestaetigen', { p_tx: btn.dataset.finKetteOk, p_key: btn.dataset.key })
+        if(error || !data?.ok) throw new Error(error?.message || data?.error || 'nicht verknüpft')
+        const { data: row } = await supabase.from('transactions').select('*').eq('id', btn.dataset.finKetteOk).single()
+        const i = transactions.findIndex(x => String(x.id) === String(btn.dataset.finKetteOk)); if(i >= 0 && row) transactions[i] = rowToTransaction(row)
+        renderFinanzen()
+      }catch(e){ btn.disabled = false; alert('Nicht verknüpft: ' + (e.message || e)) }
+    }))
     // Delete-Buttons
     tbody.querySelectorAll('[data-tx-del]').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -91078,6 +91166,7 @@ ${arten}
   function openFinModal(prefilledKind){
     const kindSelect = document.getElementById('fin-kind')
     kindSelect.value = prefilledKind || 'payout'
+    setTimeout(() => { try{ updateFinZm() }catch(_){} }, 0)
     const wh = document.getElementById('fin-wiederholen'); if(wh) wh.checked = false   // Monatlich wiederholen (14.10.2026) immer frisch aus
 
     // Account-Dropdown füllen — nur aktive Funded-Accounts (Payouts kommen nur von denen;
@@ -91254,7 +91343,9 @@ ${arten}
     ziel.setDate(Math.min(Number(tag), tage))
     return `${ziel.getFullYear()}-${String(ziel.getMonth() + 1).padStart(2, '0')}-${String(ziel.getDate()).padStart(2, '0')}`
   }
-  document.getElementById('fin-kind')?.addEventListener('change', () => { updateFinTitle(); updateFinSignHint(); updateFinPayoutFields(); updateFinWiederholen() })
+  // .2457: Zahlungsmethode nur bei „Account-Kauf“ (Wrapper mit data-zm-aus = Feld zählt nicht)
+  function updateFinZm(){ const w = document.getElementById('fin-zm-wrap'); if(w){ const an = document.getElementById('fin-kind').value === 'account_purchase'; w.hidden = !an; an ? w.removeAttribute('data-zm-aus') : w.setAttribute('data-zm-aus', '') } }
+  document.getElementById('fin-kind')?.addEventListener('change', () => { updateFinTitle(); updateFinSignHint(); updateFinPayoutFields(); updateFinWiederholen(); updateFinZm() })
   document.getElementById('fin-date')?.addEventListener('change', () => { updateFinWiederholen(); updateFinPayoutFields() })   // Vorschlag ab dem Anfrage-Datum (03.11.2026)
   document.getElementById('fin-po-status')?.addEventListener('change', updateFinPayoutFields)
   document.getElementById('fin-account')?.addEventListener('change', updateFinPayoutFields)
@@ -91318,6 +91409,7 @@ ${arten}
     if(!occurredAt){
       msgEl.textContent = 'Datum fehlt.'; msgEl.className = 'modal-msg err'; return
     }
+    if(kind === 'account_purchase'){ const zf = window._zmPflicht?.('fin-zm'); if(zf){ msgEl.textContent = zf; msgEl.className = 'modal-msg err'; return } }   // .2457
 
     // Vorzeichen-Logik
     if(kind === 'payout')                amount = Math.abs(amount)        // immer positiv
@@ -91377,7 +91469,8 @@ ${arten}
         currency,
         occurred_at: occurredAt,
         notes,
-        auto_generated: false
+        auto_generated: false,
+        ...(kind === 'account_purchase' && window._zmGewaehlt?.('fin-zm') ? { zahlungsmittel_id: window._zmGewaehlt('fin-zm') } : {})   // .2457
       }
       const { data, error } = await supabase
         .from('transactions').insert(row).select('*').single()
@@ -92746,11 +92839,16 @@ ${arten}
     // T5C: Classic-Schablone → Add-on „ · Classic" im Namen (kontoVorlageZusatz)
     const acc = { name: kontoNameRegel(gr + 'k', z.ext, z.typ, kontoVorlageZusatz(v)), firm: z.firma, type: z.typ, externalId: z.ext, purchaseCost: zahl(v.purchase_cost),
       maxDrawdown: zahl(v.max_drawdown), maxRisikoTrade: null, autoPlaner: true, goalKind: v.goal_kind || null, goalTarget: v.goal_kind ? Number(v.goal_target) : null }
+    if(acc.purchaseCost && window._klZm?.fragen){   // .2457 Zahlungsmethode Pflicht: dasselbe „Bezahlt mit?“ wie Kaufliste/Reset (Abbrechen = nichts angelegt)
+      const zmW = await window._klZm.fragen({ name: z.ext, firma: z.firma, user_id: uid }, 1)
+      if(!zmW) return 'fehler'
+      acc.zahlungsmittelId = zmW.zm || null
+    }
     let d = null
     try{ d = await kontoFuerAnlegen(fuer, acc, zahl(v.consistency_pct), true) }
     catch(e){
       const t = String((e && e.message) || e)
-      if(/Nur für Admins|HTTP 403/i.test(t)) return 'modal'
+      if(/Nur für Admins|HTTP 403|Zahlungsmethode fehlt/i.test(t)) return 'modal'
       if(!/^Gibt es schon/.test(t) && typeof atToast === 'function') atToast(`${z.ext}: nicht angelegt — ${t}`, 'end')
       else if(typeof atToast === 'function') atToast(`${z.ext}: ${t}`, 'end')
       return 'fehler'
@@ -92806,11 +92904,14 @@ ${arten}
     const uid = fremd ? fremd.uid : String(currentUserId || ''), key = `${uid}|${extIdNorm(z.ext)}`
     // dieselbe Zeile steht in Accounts UND im Admin: zweiter Klick, solange der erste läuft, legt nicht doppelt an
     if(_admKTv.laeuft.has(key)){ if(typeof atToast === 'function') atToast(`${z.ext}: Reset läuft noch`, 'end'); return false }
+    // .2457 Reset = Kauf → Zahlungsmethode Pflicht: dasselbe „Bezahlt mit?“ wie die Kaufliste (Abbrechen = kein Reset)
+    const zmW = window._klZm?.fragen ? await window._klZm.fragen({ name: z.ext, firma: z.firma, user_id: uid }, 1) : { zm: null }
+    if(!zmW) return false
     const knoepfe = [...td.querySelectorAll('button')]; knoepfe.forEach(b => { b.disabled = true })
     _admKTv.laeuft.add(key)
     try{
       const d = await admMailFetch(`/konto-reset-bestaetigen${fremd ? '?ansicht=admin' : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, neu: z.ext, alt: z.vorher, tv_name: (z.quellen || []).includes('TV') ? z.ext : '' }) })
+        body: JSON.stringify({ user_id: uid, neu: z.ext, alt: z.vorher, tv_name: (z.quellen || []).includes('TV') ? z.ext : '', zahlungsmittel_id: zmW.zm || null }) })
       _admKTv.angelegt.add(key)   // Zeile sofort weg (eigene Liste und Admin), bis die Kontoliste das neue Konto selbst zeigt
       // Toast mit Rückgängig (30.10.2026): neue Zeile archivieren, die alte wieder aktiv
       kontoUndoToast({ id: d.account && d.account.id, name: (d.account && d.account.name) || z.ext, firma: z.firma, typ: d.typ || 'challenge', fremd,
@@ -92859,7 +92960,7 @@ ${arten}
       consistency_pct: consWert ?? null, payout_ready_at: acc.payoutReadyAt || null, waiting_payout: !!acc.waitingPayoutSince,
       goal_kind: acc.goalKind || null, goal_target: acc.goalTarget, goal_min_profit: acc.goalMinProfit, goal_done_offset: acc.goalDoneOffset, goal_since: acc.goalSince,
       // FI4: „bezahlt mit“ nur aus dem offenen Anlege-Fenster (Direkt-Anlegen ohne Fenster → Standard der ID über den Trigger)
-      zahlungsmittel_id: document.getElementById('addAccountModal')?.classList.contains('open') ? (window._zmGewaehlt?.('ac-zm') || null) : null }
+      zahlungsmittel_id: acc.zahlungsmittelId || (document.getElementById('addAccountModal')?.classList.contains('open') ? (window._zmGewaehlt?.('ac-zm') || null) : null) }
     let d
     _admKTv.laeuft.add(zeile)
     try{ d = await admMailFetch('/admin/konto-anlegen?ansicht=admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) }
@@ -104579,8 +104680,9 @@ ${stBlock}
   function klZmWahl(d, firma){
     const liste = (d && d.ok && Array.isArray(d.zahlungsmittel)) ? d.zahlungsmittel.filter(z => z && /^[0-9a-f-]{36}$/i.test(String(z.id || ''))) : []
     const fstd = (d && d.firmen_std && typeof d.firmen_std === 'object') ? d.firmen_std : {}
-    const f = String(firma || '').trim().toLowerCase(), fid = f && fstd[f], std = (liste.find(z => z.standard) || {}).id || ''
-    const vor = (fid && liste.some(z => String(z.id) === String(fid))) ? String(fid) : (std || (liste[0] ? String(liste[0].id) : ''))
+    // .2457 (Zahlungsmethode Pflicht, kein ★): Vorwahl = „Kauf mit“ der Firma, sonst das EINE Zahlungsmittel, sonst keine (dann klicken)
+    const f = String(firma || '').trim().toLowerCase(), fid = f && fstd[f]
+    const vor = (fid && liste.some(z => String(z.id) === String(fid))) ? String(fid) : (liste.length === 1 ? String(liste[0].id) : '')
     return { liste, vor, firmaStd: !!(fid && String(fid) === vor) }
   }
   async function klZmLaden(uid){
@@ -104603,11 +104705,11 @@ ${stBlock}
         <div class="kl-zm-l"><div class="kl-zm-h">lädt …</div></div>
         <div class="kl-zm-f"><button type="button" class="btn btn-ghost btn-mini" data-kl-zm-ab>Abbrechen</button></div></div>`
       document.body.appendChild(ov)
-      let vor = null, fertigt = false
+      let vor = null, fertigt = false, leerOk = false
       const zu = w => { if(fertigt) return; fertigt = true; document.removeEventListener('keydown', taste, true); ov.remove(); fertig(w) }
       const taste = e => {
         if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); zu(null) }
-        else if(e.key === 'Enter' && vor !== null && !e.target.closest?.('[data-kl-zm],[data-kl-zm-ab]')){ e.preventDefault(); zu({ zm: vor || null }) }
+        else if(e.key === 'Enter' && vor !== null && (vor || leerOk) && !e.target.closest?.('[data-kl-zm],[data-kl-zm-ab]')){ e.preventDefault(); zu({ zm: vor || null }) }
       }
       ov._zu = zu
       document.addEventListener('keydown', taste, true)
@@ -104619,13 +104721,13 @@ ${stBlock}
         if(fertigt) return
         const w = klZmWahl(d, z.firma), box = ov.querySelector('.kl-zm-l')
         if(!w.liste.length){
-          vor = ''
-          box.innerHTML = `<div class="kl-zm-h">${d && d.ok ? 'Kein Zahlungsmittel hinterlegt — der Kauf geht trotzdem.' : 'Zahlungsmittel nicht ladbar — der Kauf geht mit dem Standard der ID.'}</div>
+          vor = ''; leerOk = true
+          box.innerHTML = `<div class="kl-zm-h">${d && d.ok ? 'Diese ID hat noch kein Zahlungsmittel — der Kauf wird ohne gebucht.' : 'Zahlungsmittel nicht ladbar — der Kauf wird ohne Prüfung gebucht.'}</div>
             <button type="button" class="kl-zm-w an" data-kl-zm="">Weiter ohne</button>`
         }else{
           vor = w.vor
           box.innerHTML = w.liste.map(x => { const id = String(x.id), an = id === w.vor
-            const zusatz = an && w.firmaStd ? `Standard für ${klEsc(z.firma)}` : x.standard ? 'Standard' : ''
+            const zusatz = an && w.firmaStd ? `hinterlegt für ${klEsc(z.firma)}` : ''
             return `<button type="button" class="kl-zm-w${an ? ' an' : ''}" data-kl-zm="${klEsc(id)}"><span>${klEsc(x.name || '?')} <small>· ${x.art === 'wallet' ? 'Wallet' : 'Konto'}</small></span>${zusatz ? `<small class="kl-zm-std">${zusatz}</small>` : ''}</button>` }).join('')
         }
         ov.querySelector('.kl-zm-w.an')?.focus()
