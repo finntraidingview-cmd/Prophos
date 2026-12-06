@@ -22060,7 +22060,8 @@ def admin_payout_anfragen():
     anfragen"). Derselbe Eintrag wie im Login der ID unter Finanzen (finModalSave, pending_payouts status pending), nur mit Service-Key, weil RLS dort
     auth.uid() = user_id verlangt. Nur der Eintrag in Prophos: keine Buchung (die entsteht erst beim Erhalten), bei der Firma passiert nichts, keine Mail.
     user_id kommt aus dem Konto, nie aus dem Body. Offene Anfrage auf demselben Konto → 409.
-    Body {account_id, amount, currency, liegt_bei, requested_at (JJJJ-MM-TT, Standard heute Berlin), naechster_payout (JJJJ-MM-TT | leer)}.
+    Body {account_id, amount, currency, liegt_bei, requested_at (JJJJ-MM-TT, Standard heute Berlin), naechster_payout (JJJJ-MM-TT | leer),
+    ziel_zahlungsmittel_id (Zahlungsmittel der ID, auf das der Payout kommt — im Fenster Pflicht seit 06.12.2026)}.
     Auth wie /admin/payout-erhalten: ADMIN_EMAILS oder voller Admin-Reiter-Login, aber nicht für Gruppen mit Verwalter; Verwalter nur für IDs SEINER Gruppe."""
     if request.method == "OPTIONS":
         return "", 200
@@ -22136,6 +22137,18 @@ def admin_payout_anfragen():
             _m_txt = (f"{_m:,.0f}" if _m.is_integer() else f"{_m:,.2f}").replace(",", "X").replace(".", ",").replace("X", ".")
             return jsonify({"error": f"Zyklus {z['gewinn']:+,.2f} $".replace(",", "X").replace(".", ",").replace("X", ".").replace("-", "−")
                                      + f" · Payout erst ab +{_m_txt} $ — nichts angelegt", "zyklus": z}), 409   # gilt seit LZ1 auch für Lucid (ab Zyklus 1)
+    # Payout-Ziel (Finn 06.12.2026: Pflichtauswahl „auf welches Zahlungsmittel“ — das Fenster schickt es immer mit): muss ein aktives Zahlungsmittel
+    # DERSELBEN ID sein (Spalte aus sql/2026-12-06_payout_ziel_zahlungsmittel.sql). Fehlt es (alter Tab), bleibt die Anfrage wie bisher ohne Ziel.
+    ziel_zm = str(b.get("ziel_zahlungsmittel_id") or "").strip() or None
+    if ziel_zm:
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", ziel_zm):
+            return jsonify({"error": "Zahlungsmittel ungültig — nichts angelegt"}), 400
+        try:
+            zr = sb_select("zahlungsmittel", {"select": "id", "id": f"eq.{ziel_zm}", "user_id": f"eq.{besitzer}", "aktiv": "eq.true", "limit": "1"}) or []
+        except Exception as e:
+            return jsonify({"error": f"Zahlungsmittel nicht lesbar ({type(e).__name__}) — nichts angelegt"}), 502
+        if not zr:
+            return jsonify({"error": "Zahlungsmittel gehört nicht zu dieser ID — nichts angelegt"}), 400
     morgen = (jetzt_b + timedelta(days=1)).strftime("%Y-%m-%d")
     if naechster and _konto_on_demand(aid):
         naechster = None                 # OD1: On Demand hat keinen Termin — ein stehender wird geleert (payout_anfrage_konto_felder)
@@ -22144,6 +22157,7 @@ def admin_payout_anfragen():
         zeile = sb_insert("pending_payouts", {
             "user_id": besitzer, "account_id": aid, "account_name": konto.get("name") or None, "account_firm": konto.get("firm") or None,
             "amount": betrag, "currency": waehrung, "liegt_bei": str(b.get("liegt_bei") or "").strip()[:120] or None, "requested_at": angefragt, "notes": payout_anfrage_notiz(konto, felder),
+            **({"ziel_zahlungsmittel_id": ziel_zm} if ziel_zm else {}),
         })
     except Exception as e:
         print(f"[payout-anfragen] ⚠️ pending_payouts {aid}: {type(e).__name__}: {e}", flush=True)

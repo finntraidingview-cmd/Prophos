@@ -13402,7 +13402,9 @@
             <div class="field"><label>Währung</label><select class="input" id="adm-anfrage-ccy"><option value="EUR">EUR (€)</option><option value="USD">USD ($)</option><option value="GBP">GBP (£)</option></select></div>
           </div>
           <div id="adm-anfrage-urspr" class="tnum" style="font-size:11.5px;color:var(--sub);margin-top:4px"></div>
-          <div class="field" style="margin-top:12px"><label>Liegt bei / kommt von</label><input class="input" id="adm-anfrage-bei" list="adm-anfrage-bei-list" placeholder="z.B. Pascal, Rumänen" autocomplete="off"><datalist id="adm-anfrage-bei-list"></datalist></div>
+          <!-- Finn 06.12.2026: Pflicht — auf welches Zahlungsmittel der ID kommt der Payout (Vorwahl: Payout-Eingang der ID aus Finanzen → Einrichten) -->
+          <div class="field" style="margin-top:12px"><label>Payout an <span id="adm-anfrage-zm-hinweis" style="font-weight:400;color:var(--sub)"></span></label><select class="input" id="adm-anfrage-zm"><option value="">lädt …</option></select></div>
+          <div class="field" style="margin-top:12px"><label>Liegt bei / kommt von <span style="font-weight:400;color:var(--sub)">(optional, Info)</span></label><input class="input" id="adm-anfrage-bei" list="adm-anfrage-bei-list" placeholder="z.B. Pascal, Rumänen" autocomplete="off"><datalist id="adm-anfrage-bei-list"></datalist></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
             <div class="field"><label>Angefragt am</label><input class="input mono" id="adm-anfrage-am" type="date" autocomplete="off"></div>
             <div class="field"><label>Nächster Payout ab <span style="font-weight:400;color:var(--sub)">(optional)</span></label><input class="input mono" id="adm-anfrage-next" type="date" autocomplete="off"></div>
@@ -22245,6 +22247,7 @@
       $('adm-anfrage-bei').value = ''
       $('adm-anfrage-bei-list').innerHTML = [...new Set((admData?.pending_payouts || []).map(t => String(t.liegt_bei || '').trim()).filter(Boolean))].map(v => `<option value="${escapeHtml(v)}"></option>`).join('')
       $('adm-anfrage-am').value = _deTodayStr()
+      admAnfrageZmLaden(r)
       admAnfrageNextVorschlag(true)
       const msg = $('admAnfrageMsg'); msg.textContent = ''; msg.className = 'modal-msg'
       $('admAnfrageSave').disabled = false
@@ -22269,6 +22272,33 @@
       el.value = v; el.dataset.vorschlag = v
       el.disabled = !!(acc && typeof payoutAbErlaubt === 'function' && !payoutAbErlaubt(acc.type))   // PF2 (Gegenprüfung): Futures haben kein „Payout ab"
     }
+    /* PAYOUT AN (Finn 06.12.2026: „ab jetzt Pflichtfeld, dass man dann immer auswählen muss, auf welches Zahlungsmittel“): Zahlungsmittel der ID aus
+     * GET /zahlungsmittel/auswahl (dieselbe Quelle wie „Zahlungsmittel je Firma“). Vorwahl: der Payout-Eingang der ID (Finanzen → Einrichten, Schritt 4);
+     * eine Zuordnung „Payout an“ je Firma gibt es in der DB noch nicht. Nur eins da → das. Ohne Auswahl wird nicht gespeichert. */
+    let _admAnfrageZm = { uid: '', n: -1 }
+    async function admAnfrageZmLaden(r){
+      const sel = $('adm-anfrage-zm'), h = $('adm-anfrage-zm-hinweis'), uid = String(r.user_id || '')
+      _admAnfrageZm = { uid, n: -1 }
+      sel.innerHTML = '<option value="">lädt …</option>'; sel.disabled = true; h.textContent = ''
+      try{
+        const { data: { session } } = await supabase.auth.getSession()
+        const res = await fetch(`${WATCHER_HOME}/zahlungsmittel/auswahl?ansicht=admin&user_id=${encodeURIComponent(uid)}`, { cache: 'no-store', headers: { 'sb-token': session?.access_token || '' } })
+        const d = await res.json().catch(() => ({}))
+        if(_admAnfrageZm.uid !== uid) return   // inzwischen anderes Konto geöffnet
+        if(!res.ok || !d.ok) throw new Error(d.error || ('HTTP ' + res.status))
+        const zms = Array.isArray(d.zahlungsmittel) ? d.zahlungsmittel : []
+        _admAnfrageZm.n = zms.length
+        if(!zms.length){ sel.innerHTML = '<option value="">— diese ID hat noch kein Zahlungsmittel —</option>'; h.textContent = 'erst unter Finanzen → Einrichten anlegen'; return }
+        const vor = (zms.find(z => z.payout_eingang) || (zms.length === 1 ? zms[0] : null) || {}).id || ''
+        sel.innerHTML = (vor ? '' : '<option value="">— bitte wählen —</option>') + zms.map(z => `<option value="${escapeHtml(z.id)}"${z.id === vor ? ' selected' : ''}>${escapeHtml(z.name)} · ${escapeHtml(z.waehrung || '')}</option>`).join('')
+        sel.disabled = false
+        h.textContent = vor && zms.find(z => z.id === vor)?.payout_eingang ? 'Payout-Eingang der ID' : ''
+      }catch(e){
+        if(_admAnfrageZm.uid !== uid) return
+        sel.innerHTML = '<option value="">— Zahlungsmittel nicht geladen —</option>'; h.textContent = String((e && e.message) || e)
+      }
+    }
+    $('adm-anfrage-zm')?.addEventListener('change', () => { $('adm-anfrage-zm-hinweis').textContent = '' })
     $('adm-anfrage-am')?.addEventListener('change', () => admAnfrageNextVorschlag(false))
     function admAnfrageZu(){ _admAnfrage = null; $('admAnfrageModal').classList.remove('open') }
     $('admAnfrageClose')?.addEventListener('click', admAnfrageZu)
@@ -22283,6 +22313,12 @@
       const msg = $('admAnfrageMsg'), btn = $('admAnfrageSave'), betrag = Number($('adm-anfrage-amt').value), am = $('adm-anfrage-am').value || ''
       if(!(betrag > 0)){ msg.textContent = 'Betrag fehlt.'; msg.className = 'modal-msg err'; return }
       if(!am){ msg.textContent = 'Datum fehlt.'; msg.className = 'modal-msg err'; return }
+      const zielZm = $('adm-anfrage-zm').value
+      if(!zielZm){   // Pflicht (Finn 06.12.2026)
+        msg.textContent = _admAnfrageZm.n === 0 ? 'Diese ID hat noch kein Zahlungsmittel — erst unter Finanzen → Einrichten anlegen, dann anfragen.'
+          : _admAnfrageZm.n < 0 ? 'Zahlungsmittel noch nicht geladen — kurz warten oder Fenster neu öffnen.' : 'Bitte wählen, auf welches Zahlungsmittel der Payout kommt.'
+        msg.className = 'modal-msg err'; $('adm-anfrage-zm').focus(); return
+      }
       btn.disabled = true; msg.textContent = ''; msg.className = 'modal-msg'
       let d
       try{
@@ -22290,7 +22326,7 @@
         const tok = session?.access_token
         if(!tok) throw new Error('nicht angemeldet')
         const res = await fetch(`${WATCHER_HOME}/admin/payout-anfragen?ansicht=admin`, { method:'POST', headers: { 'sb-token': tok, 'Content-Type':'application/json' },
-          body: JSON.stringify({ account_id: r.account_id, amount: betrag, currency: $('adm-anfrage-ccy').value, liegt_bei: $('adm-anfrage-bei').value.trim() || null, requested_at: am, naechster_payout: $('adm-anfrage-next').value || null, ...(trotzdem === true ? { trotzdem: true } : {}) }) })
+          body: JSON.stringify({ account_id: r.account_id, amount: betrag, currency: $('adm-anfrage-ccy').value, liegt_bei: $('adm-anfrage-bei').value.trim() || null, requested_at: am, naechster_payout: $('adm-anfrage-next').value || null, ziel_zahlungsmittel_id: zielZm, ...(trotzdem === true ? { trotzdem: true } : {}) }) })
         d = await res.json().catch(() => ({}))
         if(!res.ok) throw new Error(d.error || ('HTTP ' + res.status))
       }catch(e){
@@ -66319,7 +66355,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2446'
+  const OS_TAB_BUILD = '2026-09-22.2447'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
