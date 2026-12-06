@@ -401,12 +401,13 @@ def firma_norm(f):
     return str(f or "").strip().lower()
 
 
-def _firmen_std(uids):
-    """zahlungsmittel_firma der IDs — Tabelle fehlt (SQL FI7 nicht eingespielt) → [] (dann gibt es den Bereich nicht)."""
+def _firmen_std(uids, tabelle="zahlungsmittel_firma"):
+    """zahlungsmittel_firma der IDs — Tabelle fehlt (SQL FI7 nicht eingespielt) → [] (dann gibt es den Bereich nicht).
+    tabelle="zahlungsmittel_firma_payout" (ZM live 06.12.2026): „Payout an“ je ID × Firma, gleicher Aufbau (sql/2026-12-06_zahlungsmittel_firma_payout.sql)."""
     if not uids:
         return []
     try:
-        return A["_sb_all"]("zahlungsmittel_firma", {"select": "user_id,firma,zahlungsmittel_id", "user_id": K._in(uids), "order": "user_id.asc,firma.asc"}) or []
+        return A["_sb_all"](tabelle, {"select": "user_id,firma,zahlungsmittel_id", "user_id": K._in(uids), "order": "user_id.asc,firma.asc"}) or []
     except Exception:
         return []
 
@@ -536,7 +537,25 @@ def _firmen_daten(uids):
                 firmen.setdefault(str(a["user_id"]), {})[firma_norm(f)] = f
     except Exception as e:
         print(f"[zm] ⚠️ Firmen: {type(e).__name__}", flush=True)
-    return {"firmen_std_da": da, "firmen_std": std, "firmen": {u: sorted(v.values(), key=str.lower) for u, v in firmen.items()}}
+    # ZM live (Finn 06.12.2026): „Payout an“ je Firma (eigene Tabelle) und die für die ID freigeschalteten Prop-Firmen aus der Sperr-Matrix
+    # ID × Firma (Vorrat/Nachkauf) — Firmen = vorrat_ziele, Zelle fehlt = Standard-Status der Einstellung (wie /admin/vorrat), gesperrt = nicht drin
+    payout = {}
+    for r in _firmen_std(uids, "zahlungsmittel_firma_payout"):
+        payout.setdefault(str(r["user_id"]), []).append({"firma": r.get("firma"), "zahlungsmittel_id": str(r.get("zahlungsmittel_id"))})
+    frei = {}
+    try:
+        alle = sorted({str(r.get("firma") or "").strip() for r in (A["_sb_all"]("vorrat_ziele", {"select": "firma", "order": "firma.asc"}) or [])} - {""}, key=str.lower)
+        ein = (K._sb("GET", "vorrat_einstellung", {"select": "standard_status", "id": "eq.1"}) or [{}])[0]
+        standard = ein.get("standard_status") if ein.get("standard_status") in ("frei", "gesperrt") else "frei"
+        mx = {(str(r["user_id"]), str(r.get("firma") or "").strip()): r.get("status")
+              for r in (A["_sb_all"]("vorrat_matrix", {"select": "user_id,firma,status", "user_id": K._in(uids), "order": "user_id.asc,firma.asc"}) or [] if uids else [])}
+        for u in uids:
+            frei[u] = [{"firma": f, "status": mx.get((u, f)) or standard} for f in alle if (mx.get((u, f)) or standard) != "gesperrt"]
+    except Exception as e:
+        print(f"[zm] ⚠️ Sperr-Matrix: {type(e).__name__}", flush=True)
+        frei = None
+    return {"firmen_std_da": da, "firmen_std": std, "firmen": {u: sorted(v.values(), key=str.lower) for u, v in firmen.items()},
+            "firmen_payout": payout, "firmen_frei": frei}
 
 
 # ── FI14 TRANSFER (Finn 30.11.2026: „Wenn ich Geld von Revolut auf sein OKX schicke … so und so viel Euro wurden geschickt, und so und so viel
@@ -899,10 +918,25 @@ def registrieren(app, ns, bank_app):
                     if isinstance(s, dict):
                         s.pop("notiz", None)
                         s.pop("gesetzt_von", None)
+        # ZM live (06.12.2026): Payouts der IDs mit „Payout an“ — angefragt (pending) zählt nirgends als Geld, erhalten (received) der letzten 30 Tage
+        # als „angekommen“. Abhaken bleibt in Admin → Payouts; hier nur die Übersicht wie in der Demo.
+        try:
+            seit = (datetime.now(timezone.utc) - timedelta(days=30)).date().isoformat()
+            zp = A["_sb_all"]("pending_payouts", {"select": "id,user_id,account_firm,account_name,amount,currency,status,requested_at,received_at,"
+                                                            "ziel_zahlungsmittel_id,bank_zahlungsmittel_id",
+                                                  "user_id": K._in(uids), "or": f"(status.eq.pending,received_at.gte.{seit})",
+                                                  "order": "requested_at.desc"}) or [] if uids else []
+        except Exception as e:
+            print(f"[zm] ⚠️ Ziel-Payouts: {type(e).__name__}", flush=True)
+            zp = []
+        ziel_payouts = [{"id": str(p["id"]), "user_id": str(p.get("user_id")), "firma": p.get("account_firm") or "", "konto": p.get("account_name") or "",
+                         "betrag": abs(K._num(p.get("amount"))), "waehrung": p.get("currency") or "USD", "status": p.get("status"),
+                         "angefragt": str(p.get("requested_at") or "")[:10] or None, "erhalten": str(p.get("received_at") or "")[:10] or None,
+                         "an": str(p.get("bank_zahlungsmittel_id") or p.get("ziel_zahlungsmittel_id") or "") or None} for p in zp]
         gruppe = next((x for x in gruppen if x["id"] == gid), {"id": gid, "name": "", "ht": None})
         return jsonify({"ok": True, "gruppe": gruppe, "gruppen": gruppen, "personen": personen, "nur_lesen": nur_lesen,
                         "ids_aus": sorted(IDS_AUS),
-                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts, "stand_da": stand_da,
+                        "zahlungsmittel": zm, "frei": frei, "buchungen_lesbar": tx_ok, "payouts": payouts, "stand_da": stand_da, "ziel_payouts": ziel_payouts,
                         **_firmen_daten(uids)})
 
     @app.route("/admin/zahlungsmittel/payout-bank", methods=["PATCH", "OPTIONS"])
@@ -1393,6 +1427,8 @@ def registrieren(app, ns, bank_app):
         body = request.get_json(silent=True) or {}
         uid = K._uuid(body.get("user_id"))
         firma = re.sub(r"\s+", " ", str(body.get("firma") or "")).strip()[:80]
+        # ZM live (06.12.2026): rolle "payout" = Spalte „Payout an“ (zahlungsmittel_firma_payout), sonst wie bisher „Kauf mit“ (FI7)
+        tab = "zahlungsmittel_firma_payout" if body.get("rolle") == "payout" else "zahlungsmittel_firma"
         if not uid or not firma:
             return jsonify({"ok": False, "error": "user_id und firma nötig"}), 400
         if not B._uid_gruppe(uid) or not K._darf(erlaubt, B._uid_gruppe(uid)):
@@ -1405,18 +1441,18 @@ def registrieren(app, ns, bank_app):
                 if not z or str(z[0].get("user_id")) != uid or z[0].get("aktiv") is False:
                     return jsonify({"ok": False, "error": "Zahlungsmittel gehört nicht zu dieser ID"}), 400
             # alte Zeile(n) dieser Firma — auch andere Schreibweise — weg (Index auf lower(btrim(firma)) ließe sonst kein Upsert zu)
-            alte = [r for r in _firmen_std({uid}) if firma_norm(r.get("firma")) == firma_norm(firma)]
+            alte = [r for r in _firmen_std({uid}, tab) if firma_norm(r.get("firma")) == firma_norm(firma)]
             for r in alte:
-                K._sb("DELETE", "zahlungsmittel_firma", {"user_id": f"eq.{uid}", "firma": f"eq.{r['firma']}"}, prefer="return=minimal")
+                K._sb("DELETE", tab, {"user_id": f"eq.{uid}", "firma": f"eq.{r['firma']}"}, prefer="return=minimal")
             if not zid:
                 return jsonify({"ok": True, "entfernt": True})
             try:
-                A["sb_insert"]("zahlungsmittel_firma", {"user_id": uid, "firma": firma, "zahlungsmittel_id": zid,
+                A["sb_insert"](tab, {"user_id": uid, "firma": firma, "zahlungsmittel_id": zid,
                                                          "updated_at": datetime.now(timezone.utc).isoformat()})
             except Exception:
                 for r in alte:                                   # Einfügen gescheitert → bisherigen Standard zurücklegen
                     try:
-                        A["sb_insert"]("zahlungsmittel_firma", {"user_id": uid, "firma": r["firma"], "zahlungsmittel_id": r["zahlungsmittel_id"],
+                        A["sb_insert"](tab, {"user_id": uid, "firma": r["firma"], "zahlungsmittel_id": r["zahlungsmittel_id"],
                                                                  "updated_at": datetime.now(timezone.utc).isoformat()})
                     except Exception:
                         pass
@@ -1455,7 +1491,10 @@ def registrieren(app, ns, bank_app):
         return jsonify({"ok": True, "zahlungsmittel": [{"id": str(z["id"]), "name": z.get("name") or "", "art": art_von(z),
                                                         "waehrung": z.get("waehrung"), "standard": bool(z.get("standard")),
                                                         "payout_eingang": bool(z.get("payout_eingang"))} for z in rows],   # ZM1: Vorbelegung beim „erhalten“
-                        "firmen_std": fstd})
+                        "firmen_std": fstd,
+                        # ZM live (06.12.2026): „Payout an“ je Firma → Vorwahl im Fenster „Payout anfragen“
+                        "firmen_payout": {firma_norm(r.get("firma")): str(r.get("zahlungsmittel_id"))
+                                          for r in _firmen_std({ziel}, "zahlungsmittel_firma_payout") if str(r.get("zahlungsmittel_id")) in ids}})
 
     @app.route("/admin/zahlungsmittel/kaeufe-ohne", methods=["GET", "OPTIONS"])
     def admin_zahlungsmittel_kaeufe_ohne():
