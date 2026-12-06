@@ -6,6 +6,9 @@ Gesamtkosten = Kauf + bisherige Hedge-Verluste (Finns Beispiel: Kauf 500 €, Bl
 Phase 2, im Konto stecken 1.000 € = 500 Kauf + 500 Hedge-Verlust, der auf Fusion fehlt). Die Summe sinkt nur durch Reibung; fällt sie
 deutlich stärker, fehlt Geld.
 
+06.12.2026 (Finn: „Alles ist in Dollar … außer der Fusion-Hedge"): Kaufpreise und Payouts stehen jetzt in USD. Die Bilanz hier rechnet
+bewusst weiter in € (Fusion und Geschäftskonto sind echte €-Konten); die RPCs kapital_ketten/_ereignisse/_rueckblick_* rechnen den
+Kaufpreis und die Payouts per p_fx nach € (sql/2026-12-06_alles_usd.sql), der Admin-Tab zeigt alles durch denselben Kurs in $.
 ALLES IN EUR (Finn 29.10.2026, Nachtrag über die Vertrags-Session — ersetzt die erste Antwort „US-Dollar"): Wallets (USDT/USDC ≈ USD) zum
 EZB-Tageskurs (frankfurter.dev, 6 h gemerkt; Rückfall Prophos-Kurs user_settings fx_usd_eur, sichtbar markiert), Fusion ist EUR,
 Geschäftskonto in EUR. Account-Käufe zählen mit dem in Prophos gebuchten €-Betrag; dass on-chain in USDT bezahlt wurde, liegt als Kurs- und
@@ -281,7 +284,8 @@ def bilanz_rechnen(ketten, snaps, fusion_live, fusion_hand, einlagen, tx, labels
         fus = None
 
     # ── Offene Payouts (beantragt, noch nicht da) ──
-    offen = sum(eur(o.get("amount"), o.get("currency") or "EUR") for o in (offene or []))
+    # 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Payout-Anfragen stehen in USD — ohne Angabe USD (bis dahin EUR)
+    offen = sum(eur(o.get("amount"), o.get("currency") or "USD") for o in (offene or []))
 
     # ── Geschäftskonto ──
     gk = gk or []
@@ -407,7 +411,7 @@ def je_id_rechnen(ketten, snaps, offene, fx, mit=None):
     for o in offene or []:
         if not o.get("user_id"):
             continue
-        je.setdefault(str(o["user_id"]), leer())["payouts_offen"] += eur(o.get("amount"), o.get("currency") or "EUR")
+        je.setdefault(str(o["user_id"]), leer())["payouts_offen"] += eur(o.get("amount"), o.get("currency") or "USD")   # 06.12.2026: ohne Angabe USD
     for uid, z in je.items():
         z["wallets"] = eur(z["wallets_usd"])
         for f in ("konten", "wallets", "wallets_usd", "payouts_offen"):

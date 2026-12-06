@@ -9018,8 +9018,7 @@ def admin_build_overview(kapitel_id=None):
     for t in txs:
         a = str(t.get("account_id") or "")
         if not a: continue
-        try: payouts[a] = payouts.get(a, 0.0) + float(t.get("amount") or 0)
-        except (TypeError, ValueError): pass
+        payouts[a] = payouts.get(a, 0.0) + _usd_zu_eur(t.get("amount"), fx, t.get("currency"))   # 06.12.2026: Buchung USD → € (Gesamtkosten bleiben €, Finn: alles in USD außer Fusion-Hedge)
     # Anzahl Payouts je Account (17.09.2026, FundedNext-Refund beim ERSTEN
     # Payout): erhaltene Buchungen + offene Anfragen (unten) — beides
     # „verbraucht" den ersten Payout, der Refund zählt dann nicht mehr.
@@ -9033,8 +9032,7 @@ def admin_build_overview(kapitel_id=None):
         der Account im gewählten Kapitel liegt (24.09.2026) — Hedge/Payouts
         sind über die gefilterten Reads oben schon begrenzt."""
         a = a if a is not None else by_id.get(aid) or {}
-        try: buy = float(a.get("purchase_cost") or 0) if aid in kauf_zaehlt else 0.0
-        except (TypeError, ValueError): buy = 0.0
+        buy = _usd_zu_eur(a.get("purchase_cost"), fx) if aid in kauf_zaehlt else 0.0   # 06.12.2026: Kaufpreis USD → € (Gesamtkosten bleiben €)
         return buy, hedge.get(aid, 0.0), payouts.get(aid, 0.0)
 
     def chain(aid):
@@ -9171,8 +9169,7 @@ def admin_build_overview(kapitel_id=None):
             continue
         if aid not in kauf_zaehlt:
             continue                                   # Kauf gehört in ein anderes Kapitel (24.09.2026)
-        try: buy = float(a.get("purchase_cost") or 0)
-        except (TypeError, ValueError): buy = 0.0
+        buy = _usd_zu_eur(a.get("purchase_cost"), fx)   # 06.12.2026: Verlauf rechnet weiter in € (Schlüssel "eur"), Kaufpreis steht in USD
         datum = str(a.get("created_at") or "")[:10]
         if buy and datum:
             verlauf.append({"uid": uid, "aid": aid, "datum": datum, "art": "kauf", "eur": round(buy, 2)})
@@ -9187,8 +9184,9 @@ def admin_build_overview(kapitel_id=None):
         datum = str(t.get("occurred_at") or "")[:10]
         if not datum or uid in excluded_ids:
             continue
-        try: amt = float(t.get("amount") or 0)
+        try: float(t.get("amount") or 0)
         except (TypeError, ValueError): continue
+        amt = _usd_zu_eur(t.get("amount"), fx, t.get("currency"))   # 06.12.2026: Buchung USD → € (Verlauf in €)
         verlauf.append({"uid": uid, "aid": str(t.get("account_id") or ""), "datum": datum, "art": "payout", "eur": round(amt, 2)})
     verlauf.sort(key=lambda e: e["datum"])
 
@@ -9230,7 +9228,7 @@ def admin_build_overview(kapitel_id=None):
                 "person": disp.get(uid) or names.get(uid, uid[:8]),
                 "person_mail": names.get(uid, ""),
                 "amount": round(amt, 2),
-                "currency": t.get("currency") or "EUR",
+                "currency": t.get("currency") or "USD",   # 06.12.2026: ohne Angabe USD (Finn: alles in USD außer Fusion-Hedge)
                 "liegt_bei": t.get("liegt_bei") or "",
                 "requested_at": t.get("requested_at") or "",
                 "account_name": t.get("account_name") or "",
@@ -9266,7 +9264,7 @@ def admin_build_overview(kapitel_id=None):
             "user_id": uid,
             "person": disp.get(uid) or names.get(uid, uid[:8] or "—"),
             "amount": round(amt, 2),
-            "currency": t.get("currency") or "EUR",
+            "currency": t.get("currency") or "USD",   # 06.12.2026: ohne Angabe USD (Finn: alles in USD außer Fusion-Hedge)
             "occurred_at": t.get("occurred_at") or "",
             "account_name": t.get("account_name") or "",
             "account_firm": t.get("account_firm") or "",
@@ -9951,7 +9949,7 @@ def admin_build_kapitel():
     # wd_hedge (25.09.2026) = Fusion-Gegenhedge der Winning Days als Buchung — eigene Summe im Kapitel. Das
     # Hedge-GELD der Farm-Pläne zählt weiter über den Plan (slave_pl + hedge_eur in _admin_hedge_ev), die Buchung
     # ist der Finanzen-Abgleich dazu; in 'hedge' würde sie doppelt zählen.
-    txs = _sb_all("transactions", {"select": "user_id,account_id,kind,amount,occurred_at,kapitel_id",
+    txs = _sb_all("transactions", {"select": "user_id,account_id,kind,amount,currency,occurred_at,kapitel_id",   # currency: 06.12.2026 USD → € unten
                                    "kind": "in.(payout,live_pnl,wd_hedge)"})
     payout_accs = {str(t.get("account_id")) for t in txs if t.get("kind") == "payout" and t.get("account_id")}
     real_flags, real_kats = _reib_real_flags(hq_plans, by_id, live_ids, b.get("arch_info") or {}, payout_accs)
@@ -10018,7 +10016,7 @@ def admin_build_kapitel():
             konten += 1
             if aid not in archived:
                 konten_aktiv += 1
-            buy = _f(a.get("purchase_cost")) or 0.0
+            buy = _usd_zu_eur(a.get("purchase_cost"), fx)   # 06.12.2026: Kaufpreis USD → € (Kapitel-Statistik rechnet mit dem Hedge in €; Finn: alles in USD außer Fusion-Hedge)
             kauf += buy
             if buy:
                 _monat(str(a.get("created_at") or "")[:10], "kauf", buy)
@@ -10137,6 +10135,7 @@ def admin_build_kapitel():
             amt = _f(t.get("amount"))
             if amt is None:
                 continue
+            amt = _usd_zu_eur(amt, fx, t.get("currency"))   # 06.12.2026: Buchung USD → € (Zeilen mit currency EUR, z. B. wd_hedge, bleiben)
             if t.get("kind") == "payout":
                 payouts += amt
                 payout_n += 1
@@ -13438,8 +13437,9 @@ def _rg_cur_sym(cur):
     return {"EUR": "€", "USD": "$", "GBP": "£"}.get(str(cur or "").upper(), str(cur or ""))
 
 
-def _rg_fmt(v, sym="€"):
-    """Deutsche Zahlenformatierung: 1.234,56 €. Vorzeichen als echtes Minus."""
+def _rg_fmt(v, sym="$"):
+    """Deutsche Zahlenformatierung: 1.234,56 $. Vorzeichen als echtes Minus. Standard $ seit 06.12.2026 (Finn: alles in USD außer
+    Fusion-Hedge — Buchungen und Saldo stehen in USD)."""
     try:
         v = float(v)
     except (TypeError, ValueError):
@@ -13496,7 +13496,7 @@ def rechnung_daten(uid, von, bis):
         try: amt = float(t.get("amount") or 0)
         except (TypeError, ValueError): continue
         kind = t.get("kind") or "manual"
-        cur = str(t.get("currency") or "EUR").upper()
+        cur = str(t.get("currency") or "USD").upper()   # 06.12.2026: ohne Angabe USD (Finn: alles in USD außer Fusion-Hedge)
         je_art.setdefault(kind, {})
         je_art[kind][cur] = je_art[kind].get(cur, 0.0) + amt
         saldo += amt
@@ -13667,12 +13667,12 @@ def rechnung_pdf(meta, daten):
     for kind in ("payout", "account_purchase", "live_pnl", "wd_hedge", "manual"):
         for cur, v in sorted((s["je_art"].get(kind) or {}).items()):
             srows.append([_RG_KIND_LBL[kind], _rg_fmt(v, _rg_cur_sym(cur))])
-    srows.append(["Zeitraum-Saldo (Summe aller Buchungen)", _rg_fmt(s["saldo"], "€")])
+    srows.append(["Zeitraum-Saldo (Summe aller Buchungen)", _rg_fmt(s["saldo"], "$")])
     anteil = meta.get("anteil_pct")
     if anteil is not None:
         a_amt = s["saldo"] * float(anteil) / 100.0
         betrag = s["saldo"] - a_amt
-        srows.append([f"abzüglich Anteil {meta['person_name']} ({float(anteil):g} %)", _rg_fmt(-a_amt, "€")])
+        srows.append([f"abzüglich Anteil {meta['person_name']} ({float(anteil):g} %)", _rg_fmt(-a_amt, "$")])
         betrag_lbl = f"RECHNUNGSBETRAG ({100 - float(anteil):g} % vom Zeitraum-Saldo)"
     else:
         betrag = s["saldo"]
@@ -13695,7 +13695,7 @@ def rechnung_pdf(meta, daten):
     el.append(Spacer(0, 10))
     # Der Betrag, um den es geht — als hervorgehobener Kasten, wie auf einer echten Rechnung.
     el.append(Table([[Paragraph(f"<b>{esc(betrag_lbl)}</b>", ParagraphStyle("bl", fontName="Helvetica-Bold", fontSize=9.5, leading=13, textColor=INK)),
-                      Paragraph(f"<b>{esc(_rg_fmt(betrag, '€'))}</b>", ParagraphStyle("bv", fontName="Helvetica-Bold", fontSize=14, leading=17, textColor=INK, alignment=2))]],
+                      Paragraph(f"<b>{esc(_rg_fmt(betrag, '$'))}</b>", ParagraphStyle("bv", fontName="Helvetica-Bold", fontSize=14, leading=17, textColor=INK, alignment=2))]],
                     colWidths=[W*0.62, W*0.38],
                     style=TableStyle([("BACKGROUND", (0, 0), (-1, -1), ZEBRA),
                                       ("BOX", (0, 0), (-1, -1), 0.8, INK),
@@ -15507,6 +15507,44 @@ def _wd_num(v):
         return f if f == f else None
     except (TypeError, ValueError):
         return None
+
+
+# ── USD-UMBAU (06.12.2026, Finn: „Alles ist in Dollar. Jede einzelne Währung ist Dollar, außer der Fusion-Hedge.") ──
+# Seit sql/2026-12-06_alles_usd.sql stehen Kaufpreise (accounts/bulk_vorlagen/account_templates.purchase_cost), Buchungen
+# (transactions.amount), Payout-Anfragen, Kasse, Managed und Kapital in USD. Die interne Hedge-/Kontowert-/Gesamtkosten-Rechnung
+# (Kontowert €, Satz €/$, chain(), RTP, Echo/Orbit/Fusion-Hedge) bleibt aber in EUR, weil der Fusion-Hedge auf einem EUR-Konto läuft
+# und bitgleich weiterlaufen muss. Darum rechnet JEDE Lesestelle, die einen dieser USD-Werte in die EUR-Rechnung gibt, über
+# _usd_zu_eur mit dem Tageskurs (dieselbe Quelle wie _wd_fx/_lq_fx: EUR je USD). Zeilen, die (noch) currency 'EUR' tragen,
+# bleiben unverändert — so stimmt die Rechnung auch vor dem Einspielen der Migration.
+_USD_EUR_CACHE = {"t": 0.0, "fx": None}
+
+
+def _usd_eur_kurs():
+    """EUR je USD (Tageskurs wie _wd_fx), 10 min zwischengespeichert, wirft nie — Lesefehler → letzter Wert, sonst FX_STANDARD."""
+    jetzt = time.time()
+    if _USD_EUR_CACHE["fx"] is None or jetzt - _USD_EUR_CACHE["t"] > 600:
+        try:
+            _USD_EUR_CACHE["fx"] = float(_wd_fx())
+            _USD_EUR_CACHE["t"] = jetzt
+        except Exception as e:
+            print(f"[usd] ⚠️ Kurs nicht lesbar: {type(e).__name__}: {e}", flush=True)
+            if _USD_EUR_CACHE["fx"] is None:
+                return FX_STANDARD
+    return _USD_EUR_CACHE["fx"]
+
+
+def _usd_zu_eur(v, fx=None, cur=None):
+    """REIN RECHNEND (mit fx): USD-Geldwert aus der DB → EUR für die Hedge-/Kontowert-Rechnung (06.12.2026, s. o.). cur 'EUR'
+    (alte, noch nicht umgestellte Zeile) → unverändert. Nicht lesbar → 0.0 (wie die bisherigen float(… or 0)-Stellen)."""
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if f != f:
+        return 0.0
+    if str(cur or "").strip().upper() in ("EUR", "€"):
+        return f
+    return f * (fx if fx else _usd_eur_kurs())
 
 
 # ── Winning Days des Tages — Übersicht unter dem Markt-Chart (25.09.2026, Koordinations-Runde) ──
@@ -21747,7 +21785,7 @@ def admin_payout_erhalten():
         tx = sb_insert("transactions", {
             "user_id": besitzer, "account_id": p.get("account_id") or None,
             "account_name": p.get("account_name") or None, "account_firm": p.get("account_firm") or None,
-            "kind": "payout", "amount": betrag, "currency": p.get("currency") or "EUR",
+            "kind": "payout", "amount": betrag, "currency": p.get("currency") or "USD",   # 06.12.2026: Standard USD (Finn: alles in USD außer Fusion-Hedge)
             "occurred_at": erhalten_am, "notes": notes, "auto_generated": False,
         })
     except Exception as e:
@@ -22060,7 +22098,7 @@ def admin_payout_anfragen():
     anfragen"). Derselbe Eintrag wie im Login der ID unter Finanzen (finModalSave, pending_payouts status pending), nur mit Service-Key, weil RLS dort
     auth.uid() = user_id verlangt. Nur der Eintrag in Prophos: keine Buchung (die entsteht erst beim Erhalten), bei der Firma passiert nichts, keine Mail.
     user_id kommt aus dem Konto, nie aus dem Body. Offene Anfrage auf demselben Konto → 409.
-    Body {account_id, amount, currency, liegt_bei, requested_at (JJJJ-MM-TT, Standard heute Berlin), naechster_payout (JJJJ-MM-TT | leer),
+    Body {account_id, amount, currency (USD, Standard USD — seit 06.12.2026), liegt_bei, requested_at (JJJJ-MM-TT, Standard heute Berlin), naechster_payout (JJJJ-MM-TT | leer),
     ziel_zahlungsmittel_id (Zahlungsmittel der ID, auf das der Payout kommt — im Fenster Pflicht seit 06.12.2026)}.
     Auth wie /admin/payout-erhalten: ADMIN_EMAILS oder voller Admin-Reiter-Login, aber nicht für Gruppen mit Verwalter; Verwalter nur für IDs SEINER Gruppe."""
     if request.method == "OPTIONS":
@@ -22086,9 +22124,11 @@ def admin_payout_anfragen():
         return jsonify({"error": "Betrag fehlt"}), 400
     if not (0 < betrag < 10000000):
         return jsonify({"error": "Betrag muss größer als 0 sein"}), 400
-    waehrung = str(b.get("currency") or "").strip().upper()
-    if waehrung not in ("EUR", "USD", "GBP"):
-        return jsonify({"error": "Währung muss EUR, USD oder GBP sein"}), 400
+    # USD-UMBAU (06.12.2026, Finn: „Alles ist in Dollar … außer der Fusion-Hedge"; Payouts kommen in Dollar): Anfrage direkt in USD,
+    # ohne Angabe USD. EUR ist raus — ein alter Tab, der noch $ → € umrechnet, legt so keine €-Zeile mehr an.
+    waehrung = str(b.get("currency") or "USD").strip().upper()
+    if waehrung not in ("USD", "GBP"):
+        return jsonify({"error": "Währung muss USD sein (seit 06.12.2026 alles in USD) — Seite neu laden"}), 400
     from zoneinfo import ZoneInfo
     jetzt_b = datetime.now(ZoneInfo("Europe/Berlin"))
     angefragt = str(b.get("requested_at") or "").strip()[:10] or jetzt_b.strftime("%Y-%m-%d")
@@ -27530,7 +27570,9 @@ def _payout_betrag_plausibel(betrag, amount, currency=None, fx=None):
     if not (b > 0 and a > 0):
         return False
     werte = [b, b * 0.9]
-    if str(currency or "EUR").upper() != "USD" and fx and 0.5 < float(fx) < 1.5:
+    # 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Anfragen stehen in USD, ohne Angabe = USD → direkter Vergleich;
+    # der Kurs-Zweig bleibt nur für alte Zeilen, die noch ausdrücklich EUR tragen.
+    if str(currency or "USD").upper() == "EUR" and fx and 0.5 < float(fx) < 1.5:
         werte += [b * float(fx), b * 0.9 * float(fx)]
     return any(abs(x - a) <= 0.15 * a for x in werte)
 
@@ -28052,7 +28094,7 @@ def ht_payouts_csv(txs, disp, aus):
         except (TypeError, ValueError):
             continue
         zweck = " · ".join(x for x in (str(t.get("account_firm") or "").strip(), str(t.get("account_name") or "").strip()) if x)
-        zeilen.append([datum, f"{betrag:.2f}".replace(".", ","), ht_payouts_csv_sicher(str(t.get("currency") or "EUR").upper()),
+        zeilen.append([datum, f"{betrag:.2f}".replace(".", ","), ht_payouts_csv_sicher(str(t.get("currency") or "USD").upper()),   # 06.12.2026: Standard USD (Finn: alles in USD außer Fusion-Hedge)
                        ht_payouts_csv_sicher(disp.get(uid) or uid[:8]), ht_payouts_csv_sicher(zweck), ht_payouts_csv_sicher(t.get("id"))])
     zeilen.sort(key=lambda z: (z[0], z[5]))
     buf = _io.StringIO()
@@ -28278,13 +28320,13 @@ def admin_konto_anlegen():
     acc_id = (neu or {}).get("id")
     print(f"[admin-konto] {getattr(g, 'admin_konto_uid', '')} legt für {ziel} an: "
           f"{zeile['name']} ({acc_id})", flush=True)
-    if zeile.get("purchase_cost"):   # wie saveAccount: Auto-Transaktion für den Kaufpreis (EUR, negativ)
+    if zeile.get("purchase_cost"):   # wie saveAccount: Auto-Transaktion für den Kaufpreis (USD seit 06.12.2026, negativ)
         # FI4 (30.11.2026): „bezahlt mit“ aus dem Dialog — nur eine UUID weiterreichen; ob sie dieser ID gehört und aktiv ist, prüft der Trigger
         # transactions_zahlungsmittel (sonst Standard der ID, sonst leer — der Kauf wird nie abgelehnt)
         _zm = str(b.get("zahlungsmittel_id") or "").strip().lower()
         try:
             sb_insert("transactions", {"user_id": ziel, "account_id": acc_id, "account_name": zeile["name"], "account_firm": zeile["firm"],
-                                       "kind": "account_purchase", "amount": -abs(zeile["purchase_cost"]), "currency": "EUR",
+                                       "kind": "account_purchase", "amount": -abs(zeile["purchase_cost"]), "currency": "USD",   # 06.12.2026: Finn kauft in Dollar
                                        "occurred_at": datetime.now(timezone.utc).date().isoformat(), "notes": "Account-Kauf (auto)",
                                        "auto_generated": True, **({"zahlungsmittel_id": _zm} if ADMIN_MAIL_UID_RE.fullmatch(_zm) else {})})
         except Exception as e:
@@ -28928,10 +28970,10 @@ def konto_reset_bestaetigen():
     acc_id = (neu or {}).get("id")
     jetzt = datetime.now(timezone.utc).isoformat()
     print(f"[konto-reset] {ziel[:8]}: {alt.get('name')} → {zeile['name']} ({acc_id})", flush=True)
-    if zeile.get("purchase_cost"):   # wie saveAccount / /admin/konto-anlegen: Kauf-Transaktion (EUR, negativ) — Reset = Kauf
+    if zeile.get("purchase_cost"):   # wie saveAccount / /admin/konto-anlegen: Kauf-Transaktion (USD seit 06.12.2026, negativ) — Reset = Kauf
         try:
             sb_insert("transactions", {"user_id": ziel, "account_id": acc_id, "account_name": zeile["name"], "account_firm": zeile.get("firm"),
-                                       "kind": "account_purchase", "amount": -abs(float(zeile["purchase_cost"])), "currency": "EUR",
+                                       "kind": "account_purchase", "amount": -abs(float(zeile["purchase_cost"])), "currency": "USD",   # 06.12.2026: Finn kauft in Dollar
                                        "occurred_at": datetime.now(timezone.utc).date().isoformat(), "notes": f"Reset von {alt_ext} (auto)",
                                        "auto_generated": True})
         except Exception as e:
@@ -30694,7 +30736,7 @@ def _pa1_anlegen(uid, a, namen, vorlage, zm=None):
             ("Riegel", lambda: sb_update("konto_suche_riegel", {"firma": f"eq.{firma}", "ext_norm": f"eq.{k}"}, {"account_id": acc_id})),
             ("Kauf-Buchung", lambda: zeile.get("purchase_cost") and sb_insert("transactions", {
                 "user_id": uid, "account_id": acc_id, "account_name": zeile["name"], "account_firm": firma, "kind": "account_purchase",
-                "amount": -abs(float(zeile["purchase_cost"])), "currency": "EUR", "occurred_at": datetime.now(timezone.utc).date().isoformat(),
+                "amount": -abs(float(zeile["purchase_cost"])), "currency": "USD", "occurred_at": datetime.now(timezone.utc).date().isoformat(),
                 "notes": "Account-Kauf (auto, Gekauft-Knopf)", "auto_generated": True, **zm_feld})),
             ("TV-Zeile", lambda: sb_update("tv_konten", {"user_id": f"eq.{uid}", "name": f"eq.{k}", "angelegt_account_id": "is.null"}, {"angelegt_account_id": acc_id})),
         ):
@@ -34581,11 +34623,12 @@ def _ap_kauf_echt(ids):
         ketten[str(i)] = k
         alle.update(k)
     kauf, liste = {}, sorted(alle)
+    fx = _usd_eur_kurs() if liste else None   # 06.12.2026: Kauf-Buchungen stehen in USD, der Kontowert rechnet in € (Fusion-Hedge) → Tageskurs
     for j in range(0, len(liste), 150):
-        for t in _sb_all("transactions", {"select": "account_id,amount", "kind": "eq.account_purchase",
+        for t in _sb_all("transactions", {"select": "account_id,amount,currency", "kind": "eq.account_purchase",
                                           "account_id": "in.(" + ",".join(liste[j:j + 150]) + ")"}):
             a = str(t.get("account_id"))
-            kauf[a] = kauf.get(a, 0.0) - float(t.get("amount") or 0)
+            kauf[a] = kauf.get(a, 0.0) - _usd_zu_eur(t.get("amount"), fx, t.get("currency"))
     return {i: next((round(kauf[c], 2) for c in reversed(k) if kauf.get(c, 0) > 0), None) for i, k in ketten.items()}
 
 
@@ -38704,6 +38747,8 @@ def gp_planen(gruppe_id, trocken=False, quelle="hand", seed=None, tag=None):
             aus(grund)
             continue
         kauf = _wd_num(a.get("purchase_cost"))
+        if kauf and kauf > 0:
+            kauf = _usd_zu_eur(kauf)   # 06.12.2026: Kaufpreis steht in USD, gp_hedge rechnet den Fusion-Hedge in € (Finn: alles in USD außer Fusion-Hedge)
         if not kauf or kauf <= 0:
             if kauf_kette is None:                     # Phase 2 ohne eigenen Kaufpreis → Kauf an der Wurzel der Kette (einmal für alle)
                 try:
@@ -50689,7 +50734,7 @@ def kz_payouts(pend, verw, buch):
     for t in buch or ():
         if str(t.get("id")) in verknuepft:
             continue
-        e = {"datum": str(t.get("occurred_at") or "")[:10], "betrag": _wd_num(t.get("amount")), "waehrung": t.get("currency") or "EUR", "status": "erhalten"}
+        e = {"datum": str(t.get("occurred_at") or "")[:10], "betrag": _wd_num(t.get("amount")), "waehrung": t.get("currency") or "USD", "status": "erhalten"}   # 06.12.2026: Standard USD
         if t.get("occurred_at"):   # ZV1b: Buchung ohne Anfrage = eigene Grenze, wie ctx["wd_pay"] / _wd_zyklus_anhaengen (verknüpfte sind oben schon raus)
             e["anfrage"] = str(t.get("occurred_at"))[:10]
         f = _kz_fcp_tag(t, ("occurred_at",))   # ZV1c: freie Buchung zählt auch bei fcp_zyklus_start
@@ -57078,10 +57123,11 @@ def _rtp_gesamtkosten(ids):
                 ev = _admin_hedge_ev(p, by_id, live_ids, fx)
                 if ev is not None:
                     hedge[ev[0]] = hedge.get(ev[0], 0.0) + ev[2]
-            for t in _sb_all("transactions", {"select": "account_id,amount", "kind": "eq.payout", "account_id": f"in.({teil})"}) or []:
+            for t in _sb_all("transactions", {"select": "account_id,amount,currency", "kind": "eq.payout", "account_id": f"in.({teil})"}) or []:
                 a = str(t.get("account_id") or "")
-                payouts[a] = payouts.get(a, 0.0) + (_wd_num(t.get("amount")) or 0.0)
-        wert = {aid: round(sum((_wd_num((by_id.get(k) or {}).get("purchase_cost")) or 0.0) + hedge.get(k, 0.0) - payouts.get(k, 0.0) for k in kette), 2)
+                payouts[a] = payouts.get(a, 0.0) + _usd_zu_eur(t.get("amount"), fx, t.get("currency"))   # 06.12.2026: USD → € (RTP-Hedge rechnet in €)
+        # 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufpreis USD → € mit demselben Kurs wie der Hedge
+        wert = {aid: round(sum(_usd_zu_eur((by_id.get(k) or {}).get("purchase_cost"), fx) + hedge.get(k, 0.0) - payouts.get(k, 0.0) for k in kette), 2)
                 for aid, kette in ketten.items()}
         c.update(at=time.time(), ids=ids, wert=wert)
         return wert
@@ -62721,7 +62767,7 @@ def lq_antwort(sheets, staende, nutzer, personen, pending, fx, admin_mails, aus=
             betrag = float(p.get("amount") or 0)
         except (TypeError, ValueError):
             continue
-        ccy = str(p.get("currency") or "EUR").upper()
+        ccy = str(p.get("currency") or "USD").upper()   # 06.12.2026: ohne Angabe USD; betrag_eur bleibt (Kunden-Bank-Sheets sind echte €-Konten)
         pend.append({"user_id": uid, "betrag_eur": round(betrag * (fx if ccy == "USD" else 1.0), 2), "betrag": round(betrag, 2),
                      "waehrung": ccy, "account_name": p.get("account_name") or "", "account_firm": p.get("account_firm") or "",
                      "liegt_bei": p.get("liegt_bei") or "", "requested_at": p.get("requested_at") or ""})
@@ -62906,7 +62952,7 @@ def wb_zeile_buchen(z, heute=None):
         notiz = (str(z.get("notes") or "").strip() or "Dauerbuchung")
         sb_insert("transactions", {
             "user_id": z["user_id"], "kind": z.get("kind") or "manual", "amount": float(z["amount"]),
-            "currency": z.get("currency") or "EUR", "occurred_at": faellig,
+            "currency": z.get("currency") or "USD", "occurred_at": faellig,   # 06.12.2026: Standard USD (Finn: alles in USD außer Fusion-Hedge)
             "notes": f"{notiz} · monatlich am {int(z['tag_im_monat'])}.", "auto_generated": True,
         })
         naechste = _wb_plus_monat(faellig, z["tag_im_monat"])

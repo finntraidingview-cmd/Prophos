@@ -12550,7 +12550,7 @@
             </div>
             <!-- „Account-Größe (Balance)" raus (26.09.2026, F9, Finn: „manuelle Balance komplett weg") — Größe kommt aus dem Namen -->
             <div class="field">
-              <label>Kosten</label>
+              <label>Kosten ($)</label><!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
               <input type="number" class="input mono" id="suc-cost" step="1" value="0" placeholder="0">
             </div>
             <div class="field">
@@ -13300,14 +13300,14 @@
               <input type="date" class="input" id="fin-next-payout">
             </div>
             <div class="field">
-              <label>Betrag (<span id="fin-cur-label">€</span>)</label>
+              <label>Betrag (<span id="fin-cur-label">$</span>)</label> <!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
               <input type="number" class="input mono" id="fin-amount" step="0.01" placeholder="z.B. 1500">
             </div>
             <div class="field">
               <label>Währung</label>
               <select class="input" id="fin-currency">
-                <option value="EUR">EUR (€)</option>
                 <option value="USD">USD ($)</option>
+                <option value="EUR">EUR (€)</option> <!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) --><!-- USD zuerst; EUR nur noch für Fusion-Hedge-Buchungen (wd_hedge/live_pnl) -->
                 <option value="GBP">GBP (£)</option>
               </select>
             </div>
@@ -13399,7 +13399,7 @@
           <p class="modal-sub" id="adm-anfrage-text" style="margin-top:10px"></p>
           <div style="display:grid;grid-template-columns:1fr 110px;gap:10px;margin-top:12px">
             <div class="field"><label>Betrag</label><input class="input mono" id="adm-anfrage-amt" type="number" step="0.01" min="0" autocomplete="off"></div>
-            <div class="field"><label>Währung</label><select class="input" id="adm-anfrage-ccy"><option value="EUR">EUR (€)</option><option value="USD">USD ($)</option><option value="GBP">GBP (£)</option></select></div>
+            <div class="field"><label>Währung</label><select class="input" id="adm-anfrage-ccy"><option value="USD">USD ($)</option><option value="GBP">GBP (£)</option></select></div>
           </div>
           <div id="adm-anfrage-urspr" class="tnum" style="font-size:11.5px;color:var(--sub);margin-top:4px"></div>
           <!-- Finn 06.12.2026: Pflicht — auf welches Zahlungsmittel der ID kommt der Payout (Vorwahl: Payout-Eingang der ID aus Finanzen → Einrichten) -->
@@ -13831,7 +13831,7 @@
         <div class="panel-head"><div class="panel-title">Account hinzufügen</div></div>
         <div class="mg-add-row">
           <input class="input" id="mg-new-num" placeholder="Account-Nummer · z.B. #312" autocomplete="off">
-          <input class="input mono" id="mg-new-cost" type="number" step="0.01" placeholder="Kosten (€)">
+          <input class="input mono" id="mg-new-cost" type="number" step="0.01" placeholder="Kosten ($)"> <!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
           <button class="btn btn-primary" id="mg-new-btn">+ Anlegen</button>
         </div>
 
@@ -15830,7 +15830,7 @@
               <div class="kis-form" style="margin-top:8px">
                 <input id="kis-p-name" type="text" placeholder="Name (z. B. Geschäftskonto Emin)" style="flex:2;min-width:160px">
                 <select id="kis-p-kat" title="Kategorie"><option>Geschäftskonto</option><option>Sonstiges</option></select>
-                <input id="kis-p-betrag" type="number" inputmode="decimal" step="0.01" placeholder="Betrag €" style="width:110px">
+                <input id="kis-p-betrag" type="number" inputmode="decimal" step="0.01" placeholder="Betrag $" style="width:110px"><!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
                 <input id="kis-p-datum" type="date" title="Stand vom">
                 <button class="btn btn-primary" id="kis-p-ok" style="padding:6px 12px;font-size:12.5px">Hinzufügen</button>
               </div>
@@ -15896,7 +15896,7 @@
               <div class="kis-h" hidden>Einlage buchen</div><!-- ausgeblendet (29.10.2026, Finn: „Eingaben/‚Buchen' weglassen") -->
               <div class="kis-form" style="margin-bottom:6px" hidden>
                 <input id="kis-e-betrag" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Betrag" style="width:100px">
-                <select id="kis-e-waehrung"><option value="EUR">€</option><option value="USD">$</option></select>
+                <select id="kis-e-waehrung"><option value="USD">$</option><option value="EUR">€</option></select><!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): $ zuerst -->
                 <input id="kis-e-datum" type="date" title="Datum der Einlage">
                 <input id="kis-e-ziel" type="text" placeholder="Ziel (z. B. Kasse, Geschäftskonto)" style="flex:1;min-width:120px">
                 <input id="kis-e-notiz" type="text" placeholder="Notiz (wer)" style="flex:1;min-width:100px">
@@ -15944,7 +15944,7 @@
           </div>
           <div class="kpis">
             <div class="kpi">
-              <div class="kpi-label">Geld gesamt (€)</div>
+              <div class="kpi-label">Geld gesamt ($)</div> <!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
               <div class="kpi-value" id="fs-k-ges">–</div>
               <div class="kpi-delta delta-neutral" id="fs-k-ges-sub">–</div>
             </div>
@@ -17059,7 +17059,7 @@
              neue Accounts starten mit 0 wie bisher bei leerem Feld, beim Bearbeiten
              traegt saveAccount() den bestehenden Wert unveraendert weiter. -->
         <div class="field">
-          <label>Kaufpreis (€, optional)</label>
+          <label>Kaufpreis ($, optional)</label> <!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
           <input class="input mono" id="ac-purchase-cost" type="number" step="0.01" placeholder="z.B. 450" autocomplete="off">
         </div>
         <!-- FI4 (30.11.2026): „bezahlt mit“ — Zahlungsmittel der ID, vorausgewählt Standard; ohne Zahlungsmittel bleibt das Feld weg (Kauf wie bisher) -->
@@ -17488,7 +17488,7 @@
         <input type="hidden" id="bulk-size" value="150000">
         <input type="hidden" id="bulk-balance" value="150000">
         <div class="field">
-          <label>Kaufpreis pro Account (€)</label>
+          <label>Kaufpreis pro Account ($)</label> <!-- 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) -->
           <input class="input mono" id="bulk-cost" type="number" step="0.01" placeholder="z.B. 149" autocomplete="off">
         </div>
         <div class="field" id="bulk-zm-feld" hidden>
@@ -19194,7 +19194,11 @@
      * User), die Aggregation macht er mit dem Service-Key. */
     let admData = null
     const ADM_CACHE_MS = 10 * 60 * 1000   // Übersicht/Kapitel: so lange gilt der Stand beim Tab-Wechsel (24.09.2026 abends)
-    const admEur = new Intl.NumberFormat('de-DE', { style:'currency', currency:'EUR', minimumFractionDigits:0, maximumFractionDigits:0 })
+    // ADMIN IN $ (06.12.2026 (Finn: alles in USD außer Fusion-Hedge)): Railway liefert Gesamtkosten/Kauf/Hedge/Payouts der Übersicht weiter in €
+    // (Hedge-Basis, Kaufpreise dort per Kurs nach € geholt) — admEur nimmt den €-Wert und zeigt ihn über window._fxUsdEur in $.
+    // Rohe Buchungsbeträge (pending_payouts/payouts_received, jetzt USD) gehen über txEur(t) hinein, damit es dieselbe Umrechnung ist.
+    // Der Name bleibt (viele Aufrufer); admVlSign und admKaufEur hängen daran.
+    const admEur = { format: v => new Intl.NumberFormat('de-DE', { style:'currency', currency:'USD', minimumFractionDigits:0, maximumFractionDigits:0 }).format((Number(v) || 0) / usdFx()) }
 
     /* ── Kapitel „Ohne Hedge" im Admin (24.09.2026, Finn: „riesen Umstieg — geh alles durch, jedes
      * Einzelne"). Ist das aktive Kapitel hedge-frei (Tabelle kapitel, hedge=false), trägt die
@@ -19809,6 +19813,10 @@
       const aktiv = window._kapitel ? String(window._kapitel.aktiv) : ''
       const eur = n => admEur.format(admKapNum(n))
       const sign = n => admVlSign(admKapNum(n))
+      // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Payouts/Kauf/Netto in $ (admEur rechnet um), Hedge-Kacheln bleiben echte €
+      const admEurEcht = new Intl.NumberFormat('de-DE', { style:'currency', currency:'EUR', minimumFractionDigits:0, maximumFractionDigits:0 })
+      const eurE = n => admEurEcht.format(admKapNum(n))
+      const signE = n => { const v = admKapNum(n); return (v >= 0 ? '+' : '−') + admEurEcht.format(Math.abs(v)) }
       const col = n => admKapNum(n) < 0 ? 'var(--danger-ink, #b91c1c)' : 'var(--good-ink, #15803d)'
       const kpi = (label, value, sub, valStyle) =>
         `<div class="kpi"><div class="kpi-label">${label}</div><div class="kpi-value" style="${valStyle || ''}">${value}</div><div class="kpi-delta delta-neutral">${sub}</div></div>`
@@ -19822,7 +19830,7 @@
         let hVal, hSub, hStyle
         if(!k.hedge_aktiv && !hedge){ hVal = '0 €'; hSub = 'kein Gegen-Hedge'; hStyle = 'color:var(--good-ink, #15803d)' }
         else if(leer){ hVal = '—'; hSub = '—'; hStyle = '' }
-        else { hVal = hedge < 0 ? '−' + eur(-hedge) : eur(hedge); hSub = hedge < 0 ? 'Hedge im Gewinn' : 'Verluste auf Live-Slaves'; hStyle = hedge ? `color:${hedge > 0 ? 'var(--danger-ink, #b91c1c)' : 'var(--good-ink, #15803d)'}` : '' }
+        else { hVal = hedge < 0 ? '−' + eurE(-hedge) : eurE(hedge); hSub = hedge < 0 ? 'Hedge im Gewinn' : 'Verluste auf Live-Slaves'; hStyle = hedge ? `color:${hedge > 0 ? 'var(--danger-ink, #b91c1c)' : 'var(--good-ink, #15803d)'}` : '' }
         const mpl = admKapNum(k.master_pl)
         // NQ vs MNQ (24.09.2026): Anzahl Trades je Symbolwurzel aus /admin/kapitel (symbole:{NQ,MNQ}) — tolerant,
         // das Feld kommt erst mit dem neuen Backend. Personen (personen:[…]) ebenso.
@@ -19848,11 +19856,11 @@
           kpi('Kauf', leer ? '—' : eur(k.kauf), leer ? '—' : (k.erster_tag ? `${admVlDatum(k.erster_tag)} – ${admVlDatum(k.letzter_tag)}` : 'Kaufpreise der Konten')) +
           // WD-Hedge laut Finanzen (25.09.2026, Backend .541: wd_hedge = Summe €, negativ = Kosten; wd_hedge_n) — eigene Zeile,
           // bewusst NICHT in die Hedge-Summe addiert (wäre doppelt mit slave_pl der Farm-Pläne)
-          kpi('Hedge-Kosten', hVal, hSub + (admKapNum(k.wd_hedge_n) ? `<div style="margin-top:3px">WD-Hedge laut Finanzen: <b style="color:${col(k.wd_hedge)}">${sign(k.wd_hedge)}</b> (${admKapNum(k.wd_hedge_n)} Buchung${admKapNum(k.wd_hedge_n) === 1 ? '' : 'en'})</div>` : ''), hStyle) +
+          kpi('Hedge-Kosten', hVal, hSub + (admKapNum(k.wd_hedge_n) ? `<div style="margin-top:3px">WD-Hedge laut Finanzen: <b style="color:${col(k.wd_hedge)}">${signE(k.wd_hedge)}</b> (${admKapNum(k.wd_hedge_n)} Buchung${admKapNum(k.wd_hedge_n) === 1 ? '' : 'en'})</div>` : ''), hStyle) +
           kpi('Konten', leer ? '—' : `${admKapNum(k.konten_aktiv)} / ${admKapNum(k.konten)}`, leer ? '—' : 'aktiv / gesamt') +
           // „n ohne Hedge" nur, wenn es in einem Hedge-Kapitel überhaupt V2-Trades gibt (seit der Trigger-Regel normal 0)
           kpi('Trades', leer ? '—' : String(trades), leer ? '—' : `${k.hedge_aktiv && ohne ? `${ohne} ohne Hedge · ` : ''}Blow-Quote ${blowQ}${sym ? ` · ${sym.nq} NQ · ${sym.mnq} MNQ` : ''}`) +
-          kpi('Live-P&L', leer ? '—' : sign(k.live_pnl), 'Realmoney, gebucht', leer ? '' : `color:${col(k.live_pnl)}`) +
+          kpi('Live-P&L', leer ? '—' : signE(k.live_pnl), 'Realmoney, gebucht', leer ? '' : `color:${col(k.live_pnl)}`) +
           kpi('Master-P&L', leer ? '—' : (mpl < 0 ? '−' : '+') + admKapUsd.format(Math.abs(mpl)), 'USD roh, Prop-Konten', leer ? '' : `color:${col(mpl)}`) +
           '</div>' +
           // NQ vs MNQ als Zweifarb-Balken (Kapitel-Farbe voll = NQ, blass = MNQ)
@@ -20657,11 +20665,13 @@
       const anteil = profit == null ? null : Math.max(0, profit) * pct / 100
       const buy = Number(r.buy) || 0
       const ccy = r.balance_ccy || 'USD'
-      // Kaufpreis ist in € erfasst, der Refund kommt aber mit dem $-Payout —
-      // Umrechnung über denselben Kurs wie „geparkt" (fx_usd_eur, USD→EUR).
+      // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufpreis steht in $ (payout_ready.buy roh aus accounts.purchase_cost), der Refund kommt mit
+      // dem $-Payout — keine Umrechnung mehr; nur ein €-Konto (gibt es heute nicht) bekommt ihn per Kurs (fx_usd_eur, USD→EUR).
+      // Bis 06.12.2026 war der Kaufpreis €, dann refundEur / fx.
       const fx = Number(admData && admData.fx_usd_eur) || 0.85
-      const refundEur = (admIstFundedNext(firm) && !(Number(r.payouts_n) > 0) && buy > 0) ? buy * 1.5 : 0
-      const refund = ccy === 'EUR' ? refundEur : refundEur / fx
+      const refundUsd = (admIstFundedNext(firm) && !(Number(r.payouts_n) > 0) && buy > 0) ? buy * 1.5 : 0
+      const refundEur = refundUsd * fx   // Feld bleibt im Rückgabewert (Aufrufer lesen es)
+      const refund = ccy === 'EUR' ? refundEur : refundUsd
       const berechnet = anteil == null ? (refund || null) : anteil + refund
       const manuell = r.payout_override != null
       const betrag = manuell ? Number(r.payout_override) : berechnet
@@ -21276,6 +21286,7 @@
     // geben ja immer den EUR-Betrag an"): purchase_cost wird in Euro erfasst —
     // die $-Formatierung vom 26.08. war eine falsche Annahme. Dieselbe
     // Formatierung wie die Übersicht (admEur).
+    // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufpreise stehen in $, Railway liefert r.buy per Kurs in € — admEur zeigt wieder $.
     const admKaufEur = admEur
     const B_COLORS = ['var(--violet)', '#e0891f', '#0ea5e9', '#16a34a', '#e11d48', '#a855f7', '#f59e0b', '#14b8a6']
     let bPerson = '', bFirm = ''
@@ -21858,7 +21869,7 @@
     const admReceiveTage = (t, n) => Number(n) + ((typeof payoutZyklusTage === 'function' ? payoutZyklusTage(t && t.account_firm, false) : 14) - 14)
     function admPayoutErhaltenOeffnen(t, o){
       _admReceive = t; _admReceiveO = o || {}
-      $('adm-receive-amt').textContent = admEur.format(Number(t.amount) || 0)
+      $('adm-receive-amt').textContent = admEur.format(txEur(t))
       const acc = $('adm-receive-acc')
       acc.textContent = `${admShortName(t.person || '—')} · ${t.account_name ? `${t.account_name} · ${t.account_firm || '–'}` : 'ohne Account'}`
       acc.title = acc.textContent
@@ -22108,7 +22119,7 @@
       admData.pending_payouts = (admData.pending_payouts || []).filter(x => String(x.id) !== String(t.id))
       const tx = d.tx || {}
       ;(admData.payouts_received = admData.payouts_received || []).unshift({
-        user_id: t.user_id, person: t.person, amount: Number(tx.amount) || Number(t.amount) || 0, currency: tx.currency || t.currency || 'EUR',
+        user_id: t.user_id, person: t.person, amount: Number(tx.amount) || Number(t.amount) || 0, currency: tx.currency || t.currency || 'USD',   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
         occurred_at: tx.occurred_at || am, account_name: t.account_name || '', account_firm: t.account_firm || '', notes: tx.notes || t.notes || ''
       })
       // PF2 (Gegenprüfung): lokal nur, was der Server wirklich gesetzt hat (naechster_payout) — bei Futures/On Demand verwirft er das Formular-Datum
@@ -22132,7 +22143,7 @@
       if(o.waitingLeeren && t.account_id && !waitingWeg && typeof atToast === 'function') atToast('Waiting for Payout bleibt am Konto — der Server leert es (noch) nicht; im Konto „→ Waiting for Payout“ zurücksetzen', 'end')
       if(typeof atToast === 'function'){
         const wann = new Date(am + 'T12:00:00Z').toLocaleDateString('de-DE', { day:'2-digit', month:'2-digit', year:'numeric' })
-        atToast(`✓ Payout ${admEur.format(Number(t.amount) || 0)} bei ${admShortName(t.person || '—')} gebucht (${wann})`
+        atToast(`✓ Payout ${admEur.format(txEur(t))} bei ${admShortName(t.person || '—')} gebucht (${wann})`
           + (next ? ` · nächster Payout ab ${new Date(next + 'T12:00:00Z').toLocaleDateString('de-DE', { day:'2-digit', month:'2-digit', year:'numeric' })}` : '')
           + (d.termin_fehler ? ' — Termin NICHT gespeichert, im Account-Modal setzen' : ''), d.termin_fehler ? 'end' : 'start')
       }
@@ -22234,11 +22245,14 @@
       const a = r.calc && r.calc.anf, ur = a && a.erhalten > 0 ? Math.round(a.erhalten * 100) / 100 : null, urCcy = (r.calc && r.calc.ccy) || 'USD', fx = Number(window._fxUsdEur) > 0 ? Number(window._fxUsdEur) : 0.85
       const eur = admAnfrageVorbelegung(ur, urCcy, fx), f2 = v => Number(v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), tagTxt = v => new Date(String(v).slice(0, 10) + 'T12:00:00Z').toLocaleDateString('de-DE', { day:'2-digit', month:'2-digit' })
       $('adm-anfrage-acc').textContent = `${admShortName(r.person || '—')} · ${String(r.account_name || '').replace(/\s*→.*$/, '').trim() || '—'} · ${r.account_firm || '–'}`
-      $('adm-anfrage-amt').value = eur != null ? String(eur) : ''
-      $('adm-anfrage-ccy').value = 'EUR'
-      $('adm-anfrage-urspr').textContent = ur == null || urCcy === 'EUR' ? '' : eur != null ? `${admGeld(ur, urCcy)} = ${f2(eur)} € (Kurs ${String(fx).replace('.', ',')})` : `Anfragbar ${admGeld(ur, urCcy)} — kein Kurs, Betrag bitte eintragen`
+      // 06.12.2026 (Finn: „Alles ist in Dollar … außer der Fusion-Hedge", Payouts kommen in Dollar): Anfrage direkt in der Kontowährung
+      // (USD, selten GBP) — keine $→€-Umrechnung mehr, EUR ist im Auswahlfeld raus. Ein EUR-Konto (gibt es heute nicht) per Kurs in $.
+      const anfCcy = urCcy === 'GBP' ? 'GBP' : 'USD', anfWert = ur == null ? null : urCcy === 'EUR' ? Math.round(eurZuUsd(ur) * 100) / 100 : ur
+      $('adm-anfrage-amt').value = anfWert != null ? String(anfWert) : ''
+      $('adm-anfrage-ccy').value = anfCcy
+      $('adm-anfrage-urspr').textContent = ur != null && urCcy === 'EUR' ? `${admGeld(ur, 'EUR')} = ${f2(anfWert)} $ (Kurs ${String(fx).replace('.', ',')})` : ''
       // Wechselt Finn die Währung, solange der Betrag unberührt ist: Ursprungswert bzw. € (USD/GBP bleiben wie im alten Weg wählbar)
-      _admAnfrage = Object.assign(r, { _anfVorschlag: { eur, ur, urCcy } })
+      _admAnfrage = Object.assign(r, { _anfVorschlag: { eur, ur: anfWert, urCcy: anfCcy } })   // 06.12.2026: Vorschlag in $
       $('adm-anfrage-amt').dataset.auto = '1'
       // Popup nennt, was sich am Konto ändert (S2 31.10.2026); die alten Werte schreibt der Server in die Notiz der Anfrage
       $('adm-anfrage-text').textContent = 'Trägt die Anfrage bei dieser ID ein, wie unter Finanzen „Angefragt", zählt noch nicht als Geld. Am Konto ändert sich: '
@@ -22352,7 +22366,7 @@
       }
       admAnfrageZu()
       admFinRender()
-      if(typeof atToast === 'function') atToast(`Payout ${admGeld(Number(z.amount) || betrag, z.currency || 'EUR')} für ${admShortName(r.person || '—')} angefragt${d.konto_fehler ? ' — Konto NICHT nachgezogen (Winning Days, Termin), im Account-Modal prüfen' : ''}`, d.konto_fehler ? 'end' : 'start')
+      if(typeof atToast === 'function') atToast(`Payout ${admGeld(Number(z.amount) || betrag, z.currency || 'USD')} für ${admShortName(r.person || '—')} angefragt${d.konto_fehler ? ' — Konto NICHT nachgezogen (Winning Days, Termin), im Account-Modal prüfen' : ''}`, d.konto_fehler ? 'end' : 'start')
       if(d.balance_lesen) admBalanceAnstossen(r.account_id)
       // Eigene ID in diesem Tab: Konten und Finanzen frisch laden, sonst zählte ein +1 vom alten Stand weiter (5 + 1 statt 0 + 1, Prüfung 31.10.2026)
       if(String(r.user_id) === String(currentUserId)) try{
@@ -22812,7 +22826,7 @@
       // Payouts unterwegs über alle Personen (02.09.2026): angefragt, aber
       // noch nicht auf dem Konto — reine Anzeige, rechnet in keine Summe rein.
       const pend = admData.pending_payouts || []
-      const pendSum = pend.reduce((a, t) => a + (Number(t.amount) || 0), 0)
+      const pendSum = pend.reduce((a, t) => a + txEur(t), 0)   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): USD-Zeilen über txEur in admEur ($)
       $('adm-f-pend').textContent = pend.length ? admEur.format(pendSum) : '—'
       $('adm-f-pend').style.color = pend.length ? 'var(--warn-ink, #b45309)' : 'var(--ink)'
       $('adm-f-pend-sub').textContent = pend.length
@@ -22895,7 +22909,7 @@
             kopf.children[0].children[0].textContent = b.titel
             kopf.children[0].children[1].textContent = `${b.list.length} Anfrage${b.list.length === 1 ? '' : 'n'}`
               + (b.k === 'sonst' ? ' · Konto ohne Kontoart' : '')
-            kopf.children[1].textContent = kopf.children[2].children[0].textContent = admEur.format(b.list.reduce((a, t) => a + (Number(t.amount) || 0), 0))
+            kopf.children[1].textContent = kopf.children[2].children[0].textContent = admEur.format(b.list.reduce((a, t) => a + txEur(t), 0))
             pendZeilen.push(kopf)
             pendZeilen.push(...b.list)
           }
@@ -22912,7 +22926,7 @@
               '<td><span class="pp-acc" style="font-size:12.5px"></span></td>' +
               '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-note-box"></div></td>' +   // PU4: Status-Chip + Datum (PU5: „+ Notiz“ darunter nur noch, wenn eine Anfrage-Notiz existiert)
               '<td class="pp-kn-td"></td>' +   // PU5: Konto-Notiz (accounts.payout_notiz), dasselbe Feld wie in der Kasse
-              `<td class="adm-num" style="font-weight:600;color:var(--warn-ink, #b45309)">${admEur.format(Number(t.amount) || 0)}</td>` +
+              `<td class="adm-num" style="font-weight:600;color:var(--warn-ink, #b45309)">${admEur.format(txEur(t))}</td>` +
               `<td style="text-align:right;white-space:nowrap">${admPayoutSchrittHtml(t)}</td>`
             // PA1 (Finn 12.11.2026): erst [Approved] (Konto fährt wieder, keine Buchung), dann „Approved am …“ + [✓ erhalten] (bucht wie bisher, Modal);
             // ohne id (älterer Backend-Stand) kein Knopf
@@ -22955,7 +22969,7 @@
           for(const t of recv){
             const k = String(t.user_id || t.person || '—')
             const g = byP.get(k) || { key:k, label:t.person || '—', n:0, sum:0, letzte:'' }
-            g.n++; g.sum += Number(t.amount) || 0
+            g.n++; g.sum += txEur(t)   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
             if((t.occurred_at || '') > g.letzte) g.letzte = t.occurred_at || ''
             byP.set(k, g)
           }
@@ -22988,7 +23002,7 @@
           admVerlauf('recv', 'adm-f-recv-chart', 'adm-f-recv-legend',
             list.map(g => ({ key:g.key, label:g.label,
               events: recv.filter(t => String(t.user_id || t.person || '—') === String(g.key) && t.occurred_at)
-                          .map(t => ({ datum: String(t.occurred_at).slice(0, 10), eur: Number(t.amount) || 0 })) }))
+                          .map(t => ({ datum: String(t.occurred_at).slice(0, 10), eur: txEur(t) })) }))
                 .sort((a, b) => a.label.localeCompare(b.label, 'de')),
             finPoPerson, key => { finPoPerson = (String(finPoPerson) === String(key)) ? '' : key; admFinRender() })
           const pers = finPoPerson ? byP.get(String(finPoPerson)) : null
@@ -23010,7 +23024,7 @@
               '<td><span class="pr-person" style="font-weight:600"></span></td>' +
               `<td style="color:var(--sub);font-size:12.5px">${d ? d.toLocaleDateString('de-DE', { day:'2-digit', month:'short', year:'2-digit' }) : '—'}</td>` +
               '<td><span class="pr-acc" style="font-size:12.5px"></span></td>' +
-              `<td class="adm-num" style="font-weight:600;color:var(--good)">+${admEur.format(Number(t.amount) || 0)}</td>` +
+              `<td class="adm-num" style="font-weight:600;color:var(--good)">+${admEur.format(txEur(t))}</td>` +
               '<td style="color:var(--sub);font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span class="pr-note"></span></td>'
             tr.querySelector('.pr-person').textContent = admShortName(t.person || '—')
             tr.querySelector('.pr-acc').textContent = t.account_name ? `${t.account_name} · ${t.account_firm || '–'}` : '—'
@@ -25404,7 +25418,7 @@
     let rgOpened = false, rgPreviewOk = false, rgSaldo = null
     let rgList = []          // zuletzt geladene Rechnungen — für Zyklus + Überschneidungs-Warnung
     let rgOverlap = []       // Rechnungen, mit denen sich der gewählte Zeitraum überschneidet
-    const rgEur = new Intl.NumberFormat('de-DE', { style:'currency', currency:'EUR' })
+    const rgEur = new Intl.NumberFormat('de-DE', { style:'currency', currency:'USD' })   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Abrechnung/Dauerbuchungen in $ (Name bleibt)
     const rgDatum = iso => iso ? String(iso).slice(0,10).split('-').reverse().join('.') : '–'
     const RG_LBL = { payout:'Payouts', account_purchase:'Account-Käufe', live_pnl:'Live-P&L', wd_hedge:'WD-Hedge', manual:'Manuell' }
     // Rechnungsbetrag = Saldo − Personen-Anteil. Neue Rechnungen tragen ihn
@@ -26111,11 +26125,12 @@
       const bankOk = window._admBankErlaubt?.() ?? true
       const ohneBank = bankOk && bkFehler ? ' · ohne Konten' : ''   // BK2-Review: fehlende Bank nie still weglassen
       const nIds = alle.filter(g => !g.ohne).length
-      $('fs-k-ges').textContent = (metaDa || bankDa) ? fsEur.format(ges) : '–'
-      $('fs-k-ges-sub').textContent = (metaDa || bankDa) ? `≈ ${fsUsd.format(ges / fx)} · ${nIds} ${nIds === 1 ? 'ID' : 'IDs'}${ohneBank}` : 'lädt …'
-      $('fs-k-meta').textContent = metaDa ? fsEur.format(meta * fx) : '–'
+      // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Summen in $ (Rechnung bleibt € zum Kurs, Anzeige ÷ fx), echte €-Konten stehen in der Unterzeile weiter in €
+      $('fs-k-ges').textContent = (metaDa || bankDa) ? fsUsd.format(ges / fx) : '–'
+      $('fs-k-ges-sub').textContent = (metaDa || bankDa) ? `≈ ${fsEur.format(ges)} · ${nIds} ${nIds === 1 ? 'ID' : 'IDs'}${ohneBank}` : 'lädt …'
+      $('fs-k-meta').textContent = metaDa ? fsUsd.format(meta) : '–'   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
       $('fs-k-meta-sub').textContent = nWal ? `${fsUsd.format(meta).replace('$', 'USDT').trim()} · ${nWal} Wallet${nWal === 1 ? '' : 's'}${metaDa ? '' : ' · Bestände laden …'}` : 'keine Wallets'
-      $('fs-k-bank').textContent = bankDa ? fsEur.format(bankEur + bankUsd * fx) : '–'
+      $('fs-k-bank').textContent = bankDa ? fsUsd.format(bankEur / fx + bankUsd) : '–'   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Summe in $
       $('fs-k-bank-sub').textContent = !bankOk ? 'kein Zugriff' : bkFehler ? 'Konten ' + bkFehler : bkDaten ? `${nKto} ${nKto === 1 ? 'Konto' : 'Konten'}${bankUsd ? ` · davon ${fsUsd.format(bankUsd)}` : ''}` : 'lädt …'
       let zmAlle = []; try{ zmAlle = (zmDaten?.zahlungsmittel || []).filter(z => z.aktiv !== false) }catch(_){}
       const zmW = zmAlle.filter(z => z.art === 'wallet').length, zmIds = new Set(zmAlle.filter(z => z.standard).map(z => String(z.user_id)))
@@ -26149,7 +26164,7 @@
           `<div class="adm-track"><div style="display:flex;height:100%;width:${share.toFixed(1)}%">` +
           `<div class="adm-fill" style="width:${pos > 0 ? (100 * m / pos).toFixed(1) : 0}%;background:var(--violet)"></div>` +
           `<div class="adm-fill" style="width:${pos > 0 ? (100 * b / pos).toFixed(1) : 0}%;background:var(--teal)"></div></div></div>` +
-          `<div class="adm-val${g.eur < 0 ? ' bk-minus' : ''}">${fsEur.format(g.eur)}</div><div class="adm-pct">${g.ohne ? '' : (zmAlle.length ? (zmJe.get(g.key) || 0) : g.nWal + g.nKto) + '×'}</div>`
+          `<div class="adm-val${g.eur < 0 ? ' bk-minus' : ''}">${fsUsd.format(g.eur / fx)}</div><div class="adm-pct">${g.ohne ? '' : (zmAlle.length ? (zmJe.get(g.key) || 0) : g.nWal + g.nKto) + '×'}</div>`
         el.querySelector('.adm-row-name').textContent = g.ohne ? (fsOhneAuf ? '▾ ' : '▸ ') + g.name : g.name
         if(false){   // FI12-Nachtrag 4: Punkt „N Stand fehlt“ je Person weggelassen (Finn)
           const t = document.createElement('span'); t.className = 'fs-stand ' + (g.nFehlt ? 'offen' : 'ok')
@@ -26700,9 +26715,10 @@
       const std = alle.find(z => z.standard && z.aktiv !== false)
       const eurW = zeilen.filter(r => r.z.art === 'wallet').reduce((a, r) => a + (r.eur || 0), 0), eurK = zeilen.filter(r => r.z.art !== 'wallet').reduce((a, r) => a + (r.eur || 0), 0)
       const kp = (label, wert, sub, punkt) => `<div class="kpi"><div class="kpi-label">${punkt ? `<span class="fs-punkt ${punkt}"></span>` : ''}${label}</div><div class="kpi-value">${wert}</div><div class="kpi-delta delta-neutral">${sub}</div></div>`
-      $('zm-kpis').innerHTML = !zmDaten ? '' : kp('Gesamt (€)', zmEsc(fsEur.format(eurW + eurK)), zmEsc(`≈ ${fsUsd.format((eurW + eurK) / fx)}`))
-        + kp('davon Wallets', zmEsc(fsEur.format(eurW)), `≈ ${zmEsc(fsUsd.format(eurW / fx))} · ${nW} ${nW === 1 ? 'Wallet' : 'Wallets'}`, 'fs-meta')   // FI12: € ≈ $
-        + kp('davon Konten', zmEsc(fsEur.format(eurK)), `≈ ${zmEsc(fsUsd.format(eurK / fx))} · ${nK} ${nK === 1 ? 'Konto' : 'Konten'}${nOhne ? ` · ${nOhne} ohne Stand` : ''}`, 'fs-bank')
+      // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kacheln in $, € als Unterzeile
+      $('zm-kpis').innerHTML = !zmDaten ? '' : kp('Gesamt ($)', zmEsc(fsUsd.format((eurW + eurK) / fx)), zmEsc(`≈ ${fsEur.format(eurW + eurK)}`))
+        + kp('davon Wallets', zmEsc(fsUsd.format(eurW / fx)), `≈ ${zmEsc(fsEur.format(eurW))} · ${nW} ${nW === 1 ? 'Wallet' : 'Wallets'}`, 'fs-meta')   // FI12: € ≈ $
+        + kp('davon Konten', zmEsc(fsUsd.format(eurK / fx)), `≈ ${zmEsc(fsEur.format(eurK))} · ${nK} ${nK === 1 ? 'Konto' : 'Konten'}${nOhne ? ` · ${nOhne} ohne Stand` : ''}`, 'fs-bank')
         + kp('Standard', std ? '★' : '–', std ? zmEsc(std.name) : 'noch keins — ☆ in der Liste setzen')
       if($('zm-payouts')) $('zm-payouts').innerHTML = zmPayoutsHtml(uid)   // FI6
       if($('zm-firmen')) $('zm-firmen').innerHTML = ''                       // FI13: Firmen-Standard steht jetzt in der Zeile
@@ -27536,9 +27552,17 @@
     $('adm-pane-zm')?.addEventListener('keydown', ev => { if(ev.key === 'Enter' && ev.target.closest('[data-zm-form]') && ev.target.tagName === 'INPUT'){ ev.preventDefault(); zmFormSenden() } })
     window._kisGruppeNeu = () => { kisDaten = null; $('kis-body').hidden = true; kisLaden() }
     window._kisStub = d => { kisDaten = d; $('kis-body').hidden = false; const m = $('kis-msg'); if(m) m.style.display = 'none'; kisRender() }   // UNT6: Test-Haken wie _admStub (Kapital ohne Login zeichnen)
-    const kisEur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
-    const kisEur2 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    // KAPITAL IN $ (06.12.2026 (Finn: alles in USD außer Fusion-Hedge)): Railway (kapital_app) rechnet die Bilanz weiter in € (Fusion, Geschäftskonto
+    // und die Hedge-Teile sind echte €); angezeigt wird in $ — kisEur/kisEur2 nehmen den €-Wert und teilen durch denselben Kurs, mit
+    // dem Railway gerechnet hat (d.kurs.fx = € je $). Die Namen bleiben, damit die vielen Aufrufer unverändert bleiben. Echte €-Beträge
+    // (Geschäftskonto-Buchungen, Fusion-Report) zeigen weiter € über kisEurEcht/kisEurEcht2.
+    const kisEurEcht = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })
+    const kisEurEcht2 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const kisUsd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
+    const kisUsd2 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    const kisFx = () => { const f = Number(kisDaten && kisDaten.kurs && kisDaten.kurs.fx); return f > 0.5 && f < 1.5 ? f : usdFx() }
+    const kisEur = { format: v => kisUsd.format((Number(v) || 0) / kisFx()) }
+    const kisEur2 = { format: v => kisUsd2.format((Number(v) || 0) / kisFx()) }
     const kisVz = v => (v > 0 ? '+' : v < 0 ? '−' : '') + kisEur.format(Math.abs(v))
     const kisTag = iso => { const s = String(iso || '').slice(0, 10).split('-'); return s.length === 3 ? `${s[2]}.${s[1]}.` : '–' }
     const kisZeit = iso => { const d = new Date(iso); return isNaN(d) ? '–' : d.toLocaleString('de-DE', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) }
@@ -27838,7 +27862,7 @@
         return `<div class="kis-p-zeile" data-id="${escapeHtml(g.id)}">
             <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(g.text || '–')}</span>
             <span class="kis-s m-aus">${escapeHtml(katAnz)}${g.kategorie && g.kategorie !== katAnz ? ' · ' + escapeHtml(g.kategorie) : ''}</span>
-            <span class="kis-p-zahl" style="color:${g.betrag < 0 ? 'var(--danger-ink)' : 'var(--ink)'}">${(g.waehrung === 'USD' ? kisUsd : kisEur2).format(g.betrag)}</span>
+            <span class="kis-p-zahl" style="color:${g.betrag < 0 ? 'var(--danger-ink)' : 'var(--ink)'}">${(g.waehrung === 'USD' ? kisUsd : kisEurEcht2).format(g.betrag)}</span>
             <span class="kis-s m-aus">Stand ${kisTag(g.datum)}</span>
             <span style="white-space:nowrap"><button class="btn btn-ghost kis-pe-edit" title="Bearbeiten" style="padding:4px 9px;font-size:12px">✎</button> <button class="btn btn-ghost kis-gk-weg" data-id="${escapeHtml(g.id)}" title="Posten löschen" style="padding:4px 9px;font-size:12px">✕</button></span>
           </div>`
@@ -27871,7 +27895,7 @@
       }
       const ist = d.ist || {}, soll = d.soll || {}, kurs = d.kurs || {}, fr = d.fusion_report || {}
       const fxTxt = `${Number(kurs.fx || 0).toLocaleString('de-DE', { maximumFractionDigits: 4 })} €/$`
-      $('kis-sub').textContent = `${d.gruppe ? kisUntName(d.gruppe) + ' · ' : ''}Stand ${kisZeit(d.generated)} · alles in EUR · Wallets zum ${kurs.quelle || 'Kurs'} ${fxTxt}${kurs.stand ? ' vom ' + kisTag(kurs.stand) : ''}`
+      $('kis-sub').textContent = `${d.gruppe ? kisUntName(d.gruppe) + ' · ' : ''}Stand ${kisZeit(d.generated)} · alles in USD (€-Teile zum Kurs) · Wallets zum ${kurs.quelle || 'Kurs'} ${fxTxt}${kurs.stand ? ' vom ' + kisTag(kurs.stand) : ''}`
       $('kis-ist').textContent = kisEur.format(ist.summe || 0)
       $('kis-ist-s').textContent = 'Wallets + Fusion + Geschäftskonto + Kontowerte + offene Payouts'
       $('kis-soll').textContent = kisEur.format(soll.summe || 0)
@@ -27891,7 +27915,7 @@
         : f.quelle === 'live' ? `live vom PC-Tab · Konto ${(f.logins || []).join(', ')} · ${f.equity ? 'Equity' : 'Balance'} · ${kisZeit(f.stand)}`
         : `von Hand eingetragen · Stand ${kisTag(f.stand)} (kein PC-Tab liest Fusion gerade)`
       $('kis-fus-teile').innerHTML = [
-        f ? kisTeil('Fusion-Kapital', kisEur2.format(f.eur), f.quelle === 'live' ? 'live' : 'von Hand') : kisTeil('Fusion-Kapital', 'fehlt', 'unten eintragen', true),
+        f ? kisTeil('Fusion-Kapital', kisEurEcht2.format(f.eur), f.quelle === 'live' ? 'live' : 'von Hand') : kisTeil('Fusion-Kapital', 'fehlt', 'unten eintragen', true),
         kisTeil('Hedge-Ergebnis', kisVz(fr.hedge_ergebnis || 0), 'alle Ketten laut Prophos'),
         kisTeil('Eingezahlt', kisEur.format(fr.einzahlungen || 0), 'Wallets → Fusion'),
         kisTeil('Ausgezahlt', kisEur.format(fr.auszahlungen || 0), 'Fusion → Wallets'),
@@ -27919,7 +27943,7 @@
       $('kis-gk-liste').innerHTML = gb.map(g => `<div class="kis-zeile">
           <span class="mono">${kisTag(g.datum)}</span>
           <span style="min-width:0">${escapeHtml(g.text || '–')}<span class="kis-s">${escapeHtml(g.kategorie)}${g.kategorie === 'Umbuchung Krypto' || g.kategorie === 'Konto-Kauf (in Prophos)' ? ' · zählt nicht ins Soll' : ''}${g.quelle === 'sheet' ? ' · Sheet' : ''}</span></span>
-          <span class="mono" style="font-weight:600;text-align:right;color:${g.betrag < 0 ? 'var(--danger-ink)' : 'var(--good-ink)'}">${g.betrag < 0 ? '−' : '+'}${(g.waehrung === 'USD' ? kisUsd : kisEur2).format(Math.abs(g.betrag))}</span>
+          <span class="mono" style="font-weight:600;text-align:right;color:${g.betrag < 0 ? 'var(--danger-ink)' : 'var(--good-ink)'}">${g.betrag < 0 ? '−' : '+'}${(g.waehrung === 'USD' ? kisUsd : kisEurEcht2).format(Math.abs(g.betrag))}</span>
           <span>${g.quelle === 'sheet' ? '' : `<button class="btn btn-ghost kis-gk-weg" data-id="${escapeHtml(g.id)}" title="Buchung löschen" style="padding:4px 9px;font-size:12px">✕</button>`}</span>
         </div>`).join('')
 
@@ -28018,7 +28042,7 @@
       const w = $('kis-e-waehrung').value
       const ok = await kisSenden('/admin/kapital/einlage', 'POST', { gruppe: kisGruppe, betrag, waehrung: w, datum: $('kis-e-datum').value,
         ziel_wallet: $('kis-e-ziel').value, notiz: $('kis-e-notiz').value }, ev.currentTarget)
-      if(ok){ $('kis-e-betrag').value = ''; $('kis-e-notiz').value = ''; $('kis-form-msg').textContent = `Einlage ${(w === 'USD' ? kisUsd : kisEur).format(betrag)} gebucht.` }
+      if(ok){ $('kis-e-betrag').value = ''; $('kis-e-notiz').value = ''; $('kis-form-msg').textContent = `Einlage ${(w === 'USD' ? kisUsd : kisEurEcht).format(betrag)} gebucht.` }
     })
     $('kis-f-ok')?.addEventListener('click', async ev => {
       const raw = $('kis-f-betrag').value
@@ -28046,7 +28070,7 @@
       if(!name){ m.textContent = 'Name eingeben'; return }
       if(!betrag){ m.textContent = 'Betrag eingeben (≠ 0)'; return }
       const ok = await kisSenden('/admin/kapital/gk', 'POST', { gruppe: kisGruppe, datum: $('kis-p-datum').value || kisHeute(), betrag,
-        waehrung: 'EUR', kategorie: $('kis-p-kat').value || 'Geschäftskonto', text: name }, ev.currentTarget)
+        waehrung: 'USD', kategorie: $('kis-p-kat').value || 'Geschäftskonto', text: name }, ev.currentTarget)   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Posten in $
       if(ok){ $('kis-p-name').value = ''; $('kis-p-betrag').value = ''; m.style.color = ''; m.textContent = `„${name}" eingetragen.` }
       else m.textContent = $('kis-form-msg').textContent
     })
@@ -51123,15 +51147,17 @@
     // Accounts nur die Kosten und unterschlägt, was er vorher eingebracht hat.
     const gkEur = (typeof calcReingesteckdEur === 'function') ? calcReingesteckdEur(acc, { netPayouts: true, mitWdHedge: true }) : 0   // Anzeige: mit WD-Fusion-Hedge (30.09.2026)
     const { gainEur, lossEur } = (typeof calcAccountGainLossEur === 'function') ? calcAccountGainLossEur(acc, { mitWdHedge: true }) : { gainEur:0, lossEur:0 }
-    const fmt = n => Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 }) + ' €'
+    // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Bilanz in $ — die €-Rechnung (Hedge-Basis) per Kurs umgerechnet
+    const fmt = n => Math.abs(eurZuUsd(n)).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 }) + ' $'
+    const fmtE = n => Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 }) + ' €'   // Plus/Minus = Fusion-Hedge, bleibt €
     const nameEl = document.getElementById('blownSummaryAccName')
     if(nameEl) nameEl.textContent = acc.name
     const costEl = document.getElementById('blownSummaryCost')
     if(costEl) costEl.textContent = (gkEur < 0 ? '−' : '') + fmt(gkEur)
     const gainEl = document.getElementById('blownSummaryGain')
-    if(gainEl) gainEl.textContent = '+' + fmt(gainEur)
+    if(gainEl) gainEl.textContent = '+' + fmtE(gainEur)
     const lossEl = document.getElementById('blownSummaryLoss')
-    if(lossEl) lossEl.textContent = '−' + fmt(lossEur)
+    if(lossEl) lossEl.textContent = '−' + fmtE(lossEur)
     // Gesamt-Netto: gkEur ist die Netto-"Kosten" (Kaufpreis + Vorgänger-Kette + Live-Hedge,
     // Verlust→+, Gewinn→−). Das echte Gesamtergebnis des Accounts ist damit genau −gkEur:
     // positiv = insgesamt Plus gemacht, negativ = insgesamt Geld verloren (inkl. Kaufkosten).
@@ -51717,7 +51743,7 @@
           account_firm: created.firm,
           kind: 'account_purchase',
           amount: -Math.abs(cost),   // negativ = raus
-          currency: 'EUR',
+          currency: 'USD',   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufpreis in $
           occurred_at: new Date().toISOString().slice(0,10),
           notes: 'Account-Kauf (auto)',
           auto_generated: true
@@ -52999,12 +53025,12 @@
     const adGkEur = (!adIsLive && typeof calcReingesteckdEur === 'function')
       ? calcReingesteckdEur(acc, { netPayouts: true, mitWdHedge: true }) : null   // Anzeige: mit WD-Fusion-Hedge (30.09.2026)
     const adGkStr = adGkEur != null
-      ? (adGkEur < 0 ? '−' : '') + Math.abs(adGkEur).toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'
+      ? (adGkEur < 0 ? '−' : '') + Math.abs(eurZuUsd(adGkEur)).toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' $'   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Anzeige in $, Rechnung bleibt € (Hedge-Basis)
       : '—'
     // Aufschlüsselung: brutto + abgezogene Payouts (über die ganze Vorgänger-Kette)
     const adGkGross = (!adIsLive && typeof calcReingesteckdEur === 'function') ? calcReingesteckdEur(acc, { mitWdHedge: true }) : null
     const adPayoutsEur = (adGkGross != null && adGkEur != null) ? (adGkGross - adGkEur) : 0
-    const adFmtEur = v => Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'
+    const adFmtEur = v => Math.abs(eurZuUsd(v)).toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' $'   // 06.12.2026: in $
     const adGkSub = adPayoutsEur > 0.005
       ? `<div style="font-size:10px;color:var(--sub);margin-top:2px">${adFmtEur(adGkGross)} − ${adFmtEur(adPayoutsEur)} Payouts</div>`
       : ''
@@ -53050,7 +53076,7 @@
       const rows = [
         ['Firm', acc.firm||'—'],
         ['Typ', typeLabel(acc.type)],
-        ['Kaufpreis', acc.purchaseCost ? (acc.purchaseCost + ' €') : '—'],
+        ['Kaufpreis', acc.purchaseCost ? (acc.purchaseCost + ' $') : '—'],   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
         ['Max Drawdown', acc.maxDrawdown ? ('$' + Number(acc.maxDrawdown).toLocaleString('de-DE')) : '—'],
         ['Max Daily Loss', acc.maxDailyDrawdown ? ('$' + Number(acc.maxDailyDrawdown).toLocaleString('de-DE')) : '—'],
         ['Max Loss / Trade', acc.maxLossPerTrade ? ('$' + Number(acc.maxLossPerTrade).toLocaleString('de-DE')) : '—'],
@@ -54537,7 +54563,7 @@
     }
     el.hidden = false
     el.title = 'Summe der Gesamtkosten aller sichtbaren aktiven Konten (Filter und Suche gelten) — Konten im Plus zählen 0'
-    el.querySelector('.acc-kw-summe').textContent = kwEur(summe)
+    el.querySelector('.acc-kw-summe').textContent = usdFmt(eurZuUsd(summe))   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Gesamtkosten in $
     el.querySelector('.acc-kw-n').textContent = `${n} Konten` + (nPlus ? ` · ${nPlus} im Plus = 0` : '')
   }
   function kwNachmalen(){
@@ -55764,7 +55790,7 @@
             account_firm: newAcc.firm,
             kind: 'account_purchase',
             amount: -Math.abs(acc.purchaseCost),  // negativ = raus
-            currency: 'EUR',
+            currency: 'USD',   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufpreis in $
             occurred_at: new Date().toISOString().slice(0,10),
             notes: 'Account-Kauf (auto)',
             auto_generated: true,
@@ -56629,7 +56655,7 @@
 
       // Total cost hint
       if(!isNaN(cost) && cost > 0 && count > 0){
-        bEl.totalCost.textContent = `Gesamtkosten: ${(cost * count).toLocaleString('de-DE', {maximumFractionDigits:2})} €`
+        bEl.totalCost.textContent = `Gesamtkosten: ${(cost * count).toLocaleString('de-DE', {maximumFractionDigits:2})} $`   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
       } else {
         bEl.totalCost.textContent = ''
       }
@@ -57462,7 +57488,7 @@
       if(bEl.saveLabel) bEl.saveLabel.textContent = n ? `${n} Account${n === 1 ? '' : 's'} anlegen` : 'Accounts anlegen'
       bEl.saveBtn.title = n ? '' : 'Erst External IDs einfügen — mindestens eine neue Kennung'
       const cost = parseFloat(bEl.cost.value)
-      if(bEl.totalCost) bEl.totalCost.textContent = (n && cost > 0) ? `Gesamtkosten: ${(cost * n).toLocaleString('de-DE', { maximumFractionDigits: 2 })} €` : ''
+      if(bEl.totalCost) bEl.totalCost.textContent = (n && cost > 0) ? `Gesamtkosten: ${(cost * n).toLocaleString('de-DE', { maximumFractionDigits: 2 })} $` /* 06.12.2026: Kaufpreis in $ */ : ''
     }
     bpEl.box?.addEventListener('input', () => {
       clearTimeout(bulkPaste.timer)
@@ -57750,7 +57776,7 @@
           if(newAcc.creds?.login && newAcc.creds?.password && newAcc.creds?.server) dupCandidates.push(newAcc)
           if(row.purchase_cost && row.purchase_cost > 0){
             await insertAutoTransaction({ account_id: newAcc.id, account_name: newAcc.name, account_firm: newAcc.firm, kind: 'account_purchase',
-              amount: -Math.abs(row.purchase_cost), currency: 'EUR', occurred_at: jetzt.slice(0, 10), notes: 'Account-Kauf (auto)', auto_generated: true,
+              amount: -Math.abs(row.purchase_cost), currency: 'USD' /* 06.12.2026: Kaufpreis in $ */, occurred_at: jetzt.slice(0, 10), notes: 'Account-Kauf (auto)', auto_generated: true,
               zahlungsmittel_id: window._zmGewaehlt?.('bulk-zm') || null })   // FI4: „bezahlt mit“ für alle Accounts dieses Fensters
           }
         }catch(e){ console.error(`Bulk insert ${x.id} failed:`, e); errors++ }
@@ -66355,7 +66381,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2447'
+  const OS_TAB_BUILD = '2026-09-22.2448'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -80629,6 +80655,8 @@
   // Live Multiplier-Berechnung im Modal
   // ── Reingesteckt / Gesamtkosten: läuft die GESAMTE Vorgänger-Kette ab
   // (Phase 1 → Phase 2 → Phase 3 → ... — nicht nur einen Schritt zurück).
+  // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufpreise und Payouts stehen jetzt in USD, die Rechnung bleibt in EUR
+  // (sie ist die Basis des Fusion-Hedges) — USD-Werte werden hier per Kurs nach € geholt; Anzeigen rechnen mit eurZuUsd() zurück.
   // Gesamtkosten (EUR) = Kaufpreis (Account SELBST + alle Vorgänger)
   //   + NETTO-Live-Hedge-P/L (Verlust = +Kosten, Gewinn = −Kosten) — für den Account
   //   selbst UND jeden Vorgänger. Master-/Prop-P/L (Payout erst bei Auszahlung) zählt NICHT.
@@ -80648,7 +80676,7 @@
     for(const t of txs){
       if(t.kind !== 'payout') continue
       if(String(t.accountId || '') !== String(accId)) continue
-      sum += Number(t.amount) || 0   // Beträge sind bereits EUR-Werte (siehe Finanzen-Umstellung 01.08.)
+      sum += txEur(t)   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Payouts stehen in USD → für die €-Gesamtkosten (Hedge-Basis) per Kurs nach €
     }
     return sum
   }
@@ -80705,7 +80733,7 @@
     }
 
     // 1. Aktiver Account: Kaufpreis + eigenes Netto-Live-Hedge
-    if(masterAcc.purchaseCost) totalCostEur += Number(masterAcc.purchaseCost)
+    if(masterAcc.purchaseCost) totalCostEur += usdZuEur(masterAcc.purchaseCost)   // 06.12.2026: Kaufpreis in USD → € (Hedge-Basis bleibt €)
     totalCostEur += liveHedgeCostEur(masterAcc.id) + wdHedgeCostEur(masterAcc.id)
     if(netPayouts) totalCostEur -= calcAccountPayoutsEur(masterAcc.id)
 
@@ -80726,7 +80754,7 @@
       visited.add(String(archId))
 
       // Kaufpreis + Netto-Live-Hedge dieses Vorgängers (EUR)
-      if(archAcc.purchaseCost) totalCostEur += Number(archAcc.purchaseCost)
+      if(archAcc.purchaseCost) totalCostEur += usdZuEur(archAcc.purchaseCost)   // 06.12.2026: Kaufpreis USD → €
       totalCostEur += liveHedgeCostEur(archAcc.id) + wdHedgeCostEur(archAcc.id)
       if(netPayouts) totalCostEur -= calcAccountPayoutsEur(archAcc.id)
 
@@ -80741,7 +80769,7 @@
   // für den Auto-Vorschlag im Trade-Plan-Modal. Bewusst getrennt von calcReingesteckdEur() (Gesamt-
   // kosten-Kachel, volle Kette) — Finn will hier nur "was hab ich für DIESEN Account bezahlt".
   function calcAcquisitionCost(masterAcc){
-    return masterAcc?.purchaseCost ? Number(masterAcc.purchaseCost) : 0
+    return masterAcc?.purchaseCost ? usdZuEur(masterAcc.purchaseCost) : 0   // 06.12.2026: Kaufpreis steht in USD, Hedge-Vorschlag rechnet weiter in €
   }
 
   // Plus/Minus NUR für diesen einen Account (keine Vorgänger-Kette) — Gewinn- und
@@ -81121,7 +81149,7 @@
         // Kaufpreis — eigene Hedge-Ergebnisse/Payouts des Nachfolgers bleiben draußen, sonst wäre
         // der Wert nicht mehr fix (dafür gibt es die Gesamtkosten-Box darüber).
         const vgParentEur = calcReingesteckdEur(parentAcc, { netPayouts: true })
-        const vgOwnEur    = Number(master.purchaseCost) || 0
+        const vgOwnEur    = usdZuEur(master.purchaseCost)   // 06.12.2026: Kaufpreis USD → € (Fixkosten-Hedge bleibt €)
         const vgEur       = vgParentEur + vgOwnEur
         if(vgEur > 0){
           vgEl.style.display = 'block'
@@ -89534,7 +89562,7 @@
       accountName: row.account_name,
       accountFirm: row.account_firm,
       amount:     Number(row.amount),
-      currency:   row.currency || 'EUR',
+      currency:   row.currency || 'USD',   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
       liegtBei:   row.liegt_bei,
       requestedAt: row.requested_at,
       notes:      row.notes,
@@ -89552,7 +89580,7 @@
     const num = Number(n)
     const formatted = Math.abs(num).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 })
     const sign = num < 0 ? '−' : (withSign && num > 0 ? '+' : '')
-    return sign + '€' + formatted
+    return sign + formatted + ' $'   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
   }
   const finFmtDate = (iso) => {
     if(!iso) return '–'
@@ -89561,7 +89589,7 @@
   const finCls = (n) => n > 0.005 ? 'pos' : n < -0.005 ? 'neg' : ''
 
   function finCalcCumulativeNetto(){
-    return transactions.reduce((s,t) => s + Number(t.amount || 0), 0)
+    return transactions.reduce((s,t) => s + txUsd(t), 0)   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Summe in $, Fusion-€-Buchungen per Kurs
   }
   function finGetCycleBaseline(){
     if(!finSettlements.length) return 0
@@ -89864,10 +89892,10 @@
     })[k] || k
   }
   function currencySign(c){
-    // Finanzen laufen durchgängig in Euro (Finns Vorgabe 01.08.2026): auch Altbuchungen,
-    // deren currency-Feld noch 'USD' sagt, enthalten bereits Euro-Beträge. Deshalb wird
-    // hier IMMER € angezeigt — bewusst keine Umrechnung, sonst wären die Zahlen falsch.
-    return '\u20ac'
+    // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Buchungen stehen seit sql/2026-12-06_alles_usd.sql in USD, nur die
+    // Fusion-Hedge-Zeilen (wd_hedge/live_pnl mit currency EUR) bleiben €. Bis dahin (01.08.2026) war hier IMMER €.
+    const w = String(c || 'USD').toUpperCase()
+    return w === 'EUR' ? '\u20ac' : w === 'GBP' ? '\u00a3' : '$'
   }
 
   /* ── Zeitraum-Auswertung (Heute / 7T / 30T / eigener Bereich per Datepicker):
@@ -89899,13 +89927,15 @@
     const list  = (transactions || []).filter(t => kapitelPasst(t.kapitelId, t.occurredAt)).filter(inRange)
     const costsList = list.filter(t => t.kind === 'account_purchase')
     const liveList  = list.filter(t => t.kind === 'live_pnl' || t.kind === 'wd_hedge')   // Hedge-Geld: Live P/L + WD-Hedge (25.09.2026)
-    const costs = costsList.reduce((s,t) => s + t.amount, 0)
-    const live  = liveList.reduce((s,t) => s + t.amount, 0)
-    const liveNurWd = liveList.filter(t => t.kind === 'wd_hedge').reduce((s,t) => s + t.amount, 0)
+    // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Account-Kosten in $; das Hedge-Geld (Live P/L + WD-Hedge = Fusion) bleibt in €
+    const costs = costsList.reduce((s,t) => s + txUsd(t), 0)
+    const live  = liveList.reduce((s,t) => s + txEur(t), 0)
+    const liveNurWd = liveList.filter(t => t.kind === 'wd_hedge').reduce((s,t) => s + txEur(t), 0)
     const fmt$ = n => (n >= 0 ? '+' : '−') + '€' + Math.abs(n).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2})
+    const fmtUsdK = n => (n >= 0 ? '+' : '−') + Math.abs(n).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' $'
     const costsEl = document.getElementById('fin-range-costs')
     const liveEl  = document.getElementById('fin-range-livepl')
-    if(costsEl) costsEl.textContent = costsList.length ? fmt$(costs) : '—'
+    if(costsEl) costsEl.textContent = costsList.length ? fmtUsdK(costs) : '—'
     if(liveEl){
       liveEl.textContent = liveList.length ? fmt$(live) : '—'
       liveEl.style.color = live >= 0 ? 'var(--good)' : 'var(--danger)'
@@ -89955,8 +89985,9 @@
     if(!pend.length){ panel.hidden = true; return }
     panel.hidden = false
 
-    const fmtEur = n => '€' + Number(n).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 })
-    const sum = pend.reduce((s,p) => s + Number(p.amount || 0), 0)
+    // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Payout-Anfragen in $ (alte €-Zeilen per Kurs); Name fmtEur bleibt, damit die Aufrufer unten gleich bleiben
+    const fmtEur = n => Number(n).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 }) + ' $'
+    const sum = pend.reduce((s,p) => s + txUsd(p), 0)
     document.getElementById('fin-pending-sum').textContent = fmtEur(sum)
     document.getElementById('fin-pending-count').textContent =
       pend.length + (pend.length === 1 ? ' Payout offen' : ' Payouts offen')
@@ -89965,7 +89996,7 @@
     const byWhere = new Map()
     for(const p of pend){
       const k = (p.liegtBei || '').trim() || 'Unbekannt'
-      byWhere.set(k, (byWhere.get(k) || 0) + Number(p.amount || 0))
+      byWhere.set(k, (byWhere.get(k) || 0) + txUsd(p))
     }
     document.getElementById('fin-pending-where').innerHTML = [...byWhere.entries()]
       .sort((a,b) => b[1] - a[1])
@@ -89989,7 +90020,7 @@
             <div style="font-size:10.5px;color:${days >= 14 ? 'var(--danger)' : 'var(--sub)'}">${daysStr}</div></td>
           <td>${accStr}</td>
           <td>${p.liegtBei ? escapeHtml(p.liegtBei) : '<span style="color:var(--sub)">—</span>'}</td>
-          <td class="mono" style="font-weight:600">${fmtEur(p.amount)}</td>
+          <td class="mono" style="font-weight:600">${fmtEur(txUsd(p))}</td>
           <td style="color:var(--sub);font-size:12.5px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(p.notes||'')}">${escapeHtml(p.notes||'')}</td>
           <td style="padding-right:20px;text-align:right;white-space:nowrap">
             <button class="btn btn-primary" data-pp-receive="${p.id}" style="padding:5px 10px;font-size:12px">✓ Erhalten</button>
@@ -90024,7 +90055,7 @@
     const p = finPending.find(x => String(x.id) === String(id))
     if(!p) return
     _finReceiveId = id
-    const amtStr = '€' + Number(p.amount).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 })
+    const amtStr = txUsd(p).toLocaleString('de-DE', { minimumFractionDigits:2, maximumFractionDigits:2 }) + ' $'   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
     document.getElementById('fin-receive-amt').textContent = amtStr
     const accEl = document.getElementById('fin-receive-acc')
     accEl.textContent = p.accountName ? `${p.accountName} · ${p.accountFirm || '–'}` : 'Ohne Account'
@@ -90070,7 +90101,7 @@
         account_firm: p.accountFirm,
         kind: 'payout',
         amount: Math.abs(Number(p.amount)),
-        currency: p.currency || 'EUR',
+        currency: p.currency || 'USD',   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
         occurred_at: today,               // erhalten zählt am Empfangstag, nicht am Anfrage-Tag
         notes: p.notes ? `${p.notes} · ${herkunft}` : herkunft,
         auto_generated: false
@@ -90201,29 +90232,31 @@
     // KPIs (YTD)
     const yearStart = new Date(new Date().getFullYear(), 0, 1)
     const ytd = txK.filter(t => new Date(t.occurredAt) >= yearStart)
-    const sumByKind = (k) => ytd.filter(t => t.kind === k).reduce((s,t) => s + t.amount, 0)
+    // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Summen in $ (txUsd), die Fusion-Hedge-Kacheln (Live P/L, WD-Hedge) in € (txEur);
+    // die Gesamtsumme nimmt den Hedge per Kurs in $ mit. Bis 06.12.2026 lief alles in € ohne Umrechnung.
+    const sumByKind = (k, f) => ytd.filter(t => t.kind === k).reduce((s,t) => s + (f || txUsd)(t), 0)
     const sumPayouts   = sumByKind('payout')
     const sumLivePnl   = sumByKind('live_pnl')
     const sumPurchases = sumByKind('account_purchase')
     const sumManual    = sumByKind('manual')
     const sumWdHedge   = sumByKind('wd_hedge')   // Winning-Days-Gegenhedge (25.09.2026)
     const sumTotal     = sumPayouts + sumLivePnl + sumWdHedge + sumPurchases + sumManual
+    const sumLivePnlEur = sumByKind('live_pnl', txEur), sumWdHedgeEur = sumByKind('wd_hedge', txEur)
 
-    // Alles in Euro: Finn rechnet durchgängig in EUR, gespeicherte Beträge sind bereits
-    // Euro-Werte (auch wo das currency-Feld historisch 'USD' sagt) — daher nur Symbol, keine Umrechnung.
-    const fmtSigned = (n) => (n >= 0 ? '+' : '−') + '€' + Math.abs(n).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2})
+    const fmtSigned = (n) => (n >= 0 ? '+' : '−') + Math.abs(n).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' $'
+    const fmtSignedEur = (n) => (n >= 0 ? '+' : '−') + '€' + Math.abs(n).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2})
 
     const elTotal     = document.getElementById('fin-kpi-total')
     const elPayouts   = document.getElementById('fin-kpi-payouts')
     const elLivepl    = document.getElementById('fin-kpi-livepl')
     const elPurchases = document.getElementById('fin-kpi-purchases')
     if(elTotal)     elTotal.textContent     = ytd.length ? fmtSigned(sumTotal) : '—'
-    if(elPayouts)   elPayouts.textContent   = sumPayouts || ytd.some(t => t.kind === 'payout') ? '+€' + sumPayouts.toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'
-    if(elLivepl)    elLivepl.textContent    = ytd.some(t => t.kind === 'live_pnl') ? fmtSigned(sumLivePnl) : '—'
-    if(elPurchases) elPurchases.textContent = sumPurchases ? '−€' + Math.abs(sumPurchases).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'
+    if(elPayouts)   elPayouts.textContent   = sumPayouts || ytd.some(t => t.kind === 'payout') ? '+' + sumPayouts.toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' $' : '—'
+    if(elLivepl)    elLivepl.textContent    = ytd.some(t => t.kind === 'live_pnl') ? fmtSignedEur(sumLivePnlEur) : '—'   // Fusion-Hedge: €
+    if(elPurchases) elPurchases.textContent = sumPurchases ? '−' + Math.abs(sumPurchases).toLocaleString('de-DE', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' $' : '—'
     // WD-Hedge (Jahr): eigene Kachel, Unterzeile mit Anzahl Buchungen
     { const el = document.getElementById('fin-kpi-wdhedge'), sub = document.getElementById('fin-kpi-wdhedge-sub'), n = ytd.filter(t => t.kind === 'wd_hedge').length
-      if(el){ el.textContent = n ? fmtSigned(sumWdHedge) : '—'; el.style.color = n ? (sumWdHedge >= 0 ? 'var(--good)' : 'var(--danger)') : '' }
+      if(el){ el.textContent = n ? fmtSignedEur(sumWdHedgeEur) : '—'; el.style.color = n ? (sumWdHedge >= 0 ? 'var(--good)' : 'var(--danger)') : '' }   // Fusion-Hedge: €
       if(sub) sub.textContent = n ? `YTD · ${n} Winning Day${n === 1 ? '' : 's'} gehedgt` : 'YTD Fusion-Gegenhedge' }
     // Live P/L Farbe je nach Vorzeichen
     if(elLivepl) elLivepl.style.color = sumLivePnl >= 0 ? 'var(--good)' : 'var(--danger)'
@@ -90373,7 +90406,7 @@
     const nextEl = document.getElementById('fin-next-payout'); if(nextEl) nextEl.value = ''
 
     document.getElementById('fin-amount').value = ''
-    document.getElementById('fin-currency').value = 'EUR'   // Finanzen laufen in Euro
+    document.getElementById('fin-currency').value = 'USD'   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) — bis dahin Euro
     // Programmatisches .value feuert kein change — ohne diesen Aufruf stand
     // „Betrag ($)" neben EUR (Finn 28.09.2026)
     updateFinCurLabel()
@@ -94329,6 +94362,22 @@
     return Number(n).toFixed(digits).replace('.', ',')
   }
 
+  /* ALLES IN USD (06.12.2026, Finn: „Alles ist in Dollar. Jede einzelne Währung ist Dollar, außer der Fusion-Hedge."):
+   * Kaufpreise (accounts/Vorlagen/Schablonen), Finanzen (transactions), Payout-Anfragen, Kasse, Kapital stehen seit
+   * sql/2026-12-06_alles_usd.sql in USD. Fusion-Hedge (hedge_eur, slave_pl von Fusion, wd_hedge-/live_pnl-Buchungen in EUR)
+   * und echte EUR-Konten bleiben €. Die Hedge-Rechnung (Gesamtkosten → Slave-Risiko €, Kontowert €) läuft unverändert in €:
+   * USD-Werte werden an der Lesestelle mit demselben Kurs (window._fxUsdEur = EUR je USD) nach € gerechnet, €-Werte für
+   * $-Anzeigen/-Summen zurück. Bewusst Funktions-Deklarationen (gehoben) — renderAccounts & Co. laufen vor dieser Zeile. */
+  function usdFx(){ const f = Number(window._fxUsdEur); return f > 0 ? f : 0.85 }
+  function eurZuUsd(v){ return (Number(v) || 0) / usdFx() }
+  function usdZuEur(v){ return (Number(v) || 0) * usdFx() }
+  // Buchung (transactions/pending_payouts, Frontend- oder DB-Form) → Betrag in USD; nur echte EUR-Zeilen (Fusion-Hedge) umrechnen
+  function txUsd(t){ const v = Number(t && t.amount) || 0, c = String((t && t.currency) || 'USD').toUpperCase(); return (c === 'EUR' || c === '€') ? eurZuUsd(v) : v }
+  // dieselbe Buchung in € (für die €-Hedge-Rechnung, z. B. Payouts gegen Gesamtkosten)
+  function txEur(t){ const v = Number(t && t.amount) || 0, c = String((t && t.currency) || 'USD').toUpperCase(); return (c === 'EUR' || c === '€') ? v : usdZuEur(v) }
+  // $-Format wie im restlichen Prophos (de-DE, „1.234 $"); dec = Nachkommastellen (Standard 0)
+  function usdFmt(n, dec){ const d = dec == null ? 0 : dec; return (Number(n) || 0).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' $' }
+
   // Admin-ID (ADMIN_EMAILS) laut Backend (_ap.admin aus /admin/auto-plan, je Login) → true/false, null = noch unbekannt
   const fxAdmin = () => (typeof _ap !== 'undefined' && _ap.geladenFuer === currentUserId && _ap.admin != null) ? _ap.admin : null
 
@@ -95732,7 +95781,7 @@
       minimumFractionDigits:2, maximumFractionDigits:2
     }).format(Math.abs(num))
     const sign = num < 0 ? '−' : (withSign && num > 0 ? '+' : '')
-    return sign + formatted + ' €'
+    return sign + formatted + ' $'   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge) — managed_* stehen seit der Migration in USD
   }
   const mgFmtDate = (iso) => {
     if(!iso) return '–'
@@ -96053,7 +96102,7 @@
                 value="${mgEsc(a.account_number)}" maxlength="60" />
             </div>
             <div class="mg-qfield">
-              <span class="mg-qlbl">Kosten (€)</span>
+              <span class="mg-qlbl">Kosten ($)</span>
               <input class="input mono mg-acct-in" data-field="account_cost" data-id="${a.id}"
                 type="number" step="0.01" value="${a.account_cost}" />
             </div>
@@ -101009,9 +101058,9 @@ ${stBlock}
     const zeilen = ((ad && ad.pending_payouts) || []).map(t => ({ t, e: (t.account_id && jeId.get(String(t.account_id))) || namen.get(String(t.account_name || '').trim()) || null }))
       .filter(x => x.e && (!u || String(x.t.user_id || x.e.r.user_id) === String(u)))
       .sort((a, b) => String(a.t.requested_at || '').localeCompare(String(b.t.requested_at || '')))
-    const geld = t => { const v = Number(t.amount) || 0, c = String(t.currency || 'EUR').toUpperCase()
+    const geld = t => { const v = Number(t.amount) || 0, c = String(t.currency || 'USD').toUpperCase()   // 06.12.2026: ohne Angabe USD
       try{ return new Intl.NumberFormat('de-DE', { style: 'currency', currency: c, maximumFractionDigits: 0 }).format(v) }catch(_){ return Math.round(v).toLocaleString('de-DE') + ' ' + c } }
-    const summe = new Map(); for(const x of zeilen){ const c = String(x.t.currency || 'EUR').toUpperCase(); summe.set(c, (summe.get(c) || 0) + (Number(x.t.amount) || 0)) }
+    const summe = new Map(); for(const x of zeilen){ const c = String(x.t.currency || 'USD').toUpperCase(); summe.set(c, (summe.get(c) || 0) + (Number(x.t.amount) || 0)) }
     const sumTxt = [...summe.entries()].map(([c, v]) => geld({ amount: v, currency: c })).join(' + ')
     const zeile = ({ t, e }) => {
       const d = t.requested_at ? new Date(t.requested_at) : null, tage = d && !isNaN(d) ? Math.max(0, Math.floor((Date.now() - d.getTime()) / 864e5)) : null
@@ -103751,7 +103800,7 @@ ${stBlock}
   const vorlagen = { liste: null, at: 0 }
   const klEsc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   const klNorm = f => String(f || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-  const klEur = v => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(Number(v) || 0)
+  const klEur = v => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Number(v) || 0)   // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge)
   const klTyp = { challenge: 'Challenge', phase1: 'Phase 1', phase2: 'Phase 2', funded: 'Funded', funded_cfd: 'Funded CFD', winning_days: 'Winning Days' }
   const KL_TYP_RANG = { challenge: 0, phase1: 1, phase2: 2 }
   async function klToken(){
@@ -103787,7 +103836,8 @@ ${stBlock}
   // Schlüssel „gleiche Vorlage" für die Mehrfachauswahl: die bulk_vorlagen-Zeile, sonst Firma × Kauf-Einheit
   const klVKey = z => z.vorlage ? 'v' + z.vorlage.id : 'f' + z.firma + '|' + (z.einheit || '')
   const klGr = z => { const v = z.vorlage; return v ? `${Math.round(Number(v.account_size || v.starting_balance) / 1000)}k ${klTyp[v.account_type] || v.account_type}` : (z.einheit || '') }
-  const klPreis = z => Number(z.vorlage && z.vorlage.purchase_cost) || Number(z.preis_eur) || 0
+  // 06.12.2026 (Finn: alles in USD außer Fusion-Hedge): Kaufliste in $ — Vorlagen-Kaufpreis steht in $, der Rückfall preis_eur (kauf_eur der Kernwerte, €) per Kurs
+  const klPreis = z => Number(z.vorlage && z.vorlage.purchase_cost) || (Number(z.preis_eur) ? eurZuUsd(z.preis_eur) : 0)
   // Futures = PA1-Weg (Puls legt an), CFD = Fenster. tpFirmIstFutures ist die zentrale Liste; fehlt sie, entscheidet die bekannte Futures-Liste
   const KL_FUTURES = ['topstep', 'tradeify', 'apex trader', 'lucid trading', 'fundednext futures', 'myfundedfutures', 'alpha future', 'alpha futures', 'ftmo futures']
   const klFutures = f => { try{ if(typeof tpFirmIstFutures === 'function') return !!tpFirmIstFutures(f) }catch(_){} return KL_FUTURES.includes(String(f || '').trim().toLowerCase()) }
