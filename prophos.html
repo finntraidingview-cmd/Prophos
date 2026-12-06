@@ -1770,6 +1770,27 @@
   #adm-pane-zm .zm-arten button.da{border-color:transparent;background:var(--good-bg, rgba(18,183,106,.1));color:var(--good);cursor:default}
   #adm-pane-zm .zm-arten button:not(.da):hover{border-color:var(--violet);color:var(--violet)}
   #adm-pane-zm input.zm-einr-betrag{width:120px;text-align:right;font-variant-numeric:tabular-nums}
+  /* .2455 Einrichten 2 + 3 kompakt (Finn 06.12.2026) */
+  #adm-pane-zm .zm-einr-schritt{padding:8px 0 2px;margin-top:6px}
+  #adm-pane-zm .zm-arten{margin-top:2px;gap:5px} #adm-pane-zm .zm-arten button{padding:2px 9px;font-size:11.5px}
+  #adm-pane-zm .zm-st-liste{display:flex;flex-direction:column}
+  #adm-pane-zm .zm-st-zeile{display:grid;grid-template-columns:minmax(120px,1fr) minmax(140px,1.2fr) auto;align-items:center;gap:10px;padding:5px 0;border-top:1px solid var(--border-soft);font-size:13px}
+  #adm-pane-zm .zm-st-zeile:first-child{border-top:0}
+  #adm-pane-zm .zm-st-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #adm-pane-zm .zm-st-wert{display:flex;align-items:baseline;gap:6px;min-width:0;flex-wrap:wrap} #adm-pane-zm .zm-st-wert b{font-weight:600;font-variant-numeric:tabular-nums}
+  #adm-pane-zm .zm-st-ein{display:flex;align-items:center;gap:5px;justify-content:flex-end}
+  #adm-pane-zm .zm-st-ein input.zm-einr-betrag{width:104px;padding:3px 7px;font-size:12.5px}
+  #adm-pane-zm .zm-st-chain{font:inherit;font-size:11px;border:1px solid var(--border-soft);border-radius:999px;padding:1px 7px;background:none;color:var(--violet);cursor:pointer;white-space:nowrap}
+  #adm-pane-zm .zm-st-chain:hover{border-color:var(--violet)}
+  #adm-pane-zm .zm-st-ok{padding:3px 9px;font-size:12px}
+  #adm-pane-zm .zm-fi-raster{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,270px));gap:2px 18px}
+  #adm-pane-zm .zm-fi-zeile{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid var(--border-soft);font-size:13px;min-width:0}
+  #adm-pane-zm .zm-fi-zeile span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #adm-pane-zm .zm-fi-zeile.offen span{color:var(--warn-ink, #b45309)}
+  #adm-pane-zm .zm-fi-zeile select{max-width:140px;font-size:12px;padding:2px 6px}
+  #adm-pane-zm .zm-fi-eins{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  #adm-pane-zm .zm-ok-text{font-size:12.5px;font-weight:600;color:var(--good)}
+  @media (max-width: 640px){ #adm-pane-zm .zm-st-zeile{grid-template-columns:minmax(0,1fr) auto} #adm-pane-zm .zm-st-ein{grid-column:1 / -1;justify-content:flex-start} }
   #adm-pane-zm input.zm-feld-fehler{border-color:var(--bad, #d92d20);box-shadow:0 0 0 2px rgba(217,45,32,.15)}
   @media (max-width: 640px){
     .zm-einr-zeile{grid-template-columns:12px minmax(0,1fr) auto;grid-template-areas:"a n p" ". f f"} .zm-einr-zeile .zm-ampel{grid-area:a} .zm-einr-zeile b{grid-area:n} .zm-einr-zeile .zm-fehlt{grid-area:f} .zm-einr-zeile .zm-pfeil{grid-area:p}
@@ -27858,13 +27879,12 @@
     // Alte Zeilen ohne anbieter: Art aus dem Namen raten (nur für die Übersicht, gespeichert wird nichts).
     const ZM_ARTEN = [
       { k: 'revolut', t: 'Revolut', art: 'konto', w: 'USD', re: /revolut/i },
-      { k: 'karte', t: 'Karte', art: 'konto', w: 'USD', re: /karte|kast|card|visa|master/i },
+      { k: 'karte', t: 'KAST', art: 'konto', w: 'USD', re: /karte|kast|card|visa|master/i },
       { k: 'metamask', t: 'MetaMask', art: 'wallet', w: 'USDT', re: /meta ?mask|meta[- ]?wallet/i },
       { k: 'etherfi', t: 'Ether.fi', art: 'konto', w: 'USD', re: /ether\.?fi/i },
       { k: 'rise', t: 'Rise', art: 'konto', w: 'USD', re: /\brise\b/i },
-      { k: 'binance', t: 'Binance', art: 'konto', w: 'USD', re: /binance/i },
-      { k: 'payoneer', t: 'Payoneer', art: 'konto', w: 'USD', re: /payoneer/i }
-    ]
+      { k: 'binance', t: 'Binance', art: 'konto', w: 'USD', re: /binance/i }
+    ]   // .2455 (Finn 06.12.2026): Payoneer raus, „Karte“ heißt „KAST“ (Wert bleibt karte) — Ether.fi bleibt eigener Anbieter
     const zmArtVon = z => z.anbieter || (ZM_ARTEN.find(a => a.re.test(String(z.name || '')))?.k) || (z.art === 'wallet' ? 'metamask' : '')
     let zmEinrOffen = ''   // user_id, deren Karte ausgeklappt ist, auch wenn sie schon fertig ist
     const zmNormF = f => String(f || '').trim().toLowerCase()
@@ -27949,16 +27969,14 @@
     }
     // REIN RECHNEND (Test-Haken): Stand einer Person → { schritte: [{ k, ok: true|false|null, text }], fertig }
     function zmEinrStatus(uid){
-      const { zms, firmen, stdJe, peDa } = zmEinrDaten(uid)
+      const { zms, firmen, stdJe } = zmEinrDaten(uid)
       const ohneStand = zms.filter(z => !zmEinrStaende(z).ok)
       const firmenOffen = firmen.filter(f => !stdJe.has(zmNormF(f)) || !zms.some(z => String(z.id) === stdJe.get(zmNormF(f))))
-      const pe = zms.find(z => z.payout_eingang === true && z.art !== 'wallet')   // ZM1 1c: nur ein Konto zählt (FI7 wertet nur Konto-Eingänge aus)
       const s = [
         { k: 'zm', ok: zms.length > 0, text: zms.length ? `${zms.length} Zahlungsmittel` : 'noch kein Zahlungsmittel' },
         { k: 'stand', ok: zms.length > 0 && !ohneStand.length, text: !zms.length ? 'Kontostand' : ohneStand.length ? `Kontostand fehlt bei ${ohneStand.length}` : 'Kontostand eingetragen' },
-        { k: 'firma', ok: !firmenOffen.length, text: firmenOffen.length ? `Zahlungsmittel fehlt für ${firmenOffen.length} ${firmenOffen.length === 1 ? 'Firma' : 'Firmen'}` : (firmen.length ? 'jede Firma hat ihr Zahlungsmittel' : 'noch keine Firma') },
-        { k: 'payout', ok: peDa ? !!pe : null, text: !peDa ? 'Payout-Eingang: wartet auf Backend' : pe ? 'Payout-Eingang: ' + pe.name : zms.some(z => z.art !== 'wallet') ? 'Payout-Eingang fehlt' : 'Payout-Eingang: erst ein Konto anlegen' }
-      ]
+        { k: 'firma', ok: !firmenOffen.length, text: firmenOffen.length ? `Zahlungsmittel fehlt für ${firmenOffen.length} ${firmenOffen.length === 1 ? 'Firma' : 'Firmen'}` : (firmen.length ? 'jede Firma hat ihr Zahlungsmittel' : 'noch keine Firma') }
+      ]   // .2455 (Finn 06.12.2026): Schritt „Payout-Eingang“ raus — das Ziel wählt man beim Payout-Anfragen (Pflichtfeld ziel_zahlungsmittel_id), zählt nirgends mehr als „fehlt“
       return { schritte: s, fertig: s.every(x => x.ok !== false) }
     }
     window._zmEinrStatus = zmEinrStatus
@@ -27994,7 +28012,7 @@
       // offenes Eingabefeld übersteht das Neuzeichnen (Live-Bestände zeichnen laufend neu)
       const fokus = document.activeElement && box.contains(document.activeElement) && document.activeElement.matches('input[data-zm-einr-betrag]') ? document.activeElement.dataset.zmEinrBetrag : ''
       const werte = {}; box.querySelectorAll('input[data-zm-einr-betrag]').forEach(i => { if(i.value !== '') werte[i.dataset.zmEinrBetrag] = i.value })
-      const s = zmEinrStatus(uid), { zms, firmen, stdJe, peDa } = zmEinrDaten(uid)
+      const s = zmEinrStatus(uid), { zms, firmen, stdJe } = zmEinrDaten(uid)
       const name = (zmDaten.personen || []).find(p => p.user_id === uid)?.name || uid.slice(0, 8)
       box.hidden = false
       if(s.fertig && zmEinrOffen !== uid){
@@ -28012,7 +28030,7 @@
       const artenDa = new Set(zms.map(zmArtVon))
       const arten = `<div class="zm-arten">${ZM_ARTEN.map(a => artenDa.has(a.k) ? `<button type="button" class="da" title="vorhanden">✅ ${zmEsc(a.t)}</button>` : `<button type="button" data-zm-einr-art="${a.k}" title="${zmEsc(a.t)} anlegen">+ ${zmEsc(a.t)}</button>`).join('')}</div>`
       const s1 = `<div class="zm-einr-schritt"><div class="zm-einr-st">1 · Zahlungsmittel von ${zmEsc(name)} ${ok(sch('zm'))}</div>
-        <div class="zm-einr-hilfe">Jede Zahlungsmethode, die ${zmEsc(name)} hat, einmal anlegen — mit dem aktuellen Kontostand. Was ${zmEsc(name)} nicht hat, einfach weglassen.</div>${arten}
+${arten}
         ${zms.length ? `<table class="zm-einr-tab"><tr><th>Name</th><th class="m-weg">Buchungen</th><th></th></tr>${zms.map(z => {
           const leer = zmEinrLeer(z), doppelt = (namen.get(zmNormF(z.name)) || 0) > 1
           return `<tr><td>${zmName(z)}${z.standard ? ' <span class="zm-einr-marke" title="allgemeiner Standard">★</span>' : ''}${leer ? '<span class="zm-einr-marke">leer</span>' : ''}${doppelt ? '<span class="zm-einr-marke doppelt">doppelt</span>' : ''}</td>
@@ -28022,36 +28040,31 @@
       // ZM-Erfassung 05.12.2026 (Finn: „immer nur das aktuelle Konto schon eingeben“): Stand von heute statt Anfangsstand 01.12.; jederzeit änderbar,
       // jede Änderung = neue Zeile in zahlungsmittel_stand (Stichtag heute) → „aktualisiert am“ = deren created_at
       const wann = r => { const d = new Date(r?.created_at || ''); return isNaN(d) ? tag(r?.stichtag) : d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) }
+      // .2455 (Finn 06.12.2026: Abschnitt 2 + 3 „hässlich“ → cleaner): je Zahlungsmittel eine kompakte Zeile — Name · Stand + Datum · Eingabe, Chain klein inline.
+      // Daten-Attribute wie vorher (Klick-/Enter-/Fokus-Logik unverändert). Nur echte Stände (zahlungsmittel_stand ab Stichtag); Chain füllt nur das Feld.
       const s2 = `<div class="zm-einr-schritt"><div class="zm-einr-st">2 · Kontostand ${ok(sch('stand'))}</div>
-        <div class="zm-einr-hilfe">Was liegt gerade drauf? Jederzeit neu eintragen — Prophos merkt sich, wann zuletzt aktualisiert wurde, und rechnet Käufe und Payouts ab da weiter.</div>
-        ${zms.length ? `<table class="zm-einr-tab"><tr><th>Zahlungsmittel</th><th class="m-weg">Stand · aktualisiert</th><th class="m-weg">Heute</th><th>Neuer Stand</th><th></th></tr>${zms.flatMap(z => {
-          // Gegenblick ZM1s1: nur echte Stände (zahlungsmittel_stand ab Stichtag) zeigen; Chain-Bestand von heute nie still als 01.12. speichern —
-          // nur als Knopf „übernehmen“, der das Feld füllt (Wert bleibt sichtbar und änderbar). EUR+USD → je Währung eine Zeile mit eigenem POST.
+        ${zms.length ? `<div class="zm-st-liste">${zms.flatMap(z => {
           const st = zmEinrStaende(z), chain = zmEinrChain(z)
-          // ZM1 1c: „Heute“ = Saldo, wie Prophos ihn jetzt rechnet (Stand + Buchungen danach bzw. Chain) — nur wenn er schon da ist
           let heute = null; try{ const sd = zmSaldo(z); if(sd && sd.wert != null) heute = sd }catch(_){}
           return zmEinrWs(z).map((w, iw) => {
             const key = `${z.id}|${w}`, r = z.waehrung === 'EUR+USD' ? st[w] : st.irgendein, lf = zmEinrLaeuft.has('stand:' + key)
-            return `<tr><td>${iw ? `<span class="zm-einr-vor">… ${zmEsc(w)}-Teil</span>` : zmName(z)}</td><td class="m-weg">${r ? `${zmEsc(zmGeld(r.betrag, r.waehrung || w))} <span class="zm-einr-vor">${zmEsc(wann(r))}</span>` : '<span class="zm-einr-vor">noch nicht eingetragen</span>'}</td>
-            <td class="m-weg" style="white-space:nowrap">${heute && !iw ? zmEsc(zmGeld(heute.wert, heute.w || w)) + (z.waehrung === 'EUR+USD' ? ' <span class="zm-einr-vor">gesamt in €</span>' : '') : '<span class="zm-einr-vor">–</span>'}</td>
-            <td><input type="text" inputmode="decimal" autocomplete="off" class="zm-einr-betrag" data-zm-einr-betrag="${zmEsc(key)}" value="${zmEsc(werte[key] ?? '')}" placeholder="z. B. 1.234,56"${lf ? ' disabled' : ''}> ${zmEsc(w)}${chain != null && !iw ? ` <button type="button" class="btn btn-ghost zm-einr-vor chain" data-zm-einr-chain="${zmEsc(key)}" data-wert="${chain}" title="Bestand laut Chain gerade eben" style="padding:2px 7px">Chain heute: ${zmEsc(zmGeld(chain, 'USDT'))} übernehmen</button>` : ''}</td>
-            <td class="r"><button type="button" class="btn btn-primary" data-zm-einr-stand="${zmEsc(key)}" style="padding:4px 10px"${lf ? ' disabled' : ''}>${r ? 'ändern' : 'setzen'}</button></td></tr>` }) }).join('')}</table>` : '<div class="zm-einr-hilfe">Erst ein Zahlungsmittel anlegen.</div>'}</div>`
-      // (3) Standard je Firma (nur Firmen mit Konten dieser Person)
-      const s3 = `<div class="zm-einr-schritt"><div class="zm-einr-st">3 · Womit kauft ${zmEsc(name)} bei welcher Firma? ${ok(sch('firma'))}</div>
-        <div class="zm-einr-hilfe">Einmal festlegen — jeder Kauf dieser Firma bucht dann automatisch auf dieses Zahlungsmittel. Beim Kauf bleibt es änderbar.</div>
-        ${firmen.length && zms.length ? `<table class="zm-einr-tab"><tr><th>Firma</th><th>bezahlt mit</th></tr>${firmen.map(f => {
+            const jetzt = heute && !iw && (!r || z.waehrung === 'EUR+USD' || Math.abs(Number(heute.wert) - Number(r.betrag)) >= 0.01) ? ` · jetzt ${zmEsc(zmGeld(heute.wert, heute.w || w))}` : ''
+            return `<div class="zm-st-zeile"><div class="zm-st-name">${iw ? `<span class="zm-einr-vor">… ${zmEsc(w)}-Teil</span>` : zmName(z)}</div>
+              <div class="zm-st-wert">${r ? `<b>${zmEsc(zmGeld(r.betrag, r.waehrung || w))}</b><span class="zm-einr-vor">${zmEsc(wann(r))}${jetzt}</span>` : `<span class="zm-einr-vor">noch kein Stand${jetzt}</span>`}</div>
+              <div class="zm-st-ein"><input type="text" inputmode="decimal" autocomplete="off" class="zm-einr-betrag" data-zm-einr-betrag="${zmEsc(key)}" value="${zmEsc(werte[key] ?? '')}" placeholder="neuer Stand"${lf ? ' disabled' : ''}><span class="zm-einr-vor">${zmEsc(w)}</span>${chain != null && !iw ? `<button type="button" class="zm-st-chain" data-zm-einr-chain="${zmEsc(key)}" data-wert="${chain}" title="Bestand laut Chain übernehmen">Chain ${zmEsc(zmGeld(chain, 'USDT'))}</button>` : ''}<button type="button" class="btn btn-primary zm-st-ok" data-zm-einr-stand="${zmEsc(key)}"${lf ? ' disabled' : ''}>${r ? 'ändern' : 'setzen'}</button></div></div>` }) }).join('')}</div>` : '<div class="zm-einr-hilfe">Erst ein Zahlungsmittel anlegen.</div>'}</div>`
+      // (3) Zahlungsmittel je Firma — Raster Firma links, kleines Select rechts; nur EIN Zahlungsmittel → ein Knopf „alle Firmen → …“
+      const kurz = z => zms.filter(x => zmNormF(x.name) === zmNormF(z.name)).length > 1 ? zmEinrOptText(z, zms) : String(z.name || '')
+      let s3inhalt
+      if(!firmen.length || !zms.length) s3inhalt = `<div class="zm-einr-hilfe">${!firmen.length ? 'Noch keine Firma mit Konten.' : 'Erst ein Zahlungsmittel anlegen.'}</div>`
+      else if(zms.length === 1){
+        const z = zms[0], offen = firmen.filter(f => stdJe.get(zmNormF(f)) !== String(z.id)), lf = zmEinrLaeuft.has('firma:*')
+        s3inhalt = `<div class="zm-fi-eins">${offen.length ? `<button type="button" class="btn btn-primary zm-st-ok" data-zm-einr-alle="${zmEsc(z.id)}"${lf ? ' disabled' : ''}>alle Firmen → ${zmEsc(z.name)}</button>` : `<span class="zm-ok-text">alle Firmen → ${zmEsc(z.name)} ✓</span>`}<span class="zm-einr-vor">${zmEsc(firmen.join(' · '))}</span></div>`
+      }else s3inhalt = `<div class="zm-fi-raster">${firmen.map(f => {
           const cur = stdJe.get(zmNormF(f)) || ''
-          return `<tr><td>${zmEsc(f)}</td><td><select data-zm-einr-firma="${zmEsc(f)}"${zmEinrLaeuft.has('firma:' + f) ? ' disabled' : ''}><option value=""${cur ? '' : ' selected'}>— wählen —</option>${zms.map(z => `<option value="${zmEsc(z.id)}"${String(z.id) === cur ? ' selected' : ''}>${zmEsc(zmEinrOptText(z, zms))}</option>`).join('')}</select></td></tr>` }).join('')}</table>`
-          : `<div class="zm-einr-hilfe">${!firmen.length ? 'Noch keine Firma mit Konten bei dieser Person.' : 'Erst ein Zahlungsmittel anlegen.'}</div>`}</div>`
-      // (4) Payout-Eingang — ZM1 1c: nur Konto-Zahlungsmittel (Bank/Karte/Börse); FI7 „Payout fehlt“ wertet nur einen Konto-Eingang aus
-      const konten = zms.filter(z => z.art !== 'wallet'), peAlt = zms.find(z => z.payout_eingang === true), pe = peAlt && peAlt.art !== 'wallet' ? peAlt : null
-      const s4 = `<div class="zm-einr-schritt"><div class="zm-einr-st">4 · Wo kommen die Payouts von ${zmEsc(name)} an? ${ok(sch('payout'))}</div>
-        <div class="zm-einr-hilfe">Das Konto wird beim Eintragen „Payout erhalten“ vorgeschlagen. Bank-Payouts (Apex, Topstep …) kommen nur auf ein Konto — Wallets stehen hier deshalb nicht zur Wahl.</div>
-        ${!peDa ? '<div class="zm-einr-hilfe">Kommt mit dem nächsten Backend-Stand (Feld „Payout-Eingang“ am Zahlungsmittel).</div>'
-          : konten.length ? `<select data-zm-einr-pe${zmEinrLaeuft.has('pe') ? ' disabled' : ''}><option value=""${pe ? '' : ' selected'}>— Konto wählen —</option>${konten.map(z => `<option value="${zmEsc(z.id)}"${pe && String(pe.id) === String(z.id) ? ' selected' : ''}>${zmEsc(zmEinrOptText(z, zms))}</option>`).join('')}</select>${peAlt && !pe ? `<div class="zm-einr-hilfe" style="color:var(--warn, #b54708);margin-top:6px">Bisher war die Wallet „${zmEsc(peAlt.name)}“ eingetragen — bitte ein Konto wählen.</div>` : ''}`
-          : `<div class="zm-einr-hilfe">${zmEsc(name)} hat noch kein Konto (nur Wallets).</div><button type="button" class="btn btn-ghost" data-zm-einr-neukonto style="padding:5px 11px">+ Konto anlegen</button>`}</div>`
+          return `<label class="zm-fi-zeile${cur ? '' : ' offen'}"><span>${zmEsc(f)}</span><select data-zm-einr-firma="${zmEsc(f)}"${zmEinrLaeuft.has('firma:' + f) ? ' disabled' : ''}><option value=""${cur ? '' : ' selected'}>— wählen —</option>${zms.map(z => `<option value="${zmEsc(z.id)}"${String(z.id) === cur ? ' selected' : ''}>${zmEsc(kurz(z))}</option>`).join('')}</select></label>` }).join('')}</div>`
+      const s3 = `<div class="zm-einr-schritt"><div class="zm-einr-st">3 · Womit kauft ${zmEsc(name)} bei welcher Firma? ${ok(sch('firma'))}</div>${s3inhalt}</div>`
       const nOk = s.schritte.filter(x => x.ok === true).length, nZ = s.schritte.filter(x => x.ok !== null).length
-      box.innerHTML = `<div class="zm-einr-kopf"><b>Einrichten · ${zmEsc(name)}</b><span class="zm-einr-vor">${nOk} von ${nZ} Schritten erledigt${s.fertig ? ` · <button type="button" class="btn btn-ghost" data-zm-einr-zu style="padding:3px 9px">einklappen</button>` : ''}</span></div>` + s1 + s2 + s3 + s4
+      box.innerHTML = `<div class="zm-einr-kopf"><b>Einrichten · ${zmEsc(name)}</b><span class="zm-einr-vor">${nOk} von ${nZ} Schritten erledigt${s.fertig ? ` · <button type="button" class="btn btn-ghost" data-zm-einr-zu style="padding:3px 9px">einklappen</button>` : ''}</span></div>` + s1 + s2 + s3
       if(fokus){ const i = box.querySelector(`input[data-zm-einr-betrag="${CSS.escape(fokus)}"]`); if(i){ i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length) }catch(_){} } }
     }
     window._zmEinrRender = zmEinrRender
@@ -28062,7 +28075,19 @@
       try{ return await fn() }finally{ zmEinrLaeuft.delete(key); try{ zmEinrRender(zmDetail) }catch(_){} }
     }
     $('zm-einr')?.addEventListener('click', async ev => {
-      const t = ev.target.closest('[data-zm-einr-auf],[data-zm-einr-zu],[data-zm-einr-neu],[data-zm-einr-neukonto],[data-zm-einr-arch],[data-zm-einr-stand],[data-zm-einr-chain],[data-zm-einr-art]'); if(!t || zmFinRo || zmFinAn) return
+      const t = ev.target.closest('[data-zm-einr-auf],[data-zm-einr-zu],[data-zm-einr-neu],[data-zm-einr-neukonto],[data-zm-einr-arch],[data-zm-einr-stand],[data-zm-einr-chain],[data-zm-einr-art],[data-zm-einr-alle]'); if(!t || zmFinRo || zmFinAn) return
+      if('zmEinrAlle' in t.dataset){   // .2455: nur ein Zahlungsmittel → alle Firmen dieser Person darauf (bestehender PATCH …/firma je Firma, danach einmal laden)
+        const zid = t.dataset.zmEinrAlle, uid = zmDetail, { firmen, stdJe } = zmEinrDaten(uid), offen = firmen.filter(f => stdJe.get(zmNormF(f)) !== String(zid))
+        const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
+        await zmEinrLos('firma:*', async () => {
+          try{
+            for(const f of offen) await rgApi('/admin/zahlungsmittel/firma?ansicht=admin', { method: 'PATCH', body: JSON.stringify({ user_id: uid, firma: f, zahlungsmittel_id: zid }) })
+            m.className = 'zm-msgzeile gut'; m.textContent = `${offen.length} ${offen.length === 1 ? 'Firma' : 'Firmen'} gesetzt.`
+          }catch(e){ m.textContent = 'Fehler: ' + (e.message || e) }
+          try{ await zmLaden() }catch(_){ zmRender() }
+        })
+        return
+      }
       if('zmEinrArt' in t.dataset){ zmNeuAuf(t.dataset.zmEinrArt); return }   // ZM-Erfassung: fehlende Art direkt anlegen
       if('zmEinrAuf' in t.dataset){ zmEinrOffen = zmDetail; zmRender(); return }
       if('zmEinrZu' in t.dataset){ zmEinrOffen = ''; zmRender(); return }
@@ -67022,7 +67047,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2454'
+  const OS_TAB_BUILD = '2026-09-22.2455'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
