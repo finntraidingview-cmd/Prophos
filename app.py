@@ -21928,6 +21928,51 @@ def admin_payout_approved():
     return jsonify({"ok": True, "pending": upd[0], "waiting_geleert": waiting_geleert})
 
 
+@app.route("/admin/payout-loeschen", methods=["POST", "OPTIONS"])
+def admin_payout_loeschen():
+    """PL1 (Finn 06.12.2026, Admin → Payouts → „Payouts unterwegs“: „dass payouts so quasi gelöscht werden können … wenn ich auf X drücke … mit
+    nochmal doppelt bestätigen, dass der Payout nicht approved wurde … oder halt zurücknehmen“): offene Anfrage (status pending) löschen — bucht
+    nichts. Über das Backend, weil die Admin-Liste alle IDs zeigt (der Browser darf per RLS nur eigene Zeilen löschen). Body {pending_id}.
+    Guard status=pending (schon erhalten → 409). Danach wd_payout_tick: die Anfrage sperrt das Konto nicht mehr. Auth wie /admin/payout-approved."""
+    if request.method == "OPTIONS":
+        return "", 200
+    uid, err = _admin_voll()
+    gruppe = None
+    if err:
+        if err[1] != 403:
+            return err
+        uid, err2 = _wd_login()
+        if err2:
+            return err2
+        if not _admin_verwalter():
+            return err
+        gruppe = getattr(g, "admin_sicht", None)
+    b = request.get_json(silent=True) or {}
+    pid = str(b.get("pending_id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", pid):
+        return jsonify({"error": "pending_id fehlt/ungültig"}), 400
+    try:
+        rows = sb_select("pending_payouts", {"select": "id,user_id,account_name,status", "id": f"eq.{pid}", "limit": "1"}) or []
+    except Exception as e:
+        return jsonify({"error": f"Anfrage nicht lesbar ({type(e).__name__})"}), 502
+    if not rows:
+        return jsonify({"ok": True, "schon_weg": True})
+    p = rows[0]
+    if gruppe is not None and str(p.get("user_id") or "") not in gruppe:
+        return jsonify({"error": "Nur Anfragen der eigenen Gruppe"}), 403
+    if str(p.get("status") or "") != "pending":
+        return jsonify({"error": f"Anfrage ist schon „{p.get('status')}\" — nicht gelöscht"}), 409
+    try:
+        weg = sb_delete("pending_payouts", {"id": f"eq.{pid}", "status": "eq.pending"})
+    except Exception as e:
+        return jsonify({"error": f"nicht gelöscht ({type(e).__name__})"}), 502
+    if not weg:
+        return jsonify({"error": "Anfrage hat sich inzwischen geändert (erhalten/anderer Browser) — neu laden"}), 409
+    print(f"[payout-loeschen] {pid} ({p.get('account_name')}) gelöscht von {uid}", flush=True)
+    threading.Thread(target=wd_payout_tick, kwargs={"sofort": True}, daemon=True).start()   # Anfrage weg → Konto sperrt nicht mehr
+    return jsonify({"ok": True, "geloescht": True})
+
+
 PAYOUT_NOTIZ_MAX = 200
 
 
