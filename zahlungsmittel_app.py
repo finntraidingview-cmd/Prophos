@@ -34,7 +34,7 @@ A = {}            # Namensraum von app.py — gefüllt in registrieren()
 B = None          # bank_app (Gruppen-, Mitglieder-, Namens-Helfer)
 
 WAEHRUNGEN = ("EUR", "USD", "EUR+USD", "USDT", "USDC", "AED", "GBP")   # FI12: 'EUR+USD' = beides (SQL fi12_waehrung_beides)   # wie der check in sql/2026-11-30_fi2_zahlungsmittel.sql
-FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at,anbieter"   # anbieter: SQL 2026-12-05_zahlungsmittel_erfassung (eingespielt)
+FELDER = "id,user_id,name,waehrung,kennung,notiz,standard,aktiv,bank_konto_id,wallet_adresse,created_at,anbieter,firma_konto"   # firma_konto: sql/2026-12-06_firma_binance.sql (eingespielt)   # anbieter: SQL 2026-12-05_zahlungsmittel_erfassung (eingespielt)
 ANBIETER = ("revolut", "karte", "metamask", "etherfi", "rise", "binance", "payoneer", "bank", "sonstiges")   # wie der check im SQL
 ARTEN = ("wallet", "konto")
 KONTO_WAEHRUNGEN = ("EUR", "USD", "EUR+USD")   # FI12: „beides“ — das Bankkonto dahinter führt EUR (bank_konten kennt nur EUR/USD)

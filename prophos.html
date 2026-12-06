@@ -1980,6 +1980,16 @@
   .zk-detail-leiste{display:flex;align-items:center;gap:8px;padding:6px 0 10px}
   .zk-detail #adm-pane-zm{margin:0}
   .zk-detail #zm-payouts{display:none}   /* angekommene Bank-Payouts: Finn 06.12.2026 „jucken mich nicht“ */
+  .zk-gesamt{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:2px 2px 10px}
+  .zk-gesamt span{font-size:12px;color:var(--sub);font-weight:500}
+  .zk-gesamt b{font-size:20px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .zk-gesamt small{font-size:12px;color:var(--sub)}
+  .zk-mitte{min-width:0}
+  .zk-strahl-bahn{margin-top:7px;height:6px;border-radius:99px;background:var(--surface-tint);overflow:hidden}
+  .zk-strahl{display:flex;height:100%;border-radius:99px;overflow:hidden;gap:1px}
+  .zk-strahl i{display:block;height:100%;min-width:2px}
+  .zk-row.zk-firma{background:linear-gradient(90deg,var(--violet-tint),transparent 70%)}
+  .zk-kunde-firma{cursor:default}.zk-kunde-firma:hover{background:transparent}
   .zmp-schleier{position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:9000;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s,visibility 0s .18s}
   .zmp-schleier.auf{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .18s}
   .zmp{width:100%;max-width:440px;max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);color:var(--ink);border-radius:var(--m-r-sheet,22px);box-shadow:var(--m-shadow-raised,0 6px 20px rgba(16,24,40,.18));padding:18px;transform:translateY(12px);transition:transform .28s var(--m-spring,ease)}
@@ -16174,15 +16184,9 @@
              (Kauf mit = FI7, Payout an = zahlungsmittel_firma_payout; Firmen = für die ID freigeschaltete aus der Sperr-Matrix). Kein ★ je Kunde,
              kein „Payout anfragen“ (läuft über Admin → Payouts). Eigene IDs/Klassen zk-*, eigene Verdrahtung. -->
         <div id="adm-pane-zmk" hidden>
-          <div class="zk-kpis">
-            <div class="zk-kpi"><div class="zk-kl">Gesamt alle Zahlungsmittel</div><div class="zk-kv" id="zk-k-ges">–</div><div class="zk-ks" id="zk-k-ges-s"></div></div>
-            <!-- Finanzen schlank 06.12.2026: Kacheln aus der früheren Übersicht (Wallets/Konten) + Einrichten-Zähler statt eigener Liste -->
-            <div class="zk-kpi"><div class="zk-kl"><span class="zk-punkt w"></span>davon Wallets</div><div class="zk-kv" id="zk-k-wal">–</div><div class="zk-ks" id="zk-k-wal-s"></div></div>
-            <div class="zk-kpi"><div class="zk-kl"><span class="zk-punkt k"></span>davon Konten</div><div class="zk-kv" id="zk-k-kto">–</div><div class="zk-ks" id="zk-k-kto-s"></div></div>
-            <div class="zk-kpi"><div class="zk-kl">Einrichten</div><div class="zk-kv" id="zk-k-ein">–</div><div class="zk-ks" id="zk-k-ein-s"></div></div>
-          </div>
-          <!-- Geld je Person (Finn 06.12.2026: „Geld je nach Person finde ich auch noch okay“): kompakt, Wallets + Konten je Kunde in $ -->
-          <div class="zk-panel zk-gjp" id="zk-gjp"><div class="zk-ph"><b>Geld je Person</b><span id="zk-gjp-s"></span></div><div id="zk-gjp-liste"></div></div>
+          <!-- Finanzen schlank (Finn 06.12.2026: „dieser Strahl … könnte man auch einfach zu Kunden da jeweils so reinpacken … ein bisschen vieles gleich“):
+               oben nur eine schlanke Zeile „Geld gesamt“; der Balken je Person steht in ihrer Kunden-Zeile, nichts doppelt -->
+          <div class="zk-gesamt"><span>Geld gesamt</span><b id="zk-k-ges">–</b><small id="zk-k-ges-s"></small><span class="zk-sp"></span><small id="zk-k-ein-s"></small></div>
           <div class="zk-bar">
             <div class="zk-betrag"><span>Betrag</span><input id="zk-betrag" inputmode="decimal" placeholder="3.000" autocomplete="off"></div>
             <div class="zk-hint">Betrag eingeben, dann ein Zahlungsmittel auf ein anderes derselben ID <b>ziehen</b> — oder auf den Kunden (dann kurz wählen, an welches).</div>
@@ -27401,7 +27405,10 @@
     const zkFarbe = uid => { let h = 0; for(const c of String(uid)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return zkFarben[h % zkFarben.length] }
     const zkIc = z => { const a = (typeof zmArtVon === 'function' ? zmArtVon(z) : '') || ''
       return ({ revolut: 'R', karte: 'K', metamask: 'M', etherfi: 'E', rise: 'Ri', binance: 'B', payoneer: 'P', bank: 'Ba' })[a] || (z.art === 'wallet' ? 'M' : String(z.name || '·').slice(0, 2)) }
-    const zkZms = uid => (zmDaten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv !== false)
+    const zkZms = uid => (zmDaten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv !== false && !z.firma_konto)
+    // Firma als eigener Eintrag (Finn 06.12.2026: „so quasi als ID noch allgemein die Firma und dann damit auch das Binance-Konto“): Zahlungsmittel mit
+    // firma_konto (sql/2026-12-06_firma_binance.sql) stehen in der Zeile „Hermann Technologies“, nicht beim Kunden, dem sie in der DB gehören
+    const zkFirmaZms = () => (zmDaten?.zahlungsmittel || []).filter(z => z.firma_konto && z.aktiv !== false)
     const zkZm = id => (zmDaten?.zahlungsmittel || []).find(z => String(z.id) === String(id))
     const zkName = uid => ((zmDaten?.personen || []).find(p => String(p.user_id) === String(uid)) || {}).name || String(uid).slice(0, 8)
     const zkHeute = () => zmHeute()
@@ -27428,7 +27435,7 @@
       if(zkZug?.aktiv) return   // während des Ziehens nicht neu zeichnen
       // Tippt man gerade im aufgeklappten Detail (Einrichten, Stand, Name), nicht die Tabelle neu bauen — Umhängen nähme den Fokus weg
       const fo = document.activeElement, tippt = fo && /^(INPUT|SELECT|TEXTAREA)$/.test(fo.tagName) && !!$('adm-pane-zm')?.contains(fo)
-      zkKpis(); zkGeldJePerson(); if(!tippt) zkTabelle(); zkPayouts(); zkJournal()
+      zkKpis(); if(!tippt) zkTabelle(); zkPayouts(); zkJournal()
     }
     // Finanzen schlank (Finn 06.12.2026: „Einrichtung … mit zu Kunden machen, wenn ich auf den jeweiligen Kunden draufdrücke, dass es jeweils kommt“):
     // Klick auf einen Kunden klappt darunter das ID-Detail auf — Einrichten-Karte (was fehlt), alle Zahlungsmittel (+, ✎, Stand, Konto-Seite, Archiv)
@@ -27441,40 +27448,26 @@
       zkTabelle()
       if(zkOffen) setTimeout(() => $('zk-tabelle').querySelector(`[data-zk-host="${CSS.escape(zkOffen)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60)
     }
-    function zkStandUsd(z){ const sd = zmSaldo(z); return { sd, usd: zkInUsd(sd.wert, sd.w) } }
-    // Finanzen schlank (Finn 06.12.2026): Gesamt · Wallets · Konten · Einrichten (x von n fertig) — wie die frühere Übersicht, alles in $
+    function zkStandUsd(z){
+      // Firmen-Börsenkonto (Binance): Stand aus dem Stichtag-Stand, nicht live von der Einzahlungsadresse (die hält selbst kein Guthaben)
+      const sd = z.firma_konto && z.stand_saldo ? { wert: z.stand_saldo.saldo, w: z.stand?.waehrung || z.waehrung, text: `Stand ${zmTag(z.stand_saldo.stichtag)}${z.stand?.notiz ? ' · ' + z.stand.notiz : ''}` } : zmSaldo(z)
+      return { sd, usd: zkInUsd(sd.wert, sd.w) } }
+    // Finanzen schlank (Finn 06.12.2026): oben nur „Geld gesamt“ (Wallets · Konten klein dahinter) + Einrichten-Zähler
     function zkKpis(){
       const zms = (zmDaten.zahlungsmittel || []).filter(z => z.aktiv !== false)
-      let ges = 0, wal = 0, kto = 0, eur = false, nW = 0, nK = 0
-      for(const z of zms){ const { sd, usd } = zkStandUsd(z); if(String(sd.w).toUpperCase() === 'EUR') eur = true
-        if(z.art === 'wallet'){ nW++; if(usd != null) wal += usd } else { nK++; if(usd != null) kto += usd }
-        if(usd != null) ges += usd }
-      const { fx, quelle } = fsKurs()
+      let ges = 0, wal = 0, kto = 0, nK = 0
+      for(const z of zms){ const { usd } = zkStandUsd(z); if(z.art !== 'wallet') nK++; if(usd == null) continue; ges += usd; if(z.art === 'wallet') wal += usd; else kto += usd }
       $('zk-k-ges').textContent = zkGeld(Math.round(ges), 'USD')
-      $('zk-k-ges-s').textContent = `${zms.length} Zahlungsmittel` + (eur ? ` · 1 € = ${zkNf2.format(Math.round(100 / (fx || 0.85)) / 100)} $ (${quelle})` : '')
-      $('zk-k-wal').textContent = zkGeld(Math.round(wal), 'USD'); $('zk-k-wal-s').textContent = nW ? `${nW} ${nW === 1 ? 'Wallet' : 'Wallets'} · live` : 'keine Wallets'
-      $('zk-k-kto').textContent = zkGeld(Math.round(kto), 'USD')
-      const ohne = zms.filter(z => z.art !== 'wallet' && !z.stand).length
-      $('zk-k-kto-s').textContent = !nK ? 'noch keine Konten — beim Kunden „+“' : `${nK} ${nK === 1 ? 'Konto' : 'Konten'}${ohne ? ` · ${ohne} ohne Stand` : ''}`
+      const fir = zkFirmaZms().reduce((a, z) => a + (zkStandUsd(z).usd || 0), 0)
+      $('zk-k-ges-s').textContent = `Wallets ${zkGeld(Math.round(wal - (fir || 0)), 'USD')} · Konten ${nK ? zkGeld(Math.round(kto), 'USD') : '— noch keine'}${fir ? ` · Firma ${zkGeld(Math.round(fir), 'USD')}` : ''}`
       const pers = zkPersonen(), offen = pers.filter(p => !zkEinr(p.user_id)).length
-      $('zk-k-ein').textContent = `${pers.length - offen} / ${pers.length}`
-      $('zk-k-ein-s').textContent = !pers.length ? '–' : offen ? `${offen} offen — Kunden mit Punkt anklicken` : 'alle eingerichtet ✓'
+      $('zk-k-ein-s').textContent = !pers.length ? '' : offen ? `Einrichten offen: ${offen} von ${pers.length} (Punkt am Kunden)` : 'alle eingerichtet ✓'
     }
+    const ZK_STRAHL = ['var(--violet)', 'var(--teal)', '#E07A2E', '#2E9E5B', '#C2417A', '#3B82F6', '#B7791F']
+    const zkStrahlFarbe = (z, i) => z.art === 'wallet' ? 'var(--violet)' : ZK_STRAHL[1 + (i % (ZK_STRAHL.length - 1))]
     const zkPersonen = () => (zmDaten?.personen || []).filter(p => !(zmDaten?.ids_aus || []).includes(p.user_id))
     // fertig eingerichtet? (dieselben vier Schritte wie die Einrichten-Karte; ohne Funktion = ja, damit kein falscher Punkt)
     const zkEinr = uid => { try{ return typeof zmEinrStatus === 'function' ? zmEinrStatus(uid).fertig : true }catch(_){ return true } }
-    function zkGeldJePerson(){
-      const zeilen = zkPersonen().map(p => { let w = 0, k = 0
-        for(const z of zkZms(p.user_id)){ const { usd } = zkStandUsd(z); if(usd == null) continue; if(z.art === 'wallet') w += usd; else k += usd }
-        return { p, w, k, t: w + k } }).sort((a, b) => b.t - a.t)
-      const max = Math.max(1, ...zeilen.map(x => Math.max(0, x.t)))
-      $('zk-gjp-s').textContent = `${zeilen.length} ${zeilen.length === 1 ? 'Person' : 'Personen'} · Wallets + Konten in $`
-      $('zk-gjp-liste').innerHTML = zeilen.length ? zeilen.map(x => `<button type="button" class="zk-gjp-z" data-zk-gjp="${zkEsc(x.p.user_id)}" title="${zkEsc(x.p.name)}: Wallets ${zkEsc(zkGeld(Math.round(x.w), 'USD'))} · Konten ${zkEsc(zkGeld(Math.round(x.k), 'USD'))}">
-          <span class="zk-gjp-n">${zkEsc(x.p.name)}</span>
-          <span class="zk-gjp-bar"><i class="w" style="width:${Math.max(0, x.w) / max * 100}%"></i><i class="k" style="width:${Math.max(0, x.k) / max * 100}%"></i></span>
-          <span class="zk-gjp-v">${zkEsc(zkGeld(Math.round(x.t), 'USD'))}</span></button>`).join('') : '<div class="zk-leer">Noch keine Kunden.</div>'
-    }
-    $('zk-gjp-liste')?.addEventListener('click', ev => { const b = ev.target.closest('[data-zk-gjp]'); if(b) zkKundeAuf(b.dataset.zkGjp, true) })
     function zkTabelle(){
       const startWerte = {}
       if(zkStartModus) document.querySelectorAll('#zk-tabelle .zk-start-in').forEach(i => { startWerte[i.dataset.zm] = i.value })
@@ -27487,7 +27480,18 @@
         try{ formOffen = (!!zmForm && !!pane.querySelector('[data-zm-form]')) || (!!zmStandForm && !!pane.querySelector('[data-zm-stand-form]')) || !!pane.querySelector('#zm-ids [data-zm-uname]') }catch(_){}
         parkplatz.appendChild(pane)
       }
-      $('zk-tabelle').innerHTML = leute.length ? leute.map(p => {
+      const zkMax = Math.max(1, ...leute.map(p => zkZms(p.user_id).reduce((a, z) => a + Math.max(0, zkStandUsd(z).usd || 0), 0)))
+      const fz = zkFirmaZms()
+      const firmaZeile = fz.length ? (() => { let sum = 0
+        const k = fz.map(z => { const { sd, usd } = zkStandUsd(z); if(usd != null) sum += usd; const w = String(sd.w || z.waehrung || '').toUpperCase()
+          return `<div class="zk-zm${zkAuswahl === String(z.id) ? ' sel' : ''}" data-zk-zm="${zkEsc(z.id)}" title="${zkEsc(z.name)} · ${zkEsc(sd.text || '')}"><div class="zk-ic">${zkEsc(zkIc(z))}</div>
+            <div><div class="zk-zn">${zkEsc(z.name)}</div>${sd.wert == null ? `<div class="zk-zs zk-offen">Stand fehlt</div>` : `<div class="zk-zs">${zkEsc(zkGeld(sd.wert, w))}</div>`}</div>
+            ${ro ? '' : `<button type="button" class="zk-edit" data-zk-edit="${zkEsc(z.id)}" title="Bearbeiten">✎</button>`}</div>` }).join('')
+        return `<div class="zk-row zk-firma"><div class="zk-kunde zk-kunde-firma"><div class="zk-ava" style="background:#5447CE">HT</div>
+            <div><div class="zk-kname">Hermann Technologies</div><div class="zk-kmeta">Firma · ${fz.length} Zahlungsmittel</div></div></div>
+          <div class="zk-mitte"><div class="zk-zms">${k}</div></div>
+          <div class="zk-tot"><b>${zkEsc(zkGeld(Math.round(sum), 'USD'))}</b><small>gesamt in $</small></div></div>` })() : ''
+      $('zk-tabelle').innerHTML = firmaZeile + (leute.length ? leute.map(p => {
         const uid = String(p.user_id), zms = zkZms(uid)
         let sum = 0
         const nF = new Set([...((zmDaten.firmen_std || {})[uid] || []).map(r => zmNormF(r.firma)), ...((zmDaten.firmen_payout || {})[uid] || []).map(r => zmNormF(r.firma))]).size
@@ -27504,14 +27508,18 @@
             ${ro ? '' : `<button type="button" class="zk-edit" data-zk-edit="${zkEsc(z.id)}" title="Bearbeiten">✎</button>`}</div>`
         }).join('')
         const offenEinr = !ro && !zkEinr(uid), auf = zkOffen === uid
+        // Strahl (Finn 06.12.2026): wie viel Geld auf welchem Zahlungsmittel liegt — Länge relativ zur reichsten Person, ein Stück je Zahlungsmittel
+        const teile = zms.map(z => ({ z, usd: Math.max(0, zkStandUsd(z).usd || 0) })).filter(x => x.usd > 0)
+        const strahl = teile.length ? `<div class="zk-strahl" style="width:${Math.max(4, teile.reduce((a, x) => a + x.usd, 0) / zkMax * 100)}%">${teile.map((x, i) =>
+          `<i style="flex:${x.usd};background:${zkStrahlFarbe(x.z, i)}" title="${zkEsc(x.z.name)}: ${zkEsc(zkGeld(Math.round(x.usd), 'USD'))}"></i>`).join('')}</div>` : ''
         return `<div class="zk-row${auf ? ' auf' : ''}">
           <div class="zk-kunde${auf ? ' auf' : ''}" data-zk-kunde="${zkEsc(uid)}" title="${offenEinr ? 'Einrichten offen — anklicken' : 'Einrichten & alle Zahlungsmittel'}"><div class="zk-ava" style="background:${zkFarbe(uid)}">${zkEsc(String(p.name || '?').trim()[0] || '?')}${offenEinr ? '<span class="zk-einr-punkt"></span>' : ''}</div>
             <div><div class="zk-kname">${zkEsc(p.name)}</div><div class="zk-kmeta">${zms.length} Zahlungsmittel${nF ? ` · ${nF} ${nF === 1 ? 'Firma' : 'Firmen'}` : ''}</div></div></div>
-          <div class="zk-zms">${kacheln}${ro ? '' : `<button type="button" class="zk-neu" data-zk-neu="${zkEsc(uid)}" title="Zahlungsmittel hinzufügen">+${zms.length ? '' : ' Zahlungsmittel'}</button>`}</div>
+          <div class="zk-mitte"><div class="zk-zms">${kacheln}${ro ? '' : `<button type="button" class="zk-neu" data-zk-neu="${zkEsc(uid)}" title="Zahlungsmittel hinzufügen">+${zms.length ? '' : ' Zahlungsmittel'}</button>`}</div>${strahl ? `<div class="zk-strahl-bahn">${strahl}</div>` : ''}</div>
           <div class="zk-tot"><b>${zkEsc(zkGeld(Math.round(sum), 'USD'))}</b><small>gesamt in $</small></div>
         </div>${auf ? `<div class="zk-detail" data-zk-host="${zkEsc(uid)}"><div class="zk-detail-leiste"><b>${zkEsc(p.name)}</b><span class="zk-sp"></span>
           <button type="button" class="btn btn-ghost zk-btn klein" data-zk-fv-auf="${zkEsc(uid)}">Zahlungsmittel je Firma</button>
-          <button type="button" class="btn btn-ghost zk-btn klein" data-zk-zu>Schließen</button></div></div>` : ''}` }).join('') : '<div class="zk-leer">Keine IDs in dieser Gruppe.</div>'
+          <button type="button" class="btn btn-ghost zk-btn klein" data-zk-zu>Schließen</button></div></div>` : ''}` }).join('') : '<div class="zk-leer">Keine IDs in dieser Gruppe.</div>')
       const host = zkOffen && $('zk-tabelle').querySelector(`[data-zk-host="${CSS.escape(zkOffen)}"]`)
       if(host && pane){
         host.appendChild(pane); pane.hidden = false
@@ -27519,7 +27527,7 @@
         if(zmDetail !== zkOffen) zmDetail = zkOffen
         if(!formOffen){ try{ zmRender() }catch(e){ console.warn('[zk] Detail', e) } }
       }
-      $('zk-ph-s').textContent = `${leute.length} ${leute.length === 1 ? 'Kunde' : 'Kunden'}`
+      $('zk-ph-s').textContent = `${leute.length} ${leute.length === 1 ? 'Kunde' : 'Kunden'}${fz.length ? ' + Firma' : ''}`
       $('zk-b-start').hidden = ro
     }
     // ── Payouts (nur Übersicht wie in der Demo; abhaken in Admin → Payouts) ──
@@ -27688,7 +27696,7 @@
     // ✎: Name, neuer Kontostand (Stichtag) oder entfernen (= archivieren, Buchungen bleiben)
     function zkBearbeiten(zid){
       const z = zkZm(zid); if(!z || zmDaten?.nur_lesen) return
-      const konto = z.art !== 'wallet', w = z.waehrung === 'EUR+USD' ? 'EUR' : z.waehrung
+      const konto = z.art !== 'wallet' || !!z.firma_konto, w = z.waehrung === 'EUR+USD' ? 'EUR' : z.waehrung   // Firmen-Binance: Stand von Hand (Börsenkonto)
       const el = zkModal('zk-m-zm', `<h3>Zahlungsmittel bearbeiten</h3><small class="zk-sub" style="display:block;margin:-8px 0 10px">${zkEsc(zkName(z.user_id))} · ${zkEsc(zmWChip(z.waehrung))}${z.art === 'wallet' ? ' · Wallet (Stand live von der Chain)' : ''}</small>
         <label class="zk-f"><span>Name</span><input id="zk-zf-name" maxlength="80" value="${zkEsc(z.name)}"></label>
         ${konto ? `<div class="zk-zwei"><label class="zk-f"><span>Kontostand jetzt (${zkEsc(w)})</span><input id="zk-zf-stand" class="gross" inputmode="decimal" placeholder="${z.stand ? zkEsc(String(z.stand.betrag).replace('.', ',')) : 'unverändert'}"></label>
@@ -66965,7 +66973,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2452'
+  const OS_TAB_BUILD = '2026-09-22.2453'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
