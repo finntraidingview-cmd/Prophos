@@ -17062,7 +17062,7 @@
         </div>
         <!-- FI4 (30.11.2026): „bezahlt mit“ — Zahlungsmittel der ID, vorausgewählt Standard; ohne Zahlungsmittel bleibt das Feld weg (Kauf wie bisher) -->
         <div class="field" id="ac-zm-feld" hidden>
-          <label>Bezahlt mit <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
+          <label>Zahlungsmethode <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
           <select class="input" id="ac-zm"></select>
         </div>
         <div class="field">
@@ -17490,7 +17490,8 @@
           <input class="input mono" id="bulk-cost" type="number" step="0.01" placeholder="z.B. 149" autocomplete="off">
         </div>
         <div class="field" id="bulk-zm-feld" hidden>
-          <label>Bezahlt mit (alle Accounts) <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
+          <!-- Finn 06.12.2026: „Bezahlt mit“ heißt „Zahlungsmethode“; die Vorauswahl je Firma (FI7, zahlungsmittel_firma = „Kauf mit“) gab es schon -->
+          <label>Zahlungsmethode (alle Accounts) <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
           <select class="input" id="bulk-zm"></select>
         </div>
         <div class="field">
@@ -66318,7 +66319,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2445'
+  const OS_TAB_BUILD = '2026-09-22.2446'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -89710,7 +89711,7 @@
     const f = String(firma || '').trim().toLowerCase(), ziel = (f && sel._zm.fstd[f]) || sel._zm.std
     if(ziel && [...sel.options].some(o => o.value === ziel)) sel.value = ziel
     const hinw = sel.parentElement?.querySelector('.zm-firma-hinweis')
-    if(hinw) hinw.textContent = f && sel._zm.fstd[f] ? `Standard für ${String(firma).trim()}` : ''
+    if(hinw) hinw.textContent = f && sel._zm.fstd[f] ? `hinterlegt für ${String(firma).trim()}` : ''
   }
   async function zmAuswahlFuellen(selId, feldId, uid){
     const sel = document.getElementById(selId), feld = document.getElementById(feldId)
