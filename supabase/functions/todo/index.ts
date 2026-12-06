@@ -248,6 +248,21 @@ Deno.serve(async (req) => {
         // offenen To-dos, an die jeweils andere Person. Nachfassen danach über „🔔 Erinnern" (a = erinnern, meldet „Wichtig: Erinnerung …").
         if (an && !t.erledigt_at) p = await push(R, anderer, `Wichtig: ${wer} hat als hohe Priorität markiert`, t.text, t.id, "flag", wer);
       }
+    } else if (b.a === "bearbeiten") {
+      // Finn 06.12.2026: „mach das ich todoos auch bearbeiten kann“ — Text und Empfänger nachträglich ändern (Priorität hat ihre
+      // eigene Aktion „flag“). Darf jede Person des Raums, wie Abhaken/Flaggen. Push an die andere Person, nur bei offenen To-dos.
+      const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
+      const text = String(b.text ?? t.text).trim().slice(0, 500);
+      const fuer = b.fuer ?? t.fuer;
+      if (!text) return antwort({ fehler: "Text fehlt" }, 400);
+      if (!R.leute.includes(fuer)) return antwort({ fehler: "fuer fehlt" }, 400);
+      if (text !== t.text || fuer !== t.fuer) {
+        const up = await sb.from("todo_eintraege").update({ text, fuer }).eq("id", t.id);
+        if (up.error) return antwort({ fehler: up.error.message }, 500);
+        const was = [text !== t.text ? "Text" : "", fuer !== t.fuer ? `Empfänger (jetzt für ${fuer})` : ""].filter(Boolean).join(" und ");
+        await system(`hat ${was} geändert`);
+        if (!t.erledigt_at) p = await push(R, anderer, fuer !== t.fuer && fuer === anderer ? `Neues To-do von ${wer}` : `${wer} hat ein To-do geändert`, text, t.id, "bearbeiten", wer);
+      }
     } else if (b.a === "gelesen") {
       const t = await todo(); if (t) await gelesen(t.id, wer);
     } else if (b.a === "loeschen") {

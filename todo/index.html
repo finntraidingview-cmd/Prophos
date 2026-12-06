@@ -139,6 +139,11 @@
 
   /* Detail */
   .d-text{font-size:17px;font-weight:600;word-break:break-word}
+  /* Bearbeiten (Finn 06.12.2026: „mach das ich todoos auch bearbeiten kann“) — Stift rechts neben dem Text, darunter dieselben Bausteine wie „Neues To-do“ */
+  .d-kopf{display:flex;align-items:flex-start;gap:8px} .d-kopf .d-text{flex:1}
+  .d-stift{height:30px;padding:0 10px;border-radius:9px;flex:none;color:var(--sub);font-size:13px;font-weight:600;margin:-3px -4px 0 0}
+  .d-bearb .feld{font-size:16px;font-weight:600} .d-bearb .fuer{margin-top:10px}
+  .d-bearb .reihe{display:flex;gap:8px;margin-top:10px} .d-bearb .reihe .btn{flex:1}
   .d-bild{display:block;width:100%;border-radius:var(--m-r-ctl);margin-top:10px;background:var(--surface-tint)}
   .d-akt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 4px}
   .chat{display:flex;flex-direction:column;gap:6px;margin-top:6px}
@@ -577,23 +582,31 @@ $('neu-ok').addEventListener('click', async () => {
 
 /* ---------- Detail + Chat ---------- */
 let DET = null, FRAGE = false;
+// Bearbeiten: { id, text, fuer } solange das Formular offen ist. Das 15-s-Nachladen zeichnet das Sheet dann NICHT neu —
+// sonst wäre das gerade Getippte weg (detailZeichnen(…, true) erzwingt es nach Speichern/Abbrechen).
+let BEARB = null;
 const ERINNERT = {};   // id → 'klingelt' | 'erinnert' (Sofort-Rückmeldung am Erinnern-Knopf, 03.12.2026)
 function detailAuf(id){
   const t = S.todos.find(x => x.id === id); if (!t) return;
-  DET = id; FRAGE = false; $('det-eingabe').value = ''; $('det-eingabe').placeholder = 'Nachricht …';
+  DET = id; FRAGE = false; BEARB = null; $('det-eingabe').value = ''; $('det-eingabe').placeholder = 'Nachricht …';
   (t.seen = t.seen || {})[S.ich] = Date.now(); SIG = ''; zeichnen();
   detailZeichnen(true); $('det-bg').classList.add('auf'); $('det-sheet').classList.add('auf');
   api('gelesen', { id }).catch(() => {});
 }
-function detailZu(){ if (REC.ziel === 'chat') aufnahmeStopp(true); chatTonWeg(); spielerStopp(); DET = null; $('det-bg').classList.remove('auf'); $('det-sheet').classList.remove('auf'); $('det-eingabe').blur(); }
-function detailZeichnen(nachUnten){
+function detailZu(){ if (REC.ziel === 'chat') aufnahmeStopp(true); chatTonWeg(); spielerStopp(); DET = null; BEARB = null; $('det-bg').classList.remove('auf'); $('det-sheet').classList.remove('auf'); $('det-eingabe').blur(); }
+function detailZeichnen(nachUnten, auchBeimBearbeiten){
   const t = S.todos.find(x => x.id === DET); if (!t) return detailZu();
+  if (BEARB && BEARB.id === t.id && !auchBeimBearbeiten) return;   // Formular offen → Getipptes nicht überzeichnen
   $('det-titel').textContent = `Für ${t.fuer === S.ich ? 'mich' : t.fuer}`;   // textContent → kein esc nötig
   $('det-frage').classList.toggle('an', FRAGE);
   const alt = !t.erledigt_am && Date.now() - t.erstellt > ALT_AB;
   const l = $('det-leib'), warUnten = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
   l.innerHTML = `
-    <div class="d-text">${esc(t.text)}</div>
+    ${BEARB && BEARB.id === t.id ? `<div class="d-bearb">
+      <textarea class="feld" id="bearb-text" rows="2" maxlength="500">${esc(BEARB.text)}</textarea>
+      <div class="fuer" id="bearb-fuer">${LEUTE.map(w => `<button data-bearb-fuer="${esc(w)}" class="${BEARB.fuer === w ? 'an' : ''}">${ava(w, 'kl')}${w === S.ich ? 'Mich' : esc(w)}</button>`).join('')}</div>
+      <div class="reihe"><button class="btn still" data-akt="bearb-abbruch">Abbrechen</button><button class="btn gut" data-akt="bearb-ok">Speichern</button></div>
+    </div>` : `<div class="d-kopf"><div class="d-text">${esc(t.text)}</div><button class="d-stift" data-akt="bearb" aria-label="To-do bearbeiten">✎ Bearbeiten</button></div>`}
     ${t.erledigt_am ? '' : `<button class="hoch-chip ${t.hoch ? 'an' : ''}" data-akt="flag" aria-pressed="${!!t.hoch}">${FLAGGE(!!t.hoch)}Hohe Priorität</button>`}
     <div class="k-meta"><span>von ${t.von === S.ich ? 'mir' : esc(t.von)} · ${uhr(t.erstellt)}</span>
       ${t.erledigt_am ? `<span>erledigt von ${esc(t.erledigt_von)} · ${uhr(t.erledigt_am)}</span>` : alt ? `<span class="alt">offen seit ${seit(t.erstellt).replace('vor ', '')}</span>` : ''}
@@ -621,6 +634,13 @@ $('det-leib').addEventListener('click', e => {
   const id = DET;
   if (b.dataset.akt === 'haken') abhaken(id);
   if (b.dataset.akt === 'flag') flaggen(id);   // TD1
+  if (b.dataset.akt === 'bearb'){
+    const t = S.todos.find(x => x.id === id); if (!t) return;
+    BEARB = { id, text:t.text, fuer:t.fuer }; detailZeichnen(false, true);
+    const f = $('bearb-text'); f.focus(); f.setSelectionRange(f.value.length, f.value.length);
+  }
+  if (b.dataset.akt === 'bearb-abbruch'){ BEARB = null; detailZeichnen(false, true); }
+  if (b.dataset.akt === 'bearb-ok') bearbSpeichern();
   // Sofort-Rückmeldung (Finn 03.12.2026: „Da passiert gar nichts, wenn ich draufdrücke. Ich warte immer ewig") — die Glocke klingelt im selben Moment,
   // der Knopf sagt „Erinnerung geht raus …", nach der Antwort „✓ Erinnert" (6 s) bzw. bei Fehler wieder „Erinnern". Stand in ERINNERT, damit das
   // Neuzeichnen alle 15 s ihn nicht verliert.
@@ -638,6 +658,22 @@ $('det-leib').addEventListener('click', e => {
     S.todos = S.todos.filter(x => x.id !== id); SIG = ''; detailZu(); zeichnen(); tun('loeschen', { id });
   }
 });
+// Formular-Eingaben direkt in BEARB merken (Empfänger-Chip zeichnet neu, Text bleibt dabei erhalten)
+$('det-leib').addEventListener('input', e => { if (e.target.id === 'bearb-text' && BEARB) BEARB.text = e.target.value; });
+$('det-leib').addEventListener('click', e => {
+  const c = e.target.closest('[data-bearb-fuer]'); if (!c || !BEARB) return;
+  BEARB.fuer = c.dataset.bearbFuer; detailZeichnen(false, true);
+});
+// Erst am Bildschirm, dann zum Server (wie abhaken/flaggen); der Server-Stand kommt mit der Antwort zurück
+function bearbSpeichern(){
+  const t = S.todos.find(x => x.id === BEARB?.id); if (!t) return;
+  const text = BEARB.text.trim(), fuer = BEARB.fuer;
+  if (!text) return toast('Text fehlt');
+  BEARB = null;
+  if (text === t.text && fuer === t.fuer){ detailZeichnen(false, true); return; }
+  t.text = text; t.fuer = fuer; SIG = ''; zeichnen(); detailZeichnen(false, true);
+  tun('bearbeiten', { id:t.id, text, fuer });
+}
 $('det-frage').addEventListener('click', () => { FRAGE = !FRAGE; $('det-frage').classList.toggle('an', FRAGE); $('det-eingabe').placeholder = FRAGE ? 'Rückfrage …' : 'Nachricht …'; $('det-eingabe').focus(); });
 function senden(){
   if (REC.ziel === 'chat') return aufnahmeStopp();          // Senden während der Aufnahme = erst stoppen, dann Vorschau
