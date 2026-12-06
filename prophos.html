@@ -1770,6 +1770,12 @@
   #adm-pane-zm .zm-arten button.da{border-color:transparent;background:var(--good-bg, rgba(18,183,106,.1));color:var(--good);cursor:default}
   #adm-pane-zm .zm-arten button:not(.da):hover{border-color:var(--violet);color:var(--violet)}
   #adm-pane-zm input.zm-einr-betrag{width:120px;text-align:right;font-variant-numeric:tabular-nums}
+  /* .2456 (Finn 06.12.2026: „das komplette Untere … alles weg“): in der aufgeklappten Kunden-Karte keine Kacheln und kein Zahlungsmittel-Block mehr —
+     Summe/Kacheln/Balken stehen in der Kunden-Zeile, Bearbeiten/Archivieren/Archivierte in Abschnitt 1 */
+  [data-zk-host] #adm-pane-zm > .panel,[data-zk-host] #adm-pane-zm > #zm-kpis{display:none}
+  #adm-pane-zm .zm-einr-akt{display:flex;gap:5px;justify-content:flex-end}
+  #adm-pane-zm .zm-einr-fuss{display:flex;align-items:center;gap:10px;margin-top:6px}
+  #adm-pane-zm .zm-einr-archiv td{color:var(--sub)}
   /* .2455 Einrichten 2 + 3 kompakt (Finn 06.12.2026) */
   #adm-pane-zm .zm-einr-schritt{padding:8px 0 2px;margin-top:6px}
   #adm-pane-zm .zm-arten{margin-top:2px;gap:5px} #adm-pane-zm .zm-arten button{padding:2px 9px;font-size:11.5px}
@@ -27886,6 +27892,7 @@
       { k: 'binance', t: 'Binance', art: 'konto', w: 'USD', re: /binance/i }
     ]   // .2455 (Finn 06.12.2026): Payoneer raus, „Karte“ heißt „KAST“ (Wert bleibt karte) — Ether.fi bleibt eigener Anbieter
     const zmArtVon = z => z.anbieter || (ZM_ARTEN.find(a => a.re.test(String(z.name || '')))?.k) || (z.art === 'wallet' ? 'metamask' : '')
+    let zmEinrArchAuf = ''   // .2456: user_id, deren Archivierte in Abschnitt 1 aufgeklappt sind
     let zmEinrOffen = ''   // user_id, deren Karte ausgeklappt ist, auch wenn sie schon fertig ist
     const zmNormF = f => String(f || '').trim().toLowerCase()
     function zmEinrDaten(uid){
@@ -28033,9 +28040,12 @@
 ${arten}
         ${zms.length ? `<table class="zm-einr-tab"><tr><th>Name</th><th class="m-weg">Buchungen</th><th></th></tr>${zms.map(z => {
           const leer = zmEinrLeer(z), doppelt = (namen.get(zmNormF(z.name)) || 0) > 1
-          return `<tr><td>${zmName(z)}${z.standard ? ' <span class="zm-einr-marke" title="allgemeiner Standard">★</span>' : ''}${leer ? '<span class="zm-einr-marke">leer</span>' : ''}${doppelt ? '<span class="zm-einr-marke doppelt">doppelt</span>' : ''}</td>
-            <td class="r m-weg">${Number(z.buchungen) || 0}</td><td class="r">${leer && !z.standard ? `<button type="button" class="btn btn-ghost" data-zm-einr-arch="${zmEsc(z.id)}" style="padding:4px 10px"${zmEinrLaeuft.has('arch:' + z.id) ? ' disabled' : ''}>archivieren</button>` : ''}</td></tr>` }).join('')}</table>` : ''}
-        <div style="margin-top:8px"><button type="button" class="btn btn-ghost" data-zm-einr-neu style="padding:5px 11px">+ Zahlungsmittel anlegen</button></div></div>`
+          // .2456 (Finn 06.12.2026: unterer Block „alles weg“): Bearbeiten (✎ = Fenster mit Name/Stand/Entfernen) und Archivieren direkt hier; kein ★ mehr
+          return `<tr><td>${zmName(z)}${leer ? '<span class="zm-einr-marke">leer</span>' : ''}${doppelt ? '<span class="zm-einr-marke doppelt">doppelt</span>' : ''}</td>
+            <td class="r m-weg">${Number(z.buchungen) || 0}</td><td class="r zm-einr-akt"><button type="button" class="zm-st-chain" data-zm-einr-edit="${zmEsc(z.id)}" title="bearbeiten">✎</button><button type="button" class="zm-st-chain" data-zm-einr-arch="${zmEsc(z.id)}"${zmEinrLaeuft.has('arch:' + z.id) ? ' disabled' : ''}>archivieren</button></td></tr>` }).join('')}</table>` : ''}
+        ${(() => { const arch = (zmDaten?.zahlungsmittel || []).filter(z => String(z.user_id) === String(uid) && z.aktiv === false)
+          return `<div class="zm-einr-fuss"><button type="button" class="btn btn-ghost zm-st-ok" data-zm-einr-neu>+ Zahlungsmittel anlegen</button>${arch.length ? `<button type="button" class="zm-st-chain" data-zm-einr-archauf>${zmEinrArchAuf === uid ? '▾' : '▸'} Archivierte (${arch.length})</button>` : ''}</div>`
+            + (arch.length && zmEinrArchAuf === uid ? `<table class="zm-einr-tab zm-einr-archiv">${arch.map(z => `<tr><td>${zmName(z)}</td><td class="r m-weg">${Number(z.buchungen) || 0}</td><td class="r"><button type="button" class="zm-st-chain" data-zm-einr-zurueck="${zmEsc(z.id)}"${zmEinrLaeuft.has('arch:' + z.id) ? ' disabled' : ''}>zurückholen</button></td></tr>`).join('')}</table>` : '') })()}</div>`
       // (2) Anfangsstand am Stichtag
       // ZM-Erfassung 05.12.2026 (Finn: „immer nur das aktuelle Konto schon eingeben“): Stand von heute statt Anfangsstand 01.12.; jederzeit änderbar,
       // jede Änderung = neue Zeile in zahlungsmittel_stand (Stichtag heute) → „aktualisiert am“ = deren created_at
@@ -28075,7 +28085,14 @@ ${arten}
       try{ return await fn() }finally{ zmEinrLaeuft.delete(key); try{ zmEinrRender(zmDetail) }catch(_){} }
     }
     $('zm-einr')?.addEventListener('click', async ev => {
-      const t = ev.target.closest('[data-zm-einr-auf],[data-zm-einr-zu],[data-zm-einr-neu],[data-zm-einr-neukonto],[data-zm-einr-arch],[data-zm-einr-stand],[data-zm-einr-chain],[data-zm-einr-art],[data-zm-einr-alle]'); if(!t || zmFinRo || zmFinAn) return
+      const t = ev.target.closest('[data-zm-einr-auf],[data-zm-einr-zu],[data-zm-einr-neu],[data-zm-einr-neukonto],[data-zm-einr-arch],[data-zm-einr-stand],[data-zm-einr-chain],[data-zm-einr-art],[data-zm-einr-alle],[data-zm-einr-edit],[data-zm-einr-archauf],[data-zm-einr-zurueck]'); if(!t || zmFinRo || zmFinAn) return
+      if('zmEinrEdit' in t.dataset){ if(typeof zkBearbeiten === 'function') zkBearbeiten(t.dataset.zmEinrEdit); return }
+      if('zmEinrArchauf' in t.dataset){ zmEinrArchAuf = zmEinrArchAuf === zmDetail ? '' : zmDetail; zmEinrRender(zmDetail); return }
+      if('zmEinrZurueck' in t.dataset){
+        const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === t.dataset.zmEinrZurueck); if(!z) return
+        await zmEinrLos('arch:' + z.id, () => zmSenden('PATCH', { id: z.id, aktiv: true }, `„${z.name}“ ist wieder aktiv.`))
+        return
+      }
       if('zmEinrAlle' in t.dataset){   // .2455: nur ein Zahlungsmittel → alle Firmen dieser Person darauf (bestehender PATCH …/firma je Firma, danach einmal laden)
         const zid = t.dataset.zmEinrAlle, uid = zmDetail, { firmen, stdJe } = zmEinrDaten(uid), offen = firmen.filter(f => stdJe.get(zmNormF(f)) !== String(zid))
         const m = $('zm-l-msg'); m.className = 'zm-msgzeile'; m.textContent = ''
@@ -28099,7 +28116,9 @@ ${arten}
       }
       if('zmEinrArch' in t.dataset){
         const z = (zmDaten?.zahlungsmittel || []).find(x => String(x.id) === t.dataset.zmEinrArch); if(!z) return
-        if(!confirm(`„${z.name}“ archivieren? Es verschwindet aus der Auswahl beim Kauf; Buchungen bleiben erhalten.`)) return
+        const nPo = (zmDaten?.ziel_payouts || []).filter(p => p.status === 'pending' && String(p.an) === String(z.id)).length
+        if(nPo){ $('zm-l-msg').className = 'zm-msgzeile'; $('zm-l-msg').textContent = `${nPo} Payout${nPo === 1 ? '' : 's'} unterwegs auf „${z.name}“ — erst umstellen.`; return }
+        if(!confirm(`„${z.name}“ archivieren? Es verschwindet aus der Auswahl beim Kauf; Buchungen bleiben erhalten (unter „Archivierte“ zurückholbar).`)) return
         await zmEinrLos('arch:' + z.id, () => zmSenden('PATCH', { id: z.id, aktiv: false }, `„${z.name}“ archiviert.`))
         return
       }
@@ -67047,7 +67066,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2455'
+  const OS_TAB_BUILD = '2026-09-22.2456'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
