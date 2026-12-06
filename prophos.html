@@ -27599,17 +27599,66 @@
         document.body.appendChild(zkZug.geist); document.body.classList.add('zk-ziehen'); zkZug.el.classList.add('quelle')
       }
       zkZug.geist.style.left = e.clientX + 'px'; zkZug.geist.style.top = e.clientY + 'px'
+      zkZug.mx = e.clientX; zkZug.my = e.clientY
+      zkAutoScrollStart()
+      zkZielSetzen(e.clientX, e.clientY)
+    })
+    /* AUTO-SCROLL BEIM ZIEHEN (Finn 06.12.2026: „wenn ich … per Drag and Drop transferiere, dass das dann automatisch, wenn ich mit der Maus nach unten
+     * gehe, auch mitrunterzieht“): nahe am oberen/unteren Rand (80 px) scrollt der Bereich, der wirklich scrollt (nächster scrollbarer Vorfahr von
+     * #zk-tabelle, sonst das Fenster), je näher am Rand desto schneller. Das Ziel unter der Maus wird bei jedem Schritt neu bestimmt (auch beim Mausrad).
+     * Stoppt sofort beim Loslassen/Abbrechen (zkZugEnde → zkAutoScrollStopp). */
+    const ZK_RAND = 80, ZK_TEMPO = 22   // px Randzone · max. px je Bild
+    let zkScrollRaf = 0, zkScroller = null
+    // Kandidaten von innen nach außen: scrollbare Vorfahren (auch body — html,body haben height:100%, body overflow-x:hidden → je nach Breite scrollt
+    // body selbst oder das Fenster), zuletzt document.scrollingElement. Gescrollt wird der erste, der sich wirklich bewegt.
+    function zkScrollerFinden(){
+      const l = []
+      for(let el = $('zk-tabelle')?.parentElement; el && el !== document.documentElement; el = el.parentElement){
+        const o = getComputedStyle(el).overflowY
+        if((o === 'auto' || o === 'scroll' || o === 'overlay') && el.scrollHeight > el.clientHeight + 1) l.push(el)
+      }
+      const se = document.scrollingElement || document.documentElement
+      if(!l.includes(se)) l.push(se)
+      return l
+    }
+    const zkIstFenster = el => el === document.scrollingElement || el === document.documentElement || el === document.body
+    function zkAutoScrollStart(){
+      if(zkScrollRaf) return
+      zkScroller = zkScrollerFinden()
+      const schritt = () => {
+        if(!zkZug?.aktiv){ zkScrollRaf = 0; return }
+        const y = zkZug.my
+        for(const sc of zkScroller){
+          const r = zkIstFenster(sc) ? { top: 0, bottom: innerHeight } : sc.getBoundingClientRect()
+          const oben = Math.max(r.top, 0), unten = Math.min(r.bottom, innerHeight)
+          let dy = 0
+          if(y > unten - ZK_RAND) dy = Math.ceil(ZK_TEMPO * Math.min(1, (y - (unten - ZK_RAND)) / ZK_RAND))
+          else if(y < oben + ZK_RAND) dy = -Math.ceil(ZK_TEMPO * Math.min(1, ((oben + ZK_RAND) - y) / ZK_RAND))
+          if(!dy) continue
+          const vor = sc.scrollTop; sc.scrollTop = vor + dy
+          if(sc.scrollTop !== vor){ zkZielSetzen(zkZug.mx, zkZug.my); break }   // bewegt → fertig; sonst nächster Kandidat (Ende erreicht / scrollt nicht)
+        }
+        zkScrollRaf = requestAnimationFrame(schritt)
+      }
+      zkScrollRaf = requestAnimationFrame(schritt)
+    }
+    function zkAutoScrollStopp(){ if(zkScrollRaf) cancelAnimationFrame(zkScrollRaf); zkScrollRaf = 0; zkScroller = null }
+    // Mausrad während des Ziehens: Seite scrollt normal (Pointer-Capture hält das Rad nicht auf) — danach Ziel unter der Maus neu setzen
+    addEventListener('scroll', () => { if(zkZug?.aktiv && zkZug.mx != null) zkZielSetzen(zkZug.mx, zkZug.my) }, { capture: true, passive: true })
+    function zkZielSetzen(x, y){
+      if(!zkZug?.aktiv) return
       const von = zkZm(zkZug.von)
-      let ziel = document.elementFromPoint(e.clientX, e.clientY)?.closest('#zk-tabelle .zk-zm, #zk-tabelle .zk-kunde') || null
+      let ziel = document.elementFromPoint(x, y)?.closest('#zk-tabelle .zk-zm, #zk-tabelle .zk-kunde') || null
       if(ziel?.dataset.zkZm === zkZug.von) ziel = null
       // Transfer nur innerhalb derselben ID (Server: zm_transfer je ID)
       if(ziel?.dataset.zkZm && String(zkZm(ziel.dataset.zkZm)?.user_id) !== String(von?.user_id)) ziel = null
       if(ziel?.dataset.zkKunde && (ziel.dataset.zkKunde !== String(von?.user_id) || !zkZms(ziel.dataset.zkKunde).some(z => String(z.id) !== zkZug.von))) ziel = null
       if(ziel !== zkZug.ziel){ zkZug.ziel?.classList.remove('ziel'); ziel?.classList.add('ziel'); zkZug.ziel = ziel }
-    })
+    }
     function zkZugEnde(e, abbruch){
       if(!zkZug) return
       const z = zkZug; zkZug = null
+      zkAutoScrollStopp()
       if(!z.aktiv){ if(!abbruch && !e.target.closest?.('.zk-edit')){ zkAuswahl = zkAuswahl === z.von ? '' : z.von; zkTabelle(); zkJournalLaden() } return }
       z.geist.remove(); document.body.classList.remove('zk-ziehen'); z.el.classList.remove('quelle'); z.ziel?.classList.remove('ziel')
       if(abbruch || !z.ziel) return
@@ -66973,7 +67022,7 @@
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2453'
+  const OS_TAB_BUILD = '2026-09-22.2454'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
