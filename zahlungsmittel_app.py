@@ -1604,7 +1604,9 @@ def registrieren(app, ns, bank_app):
         fstd = {firma_norm(r.get("firma")): str(r.get("zahlungsmittel_id")) for r in _firmen_std({ziel}) if str(r.get("zahlungsmittel_id")) in ids}
         return jsonify({"ok": True, "zahlungsmittel": [{"id": str(z["id"]), "name": z.get("name") or "", "art": art_von(z),
                                                         "waehrung": z.get("waehrung"), "standard": bool(z.get("standard")),
-                                                        "payout_eingang": bool(z.get("payout_eingang"))} for z in rows],   # ZM1: Vorbelegung beim „erhalten“
+                                                        "payout_eingang": bool(z.get("payout_eingang")),   # ZM1: Vorbelegung beim „erhalten“
+                                                        # Firmenkonto (HT-Binance) — Finn 07.12.2026: „damit kann man keine acc kaufen“ → die Kauf-Felder blenden es aus
+                                                        "firma_konto": bool(z.get("firma_konto"))} for z in rows],
                         "firmen_std": fstd,
                         # ZM live (06.12.2026): „Payout an“ je Firma → Vorwahl im Fenster „Payout anfragen“
                         "firmen_payout": {firma_norm(r.get("firma")): str(r.get("zahlungsmittel_id"))

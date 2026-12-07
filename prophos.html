@@ -67242,7 +67242,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2463'
+  const OS_TAB_BUILD = '2026-09-22.2464'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -90691,6 +90691,7 @@ ${arten}
       const d = await r.json().catch(() => ({}))
       if(_zmAuswahlStand[selId] !== uid) return   // inzwischen andere ID
       if(!r.ok || !d.ok || !Array.isArray(d.zahlungsmittel)){ sel._zmStatus = 'fehler'; return }
+      d.zahlungsmittel = d.zahlungsmittel.filter(z => !z.firma_konto)   // Firmenkonto (HT-Binance): damit wird kein Account gekauft (Finn 07.12.2026)
       if(!d.zahlungsmittel.length){   // .2457: Feld zeigen, damit klar ist, warum ohne gebucht wird
         sel._zmStatus = 'leer'; sel.innerHTML = '<option value="">— diese ID hat noch kein Zahlungsmittel —</option>'; sel.disabled = true; feld.hidden = false
         const h = sel.parentElement?.querySelector('.zm-firma-hinweis'); if(h) h.textContent = 'Kauf wird ohne gebucht (Admin → Finanzen → Kunden)'
@@ -104797,7 +104798,7 @@ ${stBlock}
    * ohne“ (null — der Trigger bucht dann den Standard). → Promise {zm: id|null} | null (Abbrechen, Esc, Klick daneben = nichts gemeldet).
    * klZmWahl ist REIN RECHNEND (Test-Haken window._klZm). */
   function klZmWahl(d, firma){
-    const liste = (d && d.ok && Array.isArray(d.zahlungsmittel)) ? d.zahlungsmittel.filter(z => z && /^[0-9a-f-]{36}$/i.test(String(z.id || ''))) : []
+    const liste = (d && d.ok && Array.isArray(d.zahlungsmittel)) ? d.zahlungsmittel.filter(z => z && !z.firma_konto && /^[0-9a-f-]{36}$/i.test(String(z.id || ''))) : []   // ohne Firmenkonto (Finn 07.12.2026)
     const fstd = (d && d.firmen_std && typeof d.firmen_std === 'object') ? d.firmen_std : {}
     // .2457 (Zahlungsmethode Pflicht, kein ★): Vorwahl = „Kauf mit“ der Firma, sonst das EINE Zahlungsmittel, sonst keine (dann klicken)
     const f = String(firma || '').trim().toLowerCase(), fid = f && fstd[f]
