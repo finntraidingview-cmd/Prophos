@@ -20741,13 +20741,15 @@ def admin_wd_plaene():
                 # WF2a (02.12.2026, Befund WF1: EzPoker · Tradeify 150k …0669 · HT, deaktiviert seit 27.11., bekam einen WD-Plan — nur der GET filterte
                 # deaktiviert_at): deaktiviert_at mitlesen; Lesefehler → kein Plan (fail-closed)
                 try:
-                    acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at", "id": f"eq.{mid}"})
+                    acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at,auto_planer", "id": f"eq.{mid}"})
                 except Exception as e:
                     uebersprungen.append({"master_account_id": mid, "grund": f"Konto nicht lesbar ({type(e).__name__}) — kein Plan"}); continue
                 if not acc or str(acc[0].get("user_id")) != uid:
                     uebersprungen.append({"master_account_id": mid, "grund": "Konto gehört nicht zu dieser ID"}); continue
                 if acc[0].get("deaktiviert_at"):
                     uebersprungen.append({"master_account_id": mid, "grund": WD_GRUND_DEAKTIVIERT}); continue
+                if acc[0].get("auto_planer") is False:     # Haken „Auto-Planer" aus (Finn 07.12.2026) — auch der Farmer plant das Konto nicht
+                    uebersprungen.append({"master_account_id": mid, "grund": "Haken „Auto-Planer“ am Konto aus"}); continue
                 if sk_ist_konto(acc[0], _sk_u):
                     uebersprungen.append({"master_account_id": mid, "grund": SK_GRUND_WD}); continue
                 # TL4 (Finn 02.12.2026: „Der soll weiterhin bei Winning Days bleiben … dass er wieder im Planer geplant wird“): die TL2-Sperre für Echtgeld-Konten ist
@@ -46514,6 +46516,22 @@ def ap_kette_startwert_neu(jetzt=None):
     return weg
 
 
+# HAKEN „AUTO-PLANER" GILT ÜBERALL (Finn 07.12.2026 ~18:42 Dubai, Marc Apex 150k …0002: Haken aus, trotzdem stand ein geplanter Trade — „Ich möchte, dass der
+# Haken funktioniert … sowohl der Funded-Planer, als auch dass sie nicht verplant werden"). ap_planen/gp_planen/fdp_planen/fcp_planen prüften accounts.auto_planer
+# schon; die Folge-Takte (Topstep-Kette Trade 2, Ketten-Teile, Pump Trade 2) und der WD-Farmer legten ohne Blick auf den Haken an. Frisch gelesen (der Haken
+# soll sofort wirken), Lesefehler → wie bisher anlegen (laufende Ketten nicht an einem Netzfehler abbrechen; der Fehler steht im Log).
+def ap_haken_aus(konto_id):
+    """True = Konto hat den Haken „Auto-Planer" aus oder ist deaktiviert → kein automatischer Plan."""
+    if not konto_id:
+        return False
+    try:
+        r = sb_select("accounts", {"select": "auto_planer,deaktiviert_at", "id": f"eq.{konto_id}", "limit": "1"}) or []
+    except Exception as e:
+        print(f"[planer-haken] accounts {str(konto_id)[:8]} nicht lesbar ({type(e).__name__}) — Haken nicht geprüft", flush=True)
+        return False
+    return bool(r) and (r[0].get("auto_planer") is False or bool(r[0].get("deaktiviert_at")))
+
+
 def ap_kette_tick(jetzt=None, rnd=None):
     """TOPSTEP-KETTE Trade 2 (08.10.2026, s. AP_KETTE_STANDARD): jede Minute aus ap_loop. Sucht heute beendete Ketten-Trade-1 (tsv2,
     review/completed, mt5_baseline.kette.nr 1) ohne Trade 2, rechnet aus der genau nachgelesenen Balance TP2/SL2 und legt Trade 2 an:
@@ -46632,6 +46650,8 @@ def ap_kette_tick(jetzt=None, rnd=None):
                            f"Balance {bal[1]:,.0f} (Nachlesung)").replace(",", ".")}
         if (sb_select("trade_plans", {"select": "id", "mt5_baseline->kette->>vor": f"eq.{pid}"}) or []):
             continue                              # inzwischen angelegt (zweiter Takt) — nie doppelt
+        if ap_haken_aus(zeile.get("master_account_id")):
+            continue                              # Haken „Auto-Planer" aus (07.12.2026) — kein Trade 2
         try:
             sb_insert("trade_plans", zeile)
         except requests.exceptions.HTTPError as e:
@@ -47870,6 +47890,8 @@ def tt_tick(jetzt=None, rnd=None):
                 continue
             if (sb_select("trade_plans", {"select": "id", "mt5_baseline->kette->>vor": f"eq.{pid}"}) or []):
                 continue                                         # inzwischen angelegt (zweiter Container) — nie doppelt
+            if ap_haken_aus(zeile.get("master_account_id")):
+                continue                                         # Haken „Auto-Planer" aus (07.12.2026) — kein nächster Teil
             try:
                 ins = sb_insert("trade_plans", zeile)
             except requests.exceptions.HTTPError as e:
@@ -58499,6 +58521,8 @@ def fdp_pump_tick(jetzt=None, rnd=None):
                                                  "pump": {"weg": "zwei", "nr": 2, "t1_plan_id": pid, "ziel_gewinn": pm.get("ziel_gewinn"), "tag": pm.get("tag"),
                                                           "e1": w["e1"], "risiko": w["risiko"], **({"express_basis": basis} if basis else {})}},
                                  "kette": dict(w["kette"], vor=pid)}}
+            if ap_haken_aus(zeile.get("master_account_id")):
+                continue                     # Haken „Auto-Planer" aus (07.12.2026) — kein Pump Trade 2
             neu = sb_insert("trade_plans", zeile)
             neu_id = str(((neu or [{}])[0] if isinstance(neu, list) else (neu or {})).get("id") or "")
             if not neu_id:   # Gegenprüfung: ohne Zeile zurück nie stumm „angelegt“ — die Nachfolger-Suche oben findet ihn beim nächsten Takt, falls er doch steht

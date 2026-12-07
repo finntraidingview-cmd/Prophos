@@ -84579,6 +84579,13 @@ ${arten}
     // Liq-Schutz-SL nach, und wdSlFestPflicht lässt ihn vorher nicht starten (Stufe 1)
     // WF2 (02.12.2026, Plan d06bb1e7 auf dem seit 27.11. deaktivierten …0669): dieser Rückfall schreibt direkt in trade_plans — deaktiviert = nie ein Plan
     if(wdKontoDeaktiviert(acc)) return { fehler: WD_HINWEIS_DEAKT }
+    // Haken „Auto-Planer“ aus (Finn 07.12.2026, Marc Apex …0002: Haken aus, trotzdem ein geplanter Trade) — frisch gelesen, der PC-Tab hält die Konten lange
+    // im Speicher; Lesefehler → der gemerkte Stand
+    if(acc && acc.autoPlaner === false) return { fehler: 'Haken „Auto-Planer“ am Konto aus — kein automatischer Plan' }
+    try{
+      const rh = await supabase.from('accounts').select('auto_planer').eq('id', String(acc.id)).limit(1)
+      if(!rh.error && rh.data && rh.data[0] && rh.data[0].auto_planer === false){ acc.autoPlaner = false; return { fehler: 'Haken „Auto-Planer“ am Konto aus — kein automatischer Plan' } }
+    }catch(_){}
     const sl = wdFusionGegenstueck()   // fest Fusion statt Duplikum-Slave (26.09.2026)
     const slave = sl.slave, sPreset = FIRM_PRESETS[firmToPreset(slave.firm)] || FIRM_PRESETS.projectx
     const z = tpVorplanZeile(acc, { live: tpVorplanLive(acc), slaveCurrency: sPreset.currency, fx: window._fxUsdEur || 0.85, regeln: vp.regeln })
