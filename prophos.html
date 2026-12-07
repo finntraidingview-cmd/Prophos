@@ -22500,7 +22500,9 @@
         + [r.wd_target > 0 ? `Winning-Days-Zähler ${r.wd_count}/${r.wd_target} → 0/${r.wd_target}` : '', r.ready_at ? `Termin ${tagTxt(r.ready_at)} → leer oder das Datum unten` : 'Termin nur mit Datum unten', r.waiting_since ? `Waiting for Payout seit ${tagTxt(r.waiting_since)} → aus` : ''].filter(Boolean).join(' · ')
         + '. Die alten Werte stehen in der Notiz der Anfrage. Bei der Firma wird nichts ausgelöst, es geht keine Mail raus.'
       $('adm-anfrage-bei').value = ''
-      $('adm-anfrage-bei-list').innerHTML = [...new Set((admData?.pending_payouts || []).map(t => String(t.liegt_bei || '').trim()).filter(Boolean))].map(v => `<option value="${escapeHtml(v)}"></option>`).join('')
+      // 07.12.2026 (Finn, Screenshot Chris …9609: „da sollen ja die Zahlungsmittel sein"): Vorschläge waren alle liegt_bei-Texte offener Anfragen —
+      // dort stehen auch Mail-Status („angefragt · 07.11. … Payout Request Confirmation"). Jetzt nur die Zahlungsmittel DIESER ID (admAnfrageZmLaden).
+      $('adm-anfrage-bei-list').innerHTML = ''
       $('adm-anfrage-am').value = _deTodayStr()
       admAnfrageZmLaden(r)
       admAnfrageNextVorschlag(true)
@@ -22543,6 +22545,7 @@
         if(!res.ok || !d.ok) throw new Error(d.error || ('HTTP ' + res.status))
         const zms = Array.isArray(d.zahlungsmittel) ? d.zahlungsmittel : []
         _admAnfrageZm.n = zms.length
+        $('adm-anfrage-bei-list').innerHTML = [...new Set(zms.map(z => String(z.name || '').trim()).filter(Boolean))].map(v => `<option value="${escapeHtml(v)}"></option>`).join('')
         if(!zms.length){ sel.innerHTML = '<option value="">— diese ID hat noch kein Zahlungsmittel —</option>'; h.textContent = 'erst unter Finanzen → Einrichten anlegen'; return }
         // ZM live (06.12.2026): zuerst „Payout an“ dieser Firma (Finanzen → Zahlungsmittel je Kunde → Zahlungsmittel je Firma), dann Payout-Eingang
         const fp = (d.firmen_payout || {})[String(r.account_firm || r.firm || '').trim().toLowerCase()] || ''
@@ -67142,7 +67145,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2458'
+  const OS_TAB_BUILD = '2026-09-22.2459'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
