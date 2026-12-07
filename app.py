@@ -53387,7 +53387,10 @@ def zw_ziel(regel, phase, balance):
 # (andere Größen nicht belegt → keine Consistency, kein Lesen: zw_cons_moeglich prüft die Größe). Planer wie Lucid (LC1-Weg in ap_cons_regel, AP_CONS_LC1):
 # der neue Tag bleibt ≤ 40 % des Gewinns am Ende (Deckel-+100-Weg hält sich daran), sonst Required profit statt „Ziel erreicht".
 ZW_CONS_FIRMEN = {"tradeify": "tp_max", "lucid": {"150000": 40, "50000": 50, "": 40}, "topstep": 50, "fundednextfutures": {"150000": 40}}
-AP_CONS_LC1 = ("lucid", "fundednextfutures")   # Firmen (Anfang von _ap_norm) mit LC1-Planung in ap_cons_regel — belegt: Lucid (24.11.), FNF 150k (FNF1 25.11.)
+# FTMO Futures (Finn 07.12.2026, Simon 50k …8177): Konto 52.991,68 nach zwei Tagen (1.440,84 + 1.550,84), Consistency 50 % am Konto → Required profit
+# 3.102. Ohne LC1 plante der Planer nur den Rest bis zum Regel-Ziel 53.000 (1 MNQ, TP 28 $) — danach 51,4 % und ein zweiter Rest-Tag. Mit LC1 zielt
+# schon der nächste Trade auf größter Tag ÷ p. Nur „ftmofutures" (nie „ftmo" — das träfe die CFD-Challenges), Consistency nur mit accounts.consistency_pct.
+AP_CONS_LC1 = ("lucid", "fundednextfutures", "ftmofutures")   # Firmen (Anfang von _ap_norm) mit LC1-Planung in ap_cons_regel — belegt: Lucid (24.11.), FNF 150k (FNF1 25.11.), FTMO Futures (07.12.)
 
 
 def zw_cons_tage(plaene, konto_id, tz=None):
