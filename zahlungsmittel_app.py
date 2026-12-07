@@ -338,6 +338,37 @@ def _buch_je_konto(konto_ids):
     return out
 
 
+def extern_ab(rows, stichtag):
+    """REIN RECHNEND (Selbsttest), Externe Buchung (Finn 07.12.2026): externe Buchungen EINES Zahlungsmittels NACH dem Stichtag → (summe ±, anzahl).
+    Wie die Bank-Buchungen im Stand-Saldo: alles bis einschließlich Stichtag steckt schon im Stand."""
+    tag = str(stichtag or "")[:10]
+    nach = [r for r in rows or [] if str(r.get("datum") or "")[:10] > tag]
+    return round(sum(K._num(r.get("betrag")) for r in nach), 2), len(nach)
+
+
+def _extern_je(zm_ids):
+    """Externe Buchungen (sql/2026-12-07_zm_extern_buchung.sql) je Zahlungsmittel → {zm_id: [zeilen]}. Tabelle fehlt / Fehler → {} (Saldo wie
+    bisher, nie ein Abbruch der Übersicht)."""
+    if not zm_ids:
+        return {}
+    try:
+        rows = A["_sb_all"]("zm_extern_buchung", {"select": "id,zahlungsmittel_id,datum,betrag,waehrung,gegenpartei,notiz,created_at",
+                                                  "zahlungsmittel_id": K._in(zm_ids), "order": "datum.desc,created_at.desc"}) or []
+    except Exception as e:
+        print(f"[zm] ⚠️ externe Buchungen: {type(e).__name__}", flush=True)
+        return {}
+    out = {}
+    for r in rows:
+        out.setdefault(str(r["zahlungsmittel_id"]), []).append(r)
+    return out
+
+
+def extern_zaehlt(z):
+    """Zählt eine externe Buchung im Saldo? Konto und Wallet mit Stand von Hand (Firmen-Binance) ja; Wallet mit Live-Stand von der Chain nein —
+    die Chain zeigt die Zahlung schon (nur zur Info, nie doppelt)."""
+    return art_von(z) != "wallet" or bool(z.get("firma_konto"))
+
+
 PAYOUT_UNTERWEGS_TAGE = 21   # FI6 (Standard): erhaltene Bank-Payouts der letzten 21 Tage ohne Eingang gelten als „unterwegs“ — ältere als längst da
 PAYOUT_DA_ZEIGEN_TAGE = 30   # angekommene Payouts so lange in der Liste zeigen
 
@@ -827,6 +858,7 @@ def registrieren(app, ns, bank_app):
                                                                                        "order": "id.asc"}) or [])}
             buch_je = _buch_je_konto([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")
                                       and (staende.get(str(z["id"])) or str(z["bank_konto_id"]) in start_je)])
+            ext_je = _extern_je([str(z["id"]) for z in zm])   # Externe Buchung (07.12.2026)
             # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
             # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
             drin = {}
@@ -873,10 +905,12 @@ def registrieren(app, ns, bank_app):
                     e_roh = [{"id": p["id"], "amount": p.get("amount"), "currency": p.get("currency") or "EUR",
                               "occurred_at": str(p.get("bank_angekommen_at"))[:10], "account_name": p.get("account_name"), "account_firm": p.get("account_firm")}
                              for p in da_alle if str(p.get("bank_zahlungsmittel_id")) == str(z["id"]) and str(p.get("user_id")) == str(z["user_id"])]
+                    # Externe Buchung (07.12.2026): Zahlungen an/von Externen nach dem Stichtag zählen wie Bank-Buchungen (Live-Wallets nur Info)
+                    x_ab, x_n = extern_ab(ext_je.get(str(z["id"])), st["stichtag"]) if extern_zaehlt(z) else (0.0, 0)
                     if z["art"] == "wallet":
-                        z["stand_saldo"] = {"saldo": round(K._num(st.get("betrag")), 2), "stand": round(K._num(st.get("betrag")), 2),
-                                            "stichtag": str(st["stichtag"])[:10], "bank_ab": 0.0, "n_ab": 0, "vorgemerkt_kaeufe": 0.0,
-                                            "vorgemerkt_eingaenge": 0.0, "ab": str(st["stichtag"])[:10]}
+                        z["stand_saldo"] = {"saldo": round(K._num(st.get("betrag")) + x_ab, 2), "stand": round(K._num(st.get("betrag")), 2),
+                                            "stichtag": str(st["stichtag"])[:10], "bank_ab": x_ab, "n_ab": x_n, "vorgemerkt_kaeufe": 0.0,
+                                            "vorgemerkt_eingaenge": 0.0, "ab": str(st["stichtag"])[:10], "extern_ab": x_ab}
                     else:
                         ss = stand_saldo(st, buch_je.get(str(z.get("bank_konto_id") or "")) or [], stich.get(str(z.get("bank_konto_id") or "")),
                                          k_roh, e_roh, st.get("waehrung") or z.get("waehrung") or "EUR")
@@ -887,6 +921,9 @@ def registrieren(app, ns, bank_app):
                             ss["teile"] = {"EUR": ss["saldo"], "USD": usd}
                             ss["usd_stichtag"] = str((st_usd or {}).get("stichtag") or "")[:10] or None
                             ss["saldo"] = round(ss["saldo"] + usd * fx, 2)       # gerechnet wird in €
+                        if x_n:
+                            ss["saldo"], ss["bank_ab"], ss["n_ab"] = round(ss["saldo"] + x_ab, 2), round(ss["bank_ab"] + x_ab, 2), ss["n_ab"] + x_n
+                        ss["extern_ab"] = x_ab
                         z["stand_saldo"] = ss
                 # FI3: die Adresse bleibt in der Antwort — das ID-Detail ordnet darüber die Wallet-Zeilen (id_wallets, live Bestände) zu;
                 # dieselben Admins sehen sie in der Meta-Wallet-Ansicht ohnehin voll
@@ -1231,6 +1268,15 @@ def registrieren(app, ns, bank_app):
                                key=lambda x: (x["datum"], str(x.get("zeit") or ""), x["id"]), reverse=True)
             else:
                 liste = konto_transfers_markieren(liste, transfers, zid, namen)
+            # Externe Buchung (07.12.2026): Zahlungen an/von Externen — zählen bei Konto + Wallet mit Stand von Hand, sonst nur Info
+            zaehlt = extern_zaehlt(z)
+            ext = [{"id": "x:" + str(r["id"]), "extern_id": str(r["id"]), "datum": str(r.get("datum") or "")[:10], "typ": "extern",
+                    "text": (("an " if K._num(r.get("betrag")) < 0 else "von ") + str(r.get("gegenpartei") or "extern")),
+                    "sub": r.get("notiz") or "", "betrag": round(K._num(r.get("betrag")), 2), "waehrung": r.get("waehrung"),
+                    "loeschbar": True, **({} if zaehlt else {"zaehlt": False})}
+                   for r in _extern_je([zid]).get(zid) or []]
+            if ext:
+                liste = sorted(liste + ext, key=lambda x: (x["datum"], str(x.get("zeit") or ""), x["id"]), reverse=True)
             return jsonify({"ok": True, "zahlungsmittel": {"id": zid, "name": z.get("name"), "waehrung": z.get("waehrung"), "art": art,
                                                            "bank_konto_id": z.get("bank_konto_id")},
                             "buchungen": liste, "staende": (staende.get(zid) or [])[:STAND_VERLAUF],
@@ -1365,6 +1411,62 @@ def registrieren(app, ns, bank_app):
                             "onchain": bool(tx_von or tx_an)})
         except Exception as e:
             return _fehler("transfer " + request.method, e)
+
+    @app.route("/admin/zahlungsmittel/extern", methods=["POST", "DELETE", "OPTIONS"])
+    def admin_zahlungsmittel_extern():
+        """Externe Buchung (Finn 07.12.2026: „Transaktion hinzufügen … an externe Leute … wie zum Beispiel eine Quotenzahlung, 500“).
+        POST {zahlungsmittel_id, richtung 'raus'|'rein', betrag > 0, gegenpartei, datum, notiz?} → eine Zeile in zm_extern_buchung (Vorzeichen aus
+        der Richtung, Währung des Zahlungsmittels). DELETE {id} → weg. Gate + Gruppe wie /admin/zahlungsmittel."""
+        if request.method == "OPTIONS":
+            return "", 200
+        erlaubt, err = K._gate()
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        try:
+            if request.method == "DELETE":
+                xid = K._uuid(body.get("id"))
+                rows = (K._sb("GET", "zm_extern_buchung", {"select": "id,zahlungsmittel_id", "id": f"eq.{xid}"}) or []) if xid else []
+                if not rows or not _zm_erlaubt(str(rows[0]["zahlungsmittel_id"]), erlaubt):
+                    return jsonify({"ok": False, "error": "Buchung nicht gefunden"}), 404
+                K._sb("DELETE", "zm_extern_buchung", {"id": f"eq.{xid}"}, prefer="return=minimal")
+                return jsonify({"ok": True})
+            zid = K._uuid(body.get("zahlungsmittel_id"))
+            z = _zm_erlaubt(zid, erlaubt) if zid else None
+            if not z:
+                return jsonify({"ok": False, "error": "Zahlungsmittel nicht gefunden"}), 404
+            richtung = str(body.get("richtung") or "raus").lower()
+            if richtung not in ("raus", "rein"):
+                return jsonify({"ok": False, "error": "Richtung raus oder rein"}), 400
+            try:
+                b = round(float(str(body.get("betrag")).replace(",", ".")), 2)
+            except ValueError:
+                return jsonify({"ok": False, "error": "Betrag ist keine Zahl"}), 400
+            if not (0 < b < 1e9):
+                return jsonify({"ok": False, "error": "Betrag größer 0"}), 400
+            tag = K._datum(body.get("datum"))
+            heute = datetime.now(timezone.utc).date()
+            if not tag or not ("2020-01-01" <= tag <= (heute + timedelta(days=1)).isoformat()):
+                return jsonify({"ok": False, "error": "Datum JJJJ-MM-TT, nicht in der Zukunft"}), 400
+            gegen = _txt(body.get("gegenpartei"), 120)
+            if not gegen:
+                return jsonify({"ok": False, "error": "An wen / von wem fehlt"}), 400
+            if art_von(z) == "wallet":
+                w = str(z.get("waehrung") or "USDT").upper()
+            else:
+                k = (K._sb("GET", "bank_konten", {"select": "waehrung", "id": f"eq.{z['bank_konto_id']}"}) or []) if z.get("bank_konto_id") else []
+                w = str((k[0] if k else {}).get("waehrung") or bank_waehrung(str(z.get("waehrung") or "EUR").upper())).upper()
+            try:
+                neu = A["sb_insert"]("zm_extern_buchung", {"zahlungsmittel_id": zid, "user_id": str(z["user_id"]), "datum": tag,
+                                                           "betrag": -b if richtung == "raus" else b, "waehrung": w, "gegenpartei": gegen,
+                                                           "notiz": _txt(body.get("notiz"), 200), "angelegt_von": K._admin_uid() or None})
+            except Exception as e:
+                if "zm_extern_buchung" in str(getattr(getattr(e, "response", None), "text", "") or ""):
+                    return jsonify({"ok": False, "error": "Externe Buchung ist noch nicht eingerichtet (sql/2026-12-07_zm_extern_buchung.sql fehlt)"}), 503
+                raise
+            return jsonify({"ok": True, "buchung": neu, "waehrung": w, "zaehlt": extern_zaehlt(z)})
+        except Exception as e:
+            return _fehler("extern " + request.method, e)
 
     @app.route("/admin/zahlungsmittel/stand", methods=["POST", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_stand():
