@@ -67741,6 +67741,18 @@ ${arten}
       if(typeof atToast === 'function') atToast('⏳ ' + t, 'end')
       return t
     }
+    // FRISCH NACHSEHEN (Finn 07.12.2026, Marc Apex …0002: „Konto ist eigentlich aktiviert, aber ich kann den Trade nicht starten, weil es deaktiviert ist“ —
+    // in der DB deaktiviert_at null, der Browser hielt einen alten Stand). Sagt der Speicher „deaktiviert“, entscheidet die frische DB-Zeile; Lesefehler → Speicher
+    // (fail-closed). Das DB-Netz am Claim (trade_plans_a00_konto_deaktiviert) bleibt.
+    if(planKontoDeaktiviert(plan)){
+      try{
+        const rd = await supabase.from('accounts').select('deaktiviert_at').eq('id', String(plan.masterAccountId)).limit(1)
+        if(!rd.error && rd.data && rd.data[0] && !rd.data[0].deaktiviert_at){
+          const a = (accounts || []).find(x => String(x.id) === String(plan.masterAccountId)); if(a) a.deaktiviertAt = null
+          if(typeof renderAccounts === 'function') try{ renderAccounts() }catch(_){}
+        }
+      }catch(_){}
+    }
     if(planKontoDeaktiviert(plan)){   // Hand-Start (kein Claim): 30.10.2026, Konto deaktiviert
       const t = `„${plan.masterName || '—'}": Konto ist deaktiviert — erst unter Accounts am Stift ausschalten`
       if(typeof atToast === 'function') atToast('⏳ ' + t, 'end')
