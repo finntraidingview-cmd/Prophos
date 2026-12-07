@@ -23530,7 +23530,12 @@
         const abNext = Math.min(...cal.map(r => wdAbAusIso(r.wd_ab)).filter(Boolean))
         clearTimeout(window._admWdAbTimer)
         if(isFinite(abNext)) window._admWdAbTimer = setTimeout(() => { try{ admCalRender() }catch(_){} }, Math.min(abNext - Date.now() + 2000, 2147000000))
-        const wd = cal.filter(istWd)
+        /* PA1 (Finn 08.12.2026 am Screenshot Admin → Payouts: „nur Accounts anzeigen, die man wirklich anfragen kann … Win-Days ja, aber Consistency
+         * noch nicht → nicht anzeigen. Nur wenn alle Kriterien erfüllt sind“): Winning-Days-Gruppe zeigt nur Konten mit erfülltem Stand (admWdStand.ready —
+         * Striking: Tage + Consistency + Profit/Balance + Mindest-Payout; sonst WD-Zähler) und ohne Zyklus-Sperre (wdMinus). „anfragbar ab …“ (Regeln erfüllt,
+         * nur die Uhrzeit fehlt) bleibt drin; eine offene Anfrage (Chip „angefragt …“) auch, damit kein laufender Payout aus der Liste fällt. */
+        const wdAnfragbar = r => (admWdStand(r).ready && !wdMinus(r)) || !!admAnfrageVon(r)
+        const wd = cal.filter(istWd).filter(wdAnfragbar)
           .sort((a, b) => (wdMinus(a) - wdMinus(b)) || (wdBereit(b) - wdBereit(a)) || (((admWdStand(b).count || 0) / (admWdStand(b).target || 1)) - ((admWdStand(a).count || 0) / (admWdStand(a).target || 1))) || String(a.person || '').localeCompare(String(b.person || '')))
         // PO1 (Finn 09.11.2026): anfragbar oben — fällige Termine (heute/überfällig) und erfüllte On-Demand-Konten zuerst, sonst wie bisher nach Termin
         const cfdAnf = r => (r.calc.tag ? r.calc.tage <= 0 : !!((r.calc.od && r.calc.od.ok === true) || r.waiting_since)) ? 0 : 1   // BS1: Waiting ohne Termin = anfragbar
@@ -67242,7 +67247,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2465'
+  const OS_TAB_BUILD = '2026-09-22.2466'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
