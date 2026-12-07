@@ -16243,7 +16243,7 @@
           <div class="zk-gesamt"><span>Geld gesamt</span><b id="zk-k-ges">–</b><small id="zk-k-ges-s"></small><span class="zk-sp"></span><small id="zk-k-ein-s"></small></div>
           <div class="zk-bar">
             <div class="zk-betrag"><span>Betrag</span><input id="zk-betrag" inputmode="decimal" placeholder="3.000" autocomplete="off"></div>
-            <div class="zk-hint">Betrag eingeben, dann ein Zahlungsmittel auf ein anderes derselben ID <b>ziehen</b> — oder auf den Kunden (dann kurz wählen, an welches).</div>
+            <div class="zk-hint">Betrag eingeben, dann ein Zahlungsmittel auf ein anderes <b>ziehen</b> — oder auf den Kunden (dann kurz wählen, an welches).</div>
             <button type="button" class="btn btn-ghost zk-btn" id="zk-b-start">Startstände</button>
             <button type="button" class="btn btn-ghost zk-btn" id="zk-b-neu" title="Neu laden">↻</button>
           </div>
@@ -27848,9 +27848,9 @@
       const von = zkZm(zkZug.von)
       let ziel = document.elementFromPoint(x, y)?.closest('#zk-tabelle .zk-zm, #zk-tabelle .zk-kunde') || null
       if(ziel?.dataset.zkZm === zkZug.von) ziel = null
-      // Transfer nur innerhalb derselben ID (Server: zm_transfer je ID)
-      if(ziel?.dataset.zkZm && String(zkZm(ziel.dataset.zkZm)?.user_id) !== String(von?.user_id)) ziel = null
-      if(ziel?.dataset.zkKunde && (ziel.dataset.zkKunde !== String(von?.user_id) || !zkZms(ziel.dataset.zkKunde).some(z => String(z.id) !== zkZug.von))) ziel = null
+      // Jede ID ↔ jede ID (Finn 07.12.2026: „mit admin id soll man alles transferieren können“ — vorher nur innerhalb derselben ID, darum ging
+      // Binance → Meta Wallet eines Kunden nicht). Auf den Kunden ziehen = danach wählen, an welches seiner Zahlungsmittel.
+      if(ziel?.dataset.zkKunde && !zkZms(ziel.dataset.zkKunde).some(z => String(z.id) !== zkZug.von)) ziel = null
       if(ziel !== zkZug.ziel){ zkZug.ziel?.classList.remove('ziel'); ziel?.classList.add('ziel'); zkZug.ziel = ziel }
     }
     function zkZugEnde(e, abbruch){
@@ -67242,7 +67242,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2464'
+  const OS_TAB_BUILD = '2026-09-22.2465'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

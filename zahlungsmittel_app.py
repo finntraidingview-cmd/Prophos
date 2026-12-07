@@ -364,6 +364,37 @@ def _extern_je(zm_ids):
     return out
 
 
+def transfer_ab(rows, zid, stichtag):
+    """REIN RECHNEND: Transfers EINES Zahlungsmittels nach dem Stichtag → (summe ±, anzahl). Raus = −betrag, rein = +betrag_an (07.12.2026)."""
+    tag, summe, n = str(stichtag or "")[:10], 0.0, 0
+    for r in rows or []:
+        if str(r.get("datum") or "")[:10] <= tag:
+            continue
+        if str(r.get("von_zm")) == zid:
+            summe -= K._num(r.get("betrag")); n += 1
+        if str(r.get("nach_zm")) == zid:
+            summe += K._num(r.get("betrag_an")); n += 1
+    return round(summe, 2), n
+
+
+def _transfers_je(zm_ids):
+    """Transfers (zm_transfer) je beteiligtem Zahlungsmittel → {zm_id: [zeilen]}. Tabelle fehlt / Fehler → {} (nie ein Abbruch der Übersicht)."""
+    if not zm_ids or not _transfer_da():
+        return {}
+    try:
+        ids = K._in(zm_ids)[3:]   # "in.(…)" → "(…)"
+        rows = A["_sb_all"]("zm_transfer", {"select": "id,von_zm,nach_zm,datum,betrag,betrag_an",
+                                             "or": f"(von_zm.in.{ids},nach_zm.in.{ids})", "order": "id.asc"}) or []
+    except Exception as e:
+        print(f"[zm] ⚠️ Transfers: {type(e).__name__}", flush=True)
+        return {}
+    out = {}
+    for r in rows:
+        for k in {str(r.get("von_zm")), str(r.get("nach_zm"))}:
+            out.setdefault(k, []).append(r)
+    return out
+
+
 def extern_zaehlt(z):
     """Zählt eine externe Buchung im Saldo? Konto und Wallet mit Stand von Hand (Firmen-Binance) ja; Wallet mit Live-Stand von der Chain nein —
     die Chain zeigt die Zahlung schon (nur zur Info, nie doppelt)."""
@@ -852,6 +883,7 @@ def registrieren(app, ns, bank_app):
                 f_staende = pool.submit(_staende, zm_ids)                               # FI9
                 f_ext = pool.submit(_extern_je, zm_ids)
                 f_namen = pool.submit(B._namen)
+                f_trf = pool.submit(_transfers_je, zm_ids)
                 konten, wallets, bank, wal = f_konten.result(), f_wallets.result(), f_bank.result(), f_wal.result()
                 tx, tx_ok = f_tx.result()
                 kaeufe, wege, p_roh, stich = f_kaeufe.result(), f_wege.result(), f_p_roh.result(), f_stich.result()
@@ -871,6 +903,7 @@ def registrieren(app, ns, bank_app):
             buch_je = _buch_je_konto([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")
                                       and (staende.get(str(z["id"])) or str(z["bank_konto_id"]) in start_je)])
             ext_je = f_ext.result()   # Externe Buchung (07.12.2026)
+            trf_je = f_trf.result()   # Transfers je Zahlungsmittel — zählen beim Firmenkonto (Stand von Hand) mit
             # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
             # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
             drin = {}
@@ -919,6 +952,9 @@ def registrieren(app, ns, bank_app):
                              for p in da_alle if str(p.get("bank_zahlungsmittel_id")) == str(z["id"]) and str(p.get("user_id")) == str(z["user_id"])]
                     # Externe Buchung (07.12.2026): Zahlungen an/von Externen nach dem Stichtag zählen wie Bank-Buchungen (Live-Wallets nur Info)
                     x_ab, x_n = extern_ab(ext_je.get(str(z["id"])), st["stichtag"]) if extern_zaehlt(z) else (0.0, 0)
+                    if z["art"] == "wallet" and extern_zaehlt(z):   # Firmenkonto: Transfers nach dem Stichtag wie externe Buchungen (Konten haben sie als Bank-Zeilen)
+                        t_ab, t_n = transfer_ab(trf_je.get(str(z["id"])), str(z["id"]), st["stichtag"])
+                        x_ab, x_n = round(x_ab + t_ab, 2), x_n + t_n
                     if z["art"] == "wallet":
                         z["stand_saldo"] = {"saldo": round(K._num(st.get("betrag")) + x_ab, 2), "stand": round(K._num(st.get("betrag")), 2),
                                             "stichtag": str(st["stichtag"])[:10], "bank_ab": x_ab, "n_ab": x_n, "vorgemerkt_kaeufe": 0.0,
@@ -1344,7 +1380,7 @@ def registrieren(app, ns, bank_app):
 
     @app.route("/admin/zahlungsmittel/transfer", methods=["POST", "DELETE", "OPTIONS"])
     def admin_zahlungsmittel_transfer():
-        """FI14 Transfer zwischen zwei Zahlungsmitteln DERSELBEN ID (Konto ↔ Konto, Konto ↔ Wallet, Wallet ↔ Wallet). POST {von, nach, datum,
+        """FI14 Transfer zwischen zwei Zahlungsmitteln (seit 07.12.2026 auch verschiedener IDs) (Konto ↔ Konto, Konto ↔ Wallet, Wallet ↔ Wallet). POST {von, nach, datum,
         betrag > 0 (gesendet, Währung der Quelle), betrag_an? (angekommen, Währung des Ziels; leer = Vorschlag 1:1 bzw. EZB-Kurs), notiz?} →
         RPC zm_transfer_buchen (eine Transaktion). DELETE {id} → Transfer weg, seine Bank-Zeilen gehen per Trigger mit.
         Ohne SQL FI14: Konto ↔ Konto wie die FI12-Umbuchung, mit Wallet 503 mit Grund."""
@@ -1365,8 +1401,10 @@ def registrieren(app, ns, bank_app):
             zv, za = _zm_erlaubt(K._uuid(body.get("von")), erlaubt), _zm_erlaubt(K._uuid(body.get("nach")), erlaubt)
             if not zv or not za or str(zv["id"]) == str(za["id"]):
                 return jsonify({"ok": False, "error": "Zwei verschiedene Zahlungsmittel wählen"}), 400
-            if str(zv["user_id"]) != str(za["user_id"]):
-                return jsonify({"ok": False, "error": "Transfer nur zwischen Zahlungsmitteln derselben ID"}), 400
+            # Jede ID ↔ jede ID (Finn 07.12.2026: „die Zahl auswählen … dann das Geld zum anderen transferieren“ + „mit admin id soll man alles
+            # transferieren können“) — das Admin-Gate oben und _zm_erlaubt für BEIDE Seiten bleiben. Der Transfer gehört der Absender-ID,
+            # beim Firmenkonto als Absender der Empfänger-ID (sonst stünde er nur bei der Firma).
+            p_user = str((za if zv.get("firma_konto") else zv)["user_id"])
             try:
                 b = round(float(str(body.get("betrag")).replace(",", ".")), 2)
                 b_an_roh = body.get("betrag_an")
@@ -1414,7 +1452,7 @@ def registrieren(app, ns, bank_app):
             tx_von = transfer_zuordnen(_wallet_txs(zv), "raus", b, tag, belegte(zv)) if art_von(zv) == "wallet" else None
             tx_an = transfer_zuordnen(_wallet_txs(za), "rein", b_an, tag, belegte(za)) if art_von(za) == "wallet" else None
             tid = K._sb("POST", "rpc/zm_transfer_buchen", body={
-                "p_user": str(zv["user_id"]), "p_von": str(zv["id"]), "p_nach": str(za["id"]), "p_datum": tag,
+                "p_user": p_user, "p_von": str(zv["id"]), "p_nach": str(za["id"]), "p_datum": tag,
                 "p_betrag": b, "p_waehrung": w_von, "p_betrag_an": b_an, "p_waehrung_an": w_an, "p_fx": fx, "p_gebuehr": gebuehr, "p_notiz": notiz,
                 "p_von_konto": str(zv["bank_konto_id"]) if art_von(zv) == "konto" else None,
                 "p_nach_konto": str(za["bank_konto_id"]) if art_von(za) == "konto" else None,
