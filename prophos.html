@@ -26595,15 +26595,23 @@
       try{
         const g = zmGruppe(), gen = zmGen
         // FI11: auf der Haupt-Seite „Finanzen“ nur die eingeloggte ID (Server: mit Admin-Gate bearbeitbar, sonst nur_lesen)
-        const r = await rgApi(zmFinAn && zmDetail ? '/admin/zahlungsmittel?ansicht=admin&user_id=' + encodeURIComponent(zmDetail)
-          : '/admin/zahlungsmittel?ansicht=admin' + (g ? '&gruppe=' + encodeURIComponent(g) : ''), { raw: true })
+        const pfad = zmFinAn && zmDetail ? '/admin/zahlungsmittel?ansicht=admin&user_id=' + encodeURIComponent(zmDetail)
+          : '/admin/zahlungsmittel?ansicht=admin' + (g ? '&gruppe=' + encodeURIComponent(g) : '')
+        // Tempo (Finn 07.12.2026: „mach dass es nicht immer so ewig lädt“): letzte Antwort dieses Tabs sofort zeigen, frische ersetzt sie gleich.
+        // sessionStorage statt localStorage — localStorage ist auf den PCs schon voll gelaufen (Quota-Vorfall, stummer ID-Wechsel)
+        const ZM_CACHE = 'prophos_zm_cache'
+        if(!zmDaten){ try{ const c = JSON.parse(sessionStorage.getItem(ZM_CACHE) || 'null')
+          if(c && c.pfad === pfad && c.d && c.d.ok){ zmDaten = c.d; zmFehler = ''; zmFinRo = !!c.d.nur_lesen; window._fsRender?.() } }catch(_){} }
+        const r = await rgApi(pfad, { raw: true })
         const d = await r.json().catch(() => ({}))
         if(gen !== zmGen){ zmNochmal = true; return }   // FI11: Sicht gewechselt (Finanzen ↔ Admin, andere ID) — Antwort verwerfen, neu laden
-        if(r.status === 401 || r.status === 403){ zmDaten = null; zmFehler = 'kein Zugriff'; return }
+        if(r.status === 401 || r.status === 403){ zmDaten = null; zmFehler = 'kein Zugriff'; try{ sessionStorage.removeItem(ZM_CACHE) }catch(_){} return }
         if(!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status))
         zmDaten = d; zmFehler = ''; zmFinRo = !!d.nur_lesen
+        try{ sessionStorage.setItem(ZM_CACHE, JSON.stringify({ pfad, d })) }catch(_){}
       }catch(e){
-        zmFehler = 'nicht geladen: ' + (e.message || e)
+        if(!zmDaten) zmFehler = 'nicht geladen: ' + (e.message || e)   // mit Zwischenstand aus dem Tab-Speicher: den stehen lassen statt Fehlertext
+        else console.warn('[zm] frisch laden fehlgeschlagen — Zwischenstand bleibt', e)
       }finally{ zmLaeuft = false; try{ window._fsRender?.() }catch(_){} }
       zmSeiteWunschOeffnen()
       if(zmNochmal){ zmNochmal = false; await zmLaden() }
@@ -67234,7 +67242,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2462'
+  const OS_TAB_BUILD = '2026-09-22.2463'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

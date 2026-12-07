@@ -23,6 +23,7 @@ Gate und Gruppen-Wahl wie /admin/bank (kapital_app._gate: Finn + Pascal alle Gru
 Fehlerantworten wie bank_app: nur der Fehlertyp, nie Zeilenwerte (Kennung/Adresse).
 """
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from flask import request, jsonify, g
@@ -832,23 +833,34 @@ def registrieren(app, ns, bank_app):
                     return jsonify({"ok": False, "error": "Keine Gruppe freigegeben"}), 403
                 uids = B._mitglieder(gid)
             zm = A["_sb_all"]("zahlungsmittel", {"select": _felder_sel(), "user_id": K._in(uids), "order": "created_at.asc,id.asc"}) if uids else []
-            konten = A["_sb_all"]("bank_konten", {"select": "id,user_id,bank,zweck,waehrung,aktiv", "user_id": K._in(uids),
-                                                  "order": "created_at.asc,id.asc"}) if uids else []
-            wallets = A["_sb_all"]("id_wallets", {"select": "person_uid,address,label,chain", "person_uid": K._in(uids),
-                                                  "order": "created_at.asc,id.asc"}) if uids else []
-            bank = _bank_daten([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")])
-            wal = _wallet_saldo({(str(z["user_id"]), str(z["wallet_adresse"])) for z in zm if z.get("wallet_adresse")})
-            tx, tx_ok = _tx_anzahl([str(z["id"]) for z in zm])
-            kaeufe = _kauf_zeilen([str(z["id"]) for z in zm])                         # FI4: Konto-Käufe je Zahlungsmittel
+            # Tempo (Finn 07.12.2026: „mach dass es nicht immer so ewig lädt“): die ~12 Lesungen hängen nicht voneinander ab und liefen
+            # nacheinander (je Supabase-Rundweg ~0,3 s → mehrere Sekunden „Lade …“). Jetzt gleichzeitig; Fehler kommen über .result() unverändert hoch.
+            zm_ids = [str(z["id"]) for z in zm]
+            kto_ids = [str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")]
+            with ThreadPoolExecutor(max_workers=10) as pool:
+                f_konten = pool.submit(lambda: A["_sb_all"]("bank_konten", {"select": "id,user_id,bank,zweck,waehrung,aktiv", "user_id": K._in(uids),
+                                                                            "order": "created_at.asc,id.asc"}) if uids else [])
+                f_wallets = pool.submit(lambda: A["_sb_all"]("id_wallets", {"select": "person_uid,address,label,chain", "person_uid": K._in(uids),
+                                                                            "order": "created_at.asc,id.asc"}) if uids else [])
+                f_bank = pool.submit(_bank_daten, kto_ids)
+                f_wal = pool.submit(_wallet_saldo, {(str(z["user_id"]), str(z["wallet_adresse"])) for z in zm if z.get("wallet_adresse")})
+                f_tx = pool.submit(_tx_anzahl, zm_ids)
+                f_kaeufe = pool.submit(_kauf_zeilen, zm_ids)                            # FI4: Konto-Käufe je Zahlungsmittel
+                f_p_roh = pool.submit(lambda: _payouts_der_ids(uids, _payout_wege()))
+                f_wege = pool.submit(_payout_wege)
+                f_stich = pool.submit(_stichtage, kto_ids)                              # bank-Parameter wird dort nicht mehr benutzt
+                f_staende = pool.submit(_staende, zm_ids)                               # FI9
+                f_ext = pool.submit(_extern_je, zm_ids)
+                f_namen = pool.submit(B._namen)
+                konten, wallets, bank, wal = f_konten.result(), f_wallets.result(), f_bank.result(), f_wal.result()
+                tx, tx_ok = f_tx.result()
+                kaeufe, wege, p_roh, stich = f_kaeufe.result(), f_wege.result(), f_p_roh.result(), f_stich.result()
+                staende, stand_da = f_staende.result()
             heute = datetime.now(timezone.utc).date().isoformat()
-            wege = _payout_wege()
-            p_roh = _payouts_der_ids(uids, wege)
             payouts = payout_liste(p_roh, wege, heute)   # FI6: Bank-Payouts (Apex/Topstep …) — Liste mit Anzeige-Fenster
             # Review FI6: der Saldo rechnet mit ALLEN angekommenen Payouts (nicht nur den 30 Tagen der Liste), sonst fiele ein Eingang ohne neuen
             # Kontoauszug still aus dem Vorgemerkten heraus — wie die Käufe, die auch ohne Zeitgrenze zählen
             da_alle = [p for p in p_roh if p.get("bank_angekommen_at") and p.get("bank_zahlungsmittel_id")]
-            stich = _stichtage([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")], bank)
-            staende, stand_da = _staende([str(z["id"]) for z in zm])                     # FI9
             # FI12-Nachtrag 4: Konten ohne Stichtag-Stand rechnen ab ihrem Startsaldo (Anlege-Tag) — dafür auch deren Buchungen + Bankkonto-Kopf
             start_je = {}
             if stand_da:
@@ -858,7 +870,7 @@ def registrieren(app, ns, bank_app):
                                                                                        "order": "id.asc"}) or [])}
             buch_je = _buch_je_konto([str(z["bank_konto_id"]) for z in zm if z.get("bank_konto_id")
                                       and (staende.get(str(z["id"])) or str(z["bank_konto_id"]) in start_je)])
-            ext_je = _extern_je([str(z["id"]) for z in zm])   # Externe Buchung (07.12.2026)
+            ext_je = f_ext.result()   # Externe Buchung (07.12.2026)
             # schon verknüpfte Quellen je ID — VOR der Schleife unten, die wallet_adresse aus der Antwort nimmt (Review FI2: danach war
             # drin_w immer leer und jede verknüpfte Wallet stand wieder in der Auswahl „+ Hinzufügen“ → 502 am Index)
             drin = {}
@@ -928,7 +940,7 @@ def registrieren(app, ns, bank_app):
                 # FI3: die Adresse bleibt in der Antwort — das ID-Detail ordnet darüber die Wallet-Zeilen (id_wallets, live Bestände) zu;
                 # dieselben Admins sehen sie in der Meta-Wallet-Ansicht ohnehin voll
                 z["wallet"] = z["art"] == "wallet"
-            namen = B._namen()
+            namen = f_namen.result()
             frei = {}
             for u in uids:
                 drin_b, drin_w = drin.get(u, (set(), set()))
