@@ -6958,7 +6958,12 @@
     #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf, #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst{grid-template-columns:minmax(150px,1fr) 150px 100px minmax(140px,1.1fr) minmax(200px,1fr) 92px;column-gap:12px;grid-template-areas:"wer ri datum notiz atlas pl"}
     #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst.wdl-z-sw-da{grid-template-areas:"wer ri datum notiz atlas pl" "sw sw sw sw sw sw"}
     #dashboard-view .wdl-tab-sek-review .wdl-z-kopf .wdl-z-pl, #dashboard-view .wdl-tab-sek-review .wdl-z-bst .wdl-z-pl{text-align:right}
+    /* AP1 (Finn 08.12.2026: „anstatt Atlas Notiz — Atlas ist erstmal auf Pause"): Notiz nimmt die Atlas-Spalte mit ein */
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf, #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst{grid-template-areas:"wer ri datum notiz notiz pl"}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst.wdl-z-sw-da{grid-template-areas:"wer ri datum notiz notiz pl" "sw sw sw sw sw sw"}
   }
+  /* AP1 (08.12.2026): Atlas pausiert → Spalte „Atlas“ + Zeitstrahl im Review ausgeblendet (nur CSS; Rückweg: die AP1-Zeilen löschen) */
+  #dashboard-view .wdl-tab-sek-review .wdl-z-atlas, #dashboard-view .wdl-tab-sek-review .wdl-bst-strahl{display:none !important}
   #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-mi, #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-konto,
   #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-mi, #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-konto,
   #dashboard-view .wdl-tab-sek-review .wdl-z-bst .wdl-bst-fremd,
@@ -67319,7 +67324,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2472'
+  const OS_TAB_BUILD = '2026-09-22.2473'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
