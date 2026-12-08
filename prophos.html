@@ -22215,6 +22215,15 @@
     /* PZ1 (Finn 08.12.2026, Kasse → „Payouts unterwegs“: „bei denen, die unterwegs sind, auch einstellen, wo die ankommen … und bearbeiten“):
      * Auswahl „Payout an“ je offener Anfrage = pending_payouts.ziel_zahlungsmittel_id (dasselbe Feld wie beim Anfragen). Zahlungsmittel der ID aus
      * GET /zahlungsmittel/auswahl (je ID einmal geladen, Promise-Cache), speichern per PATCH /admin/payout-ziel. Leer = noch nicht festgelegt (rot umrandet). */
+    /* PZ2 (Finn 08.12.2026: „das lädt manchmal nicht … bitte gucken, dass es auch auf der Seite, wenn die Seite neu lädt“): gespeichert war es (DB),
+     * aber Neuladen zeichnet zuerst den gemerkten Admin-Stand aus IndexedDB — der stammte von VOR der Auswahl und zeigte „Payout an — wählen“, bis
+     * (oder falls nie) die frische Übersicht kam. Nach jeder Auswahl darum gebündelt (4 s Ruhe, mehrere Auswahlen hintereinander = ein Abruf)
+     * frisch nachladen: admLoad schreibt den neuen Stand selbst in IndexedDB. */
+    let _admPendZielT = null
+    function admPendZielFrisch(){
+      clearTimeout(_admPendZielT)
+      _admPendZielT = setTimeout(() => { try{ admLoad({ frisch: true }) }catch(_){} }, 4000)
+    }
     const _admZmJeUid = {}
     function admZmDerId(uid){
       if(!_admZmJeUid[uid]) _admZmJeUid[uid] = (async () => {
@@ -22238,7 +22247,9 @@
       admZmDerId(String(t.user_id || '')).then(zms => {
         const ist = String(t.ziel_zahlungsmittel_id || '')
         if(!zms.length){ sel.innerHTML = '<option value="">kein Zahlungsmittel</option>'; rand(); return }
-        sel.innerHTML = (zms.some(z => String(z.id) === ist) ? '' : '<option value="">Payout an — wählen</option>')
+        // PZ2 (08.12.2026): gespeichertes Ziel, das nicht (mehr) in der Auswahl steht (inaktiv/Firmenkonto), trotzdem zeigen statt „wählen“
+        const fremd = ist && !zms.some(z => String(z.id) === ist) ? `<option value="${escapeHtml(ist)}" selected>gespeichert (nicht in der Auswahl)</option>` : ''
+        sel.innerHTML = (ist ? fremd : '<option value="">Payout an — wählen</option>')
           + zms.map(z => `<option value="${escapeHtml(z.id)}"${String(z.id) === ist ? ' selected' : ''}>${escapeHtml(z.name)} · ${escapeHtml(z.waehrung || '')}</option>`).join('')
         sel.disabled = false; rand()
       }).catch(() => { sel.innerHTML = '<option value="">Zahlungsmittel nicht geladen</option>' })
@@ -22253,6 +22264,8 @@
           const d = await res.json().catch(() => ({}))
           if(!res.ok) throw new Error(d.error || ('HTTP ' + res.status))
           t.ziel_zahlungsmittel_id = zid
+          for(const x of ((admData && admData.pending_payouts) || [])) if(String(x.id) === String(t.id)) x.ziel_zahlungsmittel_id = zid
+          admPendZielFrisch()   // PZ2: gemerkten Stand (IndexedDB) + Server-Kurzcache erneuern, sonst zeigt Neuladen kurz/dauerhaft „wählen“
           const leer = sel.querySelector('option[value=""]'); if(leer) leer.remove()
           if(typeof atToast === 'function') atToast(`Payout an: ${d.name || 'gespeichert'}`, 'start')
         }catch(e){
@@ -67306,7 +67319,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2471'
+  const OS_TAB_BUILD = '2026-09-22.2472'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
