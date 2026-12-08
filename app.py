@@ -9196,7 +9196,7 @@ def admin_build_overview(kapitel_id=None):
     # oben rein — angefragtes Geld ist noch kein Geld, es wird nur GEZEIGT.
     pending_rows = []
     try:
-        _pp_sel = "id,user_id,account_id,account_name,account_firm,amount,currency,liegt_bei,requested_at,notes"
+        _pp_sel = "id,user_id,account_id,account_name,account_firm,amount,currency,liegt_bei,requested_at,notes,ziel_zahlungsmittel_id"   # PZ1: Payout an
         _pp_notiz = True   # PU3 (18.11.2026): Spalte admin_notiz da? Ohne sie (SQL noch nicht eingespielt) zeigt die Karte keinen „+ Notiz“-Knopf
         try:
             try:
@@ -9237,6 +9237,7 @@ def admin_build_overview(kapitel_id=None):
                 "approved_at": t.get("approved_at") or None,   # PA1: Approved-Schritt (Konto fährt wieder), Erhalten bucht erst
                 "approved_von": t.get("approved_von") or None,
                 "admin_notiz": (t.get("admin_notiz") or "") if _pp_notiz else None,   # PU3: Hand-Notiz der Admin-Karte; None = Spalte fehlt
+                "ziel_zahlungsmittel_id": str(t.get("ziel_zahlungsmittel_id") or "") or None,   # PZ1 (08.12.2026): wo der Payout ankommt
             })
         pending_rows.sort(key=lambda r: r["requested_at"])
     except Exception as e:
@@ -22031,6 +22032,56 @@ def admin_payout_notiz():
     if not upd:
         return jsonify({"error": "Anfrage ist inzwischen erhalten (anderer Klick/Browser) — neu laden"}), 409
     return jsonify({"ok": True, "admin_notiz": upd[0].get("admin_notiz") or ""})
+
+
+@app.route("/admin/payout-ziel", methods=["PATCH", "OPTIONS"])
+def admin_payout_ziel():
+    """PZ1 (Finn 08.12.2026, Admin → Kasse → „Payouts unterwegs“: „bei denen, die unterwegs sind, auch einstellen, wo die ankommen … und bearbeiten“):
+    setzt pending_payouts.ziel_zahlungsmittel_id einer OFFENEN Anfrage. Body {pending_id, ziel_zahlungsmittel_id}. Das Zahlungsmittel muss der ID der
+    Anfrage gehören. Rechte wie /admin/payout-notiz. Bucht nichts."""
+    if request.method == "OPTIONS":
+        return "", 200
+    _uid, err = _admin_voll()
+    gruppe = None
+    if err:
+        if err[1] != 403:
+            return err
+        _uid, err2 = _wd_login()
+        if err2:
+            return err2
+        if not _admin_verwalter():
+            return err
+        gruppe = getattr(g, "admin_sicht", None)
+    b = request.get_json(silent=True) or {}
+    pid = str(b.get("pending_id") or "").strip()
+    zid = str(b.get("ziel_zahlungsmittel_id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", pid):
+        return jsonify({"error": "pending_id fehlt/ungültig"}), 400
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", zid):
+        return jsonify({"error": "Zahlungsmittel fehlt/ungültig"}), 400
+    try:
+        rows = sb_select("pending_payouts", {"select": "id,user_id,status", "id": f"eq.{pid}", "limit": "1"}) or []
+        zm = sb_select("zahlungsmittel", {"select": "id,user_id,name", "id": f"eq.{zid}", "limit": "1"}) or []
+    except Exception as e:
+        return jsonify({"error": f"nicht lesbar ({type(e).__name__})"}), 502
+    if not rows:
+        return jsonify({"error": "Anfrage nicht gefunden"}), 404
+    p = rows[0]
+    if gruppe is not None and str(p.get("user_id") or "") not in gruppe:
+        return jsonify({"error": "Nur Anfragen der eigenen Gruppe"}), 403
+    if str(p.get("status") or "") != "pending":
+        return jsonify({"error": f"Anfrage ist schon „{p.get('status')}“ — nicht geändert"}), 409
+    if not zm or str(zm[0].get("user_id") or "") != str(p.get("user_id") or ""):
+        return jsonify({"error": "Zahlungsmittel gehört nicht zur ID der Anfrage"}), 400
+    try:
+        upd = sb_update("pending_payouts", {"id": f"eq.{pid}", "status": "eq.pending"},
+                        {"ziel_zahlungsmittel_id": zid, "updated_at": datetime.now(timezone.utc).isoformat()})
+    except Exception as e:
+        print(f"[payout-ziel] ⚠️ {pid}: {type(e).__name__}: {e}", flush=True)
+        return jsonify({"error": f"nicht gespeichert ({type(e).__name__})"}), 502
+    if not upd:
+        return jsonify({"error": "Anfrage ist inzwischen erhalten — neu laden"}), 409
+    return jsonify({"ok": True, "ziel_zahlungsmittel_id": zid, "name": zm[0].get("name") or ""})
 
 
 def _kasse_notizen_lesen():

@@ -22212,6 +22212,56 @@
      * PU4 (Finn 18.11.2026): steht jetzt klein UNTER dem Status-Chip (Spalte „Status“, eigene Notiz-Spalte entfällt); der automatische Text nur noch
      * im Tooltip des Status. Knopf hängt NICHT mehr an admin_notiz vom Backend (Finn sah auf .2257 keinen Knopf: Railway war noch nicht neu bzw. der
      * gemerkte Admin-Stand aus IndexedDB kannte das Feld nicht) — fehlt die Spalte wirklich, sagt es das PATCH (409 „Spalte fehlt“ → Toast). */
+    /* PZ1 (Finn 08.12.2026, Kasse → „Payouts unterwegs“: „bei denen, die unterwegs sind, auch einstellen, wo die ankommen … und bearbeiten“):
+     * Auswahl „Payout an“ je offener Anfrage = pending_payouts.ziel_zahlungsmittel_id (dasselbe Feld wie beim Anfragen). Zahlungsmittel der ID aus
+     * GET /zahlungsmittel/auswahl (je ID einmal geladen, Promise-Cache), speichern per PATCH /admin/payout-ziel. Leer = noch nicht festgelegt (rot umrandet). */
+    const _admZmJeUid = {}
+    function admZmDerId(uid){
+      if(!_admZmJeUid[uid]) _admZmJeUid[uid] = (async () => {
+        const { data: { session } } = await supabase.auth.getSession()
+        const res = await fetch(`${WATCHER_HOME}/zahlungsmittel/auswahl?ansicht=admin&user_id=${encodeURIComponent(uid)}`, { cache: 'no-store', headers: { 'sb-token': session?.access_token || '' } })
+        const d = await res.json().catch(() => ({}))
+        if(!res.ok || !d.ok) throw new Error(d.error || ('HTTP ' + res.status))
+        return Array.isArray(d.zahlungsmittel) ? d.zahlungsmittel.filter(z => !z.firma_konto) : []
+      })().catch(e => { delete _admZmJeUid[uid]; throw e })
+      return _admZmJeUid[uid]
+    }
+    function admPendZielZelle(box, t){
+      if(!box || !t || !t.id) return
+      const sel = document.createElement('select')
+      sel.className = 'input'
+      sel.style.cssText = 'margin-top:4px;padding:2px 6px;height:26px;font-size:11.5px;max-width:200px'
+      sel.title = 'Payout an — auf welches Zahlungsmittel der Payout kommt'
+      sel.innerHTML = '<option value="">Payout an … lädt</option>'; sel.disabled = true
+      box.appendChild(sel)
+      const rand = () => { sel.style.borderColor = sel.value ? '' : 'var(--danger, #dc2626)' }
+      admZmDerId(String(t.user_id || '')).then(zms => {
+        const ist = String(t.ziel_zahlungsmittel_id || '')
+        if(!zms.length){ sel.innerHTML = '<option value="">kein Zahlungsmittel</option>'; rand(); return }
+        sel.innerHTML = (zms.some(z => String(z.id) === ist) ? '' : '<option value="">Payout an — wählen</option>')
+          + zms.map(z => `<option value="${escapeHtml(z.id)}"${String(z.id) === ist ? ' selected' : ''}>${escapeHtml(z.name)} · ${escapeHtml(z.waehrung || '')}</option>`).join('')
+        sel.disabled = false; rand()
+      }).catch(() => { sel.innerHTML = '<option value="">Zahlungsmittel nicht geladen</option>' })
+      sel.addEventListener('change', async () => {
+        const zid = sel.value; if(!zid) return
+        const vorher = String(t.ziel_zahlungsmittel_id || '')
+        sel.disabled = true
+        try{
+          const { data: { session } } = await supabase.auth.getSession()
+          const res = await fetch(`${WATCHER_HOME}/admin/payout-ziel?ansicht=admin`, { method: 'PATCH', headers: { 'sb-token': session?.access_token || '', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pending_id: t.id, ziel_zahlungsmittel_id: zid }) })
+          const d = await res.json().catch(() => ({}))
+          if(!res.ok) throw new Error(d.error || ('HTTP ' + res.status))
+          t.ziel_zahlungsmittel_id = zid
+          const leer = sel.querySelector('option[value=""]'); if(leer) leer.remove()
+          if(typeof atToast === 'function') atToast(`Payout an: ${d.name || 'gespeichert'}`, 'start')
+        }catch(e){
+          sel.value = vorher
+          if(typeof atToast === 'function') atToast('Payout an nicht gespeichert: ' + ((e && e.message) || e), 'end')
+        }
+        sel.disabled = false; rand()
+      })
+    }
     const ADM_PEND_NOTIZ_MAX = 200
     let _admPendNotizEdit = null   // { id, text }
     function admPendNotizZelle(td, t){
@@ -23183,7 +23233,7 @@
               `<td style="color:var(--sub);font-size:12.5px">${d ? d.toLocaleDateString('de-DE', { day:'2-digit', month:'short' }) : '—'}` +
               (daysStr ? ` <span style="color:${days >= 14 ? 'var(--danger)' : 'var(--sub)'};font-size:11px">· ${daysStr}</span>` : '') + '</td>' +
               '<td><span class="pp-acc" style="font-size:12.5px"></span></td>' +
-              '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-note-box"></div></td>' +   // PU4: Status-Chip + Datum (PU5: „+ Notiz“ darunter nur noch, wenn eine Anfrage-Notiz existiert)
+              '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-ziel"></div><div class="pp-note-box"></div></td>' +   // PZ1: „Payout an“ unter dem Status   // PU4: Status-Chip + Datum (PU5: „+ Notiz“ darunter nur noch, wenn eine Anfrage-Notiz existiert)
               '<td class="pp-kn-td"></td>' +   // PU5: Konto-Notiz (accounts.payout_notiz), dasselbe Feld wie in der Kasse
               `<td class="adm-num" style="font-weight:600;color:var(--warn-ink, #b45309)">${admEur.format(txEur(t))}</td>` +
               `<td style="text-align:right;white-space:nowrap">${admPayoutSchrittHtml(t)}${t.id ? '<button type="button" class="btn btn-ghost btn-xs pp-loeschen" title="Anfrage löschen (nicht approved / zurückgenommen) — bucht nichts, zweiter Klick bestätigt" style="margin-left:6px;padding:3px 8px;color:var(--sub)">×</button>' : ''}</td>`
@@ -23206,6 +23256,7 @@
              * Die alte Anfrage-Notiz (PU3, pending_payouts.admin_notiz) bleibt nur sichtbar/bearbeitbar, wo es schon eine gibt — kein zweites „+ Notiz“. */
             if(String(t.admin_notiz || '') || (_admPendNotizEdit && _admPendNotizEdit.id === String(t.id))) admPendNotizZelle(tr.querySelector('.pp-note-box'), t)
             if(t.account_id) admKasseNotizZelle(tr.querySelector('.pp-kn-td'), t)
+            if(t.id) admPendZielZelle(tr.querySelector('.pp-ziel'), t)   // PZ1
             tb.appendChild(tr)
           }
         }
@@ -67255,7 +67306,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2470'
+  const OS_TAB_BUILD = '2026-09-22.2471'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
