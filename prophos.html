@@ -46827,6 +46827,7 @@ ${arten}
     // LQ1 (Finn 24.11.2026): von der Firma liquidiert (nicht am Tageslimit) = geblowt, auch über dem Boden — Vorschlag, beim Abhaken vorbelegt
     const lq = typeof lqEndeUrteil === 'function' ? lqEndeUrteil(t) : null
     if(lq && lq.art === 'liq') return `<b style="color:var(--danger-ink, #b91c1c)" title="${escapeHtml(lq.grund + (lq.ende === 'sl' ? ' — der Plan-SL lag an der Konto-Liq, das Konto hat keine Luft mehr = geblowt (Finn 25.11.2026).' : ' — von der Firma liquidiert = geblowt (Finn 24.11.2026), auch wenn die Balance über dem Boden liegt.') + ' Beim Abhaken ist „geblowt“ vorbelegt, nichts archiviert.')}">💀 vermutlich liquidiert</b>`
+    if(lq && lq.art === 'markt' && !(b && b.softBreach)) return `<span style="color:var(--sub);font-weight:600" title="${escapeHtml(lq.grund + ' — normal, Ergebnis gilt, weiter geplant wird mit dem neuen Stand (Finn 08.12.2026).')}">🔔 Marktschluss</span>`   // MS1
     if(!b) return lq && lq.art === 'dll' ? WDL_TAGESLIMIT_ERG : ''
     return (b.softBreach || (lq && lq.art === 'dll')) ? WDL_TAGESLIMIT_ERG : ''
   }
@@ -46973,6 +46974,12 @@ ${arten}
         const verl = plW != null ? -plW : (bs != null && st && n(st.bal) != null ? bs - st.bal : null)
         if(dl && verl != null && verl >= dl * 0.9) return { art: 'dll', grund: `Exit ${px}, Verlust ${Math.round(verl)} $ ≈ Tageslimit ${dl} $` }
       }
+      /* MS1 (Finn 08.12.2026, Simon Tradeify …2772: Radar „vermutlich liquidiert“ bei −1.487,76 $, Konto 151.369 $ über der Liq 150.100 $): „Tradeify schließt
+       * offene Trades, wenn der Markt zumacht — ganz normal, nicht liquidiert. Ergebnis auslesen, mit dem neuen Stand weiter planen.“ Tradeify (kein Tageslimit)
+       * + Exit klar vor der Konto-Liq + Konto nicht geblowt = Marktschluss, kein Liq-Verdacht (Abhaken ohne „geblowt“-Vorbelegung). Andere Firmen wie bisher. */
+      const firmaT = String((t.konto || {}).firma || t.master_firm || '')
+      if(/tradeify/i.test(firmaT) && !anHart && !(st && st.geblowt))
+        return { art: 'markt', grund: `Exit ${px} nicht am Plan-SL ${sl ?? '–'} / TP ${tp ?? '–'} — Tradeify hat zum Marktschluss geschlossen, Konto über der Liq` }
       return { art: 'liq', grund: `Exit ${px} (${ex.art || '?'}) nicht am Plan-SL ${sl ?? '–'} / TP ${tp ?? '–'}${anHart ? ', an der Konto-Liq ' + hart : ''} — von der Firma geschlossen` }
     }
     if(tagesPause && fin.grund === 'demo_liq') return { art: 'dll', grund: 'Demo + Balance am Tageslimit' }
@@ -67247,7 +67254,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2467'
+  const OS_TAB_BUILD = '2026-09-22.2468'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
