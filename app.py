@@ -50537,6 +50537,12 @@ def kz_rechnen(a, ctx):
         _sta = fcp_striking_anwenden(freg, jg, groesse) if (not _oda and a.get("striking") is True and freg and jg) else None
         if _sta:
             freg, jg = _sta[0], _sta[1]
+            _zb1 = fcp_bereich(jg.get("ziel"))   # MS1: Minus-Stufe wie der Planer
+            _ms = fcp_striking_minus_ziel(gewinn, groesse, a.get("fcp_ziel"), zyklus, _zb1[1] if _zb1 else None) if (_zb1 and gewinn is not None) else None
+            if _ms and _ms > _zb1[1] + 0.005:
+                jg = dict(jg, ziel=[_ms, _ms])
+                zb = (float(groesse) + _ms, zb[1]) if (zb and groesse) else zb
+                out["minus_stufe"] = _ms
         ep = fcp_erster_payout(freg) if (freg and zyklus == 1) else None
         bereich = fcp_bereich((ep or jg).get("ziel")) if (ep or jg) else None
         z_fest = None
@@ -60233,7 +60239,7 @@ def fcp_striking_anwenden(regel, jg, groesse):
     if not st or not jg or not g:
         return None
     f = float(g) / 100000.0
-    jg2 = dict(jg, gewinntage={"anzahl": st["gewinntage_anzahl"], "min": float(round(st["gewinntag_min_je_100k"] * f)), "cons_mit": True,   # Consistency ab Trade 1
+    jg2 = dict(jg, minus_stufen=True, gewinntage={"anzahl": st["gewinntage_anzahl"], "min": float(round(st["gewinntag_min_je_100k"] * f)), "cons_mit": True,   # Consistency ab Trade 1
                                "tp": [float(round(st["tp_je_100k"][0] * f)), float(round(st["tp_je_100k"][1] * f))],
                                "sl": [float(round(st["sl_je_100k"][0] * f)), float(round(st["sl_je_100k"][1] * f))]})
     if st.get("lots_je_100k"):   # ST1c: Gewinntag-Lots skaliert, auf 0,01 gerundet, nie unter 0,01
@@ -60284,6 +60290,30 @@ def fcp_max_sl(max_sl, deckel):
     """REIN (testbar): das engere von accounts.max_risiko_trade und dem Striking-Deckel (keins gültig → max_sl unverändert)."""
     w = [x for x in (_wd_num(max_sl), _wd_num(deckel)) if x is not None and x > 0]
     return min(w) if w else max_sl
+
+
+# MINUS-STUFEN STRIKING (MS1, Finn 08.12.2026: „bei so dicken Minussen macht es keinen Sinn, mit 800-$-Tagen zu handeln … wegen der Consistency 10–12
+# Tage am Stück"; nur Striking-Konten): liegt die Balance im Zyklus X % unter der Kontogröße, wird das Payout-Ziel hochgesetzt — die Consistency bezieht
+# sich auf das Ziel, ein größeres Ziel erlaubt größere Tage. Stufen je 100k (linear skaliert): −2,5 % → 3.000 $, −5 % → 5.000 $, −7,5 % → 7.500 $,
+# ab −8 % → 10.000 $. Einmal erhöht bleibt das Ziel für den ganzen Zyklus (steht in accounts.fcp_ziel, über dem normalen Bereich), auch wenn das
+# Konto wieder steigt; nach dem Payout (neuer Zyklus) gilt wieder die normale Regel.
+FCP_STRIKING_MINUS_STUFEN = [(8.0, 10000.0), (7.5, 7500.0), (5.0, 5000.0), (2.5, 3000.0)]   # (Minus in % der Größe, Ziel $ je 100k), absteigend
+
+
+def fcp_striking_minus_ziel(gewinn, groesse, gespeichert, zyklus, normal_bis):
+    """REIN (testbar), MS1: erhöhtes Payout-Ziel $ eines Striking-Kontos oder None (kein Minus über −2,5 %, kein erhöhtes Ziel gespeichert).
+    gewinn = Balance − Größe, gespeichert = accounts.fcp_ziel, normal_bis = oberer Wert des normalen Ziel-Bereichs. Ein gespeichertes Ziel desselben
+    Zyklus über normal_bis war schon erhöht und hält (nie wieder runter)."""
+    g, gw = _wd_num(groesse), _wd_num(gewinn)
+    if not g or g <= 0 or gw is None:
+        return None
+    minus = -float(gw) / float(g) * 100.0
+    t = next((usd * float(g) / 100000.0 for pct, usd in FCP_STRIKING_MINUS_STUFEN if minus >= pct - 1e-9), None)
+    s_ = gespeichert if isinstance(gespeichert, dict) else {}
+    su, sz = _wd_num(s_.get("usd")), _wd_num(s_.get("zyklus"))
+    if su is not None and sz is not None and int(sz) == int(zyklus or 0) and normal_bis is not None and su > float(normal_bis) + 0.005:
+        t = max(t or 0.0, float(su))
+    return float(round(t)) if t else None
 
 
 # FESTES ZIEL JE KONTO (O1, Finn 05.11.2026 ~07:20: „in Zukunft bei ALLEN Funded-CFD-Accounts: das Ziel wird je Account einmal per Zufall gewählt und
@@ -61074,12 +61104,22 @@ def fcp_konto_rechnen(jg, balance, groesse, zyklus, eins_prozent, mppl, sppl, rn
         # ERSTER PAYOUT = REFUND: kleines Ziel + Hedge je $ DD statt der normalen Werte (SL/Lots bleiben)
         je = _wd_num(ep.get("hedge_eur_je_dd"))
         jg = dict(jg, ziel=ep.get("ziel"), **({"hedge_eur": round(je * float(jg["dd"]), 2)} if je and je > 0 else {}))
+    _ms_z = None
+    if jg.get("minus_stufen") and g:   # MS1: Striking im dicken Minus → Ziel hoch (Bereich = Stufe; festes Ziel würfelt dann genau die Stufe)
+        _zb0 = fcp_bereich(jg.get("ziel"))
+        _ms_z = fcp_striking_minus_ziel(float(balance) - g, g, ziel_fest, zyklus, _zb0[1] if _zb0 else None) if _zb0 else None
+        if _ms_z and _ms_z > _zb0[1] + 0.005:
+            jg = dict(jg, ziel=[_ms_z, _ms_z])
+        else:
+            _ms_z = None
     ziel_b, dd = fcp_bereich(jg.get("ziel")), _wd_num(jg.get("dd"))
     if not ziel_b or not dd:
         return {"aktion": "aus", "grund": "Regel unvollständig (ziel / dd)"}
     gewinn = round(float(balance) - g, 2)
     basis = {"balance": round(float(balance), 2), "start": g, "gewinn": gewinn, "ziel_von": g + ziel_b[0], "ziel_bis": g + ziel_b[1],
              "dd": dd, "erster_zyklus": bool(erster_zyklus), "zyklus": zyklus, "eins_prozent": bool(eins_prozent), "erster_payout": bool(ep)}
+    if _ms_z:
+        basis["minus_stufe"] = _ms_z     # MS1
     if balance <= g - dd:
         return dict(basis, aktion="aus", grund=f"Balance {_liq_de(balance)} $ am/unter dem Boden ({_liq_de(g - dd)} $) — geblowt?")
     if gewinn > 2 * ziel_b[1] + dd:
@@ -61886,6 +61926,7 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                      + (f" · TP gedeckelt auf {_liq_de(c['deckel'])} $" if c.get("gedeckelt") else ""))(r["cons_laufend"])
                     if isinstance(r.get("cons_laufend"), dict) and r["cons_laufend"].get("lesbar") else "")
                  + (" · Ziel fest" if r.get("ziel_fest") else "")   # O1
+                 + (f" · Minus-Stufe: Ziel hoch auf {_liq_de(r['minus_stufe'])} $" if r.get("minus_stufe") else "")   # MS1
                  # The5ers je Zyklus (04.11.2026): Zyklus-Gewinne in der Notiz — Finn sieht, woraus der TP kommt (nicht lesbar → „?")
                  + ((f" · Zyklus-Gewinne {_liq_de(r['gewinne'])} $" if r.get("gewinne") is not None else " · Zyklus-Gewinne ?")
                     if (str(r.get("tp_art") or "").startswith("consistency") or (r.get("tp_art") == "mindest" and "gewinne" in r)) and not r.get("consistency") else "")
