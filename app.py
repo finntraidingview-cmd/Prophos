@@ -50537,10 +50537,11 @@ def kz_rechnen(a, ctx):
         _sta = fcp_striking_anwenden(freg, jg, groesse) if (not _oda and a.get("striking") is True and freg and jg) else None
         if _sta:
             freg, jg = _sta[0], _sta[1]
-            _zb1 = fcp_bereich(jg.get("ziel"))   # MS1: Minus-Stufe wie der Planer
+        if _oda:
+            _zb1 = fcp_bereich(jg.get("ziel"))   # MS1b: Minus-Stufe wie der Planer (On Demand)
             _ms = fcp_striking_minus_ziel(gewinn, groesse, a.get("fcp_ziel"), zyklus, _zb1[1] if _zb1 else None) if (_zb1 and gewinn is not None) else None
             if _ms and _ms > _zb1[1] + 0.005:
-                jg = dict(jg, ziel=[_ms, _ms])
+                jg = {k: v for k, v in dict(jg, ziel=[_ms, _ms]).items() if k != "ziel_min"}   # Waiting erst am erhöhten Ziel
                 zb = (float(groesse) + _ms, zb[1]) if (zb and groesse) else zb
                 out["minus_stufe"] = _ms
         ep = fcp_erster_payout(freg) if (freg and zyklus == 1) else None
@@ -53699,6 +53700,9 @@ def zw_funded_cfd():
                 if aid in od_ids:
                     _pz = dict(_pz, ziel_toleranz_pct=0.0)          # Prüfer M1: On Demand ohne Toleranz
                     _zm = _wd_num(_gt_jg(a).get("ziel_min"))
+                    _zbn = fcp_bereich(_gt_jg(a).get("ziel"))
+                    if _zm and _gt_jg(a).get("minus_stufen") and _zbn and _zr > _zbn[1] + 0.005:
+                        _zm = None                                  # MS1b: erhöhtes Ziel → Waiting erst dort
                     if _zm:
                         _pz["ziel_min_usd"] = float(_zm)            # FZ2: Radar-Vorauswahl „Waiting“ ab dem Firmen-Minimum
                 _zw.setdefault("ziele_tol", {})[aid] = round(float(_g) + fcp_ziel_schwelle(_zr, _pz), 2)
@@ -60128,6 +60132,8 @@ def fcp_on_demand_anwenden(regel, jg, groesse):
     jg2["ziel"] = [float(round(od["ziel_je_100k"][0] * f)), float(round(od["ziel_je_100k"][1] * f))]
     if od.get("min_je_100k"):
         jg2["ziel_min"] = float(round(od["min_je_100k"] * f))   # FZ2: Firmen-Minimum ($) für „erreicht“ — Planen bleibt beim Ziel oben
+    if ((regel or {}).get("namen") or [""])[0] == "fundednext":
+        jg2["minus_stufen"] = True   # MS1b (Finn 08.12.2026): Minus-Stufen fürs Ziel NUR FundedNext mit Add-on On Demand — alles andere bleibt
     # OD2 (17.11.2026): consistency_basis „netto“ — FundedNext rechnet die On-Demand-Consistency gegen den Netto-Profit, nicht gegen die Summe der
     # Gewinn-Tage (fcp_tw_netto). Nur On-Demand-Konten bekommen den Schlüssel, alle anderen Regeln bleiben bitgleich.
     r2 = dict(regel or {}, erster_payout=False, consistency_pct=od["consistency_pct"] or 0, tp_modus=None, consistency_basis="netto")
@@ -60239,7 +60245,7 @@ def fcp_striking_anwenden(regel, jg, groesse):
     if not st or not jg or not g:
         return None
     f = float(g) / 100000.0
-    jg2 = dict(jg, minus_stufen=True, gewinntage={"anzahl": st["gewinntage_anzahl"], "min": float(round(st["gewinntag_min_je_100k"] * f)), "cons_mit": True,   # Consistency ab Trade 1
+    jg2 = dict(jg, gewinntage={"anzahl": st["gewinntage_anzahl"], "min": float(round(st["gewinntag_min_je_100k"] * f)), "cons_mit": True,   # Consistency ab Trade 1
                                "tp": [float(round(st["tp_je_100k"][0] * f)), float(round(st["tp_je_100k"][1] * f))],
                                "sl": [float(round(st["sl_je_100k"][0] * f)), float(round(st["sl_je_100k"][1] * f))]})
     if st.get("lots_je_100k"):   # ST1c: Gewinntag-Lots skaliert, auf 0,01 gerundet, nie unter 0,01
@@ -60292,8 +60298,8 @@ def fcp_max_sl(max_sl, deckel):
     return min(w) if w else max_sl
 
 
-# MINUS-STUFEN STRIKING (MS1, Finn 08.12.2026: „bei so dicken Minussen macht es keinen Sinn, mit 800-$-Tagen zu handeln … wegen der Consistency 10–12
-# Tage am Stück"; nur Striking-Konten): liegt die Balance im Zyklus X % unter der Kontogröße, wird das Payout-Ziel hochgesetzt — die Consistency bezieht
+# MINUS-STUFEN ON DEMAND (MS1, Finn 08.12.2026: „bei so dicken Minussen macht es keinen Sinn, mit 800-$-Tagen zu handeln … wegen der Consistency 10–12
+# Tage am Stück"; MS1b gleicher Abend: „wir reden von FundedNext“ — gilt für On-Demand-Konten, NICHT für FundingPips-Striking): liegt die Balance im Zyklus X % unter der Kontogröße, wird das Payout-Ziel hochgesetzt — die Consistency bezieht
 # sich auf das Ziel, ein größeres Ziel erlaubt größere Tage. Stufen je 100k (linear skaliert): −2,5 % → 3.000 $, −5 % → 5.000 $, −7,5 % → 7.500 $,
 # ab −8 % → 10.000 $. Einmal erhöht bleibt das Ziel für den ganzen Zyklus (steht in accounts.fcp_ziel, über dem normalen Bereich), auch wenn das
 # Konto wieder steigt; nach dem Payout (neuer Zyklus) gilt wieder die normale Regel.
@@ -60301,7 +60307,7 @@ FCP_STRIKING_MINUS_STUFEN = [(8.0, 10000.0), (7.5, 7500.0), (5.0, 5000.0), (2.5,
 
 
 def fcp_striking_minus_ziel(gewinn, groesse, gespeichert, zyklus, normal_bis):
-    """REIN (testbar), MS1: erhöhtes Payout-Ziel $ eines Striking-Kontos oder None (kein Minus über −2,5 %, kein erhöhtes Ziel gespeichert).
+    """REIN (testbar), MS1 (Name historisch, gilt seit MS1b für On Demand): erhöhtes Payout-Ziel $ eines On-Demand-Kontos oder None (kein Minus über −2,5 %, kein erhöhtes Ziel gespeichert).
     gewinn = Balance − Größe, gespeichert = accounts.fcp_ziel, normal_bis = oberer Wert des normalen Ziel-Bereichs. Ein gespeichertes Ziel desselben
     Zyklus über normal_bis war schon erhöht und hält (nie wieder runter)."""
     g, gw = _wd_num(groesse), _wd_num(gewinn)
@@ -61105,11 +61111,12 @@ def fcp_konto_rechnen(jg, balance, groesse, zyklus, eins_prozent, mppl, sppl, rn
         je = _wd_num(ep.get("hedge_eur_je_dd"))
         jg = dict(jg, ziel=ep.get("ziel"), **({"hedge_eur": round(je * float(jg["dd"]), 2)} if je and je > 0 else {}))
     _ms_z = None
-    if jg.get("minus_stufen") and g:   # MS1: Striking im dicken Minus → Ziel hoch (Bereich = Stufe; festes Ziel würfelt dann genau die Stufe)
+    if jg.get("minus_stufen") and g:   # MS1b: On Demand im dicken Minus → Ziel hoch (Bereich = Stufe; festes Ziel würfelt dann genau die Stufe)
         _zb0 = fcp_bereich(jg.get("ziel"))
         _ms_z = fcp_striking_minus_ziel(float(balance) - g, g, ziel_fest, zyklus, _zb0[1] if _zb0 else None) if _zb0 else None
         if _ms_z and _ms_z > _zb0[1] + 0.005:
-            jg = dict(jg, ziel=[_ms_z, _ms_z])
+            jg = {k: v for k, v in dict(jg, ziel=[_ms_z, _ms_z]).items() if k != "ziel_min"}   # FZ2-Minimum gilt nicht: Waiting erst am erhöhten Ziel
+            P = {k: v for k, v in P.items() if k != "ziel_min_usd"}
         else:
             _ms_z = None
     ziel_b, dd = fcp_bereich(jg.get("ziel")), _wd_num(jg.get("dd"))
