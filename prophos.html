@@ -13485,7 +13485,7 @@
             </div>
             <div id="fin-zm-wrap" data-zm-aus hidden><!-- .2457: Zahlungsmethode bei „Account-Kauf“ (Pflicht) -->
               <div class="field" id="fin-zm-feld" hidden>
-                <label>Zahlungsmethode <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
+                <label><span id="fin-zm-titel">Zahlungsmethode</span> <span class="zm-firma-hinweis" style="font-weight:400;color:var(--sub)"></span></label>
                 <select class="input" id="fin-zm"></select>
               </div>
             </div>
@@ -67247,7 +67247,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2466'
+  const OS_TAB_BUILD = '2026-09-22.2467'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -91469,10 +91469,14 @@ ${arten}
     return `${ziel.getFullYear()}-${String(ziel.getMonth() + 1).padStart(2, '0')}-${String(ziel.getDate()).padStart(2, '0')}`
   }
   // .2457: Zahlungsmethode nur bei „Account-Kauf“ (Wrapper mit data-zm-aus = Feld zählt nicht)
-  function updateFinZm(){ const w = document.getElementById('fin-zm-wrap'); if(w){ const an = document.getElementById('fin-kind').value === 'account_purchase'; w.hidden = !an; an ? w.removeAttribute('data-zm-aus') : w.setAttribute('data-zm-aus', '') } }
+  /* PA2 (Finn 08.12.2026: „beim Payout anfragen muss das ein Pflichtfeld sein, wo der Payout ankommt … ist noch nicht so“ — Chris FundedNext über Finanzen
+   * angefragt, ohne Ziel): dasselbe Feld fin-zm auch bei Payout → Angefragt, Titel „Payout an“, Pflicht wie im Admin-Fenster (admAnfrageSpeichern). */
+  function finZmPayout(){ return document.getElementById('fin-kind').value === 'payout' && document.getElementById('fin-po-status')?.value === 'pending' }
+  function updateFinZm(){ const w = document.getElementById('fin-zm-wrap'); if(w){ const po = finZmPayout(), an = document.getElementById('fin-kind').value === 'account_purchase' || po; w.hidden = !an; an ? w.removeAttribute('data-zm-aus') : w.setAttribute('data-zm-aus', '') }
+    const t = document.getElementById('fin-zm-titel'); if(t) t.textContent = finZmPayout() ? 'Payout an' : 'Zahlungsmethode' }
   document.getElementById('fin-kind')?.addEventListener('change', () => { updateFinTitle(); updateFinSignHint(); updateFinPayoutFields(); updateFinWiederholen(); updateFinZm() })
   document.getElementById('fin-date')?.addEventListener('change', () => { updateFinWiederholen(); updateFinPayoutFields() })   // Vorschlag ab dem Anfrage-Datum (03.11.2026)
-  document.getElementById('fin-po-status')?.addEventListener('change', updateFinPayoutFields)
+  document.getElementById('fin-po-status')?.addEventListener('change', () => { updateFinPayoutFields(); updateFinZm() })   // PA2
   document.getElementById('fin-account')?.addEventListener('change', updateFinPayoutFields)
   // Payout-Termin am Konto nach einer Payout-Buchung/-Anfrage (08.10.2026): mit Datum aus „Nächster Payout ab" → setzen (EIN Update),
   // ohne Datum → wie bisher leeren (payoutReadyClear). Fehler benannt, die Buchung ist da schon durch.
@@ -91551,9 +91555,18 @@ ${arten}
       if(zyT && zyT.art === 'tradeify' && zyT.gesperrt){
         msgEl.textContent = `Zyklus ${zyklusTxt(zyT.gewinn)} $ · Payout erst ab +${(zyT.min_usd != null ? Number(zyT.min_usd) : 1).toLocaleString('de-DE', { maximumFractionDigits: 2 })} $ — ${zyT.firma_key === 'lucid' ? 'Lucid' : 'Tradeify'} zahlt erst aus, wenn der Zyklus im Plus ist.`; msgEl.className = 'modal-msg err'; return   // E4: zyklus.min_usd · LZ1: auch Lucid
       }
+      // PA2: Pflicht „Payout an“ — auch ohne Zahlungsmittel oder solange es lädt wird nicht gespeichert (anders als beim Kauf)
+      const zSel = document.getElementById('fin-zm'), zielZm = window._zmGewaehlt?.('fin-zm') || ''
+      if(!zielZm){
+        const t = zSel?._zmStatus === 'leer' ? 'Diese ID hat noch kein Zahlungsmittel — erst unter Finanzen → Kunden anlegen, dann anfragen.'
+          : zSel?._zmStatus === 'laedt' ? 'Zahlungsmittel laden noch — gleich nochmal speichern.'
+          : zSel?._zmStatus === 'fehler' ? 'Zahlungsmittel nicht geladen — Fenster neu öffnen.' : 'Bitte wählen, auf welches Zahlungsmittel der Payout kommt.'
+        msgEl.textContent = t; msgEl.className = 'modal-msg err'; zSel?.focus(); return
+      }
       try{
         const row = {
           user_id: currentUserId,
+          ziel_zahlungsmittel_id: zielZm,   // PA2
           account_id:   accountId,
           account_name: acc?.name || null,
           account_firm: acc?.firm || null,
