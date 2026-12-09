@@ -41270,6 +41270,7 @@ def admin_auto_plan_hedge_freigabe():
 AH_STANDARD = {"an": False, "netto_faktor": 0.89, "min_lot": 0.01, "vorlauf_min": 20.0, "nachlauf_min": 30.0}
 AH_TAKT_S = 60
 AH_FIRMA = "Apex Trader"
+AH_ROUTEN = "tvv2,tsv2"   # NV1 (09.12.2026): Orbit Prio 2 in TradingView (tvv2) und als Nova in TopstepX (tsv2, Topstep mit Modell orbit_prio2)
 _ah = {"at": 0.0, "fehler": "", "umgestellt": 0, "ohne": 0, "zurueck": 0, "letzt": [], "hand": set()}
 # ORBIT PRIO 2 (MO1, Finn 05.11.2026 ~10:00 Dubai, „ja bau ma“: „unter Challenge-Planer bei Futures unter Settings auf Lucid gehen und das Modell zu dem Modell
 # machen, das jetzt ist“): der Apex-Challenge-Weg oben (Fusion-Gegenhedge, WD-Logik für Start/Schluss/Verspätung, Priorität über Winning Days) heißt
@@ -42018,8 +42019,8 @@ def _ah_spur(text):
 def _ah_guard(p, mit=False):
     """Update-Guard: tvv2, noch geplant, Auto-Plan, nicht geclaimt, keine Hand-Werte, kein Orbit V3, seitdem unverändert (updated_at);
     vor der Umstellung zusätzlich noch ohne Hedge (hedge_eur leer/0)."""
-    g = {"id": f"eq.{p['id']}", "status": "eq.planned", "route": "eq.tvv2", "auto_plan": "is.true", "start_um_gestartet_at": "is.null",
-         "hand_werte_at": "is.null", "orbit_v3": "is.false"}
+    g = {"id": f"eq.{p['id']}", "status": "eq.planned", "route": "eq." + (p.get("route") if p.get("route") in ("tvv2", "tsv2") else "tvv2"),   # NV1
+         "auto_plan": "is.true", "start_um_gestartet_at": "is.null", "hand_werte_at": "is.null", "orbit_v3": "is.false"}
     if not mit:
         g["or"] = "(hedge_eur.is.null,hedge_eur.eq.0)"
     if p.get("updated_at"):
@@ -42065,7 +42066,7 @@ def _ah_ohne(p, code, grund, wer, jetzt, melden=True):
 def ah_zurueck():
     """Schalter aus → umgestellte, noch nicht gestartete Pläne zurück auf Orbit V2 ohne Hedge (Werte von vorher). → Anzahl."""
     n = 0
-    for p in _sb_all("trade_plans", {"select": "id,user_id,master_name,mt5_baseline,updated_at", "status": "eq.planned", "route": "eq.tvv2",
+    for p in _sb_all("trade_plans", {"select": "id,user_id,master_name,mt5_baseline,updated_at,route", "status": "eq.planned", "route": f"in.({AH_ROUTEN})",
                                      "auto_plan": "is.true", "start_um_gestartet_at": "is.null", "mt5_baseline->apex_hedge->>status": "eq.mit"}):
         base = dict(p.get("mt5_baseline") or {})
         ah = dict(base.get("apex_hedge") or {})
@@ -42081,7 +42082,7 @@ def ah_zurueck():
         except Exception as e:
             _ah_spur(f"⚠️ {str(p['id'])[:8]} zurück: {type(e).__name__}: {e}")
     # nur vorgemerkte (hedge_art 'apex', noch nicht umgestellt): Marke + Vorschau weg, damit der Bestätigen-Block sie nicht mehr zeigt
-    for p in _sb_all("trade_plans", {"select": "id,mt5_baseline,updated_at", "status": "eq.planned", "route": "eq.tvv2", "auto_plan": "is.true",
+    for p in _sb_all("trade_plans", {"select": "id,mt5_baseline,updated_at,route", "status": "eq.planned", "route": f"in.({AH_ROUTEN})", "auto_plan": "is.true",
                                      "start_um_gestartet_at": "is.null", "mt5_baseline->>hedge_art": "eq.apex"}):
         base = dict(p.get("mt5_baseline") or {})
         if isinstance(base.get("apex_hedge"), dict) and base["apex_hedge"].get("status") == "mit":
@@ -42252,8 +42253,8 @@ def ah_tick(jetzt=None, force=False):
         return {"umgestellt": 0, "ohne": 0, "vorgemerkt": 0, "zurueck": ah_zurueck()}
     von, bis = jetzt - timedelta(minutes=par["nachlauf_min"]), jetzt + timedelta(minutes=par["vorlauf_min"])
     felder = ("id,user_id,master_account_id,master_name,master_firm,master_contracts,master_symbol,master_symbol_root,master_tp,"
-              "master_risk,slave_risk,multiplier,hedge_faktor,richtung,start_um,notes,mt5_baseline,updated_at,auto_bestaetigt_at")
-    filt = {"status": "eq.planned", "route": "eq.tvv2", "auto_plan": "is.true", "start_um_gestartet_at": "is.null", "hand_werte_at": "is.null",
+              "master_risk,slave_risk,multiplier,hedge_faktor,richtung,start_um,notes,mt5_baseline,updated_at,auto_bestaetigt_at,route")
+    filt = {"status": "eq.planned", "route": f"in.({AH_ROUTEN})",   # NV1: tsv2 = Nova (Topstep mit Modell orbit_prio2) "auto_plan": "is.true", "start_um_gestartet_at": "is.null", "hand_werte_at": "is.null",
             "orbit_v3": "is.false", "or": "(hedge_eur.is.null,hedge_eur.eq.0)", "start_um": f"gte.{von.isoformat()}", "order": "start_um.asc"}
     try:                                                     # hedge_freigabe_at baut S4 (Spalte + Bestätigen-Block) — fehlt sie, wird nichts umgestellt
         roh = _sb_all("trade_plans", {"select": felder + ",hedge_freigabe_at", **filt})
@@ -49817,8 +49818,9 @@ def ap_modell_setzen(firmen, firma, modell):
         if isinstance(f, dict) and ((f.get("namen") or [None])[0] == firma):
             if f.get("route") in AP_CFD_ROUTEN:          # wie e3ArtVon im Frontend: route mt5/mt5v2 = CFD
                 return None, f"CFD-Firma — fährt immer {MODELL_NAME['echo']}"
-            if f.get("route") == "tsv2":                 # Topstep V2: eigener Weg in TopstepX, ah_tick nimmt nur tvv2
-                return None, f"{MODELL_NAME['topstep_v2']} — eigener Weg, kein Modell wählbar"
+            # NV1 (Finn 09.12.2026, Emins Gruppe nutzt Topstep: „bei Ebi wird immer gegengehedged … immer mit den Kaufkosten, auch in der Challenge“):
+            # Topstep ist wählbar — orbit_v2 = Topstep V2 (ohne Hedge, wie bisher), orbit_prio2 = Nova (derselbe Prio-2-Weg wie Apex/Lucid: Gegenhedge auf den
+            # Kontowert aus den Kaufkosten, ah_tick nimmt seit NV1 auch tsv2). HT ohne Feld bleibt Topstep V2.
             # Tradeify seit TM1 wählbar: Prio 2 nimmt nur die nicht-finalen Trades, der finale bleibt bei tfh_tick (ah_tradeify_final) — nie beide
             f = dict(f, modell=modell)
             treffer = True
