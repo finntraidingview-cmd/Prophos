@@ -38066,6 +38066,12 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
                             w = dict(w, menge=_pr[0], stufe=f"{w.get('stufe') or ''} · {_pr[1]}")
                         elif _txt:
                             w = dict(w, menge=_neu, stufe=f"{w.get('stufe') or ''} · {_txt}")
+            if w and not grund and ep_konto_an(k["a"]):
+                # EP1b (Finn 09.12.2026): 1 % je ID × Firma — SL nie über 1 % der Kontogröße, darüber 67–78 % davon (wie sl_1pct im Funded-CFD-Planer)
+                _ep_alt = _wd_num(w.get("sl"))
+                _ep_sl = ep_sl_wurf(_ep_alt, ep_deckel(k["a"]), k["a"].get("id"), tag)
+                if _ep_alt and _ep_sl and _ep_sl < _ep_alt:
+                    w = dict(w, sl=_ep_sl, stufe=f"{w.get('stufe') or ''} · 1-%-Limit SL {int(_ep_sl)} $")
             if w and not grund and ap_tradeify_final_halten(reg.get("regeln"), k["a"].get("firm"), w):
                 grund = AP_TRADEIFY_FINAL_GRUND   # finaler Tradeify-Trade wartet auf Gegenhedge (29.10.2026) — nicht planen
             if w and not grund and "tt_param" in globals():   # get: ältere Selftest-Lader ziehen ap_planen ohne die WS2-Helfer
@@ -59638,6 +59644,58 @@ FCP_GROESSE_LEERBAR = ("sl_1pct", "tp_erster", "daily_loss")          # dürfen 
 # SA1 #6 (Prüfer-Hinweis O1/E1e, NK1 05.11.2026; Finn: „1 % gibt es nur bei FundedNext"): das Feld „SL 1-%-Regel" zeigt die UI nur bei FundedNext
 # (prophos.html einsFirma) — der Planer nimmt sl_1pct deshalb auch nur dort, und gesetzt werden kann es nur dort (Leeren überall).
 FCP_SL_1PCT_FIRMEN = ("fundednext", "tradeifycfd")   # EP1 (Finn 09.12.2026): 1-%-Add-on auch Tradeify CFD, gleiche Logik wie FundedNext
+# EP1b 1-%-ADD-ON JE ID × FIRMA (Finn 09.12.2026 kurz nach EP1: „Nicht der einzelne Account hat das 1 %, sondern die ganze Propfirm — bei Artur hat jeder
+# Account bei Tradeify CFD 1 % Limit … wie bei Apex Striking“): Zeile addon_firma (user_id, _ap_norm(Firma), 'eins_prozent', an) gilt für ALLE Konten der
+# ID bei dieser Firma (Challenge, Phase, Funded CFD). Funded-CFD-Planer: wie das Konto-Add-on 1 % Rule (fcp_eins_prozent → sl_1pct, SL nie über 1 % der
+# Kontogröße). Challenge-Planer (ap_planen): SL über 1 % → 67–78 % von 1 % (100k 670–780 $, wie sl_1pct), fester Wurf je Konto × Tag. Tabelle nicht
+# lesbar → letzter guter Stand (wie Striking), vor dem ersten Lesen niemand.
+EP_CACHE_S = 60
+_ep_cache = {"at": 0.0, "paare": frozenset()}
+
+
+def ep_firma_paare(frisch=False):
+    """{(user_id, Firmen-Schlüssel)} mit Add-on 1 % je Firma an, 60 s gemerkt."""
+    if not frisch and time.time() - _ep_cache["at"] < EP_CACHE_S:
+        return _ep_cache["paare"]
+    try:
+        rows = sb_select("addon_firma", {"select": "user_id,firma", "addon": "eq.eins_prozent", "an": "eq.true"}) or []
+        _ep_cache["paare"] = frozenset((str(z.get("user_id")), _ap_norm(z.get("firma"))) for z in rows if z.get("user_id") and z.get("firma"))
+    except Exception as e:
+        print(f"[1%-firma] addon_firma nicht lesbar ({type(e).__name__}: {str(e)[:120]}) — letzter Stand gilt", flush=True)
+    _ep_cache["at"] = time.time()
+    return _ep_cache["paare"]
+
+
+def ep_konto_an(konto, paare=None):
+    """Gilt für dieses Konto das 1-%-Add-on seiner ID × Firma? (paare zum Testen, sonst ep_firma_paare)"""
+    k = konto or {}
+    try:
+        p = ep_firma_paare() if paare is None else paare
+    except Exception:
+        return False
+    return (str(k.get("user_id") or ""), _ap_norm(k.get("firm"))) in (p or ())
+
+
+def ep_deckel(konto):
+    """REIN (testbar): 1 % der Kontogröße in $ (account_size, sonst Größe aus starting_balance/Name) — None, wenn unbekannt."""
+    k = konto or {}
+    g = _wd_num(k.get("account_size")) or _wd_konto_groesse(k)
+    return float(int(round(float(g) / 100))) if g and g > 0 else None
+
+
+def ep_max_risiko(konto):
+    """max_risiko_trade des Kontos, sonst bei 1 % je Firma 1 % der Kontogröße (Deckel für den Funded-CFD-Planer)."""
+    m = _wd_num((konto or {}).get("max_risiko_trade"))
+    if m and m > 0:
+        return m
+    return ep_deckel(konto) if ep_konto_an(konto) else (konto or {}).get("max_risiko_trade")
+
+
+def ep_sl_wurf(sl, deckel, kid, tag):
+    """REIN (testbar): SL über dem 1-%-Deckel → 67–78 % des Deckels (fester Wurf je Konto × Tag, zieht nichts aus dem Lauf-Zufall), sonst unverändert."""
+    if not sl or not deckel or float(sl) <= float(deckel):
+        return sl
+    return float(int(float(deckel) * random.Random(f"ep1b|{kid}|{tag}").uniform(0.67, 0.78)))
 
 
 def fcp_sl_1pct_firma(regel):
@@ -60035,7 +60093,8 @@ def fcp_eins_prozent(konto):
     auch „1%-RULE", „1 % rule") — FAIL-SAFE kleinerer SL (Vorfall 30.10.2026: Jacob FundedNext 100k …7924 „→ Funded · 1% RULE" ohne
     max_risiko_trade bekam SL 2.417 $, das Konto erlaubt 1.000 $)."""
     k = konto or {}
-    return bool((_wd_num(k.get("max_risiko_trade")) or 0) > 0 or re.search(r"(?<![0-9])1\s*%\s*-?\s*rule", str(k.get("name") or ""), re.I))
+    return bool((_wd_num(k.get("max_risiko_trade")) or 0) > 0 or re.search(r"(?<![0-9])1\s*%\s*-?\s*rule", str(k.get("name") or ""), re.I)
+                or ep_konto_an(k))   # EP1b: 1 % je ID × Firma (addon_firma)
 
 
 def fcp_gewinne(plaene, seit_tag=None, ab_ts=None):
@@ -61791,7 +61850,7 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             if isinstance(jg.get("gewinntage"), dict) else None   # GT2: + Korrektur von Hand des laufenden Zyklus
         r = fcp_konto_rechnen(jg, float(bal), g, (payout_n.get(aid, 0) + 1) if payouts_ok else 2, fcp_eins_prozent(a), mppl, sppl, rnd, regel_k,
                               # Consistency je Zyklus (04.11.2026): nur Gewinne seit dem jüngsten Payout; Payouts nicht lesbar → None → 750 (fail-closed)
-                              max_sl=fcp_max_sl(a.get("max_risiko_trade"), st_deckel) if st_deckel else a.get("max_risiko_trade"), param=(dict(param_u, ziel_toleranz_pct=0.0) if od_an else param_u),   # E1b; ZT1-Prüfer M1: On Demand ohne Toleranz (Payout-Mindestsumme der Firma)
+                              max_sl=fcp_max_sl(ep_max_risiko(a), st_deckel) if st_deckel else ep_max_risiko(a), param=(dict(param_u, ziel_toleranz_pct=0.0) if od_an else param_u),   # E1b; ZT1-Prüfer M1: On Demand ohne Toleranz (Payout-Mindestsumme der Firma)
                               tage=fcp_tw_broker(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), a.get("created_at")), heute_tag, a.get("fcp_ziel"),
                                                  zyklus_ab.get(aid), zyklus_ts.get(aid)) if payouts_ok else None,   # O1/E1e; CS1: Basis laut Broker (fcp_ziel.broker); WP4
                               gewinne=fcp_gewinne(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), a.get("created_at")), zyklus_ts.get(aid)) if payouts_ok else None, gewinntage=gti,
