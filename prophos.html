@@ -11065,7 +11065,7 @@
                   <th>Typ</th>
                   <th>Balance</th>
                   <!-- „Wert" (Kontowert) raus, „Planer" an die Stelle (Finn 08.10.2026: „den Wert nutze ich eh nie, ersetze ihn mit Planer") -->
-                  <th title="Add-ons des Kontos (1 % Rule nur FundedNext, On Demand) — Klick schaltet an/aus; der Auto-Planer-Haken steht im Konto-Bearbeiten">Add-ons</th>
+                  <th title="Add-ons des Kontos (1 % Rule nur FundedNext + Tradeify CFD, On Demand) — Klick schaltet an/aus; der Auto-Planer-Haken steht im Konto-Bearbeiten">Add-ons</th>
                   <th>Verknüpfungen</th>
                   <th style="padding-right:20px"></th>
                 </tr>
@@ -54554,7 +54554,7 @@ ${arten}
     // ein Fehlklick würde dort die Hedge-Lots ändern. Dort bleibt der Max-Risiko-Chip (accRisikoChipHtml) in der Typ-Spalte, nur Anzeige.
     // O1b (Finn 05.11.2026, Foto Accounts .2056: „1 % Rule nur möglich bei FundedNext, wie gesagt"): nur FundedNext; bei einer anderen Firma nur,
     // wenn es schon AN ist (max_risiko_trade / „1% Rule" im Namen) — damit man es ausschalten kann (wie On Demand)
-    if(a.type === 'funded_cfd' && (accIstFundedNextCfd(a) || ep)){
+    if(a.type === 'funded_cfd' && (accEinsFirma(a) || ep)){
       const b = a.maxRisikoTrade > 0 ? Number(a.maxRisikoTrade).toLocaleString('de-DE', { maximumFractionDigits: 0 }) + ' $' : ''
       const t = ep ? `1 % Rule an${b ? ' · max ' + b + ' je Trade' : ''}${accEinsProzentName(a) ? ' · steht im Namen' : ''}` : '1 % Rule aus — Klick schaltet an (max Risiko = 1 % der Kontogröße)'
       chips.push(`<button type="button" class="acc-addon${ep ? ' an' : ''}" data-acc-addon="eins" data-acc-id="${escapeHtml(String(a.id))}" title="${escapeHtml(t)}"${frei ? '' : ' disabled'}>1 % Rule</button>`)
@@ -54600,7 +54600,7 @@ ${arten}
   async function accAddonUmstellen(id, art, btn){
     const a = (accounts || []).find(x => String(x.id) === String(id)); if(!a) return
     if(art === 'eins' && a.type !== 'funded_cfd') return   // nie bei anderen Kontoarten (Hedge-Risiko, Prüfer O1)
-    if(art === 'eins' && !accIstFundedNextCfd(a) && !(a.maxRisikoTrade > 0) && !accEinsProzentName(a)) return   // O1b: anschalten nur bei FundedNext
+    if(art === 'eins' && !accEinsFirma(a) && !(a.maxRisikoTrade > 0) && !accEinsProzentName(a)) return   // O1b: anschalten nur bei FundedNext
     let upd = null, msg = ''
     if(art === 'od'){ upd = { on_demand: !a.onDemand, name: kontoNameMitAddons(a.name, { od: !a.onDemand }) }; msg = upd.on_demand ? 'On Demand an — der Funded-CFD-Planer nimmt ab dem nächsten Lauf die On-Demand-Regel' : 'On Demand aus — wieder die normale Regel der Firma' }
     else if(art === 'lv'){   // TR1e: Live nur über die Admin-RPC (accLiveUmstellen: Rückfrage in beiden Richtungen), nie über accounts.update
@@ -54950,6 +54950,8 @@ ${arten}
   // ON DEMAND + FESTES ZIEL (O1, Finn 05.11.2026 ~07:20 Dubai): Chip „On Demand" neben Waiting/Refund; das feste Ziel des Zyklus (accounts.fcp_ziel)
   // steht im Chip-Titel, im Konto-Bearbeiten und in den Konto-Daten (accO1DetailZeilen — Hook für die Detailseite K1 von S5)
   const accIstFundedNextCfd = a => !!a && /f(ou|u)nded\s*next/i.test(String(a.firm || '')) && !/futures/i.test(String(a.firm || ''))
+  // EP1 (Finn 09.12.2026: „das gleiche 1-%-Add-on auch für Tradeify CFD, gleiche Logik“): 1 % Rule anschaltbar bei FundedNext UND Tradeify CFD
+  const accEinsFirma = a => accIstFundedNextCfd(a) || (!!a && istTradeifyCfd(a.firm))
   const accIstFundingPipsCfd = a => !!a && /funding\s*pips/i.test(String(a.firm || '')) && !/futures/i.test(String(a.firm || ''))   // ST1: Striking
   // TR1d: Live-Add-on anbietbar = Tradeify-Futures (nicht „Tradeify CFD“), Kontoart Funded
   const accLiveAnbietbar = a => !!a && a.type === 'funded' && /tradeify/i.test(String(a.firm || '')) && !/cfd/i.test(String(a.firm || ''))
@@ -67324,7 +67326,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2474'
+  const OS_TAB_BUILD = '2026-09-22.2475'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -101686,7 +101688,7 @@ ${arten}
       // TP 1. Zyklus wirkt nur ohne Refund-Trade und ohne Gewinntage (fcp_konto_rechnen: die Zweige davor gewinnen) — sonst nicht als Feld zeigen
       const tpErsterWirkt = !f.erster_payout_eff && !gl.some(y => (y.roh || {}).gewinntage)
       // E1e (Finn 05.11.2026 ~08:30): „SL 1-%-Regel" nur bei Firmen mit 1-%-Regel (laut Finn nur FundedNext) — die Erkennung je Konto (Add-on 1 % Rule) bleibt
-      const einsFirma = String((f.namen || [])[0] || '') === 'fundednext'   // FTMO hat live auch sl_1pct-Werte (gelten weiter für Konten mit Add-on 1 % Rule), Feld nur bei FundedNext
+      const einsFirma = ['fundednext', 'tradeifycfd'].includes(String((f.namen || [])[0] || ''))   // EP1 09.12.2026: auch Tradeify CFD   // FTMO hat live auch sl_1pct-Werte (gelten weiter für Konten mit Add-on 1 % Rule), Feld nur bei FundedNext
       const pills = gl.length > 1 ? `<div class="fcr-e-tabs fcr-w-pills" role="tablist">${gl.map(y => `<button type="button" role="tab" data-fcr-gr="${escapeHtml(String(y.groesse))}"${String(y.groesse) === grSel ? ' class="on" aria-selected="true"' : ''}>${escapeHtml(fcfdGroesse(y.groesse))}</button>`).join('')}</div>` : ''
       if(!x) return `${pills}<div class="fcr-leer">keine Größe hinterlegt</div>`
       if(!ad) return `${pills}${fcrZeile('Ziel bis Waiting', '+' + fcrSpanne(r.ziel, '$'))}${fcrZeile('Consistency', pct ? `${fcrZahl(pct)} % je Zyklus${alleGr ? ' · alle Größen' : ''}` : 'aus')}

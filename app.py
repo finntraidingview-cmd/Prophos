@@ -59637,7 +59637,7 @@ FCP_GROESSE_FELDER = {"ziel": "bereich", "sl": "bereich", "sl_1pct": "bereich", 
 FCP_GROESSE_LEERBAR = ("sl_1pct", "tp_erster", "daily_loss")          # dürfen fehlen → Feld weg (Planer nimmt dann den Normalweg)
 # SA1 #6 (Prüfer-Hinweis O1/E1e, NK1 05.11.2026; Finn: „1 % gibt es nur bei FundedNext"): das Feld „SL 1-%-Regel" zeigt die UI nur bei FundedNext
 # (prophos.html einsFirma) — der Planer nimmt sl_1pct deshalb auch nur dort, und gesetzt werden kann es nur dort (Leeren überall).
-FCP_SL_1PCT_FIRMEN = ("fundednext",)
+FCP_SL_1PCT_FIRMEN = ("fundednext", "tradeifycfd")   # EP1 (Finn 09.12.2026): 1-%-Add-on auch Tradeify CFD, gleiche Logik wie FundedNext
 
 
 def fcp_sl_1pct_firma(regel):
