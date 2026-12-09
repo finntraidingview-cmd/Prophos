@@ -10897,7 +10897,7 @@ def muster_portfolio_zeilen(zellen, ziele):
 def muster_portfolio_summe(zeilen_je_uid, namen=None):
     """REIN RECHNEND (testbar, MP2 12.11.2026, Finn: „genau diese Logik auch mit Muster-Portfolio unter Admin → Alle Accounts … alles zusammen mit Total“):
     {user_id: muster_portfolio_zeilen(...)} → Total je Firma über alle IDs. Ziel und Stand zählen NUR bei IDs, bei denen die Firma NICHT gesperrt ist
-    (vorrat_matrix). gesichert je ID auf ihr Ziel gedeckelt (eine ID über dem Ziel füllt keine andere auf — wie der Tacho je ID, der bei 100 % endet);
+    (vorrat_matrix). gesichert = echte Summe (seit EZ1 09.12.2026 ohne Deckel je ID, vorher füllte eine ID über dem Ziel keine andere auf);
     fortschritt = Σ (fortschritt_pct × soll) ÷ Σ soll. → [{firma, status, art, typen, einheit, soll, gesichert, gesichert_roh, gesichert_pct,
     fortschritt_pct, ids_n, gesperrt_n, reihe, je_id[{user_id, name, status, soll, gesichert, gesichert_pct, fortschritt_pct}]}] in Ziel-Reihenfolge."""
     namen = namen or {}
@@ -10918,10 +10918,13 @@ def muster_portfolio_summe(zeilen_je_uid, namen=None):
                 continue
             t["ids_n"] += 1
             if soll > 0:
+                # EZ1 (Finn 09.12.2026, Lucid „+30k / 150k WD“ bei echt +53k: „es geht mir nur um die echten Zahlen … bei allen Propfirmen“):
+                # gesichert ist die ECHTE Summe über alle IDs — eine ID über ihrem Ziel zählt voll (Ina +26k statt 10k). Fortschritt ebenso
+                # mit dem echten Bestand, wo er über dem gedeckelten Wert der ID liegt; nur das Total-Prozent endet bei 100.
                 t["soll"] += soll
-                t["gesichert"] += min(ges, soll)
+                t["gesichert"] += ges
                 t["gesichert_roh"] += ges
-                t["_fort"] += (float(fp) / 100.0 if fp is not None else 0.0) * soll
+                t["_fort"] += max((float(fp) / 100.0 if fp is not None else 0.0) * soll, ges)
     out = []
     for t in je.values():
         soll = t["soll"]
