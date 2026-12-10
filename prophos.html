@@ -67458,7 +67458,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2480'
+  const OS_TAB_BUILD = '2026-09-22.2481'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -73974,7 +73974,7 @@ ${arten}
       const mr = fusionMargePruefen(plan, st, null, { echo: true })
       if(mr && mr.st === 'err') return null
     }
-    returnDate.now() - (Date.parse(f.at) || 0) >= warte ? `${Math.round(warte / 60000)} min später neuer Versuch` : null
+    return Date.now() - (Date.parse(f.at) || 0) >= warte ? `${Math.round(warte / 60000)} min später neuer Versuch` : null
   }
   /* Neu einplanen: Startzeit jetzt + 2–6 min (von Hand: + 1 min), Claim zurück. Guard: noch geplant, nichts gesendet.
    * → 'neu' | 'tagesende' | false */
