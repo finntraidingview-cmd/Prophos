@@ -63110,7 +63110,7 @@ ${arten}
       // Geplante Startzeit (22.09.2026): Chip statt Knopf, Klick nimmt die Zeit wieder raus.
       const _vc = p.status === 'planned' && p.mt5Baseline && p.mt5Baseline.vorcheck
       const vorcheckChip = (_vc && _vc.status === 'slave_nicht_bereit') ? `<span class="rsq-card-run" style="color:var(--danger)" title="${escapeHtml(String(_vc.grund || ''))}">⚠ Slave-Terminal nicht bereit · seit ${tpStartUmText(_vc.seit)} · ${Number(_vc.versuche) || 1} Versuche</span>`
-        : (_vc && _vc.status === 'verpasst_slave') ? `<span class="rsq-card-run" style="color:var(--danger)" title="${escapeHtml(String(_vc.grund || ''))}">✗ nicht gestartet — Slave-Terminal war nicht bereit</span>` : ''
+        : (_vc && _vc.status === 'verpasst_slave' && p.startUmGestartetAt) ? `<span class="rsq-card-run" style="color:var(--danger)" title="${escapeHtml(String(_vc.grund || ''))}">✗ nicht gestartet — Slave-Terminal war nicht bereit</span>` : ''   // 10.12.2026: nur solange verbraucht — nach dem Nachholen (slave_verpasst) stünde er sonst neben der neuen Uhrzeit
       // Richtungskonflikt am Start (07.10.2026): wartet auf Neuversuch · aufgegeben · vom Ausgleichs-Bot markiert (bestätigt/Hand)
       const _rk = p.status === 'planned' ? rkFlag(p) : null
       const _ss = tpStartSperre(p)
@@ -73080,7 +73080,7 @@ ${arten}
              bereit_at: null, verpasst_at: status === 'verpasst_slave' ? jetzt : null, push_at: pushJetzt ? jetzt : (alt && alt.push_at) || null }
       if(pushJetzt){
         const text = status === 'verpasst_slave'
-          ? `„${plan.masterName || 'Plan'}" (Start ${start}) NICHT gestartet — das Slave-Terminal (Fusion-Copier) war im ganzen Start-Fenster nicht bereit. Plan bleibt Geplant.`
+          ? `„${plan.masterName || 'Plan'}" (Start ${start}) NICHT gestartet — das Slave-Terminal (Fusion-Copier) war im ganzen Start-Fenster nicht bereit. Plan bleibt Geplant.${sfVerpasstNachholbar(plan) ? ' Puls setzt ihn neu an, sobald das Slave-Terminal wieder bereit ist.' : ''}`   // 10.12.2026: s. sfBehoben 'slave_verpasst'
           : `„${plan.masterName || 'Plan'}" (Start ${start}) wartet — Slave-Terminal (Fusion-Copier) auf ${pc ? pcLabel(pc) : 'diesem PC'} nicht bereit: ${grund}. Puls klickt erst, wenn es läuft.`
         if(typeof atToast === 'function') atToast('⚠ ' + text, 'end')
         try{ if(typeof pushAnsHandy === 'function') pushAnsHandy('Slave-Terminal nicht bereit', text, 'https://prophos.pages.dev/prophos#trades', 'vorcheck-' + String(plan.id).slice(0, 8)) }catch(_){}
@@ -73117,6 +73117,14 @@ ${arten}
   const rkFcfd = p => !!p && (p.route === 'mt5' || p.route === 'mt5v2') && (p.richtung === 'buy' || p.richtung === 'sell')
     && !!(p.mt5Baseline && p.mt5Baseline.funded_plan && p.mt5Baseline.funded_plan.art === 'cfd')
   window._rkFcfd = rkFcfd   // Test-Haken
+  // VERPASST → NACHHOLBAR (10.12.2026, Prüfung „verpasste Starts“: 12 Echo-Pläne route 'mt5' bei 5 IDs lagen verbraucht ohne start_fehler, 92–415 min
+  // nach der Startzeit, obwohl cfd_bis 20:00 Dubai noch ~9,5 h offen war — die Bedingung vor sfMelden kannte nur tvv2/mt5v2/tsv2). Eine Stelle für beide
+  // Verpasst-Zweige in tpStartUmTick (Startzeit verpasst + Slave im ganzen Fenster nicht bereit). Challenge-Echo 'mt5' ist jetzt dabei; Funded-CFD-Echo
+  // auf 'mt5' (rkFcfd) NICHT — der Funded-CFD-Planer hat ein eigenes Fensterende, ap_nachhol_minute prüft nur cfd_bis. rkGilt selbst bleibt unberührt
+  // (steuert auch rkVorStart). Neu angesetzt wird nur über POST /plan {aktion:'nachholen'}: im Fenster, gestreut, höchstens SF_MAX je Plan.
+  const sfVerpasstNachholbar = p => !!p && (rkGilt(p)
+    || (p.route === 'mt5' && (p.richtung === 'buy' || p.richtung === 'sell') && !rkFcfd(p))
+    || (p.route === 'tsv2' && !tpIstWdPlan(p) && (p.richtung === 'buy' || p.richtung === 'sell')))
   const rkFlag = p => (p && p.mt5Baseline && p.mt5Baseline.richtung_konflikt) || null
   // RICHTUNG VON HAND (16.10.2026, Master nach Prüfung Slave 2): im Admin-Planer gedreht (mt5_baseline.richtung_hand) — der Bot fasst den Plan
   // nicht mehr an, die harten Riegel hier am Start dürfen weiter drehen, sagen dann aber sichtbar, dass sie Finns Klick überstimmen
@@ -73879,6 +73887,14 @@ ${arten}
       if(b.puls_spur && (Date.parse(b.puls_spur.at) || 0) >= cl - 5000) return null
     }
     if(f.schritt === 'zu_spaet') return 'Prophos-Tab am PC läuft wieder'
+    // SLAVE IM GANZEN START-FENSTER NICHT BEREIT (10.12.2026, Prüfung „verpasste Starts“: 'verpasst_slave' war eine Sackgasse — be693a00 am 16.11.
+    // erst 4,5 h später von Hand, vier tvv2-Pläne am 17.11. erst am Folgetag): neu ansetzen erst, wenn die Vorprüfung JETZT grün ist — nie nach Zeit
+    // (steht deshalb vor dem Zeit-Weg unten). Der neue Start macht die Vorprüfung vor dem Claim wieder, nie ohne Hedge.
+    if(f.schritt === 'slave_verpasst'){
+      if(!vorcheckNoetig(plan)) return 'Plan braucht kein Slave-Terminal mehr'
+      const vc = await slaveBereitPruefen(plan)
+      return vc && vc.ok ? 'Slave-Terminal wieder bereit' : null
+    }
     // Winning Day, von der Auge-Sperre angehalten (Sperre seit 30.10.2026 nur noch Nova): braucht kein Auge, sofort regelkonform nachholen
     if((f.schritt === 'auge_fehlt' || f.schritt === 'auge_blind') && !tsxStartBrauchtAuge(plan)) return 'Winning Day braucht kein TopstepX-Auge'
     // TopstepX-Auge nicht installiert (30.10.2026): erst neu einplanen, wenn das Auge an diesem PC meldet — kein 15-min-Takt
@@ -73943,7 +73959,22 @@ ${arten}
     }
     // EA-Selbstheilung lief noch (08.10.2026, ff8c2412): nichts gesendet, das Terminal ist meist Sekunden später gesund → 3 statt 15 min
     const warte = /Selbstheilung|terminal_heilt/i.test(String(f.msg || '')) ? 3 * 60000 : SF_WARTE_MS
-    return Date.now() - (Date.parse(f.at) || 0) >= warte ? `${Math.round(warte / 60000)} min später neuer Versuch` : null
+    // ECHO-CHECK ROT: URSACHE NOCH DA → KEIN VERSUCH VERBRAUCHEN (10.12.2026, Prüfung „verpasste Starts“: puls_fehlstarts 14 Tage, 24 Echo-Pläne mit
+    // letztem Schritt m5check, 14 davon mit 3 Fehlstarts in 35–50 min und jedes Mal demselben Text — „Algo-Handel ist AUS im HEDGE-Terminal“, Marge,
+    // „Keine Copier-Instanz passt“; danach Deckel voll, auch wenn die Ursache später wegging). Bremst nur ZUSÄTZLICH zur Wartezeit, beschleunigt nie:
+    // dieselbe Auflösung und dieselben drei Lesungen wie der Echo-Check (mt5RouteResolve, hedge_algo, fusionMargePruefen echo) — alles andere, was
+    // der Check sonst noch prüft, läuft wie bisher nach Zeit. SF_MAX bleibt: echte Starts höchstens 3.
+    if(f.schritt === 'm5check' && plan.route === 'mt5' && Date.now() - (Date.parse(f.at) || 0) >= warte){
+      const dd = (typeof window.mtcApi === 'function') ? await window.mtcApi('instances') : null
+      if(!dd || dd.copier_offline || dd._httpFail) return null
+      const ri = mt5RouteResolve(plan, dd.instances || [])
+      if(!ri || !ri.inst || !ri.inst.alive) return null
+      const st = ri.inst.status || {}
+      if(st.hedge_algo === false) return null
+      const mr = fusionMargePruefen(plan, st, null, { echo: true })
+      if(mr && mr.st === 'err') return null
+    }
+    returnDate.now() - (Date.parse(f.at) || 0) >= warte ? `${Math.round(warte / 60000)} min später neuer Versuch` : null
   }
   /* Neu einplanen: Startzeit jetzt + 2–6 min (von Hand: + 1 min), Claim zurück. Guard: noch geplant, nichts gesendet.
    * → 'neu' | 'tagesende' | false */
@@ -75279,7 +75310,10 @@ ${arten}
         if(!vc.ok){
           if(verspaetet > fenster){
             const { data: dv } = await suClaimSetzen(plan.id, 'verbrauch', true, plan.startUm || null)   // Verbrauch: verpasst (23.10.2026); SA1: nur diese Startzeit
-            if(dv && dv.length){ const iv = tradePlans.findIndex(x => String(x.id) === String(plan.id)); if(iv >= 0) tradePlans[iv] = rowToPlan(dv[0]); await vorcheckMelden(plan, 'verpasst_slave', vc.grund, vc.checks) }
+            if(dv && dv.length){ const iv = tradePlans.findIndex(x => String(x.id) === String(plan.id)); if(iv >= 0) tradePlans[iv] = rowToPlan(dv[0]); await vorcheckMelden(plan, 'verpasst_slave', vc.grund, vc.checks)
+              // START-FEHLER AUCH HIER (10.12.2026, Prüfung „verpasste Starts“): dieser Zweig stieg vor dem zu_spaet-Weg unten aus — kein start_fehler, sfTick
+              // fasste den Plan nie an. Nur nach geglücktem Verbrauchs-Claim (nichts gesendet); sfBehoben plant erst bei grüner Vorprüfung neu ein
+              if(sfVerpasstNachholbar(plan)) await sfMelden(tradePlans[iv] || plan, { schritt: 'slave_verpasst', msg: 'Slave-Terminal im ganzen Start-Fenster nicht bereit: ' + String(vc.grund || '').slice(0, 300), unklar: false }) }
             else await suClaimFehlgriff(plan, null)
             vorcheckKarteZeigen(plan, vc, 'verpasst')
             return
@@ -75308,7 +75342,10 @@ ${arten}
       // Start-Fenster: 30 min, Farmer 60 min (07.10.2026, vorher 10 min) — eine Schlange aus mehreren Konten darf nie verfallen.
       // Danach sichtbar melden (Toast + Handy) statt still liegen lassen; der Claim bleibt, damit nichts später unbemerkt nachfeuert.
       if(verspaetet > fenster){
-        const t = `„${plan.masterName || '—'}" NICHT gestartet — Startzeit ${tpStartUmText(plan.startUm)} um ${Math.round(verspaetet / 60000)} min verpasst (Start-Fenster ${Math.round(fenster / 60000)} min). Plan bleibt Geplant, von Hand starten.`
+        // TEXT EHRLICH (10.12.2026, Prüfung „verpasste Starts“): wo sfTick nachholt, stand trotzdem „von Hand starten“ — wer das tat, startete neben dem
+        // Neu-Ansetzen binnen 60 s. Nachholbar (sfVerpasstNachholbar, jetzt auch Challenge-Echo 'mt5') → „holt von selbst nach“
+        const sfNachholbar = sfVerpasstNachholbar(plan)
+        const t = `„${plan.masterName || '—'}" NICHT gestartet — Startzeit ${tpStartUmText(plan.startUm)} um ${Math.round(verspaetet / 60000)} min verpasst (Start-Fenster ${Math.round(fenster / 60000)} min). ${sfNachholbar ? 'Plan bleibt Geplant — Puls holt den Start von selbst nach, nicht von Hand starten.' : 'Plan bleibt Geplant, von Hand starten.'}`
         if(typeof atToast === 'function') atToast('⏰ ' + t, 'end')
         try{ if(typeof pushAnsHandy === 'function') pushAnsHandy('Startzeit verpasst', t, 'https://prophos.pages.dev/prophos#trades', 'startum-' + String(plan.id).slice(0, 8)) }catch(_){}
         // auch Topstep V2 (08.10.2026): sonst verfiel ein verpasster tsv2-Plan still — sfTick holt ihn mit Regeln nach (nachholen)
@@ -75329,7 +75366,7 @@ ${arten}
           : _suNeuGeladen > startMs0 ? `der Prophos-Tab lief (seit ${suUhr(_suTabSeit)}), wurde aber ${suUhr(_suNeuGeladen)} neu geladen (Update) — Warte-Grund davor nicht bekannt`
           : gesehen > startMs0 + 60000 ? `der Plan kam erst ${suUhr(gesehen)} in die Liste dieses Tabs (Startzeit ${tpStartUmText(plan.startUm)}) → Pläne neu laden lassen`
           : 'der Prophos-Tab lief, bekam aber keinen Claim (Grund nicht gemeldet — Umplanungs-Protokoll des Plans lesen)'
-        if(rkGilt(plan) || (plan.route === 'tsv2' && !tpIstWdPlan(plan) && (plan.richtung === 'buy' || plan.richtung === 'sell'))) await sfMelden(plan, { schritt: 'zu_spaet', msg: `Startzeit um ${Math.round(verspaetet / 60000)} min verpasst — ${ursache}` })   // START-FEHLER (07.10.2026): sfTick plant neu ein
+        if(sfNachholbar) await sfMelden(plan, { schritt: 'zu_spaet', msg: `Startzeit um ${Math.round(verspaetet / 60000)} min verpasst — ${ursache}` })   // START-FEHLER (07.10.2026): sfTick plant neu ein
         return
       }
       // Pünktlich statt Zufall (23.09.2026 04:1x, Finn: „wenn ich den Trade auf 4:30 plane, soll er auch um 4:30 starten, wenn gerade
@@ -77586,6 +77623,7 @@ ${arten}
       case 'unklar': return `Erst in ${/Topstep/i.test(m) ? 'TopstepX' : 'TradingView'} nachsehen, ob die Order liegt — dann auf der Karte „⚠ UNKLAR" lösen; nie blind erneut starten.`
       // Tab-Bot (16.10.2026, Panel _tab_neulade_waechter): fehlt der Tab 5 min und läuft kein Chrome, öffnet ihn das Panel; hängt er, lädt es ihn neu
       case 'zu_spaet': return `Puls holt den Start von selbst nach — steht ein Grund dabei (Claim verweigert), gilt der. Fehlt der Prophos-Tab am PC${pc}, öffnet bzw. lädt ihn das Panel dort von selbst; nur wenn Chrome offen ist und der Tab im Hintergrund liegt: dort anklicken.`
+      case 'slave_verpasst': return `Am PC${pc} das Slave-Terminal (Fusion-Copier) wieder zum Laufen bringen — Grund steht in der Meldung. Sobald die Vorprüfung grün ist, setzt Puls den Plan von selbst neu an.`   // 10.12.2026
       case 'master_nie': return 'Nichts tun — die Order kam in TradingView nie an (Fusion wieder zu, Konto 60 s flach bewiesen); Prophos plant 15 min später neu ein, wenn das Konto dann noch flach ist.'
       case 'ziel_erreicht': return 'Ziel ist erreicht — kein Trade nötig. Konto ansehen (Phasenwechsel/Auszahlung), Plan löschen.'
       case 'manuelle_arbeit': return 'Konto steht in Manueller Arbeit — erst im Radar erledigen, dann neu planen.'
