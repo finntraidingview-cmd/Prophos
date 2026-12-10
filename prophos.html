@@ -17876,6 +17876,25 @@
     return fetch(url, Object.assign({}, opt || {}, { signal: AbortSignal.timeout(30000) }))
   }
   const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { global: { fetch: sbFetch } })
+  /* TS1 SITZUNG OHNE WARTEN (Finn 10.12.2026: „Ich drücke auf Speichern und es passiert 2, 3 Minuten nichts … auch bei Trade starten und bei
+   * Admin → Payouts dauert es Sekunden" — Railway p50 5 ms, der Plan-Insert in Supabase 0,26 s: der Server war es nicht). supabase.auth.getSession()
+   * stellt sich bei JEDEM Aufruf an der Auth-Sperre des Browsers an (navigator.locks, über alle Prophos-Tabs gemeinsam) — 106 Stellen hier rufen
+   * es direkt, und jede Datenbank-Anfrage von supabase-js ruft es intern noch einmal. Hängt eine Token-Erneuerung (bis 30 s je Versuch, s. sbFetch),
+   * wartet alles dahinter, Anfrage für Anfrage. Deshalb: die zuletzt bekannte Sitzung merken (onAuthStateChange liefert jede Anmeldung, jeden
+   * ID-Wechsel, jede Erneuerung, auch aus anderen Tabs) und sie SOFORT zurückgeben, solange das Token noch > 2 min gilt. Erst knapp vor Ablauf
+   * (auth-js erneuert ab 90 s Rest) oder ohne gemerkte Sitzung geht es den alten Weg mit Sperre. Abmelden leert den Merker (Ereignis mit null). */
+  {
+    let _sbSitzung = null
+    const _sbSitzungEcht = supabase.auth.getSession.bind(supabase.auth)
+    supabase.auth.onAuthStateChange((_ev, s) => { _sbSitzung = s || null })
+    supabase.auth.getSession = async () => {
+      const s = _sbSitzung
+      if(s && s.access_token && Number(s.expires_at) * 1000 - Date.now() > 120000) return { data: { session: s }, error: null }
+      const r = await _sbSitzungEcht()
+      _sbSitzung = (r && r.data && r.data.session) || null
+      return r
+    }
+  }
   /* TRADEIFY CFD (23.10.2026, Finn: neue CFD-Firma, Name in Prophos „Tradeify CFD" — MT5 „TradeifyVenturesFX-Server", NAS100 in Lots,
    * Echo V2 ohne Hedge): „tradeify" UND „cfd" im Namen (klein, nur a–z0–9). Jede Stelle, die mit dem Teilstring „tradeify" Tradeify-
    * Futures meint (TradingView-Weg, Winning Days, Good Day, Futures-Klasse, Vorplan-Schlüssel, Kürzel, Payout 90 %), schließt sie hierüber
@@ -22160,7 +22179,7 @@
     async function admPayoutApprovedSenden(t, zurueck, knopf, o){
       if(!t || !t.id || _admApprLaeuft) return
       if(zurueck && !confirm(`Approved für ${t.account_name || 'diese Anfrage'} zurücknehmen? Das Konto ist dann wieder gesperrt, bis der Payout approved oder erhalten ist.`)) return
-      _admApprLaeuft = true; if(knopf) knopf.style.pointerEvents = 'none'
+      _admApprLaeuft = true; if(knopf){ knopf.style.pointerEvents = 'none'; knopf.style.opacity = '.5' }   // sofort sichtbar: Klick angenommen (Finn 10.12.2026)
       let d = {}
       try{
         const { data: { session } } = await supabase.auth.getSession()
@@ -22172,7 +22191,7 @@
         d = await res.json().catch(() => ({}))
         if(!res.ok) throw new Error(d.error || ('HTTP ' + res.status))
       }catch(e){
-        _admApprLaeuft = false; if(knopf) knopf.style.pointerEvents = ''
+        _admApprLaeuft = false; if(knopf){ knopf.style.pointerEvents = ''; knopf.style.opacity = '' }
         if(typeof atToast === 'function') atToast(`${zurueck ? 'Nicht zurückgenommen' : 'Nicht approved'}: ${(e && e.message) || e}`, 'end')
         return
       }
@@ -67348,7 +67367,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2478'
+  const OS_TAB_BUILD = '2026-09-22.2479'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
