@@ -17741,6 +17741,12 @@
             <input class="input mono" id="bulk-cons-frei" type="number" step="1" min="1" max="100" placeholder="%" autocomplete="off" style="width:90px" hidden>
           </div>
         </div>
+        <!-- Erst morgen handeln (Finn 10.12.2026): Firma aktiviert neue Konten (Topstep „Back to Funded“ …) oft erst am nächsten Tag →
+             accounts.handeln_ab = nächster Handelstag, kein Planer plant sie heute. Vorbelegt aus der Schablone (bulk_vorlagen.erst_morgen). -->
+        <label class="field" style="grid-column:1/-1;display:flex;align-items:center;gap:9px;cursor:pointer;margin:0;font-size:13px;font-weight:600">
+          <input type="checkbox" id="bulk-erst-morgen" style="width:16px;height:16px;flex-shrink:0">
+          <span>Erst morgen handeln <span style="font-weight:400;color:var(--sub)">(neue Accounts erst ab dem nächsten Handelstag im Planer)</span></span>
+        </label>
         <div class="field" style="grid-column:1/-1">
           <div style="height:1px;background:var(--border);margin:4px 0 2px"></div>
         </div>
@@ -57485,6 +57491,7 @@ ${arten}
       maxLossTrade:   document.getElementById('bulk-max-loss-trade'),
       maxProfitTrade: document.getElementById('bulk-max-profit-trade'),
       wdFarm:    document.getElementById('bulk-wd-farm'),
+      erstMorgen: document.getElementById('bulk-erst-morgen'),   // Haken „erst morgen handeln“ (10.12.2026)
       count:     document.getElementById('bulk-count'),
       startnum:  document.getElementById('bulk-startnum'),
       template:  document.getElementById('bulk-nametemplate'),
@@ -57711,8 +57718,10 @@ ${arten}
         // Consistency aus der Vorlage (25.10.2026, Finn: FTMO Futures Pro 50 %, FundedNext Futures 40 %) — leer = Standard
         accConsSetzen(document.getElementById('bulk-cons'), document.getElementById('bulk-cons-frei'), v.consistency_pct)
         bulkVorlageAktiv = v   // goal_kind/goal_target stehen nicht im Formular — beim Speichern aus der Vorlage
+        if(bEl.erstMorgen) bEl.erstMorgen.checked = !!v.erst_morgen   // erst morgen handeln aus der Schablone (10.12.2026)
         updatePreview(); bulkFuturesUmschalten(); return
       }
+      if(bEl.erstMorgen) bEl.erstMorgen.checked = false
       const t = bulkTemplates.find(x => String(x.id) === String(id))
       if(!t) return
       bEl.firm.value     = t.firm || ''; bEl.firm.dispatchEvent(new Event('zm-firma'))   // FI7: Firmen-Standard im Feld „Bezahlt mit“
@@ -57801,7 +57810,7 @@ ${arten}
         max_drawdown: num(bEl.maxdd.value), max_daily_drawdown: num(bEl.maxDailyDd?.value), max_loss_per_trade: num(bEl.maxLossTrade?.value), max_profit_per_trade: num(bEl.maxProfitTrade?.value),
         purchase_cost: parseFloat(bEl.cost.value) >= 0 ? parseFloat(bEl.cost.value) : null, wd_farm: false, name_template: bEl.template.value.trim() || null,
         goal_kind: alt ? alt.goal_kind || null : null, goal_target: alt ? alt.goal_target || null : null, plattform: alt ? alt.plattform || null : null,
-        muster_titel: titel || null, muster_praefix: px || null }
+        muster_titel: titel || null, muster_praefix: px || null, erst_morgen: !!bEl.erstMorgen?.checked }   // erst morgen handeln (10.12.2026)
       try{ await bulkZentralRoute({ aktion: 'speichern', vorlage }); await bulkZentralLaden(); renderTplSelect(); setBulkMsg(`Zentrale Vorlage „${name}" gespeichert.`, 'ok') }
       catch(e){ setBulkMsg('Zentrale Vorlage nicht gespeichert: ' + (e.message || e), 'err') }
     }
@@ -57831,6 +57840,13 @@ ${arten}
       setBulkMsg(`Vorlage "${t.name}" gelöscht.`, 'ok')
     }
 
+    // Nächster deutscher Handelstag (Mo–Fr) nach heute, Europe/Berlin — für accounts.handeln_ab (erst morgen handeln, 10.12.2026)
+    function bulkNaechsterHandelstag(){
+      const heute = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(new Date())   // YYYY-MM-DD
+      const d = new Date(heute + 'T12:00:00Z')
+      do { d.setUTCDate(d.getUTCDate() + 1) } while(d.getUTCDay() === 0 || d.getUTCDay() === 6)
+      return d.toISOString().slice(0, 10)
+    }
     function openBulkModal(){
       bEl.firm.value     = ''
       bEl.type.value     = 'phase1'
@@ -57842,6 +57858,7 @@ ${arten}
       if(bEl.maxLossTrade)   bEl.maxLossTrade.value   = ''
       if(bEl.maxProfitTrade) bEl.maxProfitTrade.value = ''
       // WD-Farm-Haken gibt es beim Anlegen nicht mehr (F17-Ergänzung) — neue Konten immer wd_farm = false
+      if(bEl.erstMorgen) bEl.erstMorgen.checked = false   // erst morgen handeln: nur per Schablone oder Hand (10.12.2026)
       bEl.count.value    = ''
       bEl.startnum.value = '1'
       bulkPaste.bloecke = []; bulkPaste.an = new Map(); bulkPaste.vorlage = new Map(); bulkPaste.treffer = new Map(); bulkPaste.reset = new Set()   // F16: Kennungs-Zustand leeren
@@ -58681,6 +58698,8 @@ ${arten}
           ...((v && v.goal_kind) ? { goal_kind: v.goal_kind, goal_target: v.goal_target || null } : (bulkVorlageAktiv && bulkVorlageAktiv.goal_kind) ? { goal_kind: bulkVorlageAktiv.goal_kind, goal_target: bulkVorlageAktiv.goal_target || null }
             : (() => { const mt = kontoMindesttage(firm, typRow); return mt ? { goal_kind: mt.kind, goal_target: mt.target, goal_min_profit: mt.minProfit } : {} })()),   // Firmenregel (20.10.2026): FundedNext-Phasen ohne Vorlage
         }
+        // Erst morgen handeln (Finn 10.12.2026): Haken im Fenster oder in der Block-Schablone → Planer lassen das Konto bis zum nächsten Handelstag aus
+        if(bEl.erstMorgen?.checked || (v && v.erst_morgen)) row.handeln_ab = bulkNaechsterHandelstag()
         // DD1 (06.11.2026, Finn: „IMMER mit Max Drawdown"): weder Vorlage noch Formular → Schablone/Firmen-Kernwert wie Nachfolger und Account-Modal (sucDdErmitteln),
         // einmal je Firma × Größe × Typ; ohne Antwort bleibt das Feld leer wie bisher
         if(!(Number(row.max_drawdown) > 0) && typeof sucDdErmitteln === 'function'){
@@ -67329,7 +67348,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2476'
+  const OS_TAB_BUILD = '2026-09-22.2477'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

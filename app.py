@@ -20745,7 +20745,7 @@ def admin_wd_plaene():
                 # WF2a (02.12.2026, Befund WF1: EzPoker · Tradeify 150k …0669 · HT, deaktiviert seit 27.11., bekam einen WD-Plan — nur der GET filterte
                 # deaktiviert_at): deaktiviert_at mitlesen; Lesefehler → kein Plan (fail-closed)
                 try:
-                    acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at,auto_planer", "id": f"eq.{mid}"})
+                    acc = sb_select("accounts", {"select": "id,user_id,name,firm,waiting_payout_since,account_type,echtgeld,deaktiviert_at,auto_planer,handeln_ab", "id": f"eq.{mid}"})
                 except Exception as e:
                     uebersprungen.append({"master_account_id": mid, "grund": f"Konto nicht lesbar ({type(e).__name__}) — kein Plan"}); continue
                 if not acc or str(acc[0].get("user_id")) != uid:
@@ -20754,6 +20754,9 @@ def admin_wd_plaene():
                     uebersprungen.append({"master_account_id": mid, "grund": WD_GRUND_DEAKTIVIERT}); continue
                 if acc[0].get("auto_planer") is False:     # Haken „Auto-Planer" aus (Finn 07.12.2026) — auch der Farmer plant das Konto nicht
                     uebersprungen.append({"master_account_id": mid, "grund": "Haken „Auto-Planer“ am Konto aus"}); continue
+                # erst morgen handeln (Finn 10.12.2026): Plantag = planned_for, sonst heute deutsche Zeit
+                if ap_erst_morgen(acc[0], str(body.get("planned_for") or "")[:10] or datetime.now(_ap_tz("Europe/Berlin")).date().isoformat()):
+                    uebersprungen.append({"master_account_id": mid, "grund": AP_GRUND_ERST_MORGEN}); continue
                 if sk_ist_konto(acc[0], _sk_u):
                     uebersprungen.append({"master_account_id": mid, "grund": SK_GRUND_WD}); continue
                 # TL4 (Finn 02.12.2026: „Der soll weiterhin bei Winning Days bleiben … dass er wieder im Planer geplant wird“): die TL2-Sperre für Echtgeld-Konten ist
@@ -28328,6 +28331,9 @@ def admin_konto_zeile(b):
             raise ValueError("consistency_pct")
         if cons is not None:
             zeile["consistency_pct"] = cons
+        _ha = datum("handeln_ab")   # Haken „erst morgen handeln“ der Schablone (10.12.2026) — auch für fremde IDs (Kaufliste)
+        if _ha:
+            zeile["handeln_ab"] = _ha
         if typ == "funded_cfd":   # Payout-Block des Modals: nur Funded CFD
             zeile["payout_ready_at"] = datum("payout_ready_at")
             zeile["waiting_payout_since"] = datetime.now(timezone.utc).isoformat() if b.get("waiting_payout") is True else None
@@ -31296,7 +31302,7 @@ BULK_VORLAGE_TEXT = ("name", "firm", "account_type", "purchase_ccy", "goal_kind"
 BULK_VORLAGE_ZAHL = ("account_size", "starting_balance", "max_drawdown", "max_daily_drawdown", "max_loss_per_trade",
                      "max_profit_per_trade", "purchase_cost", "consistency_pct")   # consistency_pct seit 25.10.2026
 BULK_VORLAGE_GANZ = ("goal_target", "sortierung")
-BULK_VORLAGE_BOOL = ("wd_farm", "aktiv")
+BULK_VORLAGE_BOOL = ("wd_farm", "aktiv", "erst_morgen")   # erst_morgen: Haken „erst morgen handeln“ (10.12.2026)
 
 
 def bulk_vorlage_pruefen(v):
@@ -34045,7 +34051,7 @@ def _ap_konten_mit_trade(konto_ids):
 
 AP_KONTO_FELDER = ("id,user_id,name,firm,account_type,external_id,max_drawdown,starting_balance,account_size,topstep_balance,topstep_last_check,"
                    "meta_api_balance,meta_api_last_check,tv_balance,tv_balance_at,consistency_pct,ziel_pct_konto,auto_planer,"
-                   "goal_kind,goal_target,goal_min_profit,goal_manual,goal_done_offset,goal_since,ziel_erreicht_at,created_at,rest_planer_at")   # Gewinntage (25.10.2026); Mindesttage → Tage sammeln (09.10.2026); Ziel-Wache-Riegel (12.10.2026); Rest zurück in den Planer (20.10.2026)
+                   "goal_kind,goal_target,goal_min_profit,goal_manual,goal_done_offset,goal_since,ziel_erreicht_at,created_at,rest_planer_at,handeln_ab")   # Gewinntage (25.10.2026); Mindesttage → Tage sammeln (09.10.2026); Ziel-Wache-Riegel (12.10.2026); Rest zurück in den Planer (20.10.2026)
 AP_KONTO_FELDER_OHNE_CONS = AP_KONTO_FELDER.replace(",consistency_pct", "")
 
 
@@ -34366,6 +34372,17 @@ def dk_hedge_nicht_zu(plan):
 
 
 AP_GRUND_DEAKTIVIERT = "Konto deaktiviert — unter Accounts am Stift ausschalten"
+
+# ERST MORGEN HANDELN (Finn 10.12.2026): Firmen (Topstep „Back to Funded“ …) aktivieren heute per Schablone angelegte Konten oft erst
+# am nächsten Tag. Haken in der Schablone (bulk_vorlagen.erst_morgen) → accounts.handeln_ab = nächster deutscher Handelstag; alle Planer
+# (ap/gp/fdp/fcp + WD-Plan-Anlage) lassen das Konto bis dahin sichtbar aus (sql/2026-12-10_erst_morgen_handeln.sql).
+AP_GRUND_ERST_MORGEN = "erst morgen — Firma aktiviert das Konto erst zum nächsten Handelstag (Haken in der Schablone)"
+
+
+def ap_erst_morgen(a, tag):
+    """REIN (testbar): True, wenn das Konto am Plantag `tag` (YYYY-MM-DD) noch nicht handeln darf (accounts.handeln_ab > tag)."""
+    ab = str((a or {}).get("handeln_ab") or "")[:10]
+    return len(ab) == 10 and bool(tag) and ab > str(tag)[:10]
 
 
 # ══ NA1 TRADOVATE-LOGIN OHNE KONTEN (10.11.2026, Master; Standing Order „Fehler-Muster an der Ursache fixen", FA1-Ursache 2a) ══
@@ -37863,6 +37880,9 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
             continue                                   # Gegenhedge-Konto (Fusion), nie planen, keine Meldung
         if ist_topstep_express(a):
             continue                                   # Topstep Express/XFA (Finn 07.10.2026: nur Combine im Auto-Plan), keine Meldung
+        if ap_erst_morgen(a, tag):                     # Haken „erst morgen handeln“ in der Schablone (Finn 10.12.2026) — sichtbar ausgelassen
+            ausgelassen.append(dict(zeile, grund=AP_GRUND_ERST_MORGEN))
+            continue
         if a.get("auto_planer") is False:              # Haken im Konto aus (Finn 08.10.2026, accounts.auto_planer) — sichtbar ausgelassen
             ausgelassen.append(dict(zeile, grund=AP_GRUND_DEAKTIVIERT if a.get("deaktiviert") else "vom Auto-Planer ausgenommen (Haken im Konto aus)"))
             continue
@@ -38808,6 +38828,9 @@ def gp_planen(gruppe_id, trocken=False, quelle="hand", seed=None, tag=None):
         if not regel or str(regel.get("route") or "mt5v2") not in AP_CFD_ROUTEN:
             continue                                   # Futures/Topstep/ohne Regel: nicht Sache des Gruppen-Planers (Echo = CFD)
         aus = lambda grund, **x: ausgelassen.append(dict(zeile_k, grund=grund, **x))   # noqa: E731
+        if ap_erst_morgen(a, tag):                     # erst morgen handeln (Finn 10.12.2026)
+            aus(AP_GRUND_ERST_MORGEN)
+            continue
         if a.get("auto_planer") is False:
             aus(AP_GRUND_DEAKTIVIERT if a.get("deaktiviert") else "vom Auto-Planer ausgenommen (Haken im Konto aus)")
             continue
@@ -57736,7 +57759,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         erg["msg"] = "Wochenende — kein CME-Handelstag"
         return erg
     _k_sel = ("id,user_id,name,firm,external_id,account_type,auto_planer,tv_balance,tv_balance_at,max_drawdown,waiting_payout_since,starting_balance,created_at,"
-              "account_size,topstep_balance,topstep_last_check,meta_api_balance,meta_api_last_check,echtgeld")   # SB1: Startwert-Prüfung (Lese-Felder, Größe); TR1: echtgeld
+              "account_size,topstep_balance,topstep_last_check,meta_api_balance,meta_api_last_check,echtgeld,handeln_ab")   # handeln_ab: erst morgen (10.12.2026); SB1: Startwert-Prüfung (Lese-Felder, Größe); TR1: echtgeld
     konten = _sb_all("accounts", {"select": _k_sel, "user_id": "in.(" + ",".join(uids) + ")", "account_type": "eq.funded"}) if uids else []
     if sk_uids:
         # SK1: Apex-Konten (funded UND winning_days) der Striking-IDs dazu — auch, wenn die ID nicht in der Funded-Planer-Liste steht
@@ -57981,6 +58004,8 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             pl = [dict(p, bal_start=fdp_bal_start_abs(p.get("bal_start"), p.get("bal_rel"), _basis, g)) for p in pl]   # TS2-Prüfer: nur 0-basierte Lesungen
         if a.get("auto_planer") is False:
             erg["ausgelassen"].append(dict(zeile, grund=AP_GRUND_DEAKTIVIERT if a.get("deaktiviert") else "Haken „Auto-Planer“ am Konto aus")); continue
+        if ap_erst_morgen(a, cme_heute):   # erst morgen handeln (Finn 10.12.2026, Topstep „Back to Funded“)
+            erg["ausgelassen"].append(dict(zeile, grund=AP_GRUND_ERST_MORGEN)); continue
         if a.get("waiting_payout_since"):
             erg["ausgelassen"].append(dict(zeile, grund="wartet auf Payout")); continue
         ist_sk = aid in sk_ids   # SK1: Striking-Konto — eigener Rechenweg, braucht keine Funded-Planer-Werte je Größe
@@ -61729,6 +61754,8 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             aus("Flex-Konto — plant der Funded-CFD-Planer noch nicht" if _ohne == "flex" else f"Name enthält „{_ohne}“ — nicht planen (Einstellung der Firma)"); continue
         if a.get("auto_planer") is False:
             aus(AP_GRUND_DEAKTIVIERT if a.get("deaktiviert") else "Haken „Auto-Planer“ am Konto aus"); continue
+        if ap_erst_morgen(a, plan_tag):   # erst morgen handeln (Finn 10.12.2026)
+            aus(AP_GRUND_ERST_MORGEN); continue
         if pc_aus and uid in pc_aus:     # PA3 Stufe 2: PC der ID aus — ausgelassen, der nächste Lauf rechnet es wieder (kein Tages-Merker)
             aus(AP_GRUND_PC_AUS); continue
         # PW1 (Zielbild Finn 24.11.2026): Phase nach der jüngsten Anfrage — None | offen (rechnet mit Balance − abzug) | abgebucht (Lesung = Balance)
