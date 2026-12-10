@@ -52820,10 +52820,19 @@ def ap_bal_auto_funded(konten, letzt, schon, echo_bal, dup_bal, archiv=None, pay
         kid = str((a or {}).get("id") or "")
         if not kid or kid in archiv or kid in (schon or ()) or a.get("auto_planer") is False:
             continue
-        if not str(a.get("external_id") or "").strip() or ist_topstep_express(a) or a.get("waiting_payout_since"):
+        if not str(a.get("external_id") or "").strip() or a.get("waiting_payout_since"):
             continue                                       # wartet auf Payout: lässt der Funded-Planer aus, also nicht lesen (S2 27.10.2026)
         if not any(a.get(f) for f in AP_LESE_FELDER):
             out[kid] = "Funded-Planer: noch nie gelesen"
+            continue
+        if ist_topstep_express(a):
+            # EXPRESS WIRD GELESEN (Finn 10.12.2026: „Wenn der Trade-Planer nicht planen kann, weil die Lesung fehlt, macht der Bot die Lesung"):
+            # bis dahin übersprang (E) Topstep Express ganz — drei HT-Funded (Simon …9289/…7066, Marc …0010) standen am 10.12. den ganzen Tag mit
+            # „Balance nicht live — ↻ Balance lesen" im Funded-Planer, bis die Lesung von Hand angestoßen wurde (Puls liest TopstepX: „Balance
+            # 0,00 $ (Express ab 0) gelesen"). TopstepX zählt 0-basiert: 0 ist dort ein gültiger Wert, acc_balance_wahl würfe ihn weg und der
+            # Takt läse jeden Tag 3× neu → hier zählt nur die Frische, dieselbe Probe wie fdp_planen (ap_balance_live gegen tv_balance_at).
+            if not ap_balance_live(a.get("tv_balance_at"), (letzt or {}).get(kid)):
+                out[kid] = "Funded-Planer: Balance seit dem letzten Trade nicht gelesen"
             continue
         wert = acc_balance_wahl(a, echo_bal, dup_bal)
         if wert[0] is None:
