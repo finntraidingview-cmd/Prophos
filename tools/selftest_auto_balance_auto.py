@@ -125,6 +125,32 @@ def main():
     check(sp(st["a"], False, ts_a + 6 * 3600) == (False, ""), "Sperre: nach 6 h ein Probe-Versuch")
     check(sp(st["b"], False, ts_a) == (False, ""), "ohne Username-Fehlschlag nie gesperrt")
     check(sp({}, False, ts_a) == (False, "") and sp(None, False, ts_a) == (False, ""), "leer → frei")
+    # DAUERFEHLER (10.12.2026, Tradeify …0826/…5998: 7 Tage je 3 Aufträge „No active accounts found", 0 Erfolge)
+    nes, dauer = ns["ap_bal_auto_nicht_erreicht_sperre"], ns["ap_bal_auto_dauerfehler"]
+    T = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+    ne = {"ok": False, "code": "konto_nicht_erreicht", "msg": "Tradovate-Login nicht geschafft: No active accounts found for this environment."}
+
+    def z(k, h, status="fehler", erg=None, von="auto_planer", **par):
+        return {"plan_id": "konto:" + k, "created_at": datetime.fromtimestamp(T + h * 3600, timezone.utc).isoformat(), "status": status,
+                "params": dict(par, von=von), "ergebnis": ne if erg is None else erg}
+    s1 = dbs([z("e", -24), z("e", -22.5), z("e", -21), z("e", 0)], T)["e"]
+    check(s1["fs_n"] == 4 and s1["ne_erst"] == T - 24 * 3600 and s1["ne_letzt"] == T, "Dauer: Serie mit erstem und letztem Fehler")
+    check(nes(s1, T + 600) == (False, ""), "Dauer: Serie über 24 h → frei (Selbstheilung nach verdecktem Dialog bleibt ungebremst)")
+    s2 = dbs([z("e", -48), z("e", -46), z("e", -24), z("e", -22), z("e", -1.5), z("e", 0)], T)["e"]
+    g2 = nes(s2, T + 5400)
+    check(g2[0] is True and "1 Probe je Tag" in g2[1] and "No active accounts" in g2[1] and "08.12." in g2[1], "Dauer: Serie über 48 h → gesperrt, Text mit Datum und Grund")
+    check(nes(s2, T + 22 * 3600) == (False, ""), "Dauer: 22 h nach dem letzten Fehler wieder eine Probe")
+    check(dauer(s2) is True and dauer(s1) is False, "Dauer: Meldung erst ab ≥ 40 h Serie")
+    s3 = dbs([z("e", -48), z("e", -46), z("e", -24, status="fertig", erg={"ok": True}, von="besitzer"), z("e", -1.5), z("e", 0)], T)["e"]
+    check(nes(s3, T + 600) == (False, "") and s3["fs_n"] == 2, "Dauer: 'fertig' dazwischen (auch Hand-↻) beendet die Serie")
+    s4 = dbs([z("e", -48), z("e", -24, erg={"ok": False, "code": "big_trade_nah", "msg": "x"}), z("e", -23, erg={"ok": False, "verfallen": True, "msg": "y"}),
+              z("e", -22, erg={"ok": False, "code": "nicht_offen"}, nur_snapshot=True), z("e", 0)], T)["e"]
+    check(nes(s4, T + 600)[0] is True and s4["fs_n"] == 2, "Dauer: big_trade_nah / verfallen / Terminal-Probe zählen nicht und brechen nicht ab")
+    ks = {"ok": False, "code": "kein_snapshot", "msg": "Nach 160 s kein frischer Stand vom Lese-EA"}
+    s5 = dbs([z("m", h, erg=ks) for h in (-49, -47.5, -46, -25, -23.5, -22, 0)], T)["m"]
+    check(nes(s5, T + 600) == (False, "") and dauer(s5) is True, "Dauer: MT5 'kein_snapshot' wird nie gebremst, nur gemeldet")
+    check(dauer(dbs([z("m", h, erg=ks) for h in (-49, -47.5, -46, -25, 0)], T)["m"]) is False, "Dauer: unter 6 Fehlern keine Meldung")
+    check(nes({}, T) == (False, "") and nes(None, T) == (False, "") and dauer(None) is False, "Dauer: leer → frei")
     # BALANCE SELBST 2 (16.10.2026, Finn: „was der Bot kann, macht der Bot")
     lauf2 = {"tag": "2026-10-13", "at": "2026-10-13T01:30:00+00:00", "ausgelassen": [
         {"konto_id": "k-1", "grund": "Ergebnis vom 12.10. nie gelesen (Demo-Schätzung -4.000 $) → ↻ Balance lesen"},

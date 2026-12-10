@@ -53014,8 +53014,14 @@ def ap_bal_auto_db_stand(rows, tag_start_s):
     Anlass 16.10.2026 (Muster „konto_balance: konto # steht im dropdown # … kein Tradovate-Username hinterlegt", 35× in 24 h, ein PC,
     fünf Apex-Konten): die Bremse (3/Tag, 90 min) stand nur im Speicher — jeder Railway-Neustart (jeder app.py-Push) leerte sie, und
     die Konten bekamen 7 Aufträge in 8 h (22:03 und 23:00 UTC nur 57 min auseinander). Außerdem kann keine weitere Lesung gelingen,
-    solange der Username fehlt — erst ein neuer Auftrag (↻ Balance lesen nach dem Eintragen) hebt die Sperre auf."""
-    out, neu = {}, {}
+    solange der Username fehlt — erst ein neuer Auftrag (↻ Balance lesen nach dem Eintragen) hebt die Sperre auf.
+    DAUERFEHLER (10.12.2026, order_signale 7 Tage: 81 von 103 Lese-Fehlern auf 5 Konten mit 0 Erfolgen, z. B. Tradeify 150k …0826 seit 30.11.
+    jeden Tag 3× „No active accounts found"): die Bremse begann jeden Tag bei null. Darum je Konto zusätzlich die Fehlerserie am Ende der
+    abgeschlossenen Aufträge (egal von wem, im geladenen 3-Tage-Fenster), rückwärts bis zum ersten 'fertig':
+    fs_n/fs_erst/fs_letzt/fs_msg/fs_code = alle Fehler der Serie; ne_erst/ne_letzt/ne_msg = nur die mit code konto_nicht_erreicht.
+    Weder gezählt noch Abbruch: Terminal-zu-Proben, verfallene Aufträge (PC hat nicht abgeholt), big_trade_nah/puls_beschaeftigt (Puls
+    war nur beschäftigt). Schlüssel ist der Code, nicht der Text — die Texte wechseln je Versuch."""
+    out, neu, fertige = {}, {}, {}
     for r in rows or []:
         kid = str((r or {}).get("plan_id") or "")
         if not kid.startswith("konto:"):
@@ -53024,7 +53030,8 @@ def ap_bal_auto_db_stand(rows, tag_start_s):
         t = _ap_ts(r.get("created_at"))
         if not t:
             continue
-        s = out.setdefault(kid, {"versuche": [], "ohne_username": False, "ohne_username_at": None})
+        s = out.setdefault(kid, {"versuche": [], "ohne_username": False, "ohne_username_at": None, "fs_n": 0, "fs_erst": None, "fs_letzt": None,
+                                 "fs_msg": "", "fs_code": "", "ne_erst": None, "ne_letzt": None, "ne_msg": ""})
         # Gruppen-Takt bei offenem Trade (02.11.2026): Terminal war zu, nichts geöffnet — zählt nicht als Versuch, sonst wäre der Tagesdeckel weg, bevor der Trade zu ist
         erg = r.get("ergebnis") if isinstance(r.get("ergebnis"), dict) else {}
         nur_probe = (r.get("params") or {}).get("nur_snapshot") is True and erg.get("code") == "nicht_offen"
@@ -53033,9 +53040,28 @@ def ap_bal_auto_db_stand(rows, tag_start_s):
         if str(r.get("status") or "") in ("fertig", "fehler") and (kid not in neu or t > neu[kid][0]):
             msg = str((r.get("ergebnis") or {}).get("msg") or "") if isinstance(r.get("ergebnis"), dict) else ""
             neu[kid] = (t, str(r.get("status")) == "fehler" and AP_BAL_AUTO_OHNE_USERNAME in msg)
+        if str(r.get("status") or "") in ("fertig", "fehler"):
+            code = str(erg.get("code") or "")
+            neutral = nur_probe or erg.get("verfallen") is True or code in ("nicht_offen", "big_trade_nah", "puls_beschaeftigt")
+            fertige.setdefault(kid, []).append((t.timestamp(), str(r.get("status")), code, str(erg.get("msg") or ""), neutral))
     for kid, (t, ohne) in neu.items():
         out[kid]["ohne_username"] = ohne
         out[kid]["ohne_username_at"] = t.timestamp() if ohne else None
+    for kid, liste in fertige.items():
+        s = out[kid]
+        for ts, status, code, msg, neutral in sorted(liste, key=lambda x: -x[0]):
+            if status == "fertig":
+                break                                    # eine gelungene Lesung (auch von Hand) beendet jede Serie
+            if neutral:
+                continue
+            s["fs_n"] += 1
+            s["fs_erst"] = ts
+            if s["fs_letzt"] is None:
+                s.update(fs_letzt=ts, fs_msg=msg, fs_code=code)
+            if code == "konto_nicht_erreicht":
+                s["ne_erst"] = ts
+                if s["ne_letzt"] is None:
+                    s.update(ne_letzt=ts, ne_msg=msg)
     return out
 
 
@@ -53059,6 +53085,70 @@ def ap_bal_auto_username_sperre(st, username_da, jetzt_s, probe_s=AP_BAL_AUTO_PR
     return True, ("letzte Lesung scheiterte: kein Tradovate-Username für die Firma hinterlegt → Einstellungen > Prop Firms > Firma "
                   "bearbeiten > 'Tradovate-Username für TradingView' eintragen — der Bot liest danach von selbst"
                   + (f" (sonst neuer Versuch in ≤ {rest} h)" if rest else ""))
+
+
+AP_BAL_AUTO_NE_SPANNE_S = 40 * 3600   # Serie „konto_nicht_erreicht" über ≥ 40 h = Fehler an drei Kalendertagen (zwei volle Tage zu je 3 Versuchen ohne Erfolg)
+AP_BAL_AUTO_NE_PROBE_S = 22 * 3600    # dann 1 Probe je Tag — 22 statt 24 h, damit die Probe nicht jeden Tag später rutscht
+AP_BAL_AUTO_DAUER_N = 6               # Meldung „scheitert seit Tagen": ≥ 6 Fehler in Folge (= 2 volle Tage) über dieselbe Spanne
+
+
+def ap_bal_auto_nicht_erreicht_sperre(st, jetzt_s, spanne_s=AP_BAL_AUTO_NE_SPANNE_S, probe_s=AP_BAL_AUTO_NE_PROBE_S):
+    """REIN RECHNEND (testbar) — BREMSE FÜR DAUERFEHLER (10.12.2026): Tradeify 150k …0826 (pc-40mali) und …5998 (pc-7ftp5l) bekamen 7 Tage
+    lang je 3 Lese-Aufträge am Tag, alle 'konto_nicht_erreicht' („No active accounts found"), je 1–2,5 min Puls-Zeit; 65 von 71 Fehlern
+    dieser Art lagen auf 4 Konten. st = Eintrag aus ap_bal_auto_db_stand → (gesperrt, warum).
+    Gesperrt, wenn die Serie ≥ spanne_s alt ist UND der letzte Fehler jünger als probe_s — also nur noch 1 Probe je Tag statt 3.
+    Bewusst an der ZEITSPANNE, nicht an „2 Fehler in Folge": der Code ist ein Sammelcode auch für Vorübergehendes (verdeckte Dialoge),
+    drei Konten heilten im November 1,5 h nach dem letzten Fehler von selbst (Topstep …6381, …6316, …8936) — die bleiben ungebremst.
+    Aufhebung von selbst: jedes 'fertig' beendet die Serie, auch ein Hand-↻ (der wird hier nie gesperrt). Kein Pendeln: unter 1 Probe je
+    Tag liegen im 3-Tage-Fenster weiter Proben von ≥ 3 Tagen. Nur Lese-Aufträge — das Konto selbst bleibt unangetastet (Konten immer von Hand)."""
+    erst, letzt = (st or {}).get("ne_erst"), (st or {}).get("ne_letzt")
+    if not erst or not letzt or float(letzt) - float(erst) < spanne_s or jetzt_s - float(letzt) >= probe_s:
+        return False, ""
+    seit = datetime.fromtimestamp(float(erst), timezone.utc).strftime("%d.%m.")
+    msg = " ".join(str((st or {}).get("ne_msg") or "").split())[:80]
+    return True, f"seit {seit} nicht erreicht ({msg or 'ohne Text'}) — 1 Probe je Tag, Hand-↻ hebt auf"
+
+
+def ap_bal_auto_dauerfehler(st, min_n=AP_BAL_AUTO_DAUER_N, spanne_s=AP_BAL_AUTO_NE_SPANNE_S):
+    """REIN RECHNEND (testbar, 10.12.2026): scheitert die Lesung dieses Kontos seit Tagen? True, wenn die Serie „nicht erreicht" ≥ spanne_s
+    alt ist (dann bremst ap_bal_auto_nicht_erreicht_sperre) oder ≥ min_n Fehler in Folge über ≥ spanne_s liegen (egal welcher Code — z. B.
+    FTMO 531540904 auf pc-na1q6b, 9× 'kein_snapshot' in 3 Tagen). Für mt5_balance wird NICHT gebremst, nur gemeldet: nach repariertem
+    Terminal muss die Lesung sofort wieder gehen, ein Echo-Plan ohne Balance startet sonst ohne Hedge (Kommentar GRUPPE-BALANCE)."""
+    st = st or {}
+    if st.get("ne_erst") and st.get("ne_letzt") and float(st["ne_letzt"]) - float(st["ne_erst"]) >= spanne_s:
+        return True
+    return bool((st.get("fs_n") or 0) >= min_n and st.get("fs_erst") and st.get("fs_letzt") and float(st["fs_letzt"]) - float(st["fs_erst"]) >= spanne_s)
+
+
+def _ap_bal_auto_dauerfehler_melden(kid, a, st, merk):
+    """EINMAL je Konto ⚪ „Balance-Lesung scheitert seit Tagen" (10.12.2026): bisher kam täglich nur „Trade nicht gestartet" ohne die
+    Ursache. Reine Info — keine Sperre, kein Deaktivieren, kein Archivieren. Gedächtnis über alarm_log (wie konto_weg), dazu der Speicher
+    des Takts; alarm_log nicht lesbar → nicht senden (der Takt läuft alle 10 min, sonst käme die Meldung in Serie). Nur HT-IDs gehen an
+    die Master-IDs (wie konto_weg), andere stehen nur im Log. Wirft nie."""
+    try:
+        schon = merk.setdefault("dauer_gemeldet", set())
+        if kid in schon or not ap_bal_auto_dauerfehler(st):
+            return
+        key = f"bal_dauerfehler|{kid}"
+        de = lambda t: datetime.fromtimestamp(float(t), timezone.utc).strftime("%d.%m.")   # noqa: E731
+        ne = bool(st.get("ne_erst"))
+        text = (f"{_alarm_konto_kurz(a.get('firm'), a.get('name'))}: {st.get('fs_n') or 0}× in Folge seit {de(st.get('ne_erst') or st.get('fs_erst'))} — "
+                + " ".join(str(st.get("ne_msg") or st.get("fs_msg") or "ohne Text").split())[:160]
+                + (" · Prophos liest nur noch 1× je Tag; Konto bei der Firma prüfen, ein Hand-↻ mit Erfolg hebt die Bremse auf." if ne
+                   else " · Terminal/Lese-EA am PC prüfen."))
+        if _alarm_fremd_verwaltet(str(a.get("user_id") or "")):
+            schon.add(kid)
+            print(f"[balance-auto] ⚪ Dauerfehler (Gruppe, nur Log): {text}", flush=True)
+            return
+        im_log = alarm_im_log([key], ALARM_LOG_TAGE * 86400)
+        if im_log is None:
+            return
+        schon.add(kid)
+        if not im_log:
+            alarm_senden(3, "bal_dauerfehler", "Balance-Lesung scheitert seit Tagen", text[:400], uid=str(a.get("user_id") or "") or None,
+                         schluessel=key, url="https://prophos.pages.dev/prophos#accounts", tag="bal-dauer-" + kid[:8])
+    except Exception as e:
+        print(f"[balance-auto] ⚠️ Dauerfehler-Meldung {kid[:8]}: {type(e).__name__}: {e}", flush=True)
 
 
 def _ap_tv_username_da(tvu, a):
@@ -53185,7 +53275,13 @@ def _ap_bal_auto_senden(kand, accs, d, tag, merk, uids_offen=None, wer=""):
         if gesperrt:
             ueber.append(dict(zeile, warum=f"{a.get('firm') or 'Firma'}: {warum_u}"))
             continue
-        versuche = st_db.get("versuche") if db_stand is not None else merk["versuche"].get(kid)
+        # Dauerfehler (10.12.2026): einmal melden, und nach ≥ 40 h „nicht erreicht" nur noch 1 Probe je Tag statt 3 — das Konto bleibt, wie es ist
+        _ap_bal_auto_dauerfehler_melden(kid, a, st_db, merk)
+        gesperrt, warum_n = ap_bal_auto_nicht_erreicht_sperre(st_db, jetzt_s)
+        if gesperrt:
+            ueber.append(dict(zeile, warum=warum_n))
+            continue
+        versuche =st_db.get("versuche") if db_stand is not None else merk["versuche"].get(kid)
         ok, warum = ap_bal_auto_darf(versuche, jetzt_s)
         if not ok:
             ueber.append(dict(zeile, warum=warum))
