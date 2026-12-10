@@ -12952,10 +12952,17 @@ def vorrat2_anhaengen(erg1):
     for e in heute:
         e.update(quelle="regel", ki_um=None)
     # Overall-Score mit Trend gegen den vorigen Lauf (der Lauf davor nach Zeitpunkt, mit gespeichertem gesamt_score)
+    # ZWEI ABRUFE (10.12.2026, Lade-Prüfung): in einem Abruf rechnete Postgres ergebnis->gesamt_score für ALLE Läufe aus, bevor
+    # sortiert und auf 5 begrenzt wurde — 549 Zeilen × ~194 KB entpacken = 530 ms je Laden der Vorrat-Ansicht (35.000 Aufrufe).
+    # Erst nur die 5 ids, dann gs nur für diese: 9 ms. Reihenfolge kommt aus Abruf 1 — id=in.(…) sortiert nicht, und der erste
+    # Treffer ist der vorige Lauf (sonst Trend vom falschen Lauf). Leere Liste: zweiten Abruf weglassen (kein id=in.()).
     try:
-        vor = [r for r in sb_select("vorrat_lauf", {"select": "id,gs:ergebnis->gesamt_score", "ergebnis": "not.is.null",
-                                                    "order": "at.desc,id.desc", "limit": "5"}) if r.get("id") != lauf.get("id")]
-        trend = next((r.get("gs") for r in vor if isinstance(r.get("gs"), (int, float))), None)
+        vor_ids = [r["id"] for r in sb_select("vorrat_lauf", {"select": "id", "ergebnis": "not.is.null",
+                                                             "order": "at.desc,id.desc", "limit": "5"}) if r.get("id") != lauf.get("id")]
+        vor_gs = ({r["id"]: r.get("gs") for r in sb_select("vorrat_lauf", {"select": "id,gs:ergebnis->gesamt_score",
+                                                                          "id": "in.(" + ",".join(str(i) for i in vor_ids) + ")"})}
+                  if vor_ids else {})
+        trend = next((vor_gs.get(i) for i in vor_ids if isinstance(vor_gs.get(i), (int, float))), None)
     except Exception:
         trend = None
     gesamt = vorrat_gesamt(erg1.get("zellen") or [], heute, trend)
