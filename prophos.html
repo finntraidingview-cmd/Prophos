@@ -33232,9 +33232,54 @@ ${arten}
    * (security_invoker). Fehlt die Sicht (SQL noch nicht eingespielt / Schema-Cache), einmal direkt mt5_live wie bisher und
    * 10 min dabei bleiben — so kann der Push nie vor dem SQL die Flotte leer machen. */
   let _mt5FlotteFehltAt = 0
+  /* FLOTTE OHNE RING (10.12.2026, Lade-Prüfung: `SELECT mt5_live_flotte.* WHERE updated_at >= $1` = 2,45 Mio. Aufrufe in 24 Tagen, 27 % der
+   * gesamten DB-Zeit; je Antwort 1,85 MB, davon 1,33 MB der Ring status.hedge_solo_zu — in allen 281 Zeilen, aber nur ein Ring je PC):
+   * die Sicht mt5_live_flotte2 (sql/2026-12-10_mt5_live_flotte2.sql) lässt zusätzlich den Ring weg, den Ring holt hedgeRingNachladen bei
+   * offenem Hedge getrennt aus mt5_live_ring (eine Zeile je PC × Hedge-Konto). Einziger Leser des Rings in diesen Zeilen ist
+   * hedgeSoloZuFinden (Mac-Pfad). DAMIT DIE RING-ERKENNUNG NIE STILL AUSFÄLLT: ist ein eigener Hedge offen und der getrennte Ring nicht
+   * frisch geladen (≤ 20 s — erster Takt nach dem Öffnen, Lesefehler, Ring-Sicht fehlt), liefert diese Funktion wie bisher die alte Sicht
+   * MIT Ring. Fehlt mt5_live_flotte2 (SQL noch nicht eingespielt), 10 min die alte Sicht — gleiches Muster wie oben. Die alte Sicht
+   * bleibt bestehen (Tabs mit altem Build lesen sie weiter). */
+  let _mt5Flotte2FehltAt = 0, _mt5RingFehltAt = 0, _mt5RingOkAt = 0, _mt5RingAt = 0, _mt5RingLaeuft = false, _mt5RingWarte = 5000, _mt5RingKey = ''
+  const _mt5SichtFehlt = r => !!(r && r.error && (r.status === 404 || ['PGRST205', '42P01', 'PGRST200'].includes(String(r.error.code || ''))))
+  // PCs der eigenen offenen Hedges (tvv2 + tsv2 wie die Hedge-Wache, dazu Winning-Days-Pläne). null = kein Hedge offen; '' im Satz = PC unbekannt.
+  function hedgeRingPcs(){
+    const pcs = new Set()
+    const nimm = h => { if(h && ['offen', 'schliesst'].includes(h.status)) pcs.add(String(h.pc || '')) }
+    try{ for(const x of (tradePlans || [])) if(x && (x.route === 'tvv2' || x.route === 'tsv2') && ['open', 'review'].includes(x.status) && x.mt5Baseline) nimm(x.mt5Baseline.hedge) }catch(_){}
+    try{ if(typeof mkl !== 'undefined' && mkl.wd && Array.isArray(mkl.wd.plaene)) for(const x of mkl.wd.plaene) if(x) nimm(x.hedge) }catch(_){}
+    // Kommt ein Hedge auf einem weiteren PC dazu, gilt der geladene Ring nicht mehr als frisch → sofort neu laden, bis dahin alte Sicht mit Ring
+    const key = [...pcs].sort().join('|')
+    if(key && key !== _mt5RingKey){ _mt5RingKey = key; _mt5RingOkAt = 0 }
+    return pcs.size ? pcs : null
+  }
+  async function hedgeRingNachladen(){
+    if(_mt5RingLaeuft || !currentUserId) return
+    const pcs = hedgeRingPcs()
+    if(!pcs) return
+    if(Date.now() - _mt5RingFehltAt <= 10 * 60 * 1000) return   // Ring-Sicht fehlt → mt5FlotteZeilen liefert so lange die alte Sicht mit Ring
+    if(_mt5RingOkAt && Date.now() - _mt5RingAt < _mt5RingWarte) return   // 5–8 s gestreut; der erste Abruf nach dem Öffnen sofort
+    _mt5RingAt = Date.now(); _mt5RingWarte = 5000 + Math.floor(Math.random() * 3000)
+    _mt5RingLaeuft = true
+    try{
+      let q = supabase.from('mt5_live_ring').select('*').gte('updated_at', grenzeMinute(10 * 60 * 1000))
+      if(!pcs.has('')) q = q.in('pc_name', [...pcs])   // PC je Hedge bekannt → nur dessen Ring
+      const r = await q
+      if(_mt5SichtFehlt(r)){ _mt5RingFehltAt = Date.now(); console.warn('[flotte] Sicht mt5_live_ring fehlt — Ring weiter über mt5_live_flotte', r.error && r.error.message) }
+      else if(!r.error && Array.isArray(r.data)){ window._mt5RingRows = r.data; _mt5RingOkAt = Date.now() }
+    }catch(_){ /* nicht frisch → mt5FlotteZeilen fällt auf die Sicht mit Ring zurück */ }
+    finally{ _mt5RingLaeuft = false }
+  }
+  window._mt5RingStand = () => ({ okAt: _mt5RingOkAt ? new Date(_mt5RingOkAt).toISOString() : null, fehltAt: _mt5RingFehltAt ? new Date(_mt5RingFehltAt).toISOString() : null, flotte2FehltAt: _mt5Flotte2FehltAt ? new Date(_mt5Flotte2FehltAt).toISOString() : null })   // Diagnose
   // spalten (10.12.2026, „Speichern/Starten dauert"): nur firmLiveRichtungen liest schlank, alle anderen Leser bleiben bei '*'.
   async function mt5FlotteZeilen(grenze, spalten){
     const sp = spalten || '*'
+    if(Date.now() - _mt5Flotte2FehltAt > 10 * 60 * 1000 && (!hedgeRingPcs() || Date.now() - _mt5RingOkAt <= 20000)){
+      const r = await supabase.from('mt5_live_flotte2').select(sp).gte('updated_at', grenze)
+      if(!_mt5SichtFehlt(r)) return r
+      _mt5Flotte2FehltAt = Date.now()
+      console.warn('[flotte] Sicht mt5_live_flotte2 fehlt — lese mt5_live_flotte', r.error && r.error.message)
+    }
     if(Date.now() - _mt5FlotteFehltAt > 10 * 60 * 1000){
       const r = await supabase.from('mt5_live_flotte').select(sp).gte('updated_at', grenze)
       const fehlt = r.error && (r.status === 404 || ['PGRST205', '42P01', 'PGRST200'].includes(String(r.error.code || '')))
@@ -34240,6 +34285,7 @@ ${arten}
   setInterval(() => {
     // FUSION-Chips (25.09.2026) im selben Takt: Cloud-Zeilen bei Bedarf nachladen, dann die Knoten neu setzen
     try{ if(typeof hedgeCloudRowsNachladen === 'function') hedgeCloudRowsNachladen() }catch(_){}
+    try{ if(typeof hedgeRingNachladen === 'function') hedgeRingNachladen() }catch(_){}   // 10.12.2026: Ring getrennt, nur bei offenem Hedge (s. mt5FlotteZeilen)
     try{ if(typeof hedgeChipsAuffrischen === 'function') hedgeChipsAuffrischen() }catch(_){}
     try{
       const nodes = document.querySelectorAll('[data-mt5live]')
@@ -38151,6 +38197,9 @@ ${arten}
         const frische = Object.values(window.mtcInstances() || {}).filter(i => i && i.alive && i.fetchedAt && (Date.now() - i.fetchedAt) <= 15000).map(i => i.status)
         const z = such(frische); if(z) return z
       }
+      // 10.12.2026: zuerst der getrennt geladene Ring (mt5_live_ring, Zeile trägt hedge_solo_zu direkt — s. mt5FlotteZeilen), danach wie
+      // bisher die Flotten-Zeilen (tragen den Ring, solange mt5FlotteZeilen die alte Sicht liefert)
+      const zr = such((window._mt5RingRows || []).filter(r => r && (!pc || r.pc_name === pc))); if(zr) return zr
       const rows = (window._mt5CloudRows || []).filter(r => r && (!pc || r.pc_name === pc)).map(r => r.status)
       return such(rows)
     }catch(_){ return null }
@@ -50807,10 +50856,7 @@ ${arten}
       // alle 30 min (SB3, vorher 5 min) trotzdem voll (Sicherheitsnetz: ein lokal abweichender Stand ohne DB-Änderung kommt so wie früher zurück)
       let delta = null
       if(planPoll.sig != null && planPoll.sigUid === uid && jetzt - (planPoll.vollAt || 0) < planPoll.VOLL_MS){
-        const { data: pr, error: pe } = await supabase
-          .from('trade_plans').select('id,updated_at')
-          .eq('user_id', uid)
-          .order('created_at', { ascending: false })
+        const { data: pr, error: pe } = await tpAlleZeilen(uid, 'id,updated_at')   // in Seiten (10.12.2026): die Servergrenze schnitt bei 1.000 Plänen still ab
         if(pe || !pr){ planPollFehler(true); return }
         planPollFehler(false)
         if(planPollSig(pr) === planPoll.sig) return   // nichts geändert — kein voller Abruf
@@ -50840,10 +50886,7 @@ ${arten}
         planPoll.sig = planPollSig(delta.pr); planPoll.sigUid = uid
       }
       if(!fresh){
-        const { data, error } = await supabase
-          .from('trade_plans').select('*')
-          .eq('user_id', uid)
-          .order('created_at', { ascending: false })
+        const { data, error } = await tpAlleZeilen(uid, '*')   // in Seiten (10.12.2026), s. tpAlleZeilen
         if(error || !data){ planPollFehler(true); return }
         planPollFehler(false)
         planPoll.sig = planPollSig(data); planPoll.sigUid = uid; planPoll.vollAt = Date.now()
@@ -61007,14 +61050,64 @@ ${arten}
     }
   }
 
-  async function loadTradePlansFromSupabase(){
-    if(!currentUserId) return
-    try{
+  /* ALLE PLÄNE EINER ID IN SEITEN (10.12.2026, Lade-Prüfung — Edge-Log: ID 6cceb3f3 bekam `content-range 0-999/*` bei 1.069 Plänen, die
+   * Servergrenze von 1.000 Zeilen schneidet still ab, Status 200; zwei weitere IDs mit 906 / 852 Plänen erreichen sie in etwa einer Woche):
+   * je 1.000 Zeilen holen, solange eine volle Seite kam. Feste Reihenfolge created_at ↓, id ↓ (created_at allein hat keinen Zweitschlüssel),
+   * nach id entdoppelt (Einfügen zwischen zwei Seiten verschiebt Zeilen). Ein Fehler auf irgendeiner Seite = Fehler des Ganzen — nie eine
+   * halbe Liste übernehmen. Dieselbe Funktion für die volle Ladung UND beide Abrufe des Plan-Polls (Probe + voll), sonst kürzte der Poll
+   * die Liste bei der nächsten Änderung wieder auf 1.000. → { data, error } wie ein einzelner Abruf. */
+  async function tpAlleZeilen(uid, spalten){
+    const SEITE = 1000, alle = [], gesehen = new Set()
+    for(let von = 0; von < 20 * SEITE; von += SEITE){
       const { data, error } = await supabase
-        .from('trade_plans').select('*')
-        .eq('user_id', currentUserId)
-        .order('created_at', { ascending: false })
+        .from('trade_plans').select(spalten)
+        .eq('user_id', uid)
+        .order('created_at', { ascending: false }).order('id', { ascending: false })
+        .range(von, von + SEITE - 1)
+      if(error || !Array.isArray(data)) return { data: null, error: error || { message: 'keine Daten' } }
+      for(const r of data){ const id = String(r && r.id); if(!gesehen.has(id)){ gesehen.add(id); alle.push(r) } }
+      if(data.length < SEITE) break
+    }
+    return { data: alle, error: null }
+  }
+  /* EINE LADUNG ZUR ZEIT (10.12.2026, Lade-Prüfung): 31 Aufrufstellen, viele ohne await — zwei gleichzeitige Ladungen liefen beide durch,
+   * und kam die ältere Antwort später an, überschrieb sie den neueren Stand (der Plan-Poll vergleicht nur id@updated_at mit seiner Signatur,
+   * der alte Stand blieb dann bis zum nächsten vollen Abruf stehen, bis 30 min). Jetzt: läuft eine Ladung, bekommen alle weiteren Aufrufer
+   * EIN gemeinsames Versprechen der NÄCHSTEN Ladung, die erst nach der laufenden beginnt — nicht das der laufenden: wer direkt nach einem
+   * eigenen Schreiben lädt (await), braucht einen Stand, der NACH seinem Aufruf gelesen wurde. Kein Mindestabstand, kein Verwerfen.
+   * Hängt eine Ladung länger als 60 s (Anfrage ohne Antwort), gilt die Sperre nicht mehr — sonst lüde der Tab bis zum Neuladen nie wieder;
+   * die Laufnummer sorgt dann dafür, dass nur die zuletzt gestartete Ladung ihren Stand schreibt. */
+  // Stand am window statt als let: die Funktion darf auch laufen, bevor diese Modul-Zeile erreicht ist (Boot-Aufrufe weiter oben)
+  function tpLadeStand(){ return window._tpLadeStand || (window._tpLadeStand = { laeuft: null, naechste: null, seit: 0, nr: 0 }) }
+  function tpLadungStarten(){
+    const st = tpLadeStand()
+    st.seit = Date.now()
+    const lauf = ++st.nr
+    const fertig = () => { if(st.laeuft === p) st.laeuft = null }
+    const p = tpPlaeneEinmalLaden(lauf).then(fertig, fertig)
+    st.laeuft = p
+    return p
+  }
+  function loadTradePlansFromSupabase(){
+    const st = tpLadeStand()
+    if(st.laeuft && Date.now() - st.seit > 60000){ st.laeuft = null; st.naechste = null }
+    if(st.naechste) return st.naechste
+    if(st.laeuft){
+      const n = st.laeuft.then(() => { if(st.naechste === n) st.naechste = null; return tpLadungStarten() })
+      st.naechste = n
+      return n
+    }
+    return tpLadungStarten()
+  }
+  async function tpPlaeneEinmalLaden(lauf){
+    // ID VOR dem ersten await festhalten (10.12.2026): nach einem ID-Wechsel während der Ladung landeten sonst die Pläne der alten ID in
+    // tradePlans, und _tpFrischUid meldete sie als frisch für die neue (planPollTick macht es schon so)
+    const uid = currentUserId
+    if(!uid) return
+    try{
+      const { data, error } = await tpAlleZeilen(uid, '*')
       if(error){ console.error('loadTradePlans:', error); return }
+      if(uid !== currentUserId || lauf !== tpLadeStand().nr) return   // ID gewechselt bzw. eine neuere Ladung läuft schon — diesen Stand nicht schreiben
       // Löschungen, die ein Neuladen abgebrochen hat (21.10.2026, s. TP_LOESCH_LS): ausblenden und jetzt löschen
       const lsOffen = tpLoeschLsLesen()
       const nachholen = Object.keys(lsOffen).filter(id => (!lsOffen[id].uid || lsOffen[id].uid === currentUserId) && !_tpLoeschOffen.has(id))
@@ -61047,7 +61140,11 @@ ${arten}
       // Frischen Stand für den nächsten Boot merken — Gegenstück zum
       // Accounts-Cache, gleiche Begründung (schneller Profilwechsel).
       if(typeof cacheWrite === 'function') cacheWrite(CACHE_PLAN_LS, cachePlaeneAuswahl(tradePlans))   // IW1 b: nur Sofort-Anzeige, gedeckelt
-      window._tpFrischUid = currentUserId   // IW1 (Prüfer): tradePlans ist jetzt die volle Liste dieser ID, nicht mehr der gedeckelte Puffer (wdTick wartet darauf)
+      window._tpFrischUid = currentUserId   // (= uid, oben geprüft, kein await dazwischen) IW1 (Prüfer): tradePlans ist jetzt die volle Liste dieser ID, nicht mehr der gedeckelte Puffer (wdTick wartet darauf)
+      // Poll-Signatur auf DIESEN Stand (10.12.2026): der Poll vergleicht nur id@updated_at mit planPoll.sig — stammte die Signatur aus einer
+      // neueren Probe als diese Ladung, hielte er den hier geschriebenen älteren Stand für aktuell (bis zum vollen Abruf nach 30 min).
+      // So sieht die nächste Probe den Unterschied und holt nach; zugleich zählt diese Ladung als voller Abruf.
+      try{ planPoll.sig = planPollSig(data); planPoll.sigUid = uid; planPoll.vollAt = Date.now() }catch(_){}
     }catch(e){
       console.error('loadTradePlansFromSupabase failed:', e)
     }
@@ -85494,14 +85591,32 @@ ${arten}
         || (row.status === 'geplant' && (row.start_um || (row.konten || []).some(k => k && k.plan_id)))))
       // Pläne, die der Mac über Railway angelegt hat, kennt dieser Tab noch nicht — nachladen, sonst
       // sieht tpStartUmTick sie nicht und die Startzeit verstreicht
-      const unbekannt = (data || []).some(row => (row.konten || []).some(k => k.plan_id && !(tradePlans || []).find(p => String(p.id) === String(k.plan_id))))
-      if(unbekannt && typeof loadTradePlansFromSupabase === 'function') await loadTradePlansFromSupabase()
+      if(typeof loadTradePlansFromSupabase === 'function' && await wdPlanFehltNoch(uid, data)) await loadTradePlansFromSupabase()   // 10.12.2026: erst fragen, ob es den Plan noch gibt
       for(const row of (data || [])) await wdAbgleich(row)
     }catch(err){ console.warn('[wd]', err) }
     finally{ _wd.laeuft = false }
   }
   setInterval(wdTick, 30000)
   setTimeout(wdTick, 12000)
+  /* ERST FRAGEN, OB ES DEN PLAN NOCH GIBT (10.12.2026, Lade-Prüfung — Edge-Logs 09./10.12.: vier IDs luden alle 30 s ALLE ihre Pläne,
+   * 1.393 / 1.321 / 648 / 208 Ladungen in 24 h zu je 3–5 MB; normal sind 45–77): in ihrer fertigen Tageszeile stand die plan_id eines
+   * gelöschten Plans („weg · Plan wurde gelöscht“). Der bleibt nach jeder Ladung unbekannt, also lief die volle Ladung in jedem Takt wieder,
+   * bis die Zeile nach zwei Tagen aus dem Fenster fiel. Jetzt vorher eine kleine Abfrage nur nach den fehlenden IDs: voll geladen wird
+   * nur, wenn es einen davon wirklich gibt — oder die Abfrage scheitert (dann wie bisher laden). Kein Merker und kein Status-Filter:
+   * ein vom Mac frisch angelegter Plan kommt so weiter im selben Takt, auch in einer fertigen Zeile. Lokal im Lösch-Fenster
+   * ausgeblendete Pläne zählen nicht als unbekannt (die volle Ladung filtert sie ohnehin heraus). */
+  async function wdPlanFehltNoch(uid, data){
+    const lsOffen = tpLoeschLsLesen()
+    const fehlende = [...new Set((data || []).flatMap(row => (row.konten || [])
+      .filter(k => k && k.plan_id && !(tradePlans || []).find(p => String(p.id) === String(k.plan_id))).map(k => String(k.plan_id))))]
+      .filter(id => !_tpLoeschOffen.has(id) && !lsOffen[id])
+    if(!fehlende.length) return false
+    try{
+      const { data: da, error: de } = await supabase.from('trade_plans').select('id').eq('user_id', uid).in('id', fehlende)
+      if(!de && Array.isArray(da)) return da.length > 0
+    }catch(_){}
+    return true   // nicht lesbar → wie bisher voll laden
+  }
 
   /* ── Admin-Tab „Winning Days" (23.09.2026, Finn: „mach alles in Admin und mehr Überblick"; „mies
    * hässlich und man checkt nix"; 01:1x: „man checkt NOCH NIX — so unübersichtlich"; „der Erklärblock und
