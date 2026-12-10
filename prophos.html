@@ -89190,7 +89190,10 @@ ${arten}
                                     : 'Trade abschließen'
     // Save-Button: bei Review heißt der Abschluss "Bestätigen" (P&L ist schon erfasst)
     const saveBtnEl = document.getElementById('tradeCompleteSave')
-    if(saveBtnEl) saveBtnEl.textContent = (p.status === 'review') ? 'Bestätigen' : 'Erledigt'
+    if(saveBtnEl){
+      saveBtnEl.textContent = (p.status === 'review') ? 'Bestätigen' : 'Erledigt'
+      saveBtnEl.disabled = false   // 10.12.2026: der Klick-Riegel sperrt den Knopf kurz — ein neu geöffnetes Popup startet immer mit freiem Knopf
+    }
 
     // Hero info
     const slavePreset = FIRM_PRESETS[firmToPreset(p.slaveFirm)] || FIRM_PRESETS.projectx
@@ -90113,10 +90116,24 @@ ${arten}
     return 'hand'
   }
 
+  /* RIEGEL JE PLAN (10.12.2026, Fund „Erledigt ohne Sperre"): der Handler hatte keinen Merker, und der Knopf blieb während des
+   * Plan-Updates klickbar — ein zweiter Lauf buchte den Live-P&L noch einmal in die Finanzen (15 Tags mit 2–3 Buchungen, z.B.
+   * „Trade #25c6649c Slave" 2× 335,96 € am 20.11., 0,08 s Abstand). Bewusst je Plan und nicht global: nach dem Schließen des Popups
+   * laufen Buchungen/Zähler noch Sekunden weiter, der NÄCHSTE Trade muss in der Zeit sofort abgehakt werden können. */
+  const _tcLaeuft = new Set()
   document.getElementById('tradeCompleteSave')?.addEventListener('click', async () => {
-    if(!_completingPlanId) return
+    // Plan-ID EINMAL festhalten (10.12.2026): closeTradeCompleteModal setzt die globale auf null, ein inzwischen geöffnetes anderes
+    // Popup auf dessen Plan — ein noch laufender Abschluss buchte dann unter „Trade #null" (14 Zeilen bei 7 IDs) bzw. fremdem Tag.
+    const planId = _completingPlanId
+    if(!planId) return
+    if(_tcLaeuft.has(String(planId))){
+      // derselbe Plan wird gerade noch gespeichert/gebucht (Popup neu geöffnet oder WD-Flug) — kein zweiter Lauf, aber nicht stumm
+      const el = document.getElementById('tradeCompleteMsg')
+      if(el){ el.textContent = 'Wird noch gespeichert — gleich noch einmal.'; el.className = 'modal-msg err' }
+      return
+    }
     _tcKuNr++   // WP1 (Fremd-Review): ein spätes Payout-Urteil ändert den Haken „Waiting for Payout" nach dem Klick nie mehr — es gilt, was Finn beim Klick sah
-    const p = tradePlans.find(x => String(x.id) === String(_completingPlanId))
+    const p = tradePlans.find(x => String(x.id) === String(planId))
     if(!p) return
 
     const mPl = plFeldZahl('tc-master-pl')
@@ -90146,6 +90163,12 @@ ${arten}
       el.className = 'modal-msg err'
       return
     }
+
+    // Riegel erst NACH der Pflichtfeld-Prüfung setzen (sonst bliebe der Plan nach der Meldung oben gesperrt); bis hierher kein await.
+    // Knopf nur bis zum Schließen des Popups sperren — im finally und beim Öffnen (openTradeCompleteModal) wieder frei.
+    _tcLaeuft.add(String(planId))
+    const _tcKnopf = document.getElementById('tradeCompleteSave')
+    if(_tcKnopf) _tcKnopf.disabled = true
 
     try{
       const updates = {
@@ -90177,52 +90200,53 @@ ${arten}
       const _wdZaehlCb = document.getElementById('tc-winning-day')
       if(_wdTradeWrap && !_wdTradeWrap.hidden && _wdTradeCb) updates.winning_day = !!(_wdTradeCb.checked || (_wdZaehlCb && !_wdZaehlCb.disabled && _wdZaehlCb.checked))
       let { data, error } = await supabase
-        .from('trade_plans').update(updates).eq('id', _completingPlanId).select('*').single()
+        .from('trade_plans').update(updates).eq('id', planId).select('*').single()
       if(error && updates.pl_quelle && /pl_quelle/i.test(String(error.message || '') + String(error.details || ''))){
         // Spalte noch nicht da (DB-Agent parallel) — ohne pl_quelle wiederholen, der Abschluss darf nicht hängen
         console.warn('[complete] pl_quelle-Spalte fehlt noch — speichere ohne:', error.message || error)
         delete updates.pl_quelle
-        ;({ data, error } = await supabase.from('trade_plans').update(updates).eq('id', _completingPlanId).select('*').single())
+        ;({ data, error } = await supabase.from('trade_plans').update(updates).eq('id', planId).select('*').single())
       }
       if(error) throw error
-      const idx = tradePlans.findIndex(x => String(x.id) === String(_completingPlanId))
+      const idx = tradePlans.findIndex(x => String(x.id) === String(planId))
       if(idx >= 0) tradePlans[idx] = rowToPlan(data)
       planKontoTypMerken(idx >= 0 ? tradePlans[idx] : rowToPlan(data))   // Kontotyp zum Zeitpunkt des Trades (25.09.2026)
       if(data && data.status === 'completed'){
         // Abhak-Rückmeldung (21.10.2026, nur Anzeige): Polar zählt geblowt über die zwei Haken
         // in try: ein Anzeige-Fehler darf Speichern/Buchen danach nie unterbrechen (Master 21.10.2026)
         let abArt = '', abNach = () => {}
-        try{ abArt = abhakArt(_completingPlanId, (tcPolar && blown) ? 'blown' : statusChoice); abNach = abhakZeileWandern(_completingPlanId, abArt) }catch(_){}
-        wdlSofortErledigt(_completingPlanId)   // Live Trades sofort nach „Erledigt" (01.10.2026)
+        try{ abArt = abhakArt(planId, (tcPolar && blown) ? 'blown' : statusChoice); abNach = abhakZeileWandern(planId, abArt) }catch(_){}
+        wdlSofortErledigt(planId)   // Live Trades sofort nach „Erledigt" (01.10.2026)
         try{
           abNach()
           const abAcc = (accounts || []).find(a => String(a.id) === String(targetAccountId || p.masterAccountId))
           // Winning Day (22.10.2026): ohne Bestanden/Geblowt fliegt die WD-Zählung im Popup — Stand VOR zielManuellPlus gelesen
           const wdRm = abArt ? null : tcWdRmStand()
           if(wdRm) tcWdFlug(wdRm)
-          else abhakRueckmeldung(abArt, abArt === 'bestanden' ? abhakUebergang(_completingPlanId, abAcc && abAcc.type) : '')
+          else abhakRueckmeldung(abArt, abArt === 'bestanden' ? abhakUebergang(planId, abAcc && abAcc.type) : '')
         }catch(_){}
       }
       // SOFORT ZU (01.10.2026 abends, Finn: „Abhaken dauert 5–6 s, bis das Popup schließt"): der Plan ist gespeichert — das Popup geht
       // jetzt schon zu, die Buchungen in Finanzen und Zähler laufen dahinter weiter (Fehler danach als Hinweis, nicht im Popup)
       if(!_tcWdFlug) document.getElementById('tradeCompleteModal')?.classList.remove('open')   // WD-Flug läuft: er schließt selbst (≤ 1,35 s)
       _tcSchonZu = true
+      if(_tcKnopf) _tcKnopf.disabled = false   // Popup ist zu: der nächste Trade darf sofort abgehakt werden (derselbe Plan bleibt über _tcLaeuft gesperrt)
 
       // pendingFinish erst JETZT löschen — nach erfolgreichem Speichern, nicht schon beim Öffnen des Modals
-      if(autoTrack?.pendingFinish?.has(String(_completingPlanId))){
-        autoTrack.pendingFinish.delete(String(_completingPlanId))
+      if(autoTrack?.pendingFinish?.has(String(planId))){
+        autoTrack.pendingFinish.delete(String(planId))
         localStorage.setItem('prophos_at_pending', JSON.stringify([...autoTrack.pendingFinish]))
       }
 
       // Mirror-Route: Pair freigeben — der Mirror läuft nur, solange ein aktiver Plan
       // darauf liegt (kein Dauerbetrieb = keine ungeplant gespiegelten Spontan-Trades)
-      if(typeof mirrorReleasePlan === 'function') mirrorReleasePlan(_completingPlanId)
+      if(typeof mirrorReleasePlan === 'function') mirrorReleasePlan(planId)
 
       // Auto-Buchung in Finanzen — nur wenn Live-Account beteiligt; idempotent über Match-Tag im notes-Feld
       const masterAcc = accounts.find(a => String(a.id) === String(p.masterAccountId))
       const slaveAcc  = accounts.find(a => String(a.id) === String(p.slaveAccountId))
       const slavePreset  = FIRM_PRESETS[firmToPreset(p.slaveFirm)]  || FIRM_PRESETS.projectx
-      const planRef = `Trade #${String(_completingPlanId).slice(0,8)}`
+      const planRef = `Trade #${String(planId).slice(0,8)}`
 
       if(masterAcc?.type === 'live'){
         await upsertAutoTransaction({
@@ -90335,7 +90359,8 @@ ${arten}
       if(typeof zielNachTradeCheck === 'function'){ try{ zielNachTradeCheck(p.id) }catch(_){} }
       // Bewusst KEIN Tab-Wechsel nach dem Speichern (Finn 01.08.2026): der Trade wandert
       // sowieso in "Erledigt" — die Ansicht soll da bleiben, wo man gerade arbeitet.
-      closeTradeCompleteModal()
+      // nur schließen, wenn das Popup noch zu DIESEM Plan gehört (10.12.2026): sonst ginge das inzwischen für den nächsten Trade geöffnete Popup mit zu
+      if(_completingPlanId == null || String(_completingPlanId) === String(planId)) closeTradeCompleteModal()
       try{ if(typeof abhakZielNachziehen === 'function') abhakZielNachziehen(p.id, statusChoice) }catch(_){}   // sofort in Bestanden + Ziel-Wache (27.10.2026)
 
       // ═══ NEUE LOGIK: Account-Status-Aktionen ═══
@@ -90357,7 +90382,11 @@ ${arten}
       // Popup schon zu (Plan gespeichert, Fehler bei Buchung/Zählern): Hinweis statt unsichtbarer Meldung
       if(_tcSchonZu && typeof atToast === 'function') atToast('Erledigt gespeichert, aber: ' + (e.message || e), 'end')
     }
-    finally{ _tcSchonZu = false }
+    finally{
+      _tcSchonZu = false
+      _tcLaeuft.delete(String(planId))
+      if(_tcKnopf) _tcKnopf.disabled = false   // auch nach einem Fehler vor dem Schließen: „Erledigt" darf nie tot bleiben
+    }
   })
 
   // Trade Sub-Tab Switching
@@ -90887,7 +90916,21 @@ ${arten}
   async function upsertAutoTransaction(payload, matchTag, opts){
     try{
       // Bestehende Transaktion mit diesem Tag suchen
-      const existing = transactions.find(t => t.notes && t.notes.includes(matchTag))
+      let existing = transactions.find(t => t.notes && t.notes.includes(matchTag))
+      // DB-Blick (10.12.2026, Fund „Live-P&L doppelt in den Finanzen"): der Speicher allein reicht nicht — sind die Finanzen (noch) nicht
+      // geladen oder kam die Zeile von woanders, wurde ein zweites Mal gebucht (Fall „Trade #3206b5b3 Slave": erneut abgehakt nach 4 h,
+      // zwei Buchungen). Wie der WD-Hedge-Zweig im Abschluss (dort 0 Doppelte): frisch nachsehen, Treffer übernehmen und aktualisieren.
+      // Fehler der Abfrage → weiter wie bisher (Insert), der Abschluss darf nie hängen.
+      if(!existing && matchTag && payload && payload.kind){
+        try{
+          const { data: vorh } = await supabase.from('transactions').select('*').eq('auto_generated', true).eq('kind', payload.kind)
+            .like('notes', `${matchTag}%`).order('created_at', { ascending: true }).limit(1)
+          if(vorh && vorh[0]){
+            if(!transactions.some(t => String(t.id) === String(vorh[0].id))) transactions.push(rowToTransaction(vorh[0]))
+            existing = transactions.find(t => String(t.id) === String(vorh[0].id)) || null
+          }
+        }catch(_){}
+      }
       // opts.nullErlaubt (WD-Hedge, 25.09.2026): 0,00 € ist ein echter Wert und wird gebucht, nicht gelöscht (wie das Backend)
       const isZero = !(opts && opts.nullErlaubt) && Math.abs(Number(payload.amount || 0)) < 0.01
 
