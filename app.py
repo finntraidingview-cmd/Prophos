@@ -19904,10 +19904,14 @@ def admin_handarbeit():
             print(f"[handarbeit] ⚠️ radar_waiting: {type(e_w).__name__}: {e_w}", flush=True)
             radar_wait = None
         notiz_z = _review_notizen_lesen()
+        # Notizen + Atlas hängen an den Radar-Zeilen, nicht am Gruppen-Chip (10.12.2026): mit gemerktem Chip „Emin“ kam review_notizen leer zurück,
+        # während radar_bestanden weiter alle HT-Konten lieferte — überall „+ Notiz“ statt der vorhandenen Notiz. Darum nur ausblenden, was in BEIDEN
+        # Sichten fehlt (Radar-Zeilen UND Chip-Sicht fürs Popup/„To-dos je ID“). Ohne Chip, eingeschränkt oder lese_g sind beide Mengen gleich.
+        aus_notiz = set(ausgeblendet) & set(aus_radar)
         antwort = {"ok": True, "at": datetime.now(timezone.utc).isoformat(), "n": sum(len(v) for v in gr.values()), "gruppen": gr,
                    "planer_gelesen": gelesen, "radar_bestanden": radar_best, "radar_waiting": radar_wait,
-                   "review_notizen": hand_review_notizen(notiz_z, ein, ausgeblendet),
-                   "atlas": ki_naechste_anhaengen(hand_atlas_aus_notiz(hand_atlas(*_atlas_konten_lesen(), ein, ausgeblendet, namen), notiz_z, ein, ausgeblendet, namen))}   # Atlas je Konto (03.12.2026)
+                   "review_notizen": hand_review_notizen(notiz_z, ein, aus_notiz),
+                   "atlas": ki_naechste_anhaengen(hand_atlas_aus_notiz(hand_atlas(*_atlas_konten_lesen(), ein, aus_notiz, namen), notiz_z, ein, aus_notiz, namen))}   # Atlas je Konto (03.12.2026)
     except Exception as e:
         print(f"[handarbeit] ⚠️ {type(e).__name__}: {e}", flush=True)
         alt = stand_alt_holen(("handarbeit", schluessel), e)    # Supabase kurz weg (09.10.2026) → letzter guter Stand dieser Sicht
