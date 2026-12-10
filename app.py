@@ -42286,7 +42286,10 @@ def ah_tick(jetzt=None, force=False):
     von, bis = jetzt - timedelta(minutes=par["nachlauf_min"]), jetzt + timedelta(minutes=par["vorlauf_min"])
     felder = ("id,user_id,master_account_id,master_name,master_firm,master_contracts,master_symbol,master_symbol_root,master_tp,"
               "master_risk,slave_risk,multiplier,hedge_faktor,richtung,start_um,notes,mt5_baseline,updated_at,auto_bestaetigt_at,route")
-    filt = {"status": "eq.planned", "route": f"in.({AH_ROUTEN})",   # NV1: tsv2 = Nova (Topstep mit Modell orbit_prio2) "auto_plan": "is.true", "start_um_gestartet_at": "is.null", "hand_werte_at": "is.null",
+    # NV1: tsv2 = Nova (Topstep mit Modell orbit_prio2). NV2 (10.12.2026): der NV1-Kommentar stand mitten in der Zeile und kommentierte auto_plan,
+    # start_um_gestartet_at und hand_werte_at aus dem Filter — Hand-Pläne und schon geclaimte kamen als Kandidaten in den Takt (der Update-Guard
+    # _ah_guard hielt sie zwar, aber nur dort). Filter wieder vollständig wie vor NV1.
+    filt = {"status": "eq.planned", "route": f"in.({AH_ROUTEN})", "auto_plan": "is.true", "start_um_gestartet_at": "is.null", "hand_werte_at": "is.null",
             "orbit_v3": "is.false", "or": "(hedge_eur.is.null,hedge_eur.eq.0)", "start_um": f"gte.{von.isoformat()}", "order": "start_um.asc"}
     try:                                                     # hedge_freigabe_at baut S4 (Spalte + Bestätigen-Block) — fehlt sie, wird nichts umgestellt
         roh = _sb_all("trade_plans", {"select": felder + ",hedge_freigabe_at", **filt})
