@@ -20235,7 +20235,10 @@ def wd_pc_wartet_tick(jetzt=None, rnd=None, force=False):
     rnd = rnd or random.random
     out = {"angelegt": [], "wartet": 0, "raus": [], "weg": 0}
     # PA3e: nur die geschützte Tabelle (Service-Key) — nie user_settings, die jeder Login für sich schreiben kann
-    eintraege = _sb_all(WD_PC_WARTET_TAB, {"select": "konto_id,tag,user_id,zeile,angelegt_at"}) or []
+    # 10.12.2026: order ausdrücklich über den Primärschlüssel (konto_id, tag) — die Tabelle hat KEINE Spalte id, _sb_all sortiert ohne Angabe nach
+    # id.asc → PostgREST 400 bei JEDEM Takt (Railway-Log 09./10.12.: 490 von 501 ⚠️-Zeilen „[wd-pc-wartet] HTTPError: 400“); der Takt brach seit
+    # PA3e (02.12.) vor jeder Verarbeitung ab, das Nachplanen nach „PC aus“ lief nie. Gleicher Fehler wie früher bei bank_staende/liq_personen.
+    eintraege = _sb_all(WD_PC_WARTET_TAB, {"select": "konto_id,tag,user_id,zeile,angelegt_at", "order": "konto_id.asc,tag.asc"}) or []
     if not eintraege:
         _wd_pc_wartet["letztes"] = out
         return out
@@ -33316,7 +33319,10 @@ def ap_paare_legen(minuten, richtung, tr_info, bestehend, firma_fest, rnd, ohne=
             f = ap_fest_am_start(t.get("fest_refs") or (), m) if t.get("fest_refs") else None
         except Exception:
             f = None
-        if f and f.get("richtung") and f.get("richtung") != richtung.get(k):
+        # 10.12.2026: ap_fest_am_start gibt 'buy' | 'sell' | None zurück (String, kein dict) — f.get warf „AttributeError: 'str' object has no
+        # attribute 'get'“, sobald ein laufender Trade derselben ID × Firma die Richtung vorgab (Railway-Log 10.12. 12:30:58Z „[auto-plan] ⚠️ Paare“);
+        # der ganze Paare-Nachpass dieses Laufs fiel dann aus.
+        if f in ("buy", "sell") and f != richtung.get(k):
             return False
         return True
 
