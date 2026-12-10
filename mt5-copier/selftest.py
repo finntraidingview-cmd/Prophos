@@ -2643,6 +2643,7 @@ def main():
     results.append(_test_sicher(test_extern_deal))
     results.append(_test_sicher(test_f9a_desktop_bereit))
     results.append(_test_sicher(test_is1_stops_frisch))
+    results.append(_test_sicher(test_tx5_practice_dialog))
 
     print()
     ok = sum(1 for r in results if r)
@@ -12788,6 +12789,73 @@ def test_is1_stops_frisch():
     m = "Kurs vor dem buy-Knopf über die F9-Stops gelaufen (SL 1 liegt nicht mehr unter Bid 2) — Dialog geschlossen, nichts gesendet. → neu starten"
     chk("nichts gesendet" in m[:220], "Meldung: „nichts gesendet“ in den ersten 220 Zeichen (m5still-Kürzung)")
     print(("✓" if ok else "✗") + " IS1: F9-SL/TP ab frischem Kurs, letzter Blick vor dem Knopf — keine „Invalid stops“-Order mehr senden")
+    return ok
+
+
+
+def test_tx5_practice_dialog():
+    """TX5 (10.12.2026, PC von Marc pc-7ftp5l): der neue TopstepX-Dialog „Use this account to keep practicing“ (Knöpfe aria „Close“ / „Keep
+    Practicing“) verdeckte den Konto-Auslöser, drei Balance-Lesungen endeten „Konto-Auslöser verdeckt“. Er zählt jetzt als Überlagerung und wird
+    NUR über das Close im Dialog geschlossen — nie über „Keep Practicing“, nie geraten, nie als Geblowt-Meldung."""
+    import re as _re
+    import order_bot as ob
+    ok = True
+
+    def chk(c, t):
+        nonlocal ok
+        if not c:
+            ok = False
+            print("   ✗ " + t)
+
+    zu = {"text": "", "aria": "Close", "rect": [1180, 300, 24, 24]}
+    keep = {"text": "Keep Practicing", "rect": [900, 520, 160, 36]}
+    p = {"role": "dialog", "cls": "MuiDialog-paper", "rect": [700, 280, 520, 300],
+         "titel": "Use this account to keep practicingAccount: 150KTC-SKU-V2-DLL-697339-29083247",
+         "text": "Use this account to keep practicingAccount: 150KTC-SKU-V2-DLL-697339-29083247This account is ineligible", "knoepfe": [zu, keep]}
+    u, kn = ob.tsx_ueberlagerung(p), ob.tsx_ueberlagerung_knopf(p)
+    chk(u and u["art"] == "werbung", f"Practice-Dialog gilt als Überlagerung ({u})")
+    chk(kn and kn["rect"] == zu["rect"] and kn["text"] == "Close" and kn.get("aus_aria"), f"Schließ-Knopf = aria „Close“ ({kn})")
+    # nie raten: ohne echtes Schließ-Wort kein Knopf (Symbol-X, „Got it“, nur „Keep Practicing“)
+    for kk in ([keep], [keep, {"text": "", "icon": "CloseIcon", "rect": [1, 1, 20, 20]}], [{"text": "Got it", "rect": [1, 1, 80, 20]}]):
+        chk(ob.tsx_ueberlagerung_knopf(dict(p, knoepfe=kk)) is None, f"ohne Close kein Knopf ({[b.get('text') or b.get('icon') for b in kk]})")
+    chk(ob.tsx_ueberlagerung(dict(p, titel="Account settings", text="Account settings")) is None, "anderer Titel mit „account“ bleibt unangetastet")
+    chk(ob.tsx_ueberlagerung(dict(p, titel="", text=p["text"])) is None, "Practice-Satz nur im Text (ohne Titel) → bleibt")
+    chk(ob.tsx_ueberlagerung(dict(p, knoepfe=[zu, {"text": "Buy", "rect": [1, 1, 80, 20]}])) is None, "Order-Knopf im Dialog → keine Überlagerung")
+    chk(not ob.tsx_blow_dialog([p]), "keine Geblowt-Meldung (sonst würde das Konto archiviert)")
+    bl = dict(p, titel="This account is no longer eligible for funding", text="This account is no longer eligible for funding Account: X")
+    chk(ob.tsx_ueberlagerung(bl) is None and ob.tsx_blow_dialog([bl]), "„no longer eligible for funding“ bleibt der Blow-Dialog-Weg")
+    chk(all(_re.search(tb, "Keep Practicing", _re.I) for tb in (ob.TSX_UEBER_KNOPF_TABU, ob.TSX_UEBER_PRUEF_TABU, ob.TSX_BLOW_PRUEF_TABU)),
+        "„Keep Practicing“ steht in allen drei Tabu-Listen")
+    chk(not any(_re.search(tb, w, _re.I) for tb in (ob.TSX_UEBER_KNOPF_TABU, ob.TSX_UEBER_PRUEF_TABU) for w in ("Close", "Dismiss", "Got it")),
+        "Schließ-Wörter weiter nicht tabu")
+    chk(ob.TSX_BLOW_PRUEF_TABU.endswith("|practice)\\b") and _re.search(ob.TSX_BLOW_PRUEF_TABU, "Continue", _re.I), "Blow-Tabu-Liste weiter gültig gebaut ([:-3])")
+
+    # Lauf: genau EIN Druck, auf das Close, gebunden an das Dialog-Rechteck
+    class _S:
+        def __init__(self):
+            self.klicks = []
+
+        def klick(self, rect, name, toast_ok=False, pruef=None, doppel=False):
+            self.klicks.append((list(rect), name, dict(pruef or {})))
+            return True
+
+        def stand(self):
+            return {"popups": []}
+
+    alt_p, alt_w, alt_n = ob._tsx_pause, ob._warte, ob._TSX_UEBER_N[0]
+    ob._tsx_pause, ob._warte = (lambda *a, **k: None), (lambda *a, **k: None)
+    try:
+        ob._TSX_UEBER_N[0] = 0
+        s_, tr = _S(), []
+        st, g = ob._tsx_ueberlagerung_weg(s_, {"popups": [p]}, tr)
+        chk(g is None and len(s_.klicks) == 1 and s_.klicks[0][0] == zu["rect"] and s_.klicks[0][2].get("aria") == "Close"
+            and s_.klicks[0][2].get("dialog") == p["rect"], f"Lauf: ein Druck auf Close im Dialog ({s_.klicks}, {g})")
+        s_, tr = _S(), []
+        st, g = ob._tsx_ueberlagerung_weg(s_, {"popups": [dict(p, knoepfe=[keep])]}, tr)
+        chk(not s_.klicks and g and "kein eindeutiger Schließen-Knopf" in g, f"Lauf ohne Close: nichts geklickt, klarer Grund ({g})")
+    finally:
+        ob._tsx_pause, ob._warte, ob._TSX_UEBER_N[0] = alt_p, alt_w, alt_n
+    print(("✓" if ok else "✗") + " TX5: TopstepX-Dialog „Use this account to keep practicing“ — nur über das Close im Dialog schließen")
     return ok
 
 

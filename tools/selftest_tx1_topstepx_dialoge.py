@@ -218,6 +218,34 @@ s = Sitzung([])
 st_, g = ob._tsx_ueberlagerung_weg(s, {"popups": [WERB]}, [])
 check(not s.klicks and g and "schon 4×" in g, "je Lauf höchstens 4 Überlagerungen, danach Grund")
 ob._TSX_UEBER_N[0] = 0
+# TX5 (10.12.2026, PC von Marc pc-7ftp5l): „Use this account to keep practicing“ — Knöpfe genau wie in der Spur ['aria:Close', 'Keep Practicing']
+PR_X = {"text": "", "aria": "Close", "rect": [1180, 300, 24, 24]}
+PR_K = {"text": "Keep Practicing", "rect": [900, 520, 160, 36]}
+PRAC = {"role": "dialog", "cls": "MuiDialog-paper", "rect": [700, 280, 520, 300],
+        "titel": "Use this account to keep practicingAccount: 150KTC-SKU-V2-DLL-697339-29083247",
+        "text": "Use this account to keep practicingAccount: 150KTC-SKU-V2-DLL-697339-29083247This account is ineligible", "knoepfe": [PR_X, PR_K]}
+check((ul(PRAC) or {}).get("art") == "werbung" and (uk(PRAC) or {}).get("text") == "Close" and uk(PRAC)["aus_aria"]
+      and uk(PRAC)["rect"] == PR_X["rect"], "TX5 Practice-Dialog: Überlagerung, Schließ-Knopf = aria „Close“ (nie „Keep Practicing“)")
+check(uk(dict(PRAC, knoepfe=[PR_K])) is None and uk(dict(PRAC, knoepfe=[PR_K, {"text": "", "icon": "CloseIcon", "rect": R}])) is None
+      and uk(dict(PRAC, knoepfe=[{"text": "Got it", "rect": R}])) is None,
+      "TX5 ohne echtes Schließ-Wort (nur „Keep Practicing“, Symbol-X, „Got it“) → kein Knopf, kein Druck")
+check(ul(dict(PRAC, titel="Account settings", text="Account settings Use this account to keep practicing")) is None
+      and ul(dict(PRAC, titel="", text=PRAC["text"])) is None, "TX5 anderer Titel mit „account“ (auch Practice-Satz nur im Text) → weiter keine Überlagerung")
+check(ul(dict(PRAC, knoepfe=[PR_X, {"text": "Buy", "rect": R}])) is None, "TX5 Order-Knopf im Practice-Dialog → keine Überlagerung")
+BLOW_P = dict(PRAC, titel="This account is no longer eligible for funding",
+              text="This account is no longer eligible for funding Account: 150KTC-SKU-V2-DLL-697339-29083247 You hit the Maximum Loss Limit")
+check(ul(BLOW_P) is None and ob.tsx_blow_dialog([BLOW_P]), "TX5 Gegenprobe „no longer eligible for funding“ → weiter der Blow-Dialog-Weg")
+check(not ob.tsx_blow_dialog([PRAC]), "TX5 Practice-Dialog ist KEINE Geblowt-Meldung (sonst würde das Konto archiviert)")
+check(all(re.search(tb, "Keep Practicing", re.I) for tb in (ob.TSX_UEBER_KNOPF_TABU, ob.TSX_UEBER_PRUEF_TABU, ob.TSX_BLOW_PRUEF_TABU))
+      and not any(re.search(tb, w, re.I) for tb in (ob.TSX_UEBER_KNOPF_TABU, ob.TSX_UEBER_PRUEF_TABU) for w in ("Close", "Dismiss", "Got it", "×")),
+      "TX5 „Keep Practicing“ in allen Tabu-Listen, Schließ-Wörter weiter frei")
+s, t, g = ueber_lauf({"popups": [PRAC]}, [{"popups": []}])
+check(g is None and len(s.klicks) == 1 and s.klicks[0][0] == PR_X["rect"] and s.klicks[0][2].get("aria") == "Close"
+      and s.klicks[0][2].get("dialog") == PRAC["rect"] and re.search(s.klicks[0][2]["tabu"], "Keep Practicing", re.I),
+      "TX5 Lauf: genau EIN Druck auf das Close im Dialog-Rechteck, Ziel-Beweis mit Tabu „Keep Practicing“")
+s, t, g = ueber_lauf({"popups": [dict(PRAC, knoepfe=[PR_K])]}, [])
+check(not s.klicks and g and "kein eindeutiger Schließen-Knopf" in g and "Keep Practicing" in g, "TX5 Lauf ohne Close → nichts geklickt, klarer Grund")
+ob._TSX_UEBER_N[0] = 0
 # CF1 (23.11.2026): vierte Stelle — Contract-Feld ohne Klick-Beweis räumt Überlagerungen weg und klickt EINMAL neu (selftest_cf1_contract_feld.py)
 check(src_bot.count("_TSX_UEBER_N[0] = 0") == 1 and src_bot.count("st, _ug = _tsx_ueberlagerung_weg(s, st, trail)") == 4,
       "vier Stellen: Start (Lesen + Order), vor dem Order-Klick, Bracket-Schritt, Contract-Feld (CF1); Zähler je Lauf")
