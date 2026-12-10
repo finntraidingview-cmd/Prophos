@@ -42408,14 +42408,49 @@ def ah_tick(jetzt=None, force=False):
                 return None, None, None, bal, None, ("polster", f"kein Polster: Balance {_ap_de(float(bal), 0)} $ steht am Boden (EOD-Hoch − Max DD) — Konto prüfen")
             if pol_eod != polster:
                 polster, wert = pol_eod, round(satz * pol_eod, 2)
+        # NV2 GESAMTKOSTEN STATT KONTOWERT (Finn 10.12.2026 am Topstep-Plan …39898032, 903 € Hedge auf ein 237-€-Konto: „nope ist falsch … frisch wird
+        # genau der Kauf gehedgt, 237. Gewinnt der Account, verlieren wir auf dem Live-Account auch noch 237 → Gesamtkosten 237 × 2 … immer eine
+        # hypothetische P&L … immer die Gesamtkosten aufs Max Drawdown“): Firmen-Regel hedge_wert = 'gesamtkosten' → gehedgt wird, was das Konto bisher
+        # gekostet hat (Kachel „Gesamtkosten“: Kauf + Hedge-Verluste − Hedge-Gewinne über die Kette, _rtp_gesamtkosten), nicht der hochgerechnete Kontowert.
+        # Der Abstand bleibt der echte Weg bis zum Ende des Trades (Boden bzw. Daily Loss) — bei einem Konto am EOD-Hoch genau der Max Drawdown (4.500 $);
+        # steht es darunter, ist der Weg kürzer, und nur so bringt ein Blow die ganzen Gesamtkosten zurück. Nicht lesbar → kein Hedge (fail-closed, wie
+        # beim Boden); Gesamtkosten ≤ 0 (Konto hat sich bezahlt) → es bleibt beim Kontowert, damit der Riegel „nie ohne Hedge“ den Plan nicht ewig hält.
+        wert_art = "kontowert"
+        if (ap_regel_finden(fa, a.get("firm")) or {}).get("hedge_wert") == "gesamtkosten":
+            _gk = (gk or {}).get(str(a["id"])) if gk is not None else None
+            if gk is None or _gk is None:
+                return None, None, None, bal, None, ("gesamtkosten", "Gesamtkosten des Kontos nicht lesbar — Hedge-Betrag nicht rechenbar")
+            if float(_gk) > 0:
+                wert, wert_art = round(float(_gk), 2), "gesamtkosten"
         abstand, art = ah_abstand(bal, polster, dll_konto.get(str(a["id"])) or a)
         sppl = fusion_sppl(ppl, uid)
         # Satz auf den Abstand bis zum Ende des Trades (ah_abstand): Ein Ende am Tageslimit bringt so den ganzen Kontowert, slave_risk bleibt der Kontowert
         h, grund = eh_hedge(wert / abstand, p.get("master_contracts"), ah_master_ppl(p), sppl, abstand, par["netto_faktor"], par["min_lot"])
         if grund:
             return None, wert, polster, bal, None, ("groesse", grund)
-        h = dict(h, abstand=abstand, abstand_art=art)
+        h = dict(h, abstand=abstand, abstand_art=art, wert_art=wert_art)
         return h, wert, polster, bal, round(float(bal) - polster, 2), None
+
+    # NV2: Gesamtkosten nur für Konten, deren Firmen-Regel sie verlangt (eine Abfrage je Takt, 5 min gemerkt); None = nicht lesbar
+    _gk_ids = sorted(str(a["id"]) for a in konten.values()
+                     if (ap_regel_finden(ap_unt_firmen(a.get("user_id"), firmen, streng=False), a.get("firm")) or {}).get("hedge_wert") == "gesamtkosten")
+    gk = _rtp_gesamtkosten(_gk_ids, _ah_kosten_cache) if _gk_ids else {}
+    if _gk_ids and gk is not None:
+        # Trades in Überprüfen zählen mit: _rtp_gesamtkosten sieht nur abgehakte Pläne, der Fusion-P&L eines gerade beendeten Nova-Trades steht aber schon am
+        # Plan (slave_pl, sonst hedge.pl). Ohne das hedgt der nächste Trade bis zu Finns Haken den alten Betrag. Lesefehler → nicht rechenbar (fail-closed).
+        try:
+            gk = dict(gk)
+            for rp in sb_select("trade_plans", {"select": "master_account_id,slave_pl,hedge_eur,hedge:mt5_baseline->hedge", "status": "eq.review",
+                                                "master_account_id": "in.(" + ",".join(_gk_ids) + ")"}) or []:
+                _hp = _wd_num(rp.get("slave_pl"))
+                if _hp is None and isinstance(rp.get("hedge"), dict):
+                    _hp = _wd_num(rp["hedge"].get("pl"))
+                _k = str(rp.get("master_account_id"))
+                if _hp is not None and _k in gk and ((_wd_num(rp.get("hedge_eur")) or 0) > 0 or rp.get("hedge")):
+                    gk[_k] = round(float(gk[_k]) - float(_hp), 2)
+        except Exception as e:
+            _ah_spur(f"⚠️ Gesamtkosten: Trades in Überprüfen nicht lesbar ({type(e).__name__}: {str(e)[:120]})")
+            gk = None
 
     nachziehen = [p for p in plaene if p.get("_ah_nach")]
     plaene = [p for p in plaene if not p.get("_ah_nach")]
@@ -42478,14 +42513,14 @@ def ah_tick(jetzt=None, force=False):
             continue
         info = {"status": "mit", "at": _wt_now_iso(), "lots": h["lots"], "q": h["q"], "multiplier": h["multiplier"], "satz": round(wert / h["abstand"], 6),
                 "kontowert_eur": round(wert, 2), "polster_usd": round(polster, 2), "abstand_usd": h["abstand"], "abstand_art": h["abstand_art"],
-                "liq_balance": liq, "balance": round(float(bal), 2),
+                "liq_balance": liq, "balance": round(float(bal), 2), "wert_art": h.get("wert_art"),   # NV2: 'gesamtkosten' | 'kontowert'
                 "login": login, "netto_faktor": par["netto_faktor"], "freigabe_at": p.get("hedge_freigabe_at"),
                 "vorher": {k: p.get(k) for k in ("master_risk", "slave_risk", "multiplier", "hedge_faktor")},
                 **({"aufgerundet_von": h["aufgerundet_von"]} if h.get("aufgerundet_von") is not None else {})}   # EH1
         upd = {"hedge_eur": round(wert, 2), "winning_day": False, "master_risk": h["abstand"], "slave_risk": h["slave_risk"],
                "multiplier": h["multiplier"], "hedge_faktor": round(h["multiplier"], 3), "mt5_baseline": dict(base, apex_hedge=info),
                "notes": notiz_hedge_zeile_setzen(p.get("notes"), (f"{MODELL_NAME['orbit_prio2']}: {h['lots']:.2f} Lot Fusion · q {h['q']:.4f} €/$ "
-                         f"(Kontowert {wert:.2f} € ÷ {'Daily Loss' if h['abstand_art'] == 'daily_loss' else 'Polster'} {h['abstand']:.0f} $ ÷ {par['netto_faktor']}) · "
+                         f"({'Gesamtkosten' if h.get('wert_art') == 'gesamtkosten' else 'Kontowert'} {wert:.2f} € ÷ {'Daily Loss' if h['abstand_art'] == 'daily_loss' else 'Polster'} {h['abstand']:.0f} $ ÷ {par['netto_faktor']}) · "
                          + (f"Hedge zu am Daily Loss {float(bal) - h['abstand']:.0f} $ (Boden {liq:.0f} $)" if h["abstand_art"] == "daily_loss" else f"Hedge zu am Boden {liq:.0f} $")).replace(".", ",")
                          + hedge_auf_text(h, par["min_lot"]))}   # WZ1b: setzen statt anhängen; EH1
         g = _ah_guard(p)
@@ -42530,7 +42565,7 @@ def ah_tick(jetzt=None, force=False):
         info = dict(alt, at=_wt_now_iso(), lots=h["lots"], q=h["q"], multiplier=h["multiplier"], satz=round(wert / h["abstand"], 6), kontowert_eur=round(wert, 2),
                     polster_usd=round(polster, 2), abstand_usd=h["abstand"], abstand_art=h["abstand_art"], liq_balance=liq, balance=round(float(bal), 2),
                     nachgezogen={"at": _wt_now_iso(), "lots_vorher": alt.get("lots"), "master_risk_vorher": p.get("master_risk")},
-                    aufgerundet_von=h.get("aufgerundet_von"))   # EH1 (None = nicht aufgerundet)
+                    aufgerundet_von=h.get("aufgerundet_von"), wert_art=h.get("wert_art"))   # EH1 (None = nicht aufgerundet); NV2
         upd = {"hedge_eur": round(wert, 2), "master_risk": h["abstand"], "slave_risk": h["slave_risk"], "multiplier": h["multiplier"],
                "hedge_faktor": round(h["multiplier"], 3), "mt5_baseline": dict(base, apex_hedge=info)}
         g = _ah_guard(p, mit=True)
@@ -46828,7 +46863,7 @@ def ap_kette_abhaken(jetzt=None):
     P&L, blown und kette.tagesende, bleibt aber in Überprüfen, bis Finn das Tagesergebnis im Radar abhakt."""
     jetzt = jetzt or datetime.now(timezone.utc)
     rows = sb_select("trade_plans", {"select": "id,route,status,user_id,master_account_id,master_firm,master_pl,mt5_baseline,updated_at,"
-                                               "ended_at,completed_at,konto_typ", "route": "eq.tsv2", "status": "eq.review",
+                                               "ended_at,completed_at,konto_typ,hedge_eur", "route": "eq.tsv2", "status": "eq.review",
                                      "mt5_baseline->kette->>nr": "in.(1,2)"}) or []
     fertig = []
     firmen = sperren = regeln = None
@@ -46942,6 +46977,17 @@ def ap_kette_abhaken(jetzt=None):
                           f"{' (geblowt)' if upd.get('blown') else ''}, wartet auf Abhaken", flush=True)
             except Exception as e:
                 print(f"[auto-plan] ⚠️ Topstep-Kette Tagesende {str(p['id'])[:8]}: {type(e).__name__}: {e}", flush=True)
+            continue
+        # NV2 (10.12.2026, Emins Nova-Kette 494253ae: Fusion-Hedge +88,74 € stand in Überprüfen am Plan, das automatische Abhaken schrieb slave_pl = null
+        # und buchte nichts — der Hedge-Gewinn war aus Gesamtkosten und Finanzen verschwunden): ein Ketten-Trade MIT Fusion-Hedge (Nova) wird hier nicht
+        # mehr fertig abgehakt. Er bekommt wie der letzte Trade des Tages P&L und blown und bleibt in Überprüfen — das Abhaken im Radar trägt den
+        # Fusion-P&L ein und bucht ihn (wie tt_abhak_werte: Orbit/Topstep mit Hedge bleibt bei Finn). Trade 2 hängt nicht am Status (Lesung reicht).
+        if (_wd_num(p.get("hedge_eur")) or 0) > 0 or bool(_kb.get("hedge")):   # wie _wd_plan_mit_hedge (hier ausgeschrieben: die Selbsttest-Lader laden den Block ohne sie)
+            if p.get("master_pl") is None:
+                try:
+                    sb_update("trade_plans", filt, {x: upd[x] for x in ("master_pl", "pl_quelle", "blown", "konto_typ", "ended_at") if x in upd})
+                except Exception as e:
+                    print(f"[auto-plan] ⚠️ Topstep-Kette (Nova) P&L {str(p['id'])[:8]}: {type(e).__name__}: {e}", flush=True)
             continue
         try:
             if sb_update("trade_plans", filt, upd):
@@ -57265,6 +57311,7 @@ RTP_FIRMA_KEY = "topstep"   # = namen[0] der Topstep-Regel (FDP_FIRMEN_STANDARD)
 RTP_GRUND_AUS = "RTP aus (rtp_regeln.aktiv = false, globaler Not-Aus) — Konto plant nicht"
 _rtp_cache = {"at": 0.0, "uids": frozenset(), "regel": None, "aktiv": False}
 _rtp_kosten_cache = {"at": 0.0, "ids": (), "wert": None}
+_ah_kosten_cache = {"at": 0.0, "ids": (), "wert": None}    # NV2: eigener Merker für ah_tick (hedge_wert = gesamtkosten)
 
 
 def _rtp_lesen(frisch=False):
@@ -57296,12 +57343,12 @@ def rtp_ist_konto(konto, uids):
             and str(k.get("account_type") or "").lower() == "funded")
 
 
-def _rtp_gesamtkosten(ids):
+def _rtp_gesamtkosten(ids, cache=None):
     """Gesamtkosten je Konto in € wie die Kachel „Gesamtkosten“ im Account-Detail / admin_build_overview (ohne Kapitel-Filter): Kauf + Hedge-Verluste −
     Hedge-Gewinne − Payouts über die ganze Vorgänger-Kette (_admin_basis.preds_of, _admin_hedge_ev). → {konto_id: €} | None (Lesefehler → RTP plant nicht).
     5 min gemerkt (der Planer-Takt fragt sonst alle 5 min alle Konten ab)."""
     ids = tuple(sorted(str(x) for x in ids or ()))
-    c = _rtp_kosten_cache
+    c = cache if cache is not None else _rtp_kosten_cache   # NV2 (10.12.2026): ah_tick fragt andere Konten — eigener Merker, sonst verdrängen sich beide jede Minute
     if c["wert"] is not None and c["ids"] == ids and time.time() - c["at"] < RTP_KOSTEN_CACHE_S:
         return c["wert"]
     try:
