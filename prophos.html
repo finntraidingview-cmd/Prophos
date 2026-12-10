@@ -52147,6 +52147,12 @@ ${arten}
   /* ========== NACHFOLGER-WIZARD ========== */
   let _successorParentAccId = null
   let _afterSuccessorCallback = null
+  // NS1 (10.12.2026, Konto „100k 117533 → Phase 2" lag doppelt in accounts, 16,5 s auseinander, beide mit demselben Vorgänger): der Knopf
+  // „Anlegen & Vorgänger archivieren" blieb während Duplikum/Echo klickbar, das Fenster schließt erst danach — ein zweiter Klick legte das
+  // Konto (und bei Kaufpreis > 0 die Kauf-Buchung) noch einmal an. Eigene Sperre nur für diesen Knopf; _sucAngelegt merkt das schon angelegte
+  // Konto, damit ein erneuter Klick nach „Fehler: …" nur die restlichen Schritte fortsetzt statt ein zweites Konto anzulegen.
+  let _sucSpeichertGerade = false
+  let _sucAngelegt = null   // { parentId, acc, gebucht } — nur solange das Fenster für diesen Vorgänger offen ist
 
   // zielTyp (optional, 09.10.2026): Kontoart des Nachfolgers vorwählen — der Reiter „Bestanden" übergibt seinen Übergang (bstNaechsterTyp)
   // NAMENSREGEL (Finn 12.10.2026): jedes Konto heißt „<Größe> <External ID> → <Phase>", optional „ · <Zusatz>" (z. B. 1% Rule).
@@ -52259,6 +52265,7 @@ ${arten}
     if(!acc) return
     _successorParentAccId = parentAccountId
     _afterSuccessorCallback = callback || null
+    _sucAngelegt = null   // NS1: frisch geöffnet = nichts angelegt
 
     document.getElementById('successorParentInfo').innerHTML = `
       <div class="lh-icon">
@@ -52341,6 +52348,7 @@ ${arten}
     sucBildLeeren()   // NF1: laufendes Lesen abbrechen, nichts mehr in das geschlossene Fenster schreiben
     _successorParentAccId = null
     _afterSuccessorCallback = null
+    _sucAngelegt = null   // NS1
   }
 
   // Paste-Parser im Nachfolger-Wizard (07.09.2026): dieselbe Mechanik wie im
@@ -52630,6 +52638,7 @@ ${arten}
   }
 
   document.getElementById('successorConfirm')?.addEventListener('click', async () => {
+    if(_sucSpeichertGerade) return   // NS1: zweiter Klick, solange der erste Lauf noch anlegt
     const parentId = _successorParentAccId
     if(!parentId) return
     const name = document.getElementById('suc-name').value.trim()
@@ -52665,6 +52674,10 @@ ${arten}
       return
     }
 
+    // NS1: Sperre erst NACH den Pflichtfeld-Prüfungen — die frühen return oben sperren nichts; frei im finally
+    const sucKnopf = document.getElementById('successorConfirm')
+    _sucSpeichertGerade = true
+    if(sucKnopf) sucKnopf.disabled = true
     try {
       // Neuen Account in Supabase anlegen
       // Mindesttage nach der Firmenregel (20.10.2026, Finn: neue FundedNext-Phasen zählten keine Tage — der Assistent trug bisher
@@ -52695,18 +52708,23 @@ ${arten}
         newAcc.creds = { login: sucCredLogin, password: sucCredPass,
                          server: sucCredServer, platform: sucCredPlat, notes: '' }
       }
-      const row = accountToRow(newAcc)
-      const { data, error } = await supabase.from('accounts').insert(row).select('*').single()
-      if(error) throw error
-      const created = rowToAccount(data)
-      accounts.push(created)
+      // NS1: nach einem Teilfehler (Konto schon angelegt, Fenster noch offen) NICHT noch einmal einfügen — mit dem gemerkten Konto weitermachen
+      let merk = (_sucAngelegt && String(_sucAngelegt.parentId) === String(parentId)) ? _sucAngelegt : null
+      if(!merk){
+        const row = accountToRow(newAcc)
+        const { data, error } = await supabase.from('accounts').insert(row).select('*').single()
+        if(error) throw error
+        merk = _sucAngelegt = { parentId, acc: rowToAccount(data), gebucht: false }
+        accounts.push(merk.acc)
+      }
+      const created = merk.acc
 
       // Auto-Transaktion für den Kaufpreis (z.B. Activation Fee beim Phasenwechsel).
       // FEHLTE hier bisher komplett (Finn 03.08.2026): der Betrag landete zwar am Account
       // als purchaseCost, aber nie in den Finanzen — anders als beim normalen
       // "Account hinzufügen" und beim Bulk-Import, die beide buchen.
-      if(cost && cost > 0){
-        await insertAutoTransaction({
+      if(cost && cost > 0 && !merk.gebucht){   // NS1: Kauf nur einmal buchen
+        const gebucht = await insertAutoTransaction({
           account_id: created.id,
           account_name: created.name,
           account_firm: created.firm,
@@ -52718,6 +52736,7 @@ ${arten}
           auto_generated: true,
           zahlungsmittel_id: window._zmGewaehlt?.('suc-zm') || null   // .2457 Nachfolger: Zahlungsmethode
         })
+        if(gebucht) merk.gebucht = true
       }
 
       // Parent-Verlinkung speichern
@@ -52809,6 +52828,9 @@ ${arten}
     } catch(e){
       msgEl.textContent = 'Fehler: ' + (e.message || e)
       msgEl.className = 'modal-msg err'
+    } finally {
+      _sucSpeichertGerade = false
+      if(sucKnopf) sucKnopf.disabled = false
     }
   })
 
@@ -80478,8 +80500,13 @@ ${arten}
     if(!sofort && !insertRow.start_um){ msg('„Mit Uhrzeit hinzufügen" braucht eine Startzeit (Start um) — oder „Speichern & sofort starten".', 'err'); return false }
     try{
       const tok = await _pushTok(); if(!tok) throw new Error('nicht angemeldet')
+      // FZ1 (10.12.2026, Prüfung „Speichern hängt"): dieser direkte Railway-Aufruf hatte kein Zeitlimit (sbFetch gilt nur für supabase-js) — hing er,
+      // blieben beide Knöpfe über die Sperre in saveTradePlanFromModal bis zu 2 min (gunicorn) gesperrt, ohne Meldung. Jetzt Zwischenmeldung +
+      // Limit 45 s: bewusst ÜBER dem 30-s-Duplikat-Fenster von /admin/plan-anlegen, nie kürzer. Die Knöpfe gibt das finally dort wieder frei.
+      msg('Speichere für ' + f.name + ' …')
       const r = await fetch(`${WATCHER_HOME}/admin/plan-anlegen?ansicht=admin`, { method: 'POST', headers: { 'sb-token': tok, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account_id: f.acc.id, sofort: !!sofort, row: insertRow }) })
+        body: JSON.stringify({ account_id: f.acc.id, sofort: !!sofort, row: insertRow }),
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(45000) : undefined })
       const d = await r.json().catch(() => null)
       if(!r.ok || !d || d.ok === false) throw new Error((d && (d.msg || d.error)) || `HTTP ${r.status}`)
       const p = d.plan || {}
@@ -80488,7 +80515,15 @@ ${arten}
       if(typeof atToast === 'function') atToast(`✓ Plan für ${f.name} angelegt — ${f.acc.name}, ${String(p.richtung || '').toUpperCase()}${sofort ? ', startet jetzt am PC der ID' : zeit ? `, Start ${zeit}` : ''}`, 'ok')
       try{ window._admLaden?.({ frisch: true }) }catch(_){}   // LD1: nach eigenem Schreiben frisch
       return true
-    }catch(e){ msg('Nicht gespeichert: ' + ((e && e.message) || e), 'err'); return false }
+    }catch(e){
+      // FZ1: Abbruch nach 45 s heißt NICHT „nicht gespeichert" — Railway kann den Plan trotzdem angelegt haben; Liste frisch laden, erst prüfen
+      if(e && (e.name === 'TimeoutError' || e.name === 'AbortError')){
+        msg('Keine Antwort nach 45 s — der Plan kann trotzdem angelegt sein. Erst in Admin → Alle Accounts prüfen, dann erst erneut speichern.', 'err')
+        try{ window._admLaden?.({ frisch: true }) }catch(_){}
+        return false
+      }
+      msg('Nicht gespeichert: ' + ((e && e.message) || e), 'err'); return false
+    }
   }
 
   /* POLAR — VORSCHAU (13.10.2026, Finn: „ein bisschen Frontend zu Polar, wie das mit Tradeplan, Polar, den Accounts je ID aussieht").
@@ -83556,7 +83591,17 @@ ${arten}
   }
   function tpVorplanClose(){ document.getElementById('tpVorplanModal').classList.remove('open') }
 
+  // VS1 (10.12.2026, Prüfung „Speichern ohne Sperre"): im Orbit-V2-Zweig wird der Knopf erst NACH „await tpVorplanKompassLaden()" gesperrt —
+  // ein zweiter Klick in dieser Wartezeit lief parallel durch, beide Läufe sahen die Konten noch als frei und legten je Konto zwei Pläne an.
+  // Eigener Merker nur für „Pläne anlegen"; die frühen „return say(…)" geben ihn über das finally frei, Knopf-Logik darunter unverändert.
+  let _vpLegtAn = false
   async function tpVorplanAnlegen(){
+    if(_vpLegtAn) return
+    _vpLegtAn = true
+    try{ await tpVorplanAnlegenLauf() }
+    finally{ _vpLegtAn = false }
+  }
+  async function tpVorplanAnlegenLauf(){
     const msg = document.getElementById('tpVorplanMsg')
     const say = (t, k) => { if(msg){ msg.textContent = t; msg.className = 'modal-msg' + (k ? ' ' + k : '') } }
     if(tpVorplanIstV2()) return tpVorplanAnlegenV2(say)
@@ -91458,7 +91503,15 @@ ${arten}
   })
 
   // Modal: Payout / Manuell
+  // FS1 (10.12.2026, Prüfung „Speichern ohne Sperre"): „Speichern" im Finanzen-Popup blieb während des Inserts klickbar — ein zweiter Klick lief
+  // parallel durch und legte eine zweite Payout-Anfrage bzw. Buchung (mit „Monatlich wiederholen" auch eine zweite Dauerbuchung) an. Eigene
+  // Sperre nur für diesen Knopf, gehalten NUR bis das Popup zu ist (nicht über die Nacharbeiten danach — sonst würde eine gewollte zweite
+  // Buchung direkt im Anschluss stumm verschluckt). finFrei ist beliebig oft aufrufbar.
+  let _finSpeichertGerade = false
+  function finSperre(){ _finSpeichertGerade = true; const b = document.getElementById('finModalSave'); if(b) b.disabled = true }
+  function finFrei(){ _finSpeichertGerade = false; const b = document.getElementById('finModalSave'); if(b) b.disabled = false }
   function openFinModal(prefilledKind){
+    finFrei()   // FS1: ein hängen gebliebener Zustand blockiert nie ein frisch geöffnetes Popup
     const kindSelect = document.getElementById('fin-kind')
     kindSelect.value = prefilledKind || 'payout'
     setTimeout(() => { try{ updateFinZm() }catch(_){} }, 0)
@@ -91693,6 +91746,7 @@ ${arten}
 
   // Save
   document.getElementById('finModalSave')?.addEventListener('click', async () => {
+    if(_finSpeichertGerade) return   // FS1: zweiter Klick, solange der erste Insert läuft
     const kind = document.getElementById('fin-kind').value
     let amount = parseFloat(document.getElementById('fin-amount').value)
     const currency = document.getElementById('fin-currency').value
@@ -91733,6 +91787,7 @@ ${arten}
           : zSel?._zmStatus === 'fehler' ? 'Zahlungsmittel nicht geladen — Fenster neu öffnen.' : 'Bitte wählen, auf welches Zahlungsmittel der Payout kommt.'
         msgEl.textContent = t; msgEl.className = 'modal-msg err'; zSel?.focus(); return
       }
+      finSperre()   // FS1: erst nach allen Prüfungen — die frühen return oben sperren nichts
       try{
         const row = {
           user_id: currentUserId,
@@ -91753,6 +91808,7 @@ ${arten}
         finPending.sort((a,b) => String(a.requestedAt).localeCompare(String(b.requestedAt)))
         renderFinPending()
         closeFinModal()
+        finFrei()   // FS1: Popup ist zu — die Nacharbeiten unten halten die Sperre nicht
         // Winning-Day-Zähler des Accounts neu starten (10.09.2026, Finns Wunsch)
         if(typeof zielPayoutReset === 'function') await zielPayoutReset(accountId)
         // Payout-Termin ist verbraucht (15.09.2026) — leeren, nächsten setzt Finn; seit 08.10.2026 direkt hier über „Nächster Payout ab"
@@ -91762,10 +91818,12 @@ ${arten}
         if(typeof wartetPayoutClear === 'function') await wartetPayoutClear(accountId)
       }catch(e){
         msgEl.textContent = 'Fehler: ' + (e.message || e); msgEl.className = 'modal-msg err'
+        finFrei()
       }
       return
     }
 
+    finSperre()   // FS1
     try{
       const row = {
         user_id: currentUserId,
@@ -91792,11 +91850,12 @@ ${arten}
           user_id: currentUserId, kind, amount, currency, notes, tag_im_monat: tag,
           naechste_am: finPlusMonat(occurredAt, tag), letzte_am: occurredAt
         })
-        if(we){ msgEl.textContent = 'Gebucht, aber Wiederholung nicht angelegt: ' + (we.message || we); msgEl.className = 'modal-msg err'; renderFinanzen(); finWiederholungenLaden(); return }
+        if(we){ msgEl.textContent = 'Gebucht, aber Wiederholung nicht angelegt: ' + (we.message || we); msgEl.className = 'modal-msg err'; renderFinanzen(); finWiederholungenLaden(); finFrei(); return }
         finWiederholungenLaden()
       }
       renderFinanzen()
       closeFinModal()
+      finFrei()   // FS1: Popup ist zu — Nacharbeiten halten die Sperre nicht
       // Payout DIREKT gebucht (ohne Anfrage-Umweg) = derselbe Zyklus-Moment →
       // Winning-Day-Reset auch hier. Das ✓ Erhalten einer Anfrage läuft NICHT
       // hierüber (finReceivePending) und resettet bewusst nicht nochmal.
@@ -91806,6 +91865,7 @@ ${arten}
       if(kind === 'payout' && typeof wartetPayoutClear === 'function') await wartetPayoutClear(accountId)
     }catch(e){
       msgEl.textContent = 'Fehler: ' + (e.message || e); msgEl.className = 'modal-msg err'
+      finFrei()
     }
   })
 
