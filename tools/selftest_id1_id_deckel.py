@@ -81,6 +81,47 @@ check(ruf("fdp_id_deckel_stand", ks, "k1") == 6871.0, "Stand: das eigene Konto z
 check(ruf("fdp_id_deckel_stand", ks, "k0", {"k3": 15000}) == 16996.0 + 12514.0, "Stand: offener TP eines anderen Funded-Trades (−2.486 + 15.000) zählt")
 check(ruf("fdp_id_deckel_stand", ks, "k0", {"k0": 15000}) == 16996.0, "Stand: eigener offener TP zählt nicht")
 
+# 1b) 10.12.2026 (Simon Topstep …62629289): ein beendeter Plan auf „review“ belegt den Deckel nicht mehr mit seinem TP, sondern mit dem bekannten Ergebnis
+OFF = lambda st, tp, pl: ruf("fdp_id_deckel_offen", {"status": st, "master_tp": tp, "master_pl": pl})   # noqa: E731
+check(OFF("planned", 19513.08, None) == 19513.08 and OFF("open", 19513.08, -500) == 19513.08, "offen: planned/open zählen weiter den vollen TP")
+check(OFF("review", 19513.08, -2900) == 0.0, "offen: review mit Verlust (−2.900) zählt 0")
+check(OFF("review", 19513.08, 8000) == 8000.0 and OFF("review", 19513.08, 25000) == 19513.08, "offen: review mit Gewinn zählt das Ergebnis, nie mehr als den TP")
+check(OFF("review", 19513.08, None) == 19513.08, "offen: review ohne master_pl (Hand-Ende, Tages-Reset) zählt weiter den vollen TP")
+ks2 = [konto(0, "funded", 0), konto(1, "winning_days", 6933.34), konto(2, "winning_days", 5691.76), konto(3, "funded", -2981.34)]
+st_alt = ruf("fdp_id_deckel_stand", ks2, "k0", {"k3": OFF("open", 19513.08, None)})
+st_neu = ruf("fdp_id_deckel_stand", ks2, "k0", {"k3": OFF("review", 19513.08, -2900)})
+check(st_alt == 29156.84 and st_neu == 12625.1, f"Vorfall nachgerechnet: Stand {st_alt} (TP zählt) → {st_neu} (review −2.900), frei {round(29000 - st_neu, 2)}")
+r = pump(st_neu)
+check(r["aktion"] == "planen" and r.get("pump"), f"Vorfall: mit Stand 12.625,10 wird der Pump gerechnet ({r.get('aktion')})")
+check("fdp_id_deckel_offen(_p)" in app, "fdp_planen: idd_offen kommt aus fdp_id_deckel_offen")
+
+# 1c) 10.12.2026: Auslass-Gründe ohne geplante Zeile — nur bei geändertem Grund, Zahlen zählen nicht, Deckel je Konto und Tag
+A = lambda kid, grund: {"konto_id": kid, "grund": grund, "anzeige": {"x": 1}}   # noqa: E731
+mk = {}
+n1 = ruf("fdp_gruende_neu", mk, "2026-12-10", [A("a", "Balance nicht live — ↻ Balance lesen"), A("b", "heute schon getradet"), {"grund": "ohne Konto"}, "kaputt"])
+check([x[0] for x in n1] == ["a", "b"] and "anzeige" not in n1[0][2] and mk == {}, "Gründe: erster Lauf = alle Konten neu, ohne „anzeige“, Merker bleibt unberührt")
+ruf("fdp_gruende_merken", mk, "2026-12-10", n1)
+check(ruf("fdp_gruende_neu", mk, "2026-12-10", [A("a", "Balance nicht live — ↻ Balance lesen"), A("b", "heute schon getradet")]) == [], "Gründe: gleicher Grund → nichts (nicht jede Runde eine Zeile)")
+n2 = ruf("fdp_gruende_neu", mk, "2026-12-10", [A("a", "Deckel je ID 29.000 $: die anderen Konten der ID stehen bei 29.157 $, frei 0 $"), A("b", "heute schon getradet")])
+check([x[0] for x in n2] == ["a"], "Gründe: Wechsel „Balance nicht live“ → „Deckel je ID“ wird protokolliert, das unveränderte Konto nicht")
+ruf("fdp_gruende_merken", mk, "2026-12-10", n2)
+check(ruf("fdp_gruende_neu", mk, "2026-12-10", [A("a", "Deckel je ID 29.000 $: die anderen Konten der ID stehen bei 28.901 $, frei 99 $")]) == [], "Gründe: nur andere Zahlen = kein Wechsel")
+n3 = ruf("fdp_gruende_neu", mk, "2026-12-10", [A("a", "Balance nicht live — ↻ Balance lesen")])
+check(len(n3) == 1, "Gründe: Rückkehr zum früheren Grund (A → B → A) steht wieder drin")
+for i in range(20):   # Flattern PC an/aus
+    nx = ruf("fdp_gruende_neu", mk, "2026-12-10", [A("c", "PC aus" if i % 2 else "PC an")])
+    ruf("fdp_gruende_merken", mk, "2026-12-10", nx)
+check(mk["c"][2] == 6, f"Gründe: Flattern → höchstens 6 Wechsel je Konto und Tag (gezählt {mk['c'][2]})")
+nt = ruf("fdp_gruende_neu", mk, "2026-12-11", [A("c", "PC an")])
+ruf("fdp_gruende_merken", mk, "2026-12-11", nt)
+check(len(nt) == 1 and mk == {"c": ("2026-12-11", "PC an", 1)}, "Gründe: neuer Tag → wieder neu, alte Tage fallen aus dem Merker")
+check(app.count('"nur_gruende": True') == 2 and '_fcp_info.setdefault("aus_letzter", {})' in app and '_fdp_info.setdefault("aus_letzter", {})' in app,
+      "fdp_planen + fcp_planen: Gründe-Zeile mit eigenem Merker je Planer")
+
+# 1d) 10.12.2026: abgelaufenes Pump-Fenster hat einen eigenen Grund, der alte Text bleibt für den echten Slot-Fall
+check("Pump-Fenster heute vorbei (bis {fb} Dubai" in app and 'ohne_grund.get(aid) or "kein freier Slot mehr im Fenster heute (Firmen-Abstand / Big Trade der ID)"' in app,
+      "fdp_planen: „Pump-Fenster heute vorbei“ zusätzlich, „kein freier Slot“ unverändert")
+
 # 2) Finns Beispiele
 r = pump(20000)
 check(r["aktion"] == "aus" and "Deckel je ID" in r["grund"], f"ID bei 20.000 → kein Big Trade ({r.get('grund')})")

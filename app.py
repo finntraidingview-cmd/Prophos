@@ -55939,6 +55939,36 @@ FDP_FIRMEN_STANDARD = [
 ]
 _fdp_info = {"at": 0.0, "letzter": None, "fehler": "", "regeln_fehlt_at": 0.0, "aufgeraeumt": 0}
 FDP_BESTAETIGEN_VORLAUF_S = 120          # bestätigter Vorschlag mit vergangener Zeit startet frühestens 2 min nach dem Klick
+# AUSLASS-GRÜNDE OHNE GEPLANTE ZEILE (10.12.2026, Simon Topstep …62629289): auto_plan_lauf bekam nur eine Zeile, wenn im selben Lauf zufällig etwas geplant
+# wurde — am 10.12. vier von rund 170 Funded-Läufen. Zwischen 12:34 und 14:14 UTC wechselte der Grund von „Balance nicht live“ auf „Deckel je ID“, ohne Spur.
+# Jetzt: wechselt der Grund eines Kontos (Zahlen im Text zählen nicht als Wechsel), schreibt der Lauf EINE Zeile nur mit den geänderten Gründen
+# (ergebnis.nur_gruende). Nie jede Runde: gleicher Grund = nichts, höchstens FDP_GRUND_MAX_JE_TAG Wechsel je Konto und Tag (PC an/aus im 5-min-Takt).
+# Merker im Prozess-Speicher (_fdp_info / _fcp_info „aus_letzter“) — nach einem Neustart steht jedes Konto einmal neu drin.
+FDP_GRUND_MAX_JE_TAG = 6
+
+
+def fdp_gruende_neu(merker, tag, ausgelassen, hoechstens=FDP_GRUND_MAX_JE_TAG):
+    """REIN RECHNEND (testbar): welche Auslass-Zeilen haben einen anderen Grund als beim letzten Protokollieren? merker = {konto_id: (tag, grund_code, anzahl_heute)},
+    grund_code = Grund-Text mit „#“ statt Zahlen. → [(konto_id, grund_code, Zeile ohne „anzeige“)], je Konto höchstens eine (die letzte). Ändert merker nicht."""
+    neu = {}
+    for z in ausgelassen or []:
+        if not isinstance(z, dict) or not z.get("konto_id"):
+            continue
+        kid, code = str(z["konto_id"]), re.sub(r"[\d.,]+", "#", str(z.get("grund") or ""))
+        alt = (merker or {}).get(kid)
+        if alt and alt[0] == tag and (alt[1] == code or alt[2] >= hoechstens):
+            neu.pop(kid, None)
+            continue
+        neu[kid] = (kid, code, {k: v for k, v in z.items() if k != "anzeige"})
+    return list(neu.values())
+
+
+def fdp_gruende_merken(merker, tag, neu):
+    """Merker fortschreiben — erst NACH dem erfolgreichen Schreiben aufrufen (bei einem DB-Fehler versucht es der nächste Lauf wieder). Einträge anderer Tage fallen weg."""
+    for kid in [k for k, v in list(merker.items()) if v[0] != tag]:
+        merker.pop(kid, None)
+    for kid, code, _z in neu or []:
+        merker[kid] = (tag, code, (merker[kid][2] if kid in merker else 0) + 1)
 
 def fd_plan_ids(user_ids, gruppen_ids):
     """REIN RECHNEND (testbar): IDs, für die ein Funded-Planer plant = user_ids der Regel (HT, „IDs verwalten") + alle IDs der Planer-
@@ -56483,7 +56513,8 @@ def _fdp_pump_kt(kt, rnd):
 # das Ziel-Niveau des Kontos ist min(Würfel, frei), unter der Untergrenze des Ziel-Gewinns gibt es keinen Pump. Der TP (samt Ziel-Puffer) endet am Deckel.
 def fdp_id_deckel_stand(konten, eigen_id, offen_tp=None):
     """REIN RECHNEND (testbar, ID1): Stand der ANDEREN Konten einer ID × Firma in $ → Σ max(0, Plus über dem Start + offener TP). konten = Konten der ID bei dieser
-    Firma (funded + winning_days, ohne Archiv), offen_tp = {konto_id: TP $ eines geplanten/laufenden/noch nicht nachgelesenen Funded-Trades}."""
+    Firma (funded + winning_days, ohne Archiv), offen_tp = {konto_id: $ je Funded-Trade aus fdp_id_deckel_offen — TP eines geplanten/laufenden Trades,
+    bei „review“ das bekannte Ergebnis}."""
     s = 0.0
     for k in konten or []:
         if str(k.get("id")) == str(eigen_id):
@@ -56492,6 +56523,18 @@ def fdp_id_deckel_stand(konten, eigen_id, offen_tp=None):
         plus = 0.0 if bal is None else (bal if ist_topstep_express(k) else (bal - g if g else 0.0))
         s += max(0.0, plus + float(_wd_num((offen_tp or {}).get(str(k.get("id")))) or 0.0))
     return round(s, 2)
+
+
+def fdp_id_deckel_offen(plan):
+    """REIN RECHNEND (testbar, ID1): was ein Funded-Plan (planned/open/review) noch auf den Deckel je ID legt. planned/open = voller master_tp wie bisher.
+    review = der Trade ist zu Ende, der TP kann nicht mehr kommen → bekanntes Ergebnis (master_pl, nie unter 0, nie über dem TP). Ergebnis unbekannt
+    (Hand-Ende, Tages-Reset schreiben kein master_pl) → weiter der volle TP, damit ein unbekannter Gewinn den Deckel nie unterläuft.
+    10.12.2026, Simon Topstep …62629289: Plan 8cda49eb (…33078816) war seit 06:06 UTC mit −2.900 $ beendet, stand aber bis 14:45 UTC auf review und
+    belegte mit seinem TP 19.513 $ den Deckel 29.000 $ (Stand 29.157 statt 12.625) — über 8 h kein Big Trade für die ganze ID."""
+    tp, pl = _wd_num(plan.get("master_tp")) or 0.0, _wd_num(plan.get("master_pl"))
+    if plan.get("status") != "review" or pl is None:
+        return tp
+    return min(tp, max(0.0, pl))
 
 
 def fdp_pump_tag_wurf(jg, konto_id, zyklus, tag, ziel_max=None):
@@ -57990,12 +58033,13 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         sppl = fusion_sppl(None, a.get("user_id")) if "fusion_sppl" in globals() else None
         return tl_konto_rechnen(tl_cfg, a, balance, g, pl, verlauf, cme_heute, rnd, sppl=sppl), {"nr": 1, "ab": None, "start": 0.0}
 
-    # ID1 DECKEL JE ID: offene TPs (geplant/läuft/wartet auf Nachlesung) der Funded-Trades je Konto, Pläne dieses Laufs je ID, Konten der ID je Firma (einmal je ID gelesen)
+    # ID1 DECKEL JE ID: offene TPs (geplant/läuft) der Funded-Trades je Konto — bei „wartet auf Nachlesung“ (review) das bekannte Ergebnis statt des TP
+    # (fdp_id_deckel_offen, 10.12.2026) —, Pläne dieses Laufs je ID, Konten der ID je Firma (einmal je ID gelesen)
     idd_offen, idd_lauf, _idd_cache = {}, {}, {}
     for _kid, _pl in je_plan.items():
         for _p in _pl:
             if _p.get("status") in ("planned", "open", "review") and not _p.get("winning_day") and isinstance(_p.get("funded_plan"), dict):
-                idd_offen[_kid] = max(idd_offen.get(_kid, 0.0), _wd_num(_p.get("master_tp")) or 0.0)
+                idd_offen[_kid] = max(idd_offen.get(_kid, 0.0), fdp_id_deckel_offen(_p))
 
     def idd_konten(a, regel):
         """ID1: nicht archivierte Konten der ID bei der Firma dieser Regel (funded + winning_days) | None = nicht lesbar."""
@@ -58238,6 +58282,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     # FF2: Pump-Konten zuerst, je Fenster t1_von–t1_bis (Dubai; Finn: „3:00 Dubai … bis 16:00“) statt des Planer-Fensters; ihre Minuten belegen danach Firmen- und
     # ID-Abstand für die übrigen Konten (fdp_zeiten arbeitet auf Kopien). Ohne Pump-Konten bitgleich wie bisher.
     minuten, ohne = {}, []
+    ohne_grund = {}   # 10.12.2026: eigener Grund je Konto, wenn das Fenster schlicht vorbei ist (sonst der allgemeine „kein freier Slot“-Text)
     pump_fe = {}
     for u, k in gewaehlt:
         pm = rech[k][1].get("pump")
@@ -58248,6 +58293,13 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         if lo is None or hi is None:
             ohne += [k for _u, k in gruppe]
             continue
+        # 10.12.2026 (Läufe 2341/2343/2344, FundedNext …59135/…90107, Lucid …0003 nach 16:00 Dubai): Pump-Fenster abgelaufen → fdp_zeiten würfelt gar nicht
+        # (bis > ab falsch) und die Konten standen mit „kein freier Slot … (Firmen-Abstand / Big Trade der ID)“ im Protokoll, obwohl nur die Uhrzeit vorbei war.
+        # Entscheidung unverändert (kein Plan), nur der Grund stimmt. Nur ab_jetzt prüfen: im Nachtlauf ist es 0, dort greift das nie. fdp_zeiten läuft
+        # trotzdem wie bisher (es mischt die Reihe mit rnd — ohne den Aufruf würden die Würfel der übrigen Konten verrutschen).
+        if ab_jetzt >= hi:
+            for _u, k in gruppe:
+                ohne_grund[k] = f"Pump-Fenster heute vorbei (bis {fb} Dubai, frühester Start jetzt + Vorlauf = {hhmm(ab_jetzt)}) — nächster Handelstag"
         m_p, o_p = fdp_zeiten([(u, k, gk(u, rech[k][1]["firma_key"])) for u, k in gruppe], belegt_id, belegt_firma,
                               max(ab_jetzt, lo), hi, id_abst, f_abst, rnd, erlaubt=im_tag, letzt=letzt_je)
         minuten.update(m_p)
@@ -58264,7 +58316,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     auto_ok = reg.get("auto_bestaetigen") is True
     zeilen = []
     for aid in ohne:
-        erg["ausgelassen"].append(dict(rech[aid][1], aktion="aus", grund="kein freier Slot mehr im Fenster heute (Firmen-Abstand / Big Trade der ID)"))
+        erg["ausgelassen"].append(dict(rech[aid][1], aktion="aus", grund=ohne_grund.get(aid) or "kein freier Slot mehr im Fenster heute (Firmen-Abstand / Big Trade der ID)"))
     for aid, m in sorted(minuten.items(), key=lambda x: x[1]):
         a, r = rech[aid]
         auto_k = auto_ok and str(a["user_id"]) in ht_uids     # Auto-Bestätigen nur für die HT-Liste — eine Gruppe bestätigt immer selbst (S4)
@@ -58352,11 +58404,24 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                 sb_update("accounts", {"id": f"eq.{r['konto_id']}", "account_type": "eq.funded"}, neu)
             except Exception as e:
                 print(f"[funded-plan] ⚠️ Winning Days {r.get('konto')}: {e}", flush=True)
+        _voll = False
         if zeilen or erg["ziel"]:
             try:
                 sb_insert("auto_plan_lauf", {"tag": cme_heute, "quelle": "funded", "ergebnis": {k: erg[k] for k in ("geplant", "ziel", "ausgelassen")}})
+                _voll = True
             except Exception as e:
                 print(f"[funded-plan] ⚠️ auto_plan_lauf: {e}", flush=True)
+        # 10.12.2026: Grund-Wechsel auch ohne geplante Zeile protokollieren (s. fdp_gruende_neu) — die volle Zeile oben enthält die Gründe schon, dann nur merken
+        try:
+            _gm = _fdp_info.setdefault("aus_letzter", {})
+            _gn = fdp_gruende_neu(_gm, cme_heute, erg["ausgelassen"])
+            if _gn and not (zeilen or erg["ziel"]):
+                sb_insert("auto_plan_lauf", {"tag": cme_heute, "quelle": "funded", "ergebnis": {"geplant": [], "ziel": [], "ausgelassen": [z for _k, _c, z in _gn], "nur_gruende": True}})
+                erg["gruende_neu"] = len(_gn)
+            if _voll or erg.get("gruende_neu"):
+                fdp_gruende_merken(_gm, cme_heute, _gn)
+        except Exception as e:
+            print(f"[funded-plan] ⚠️ auto_plan_lauf (Gründe): {type(e).__name__}: {e}", flush=True)
     je_id = {}
     for k in ("geplant", "ziel", "ausgelassen"):
         for z in erg[k]:
@@ -58883,6 +58948,8 @@ def fdp_tick(jetzt=None):
                     fehler="" if erg.get("ok") else str(erg.get("msg") or ""))
     if erg.get("geplant") or erg.get("ziel"):
         print(f"[funded-plan] {len(erg['geplant'])} geplant, {len(erg['ziel'])} Ziel erreicht → Winning Days", flush=True)
+    if erg.get("gruende_neu"):   # 10.12.2026: nur wenn wirklich eine Gründe-Zeile geschrieben wurde
+        print(f"[funded-plan] {erg['gruende_neu']} neue Auslass-Gründe protokolliert", flush=True)
     try:   # FF2: Trade 2 der Pump-Tage — eigener try, ein Fehler hier hält den Planer nie an
         fdp_pump_tick(jetzt)
     except Exception as e:
@@ -62272,11 +62339,26 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                 print(f"[funded-cfd] ⚠️ On Demand Payout-Termin {r.get('konto')}: {e}", flush=True)
         # WP3: ein Lauf, der nur umgestellt hat, steht auch im Verlauf — aber nur bei WIRKLICH umgestellt (Nachzug 10.11.2026: ein Konto mit nicht
         # prüfbarer Consistency stünde sonst alle 5 min als eigene Zeile drin, bis 288 je Tag)
+        _voll, _voll_soll = False, bool(zeilen or any(e.get("umgestellt") for e in erg["wartet_neu"]))
         if zeilen or any(e.get("umgestellt") for e in erg["wartet_neu"]):
             try:
                 sb_insert("auto_plan_lauf", {"tag": plan_tag, "quelle": "funded_cfd", "ergebnis": {k: erg[k] for k in ("geplant", "ziel", "ausgelassen", "wartet_neu")}})
+                _voll = True
             except Exception as e:
                 print(f"[funded-cfd] ⚠️ auto_plan_lauf: {e}", flush=True)
+        # 10.12.2026: Grund-Wechsel auch ohne geplante Zeile protokollieren (s. fdp_gruende_neu, eigener Merker) — nur erg["ausgelassen"], nie „Heute nicht drin“
+        # und nie wartet_neu (die 288-Zeilen-Bremse von WP3 bleibt: gleicher Grund schreibt nichts)
+        try:
+            _gm = _fcp_info.setdefault("aus_letzter", {})
+            _gn = fdp_gruende_neu(_gm, plan_tag, erg["ausgelassen"])
+            if _gn and not _voll_soll:
+                sb_insert("auto_plan_lauf", {"tag": plan_tag, "quelle": "funded_cfd",
+                                             "ergebnis": {"geplant": [], "ziel": [], "ausgelassen": [z for _k, _c, z in _gn], "wartet_neu": [], "nur_gruende": True}})
+                erg["gruende_neu"] = len(_gn)
+            if _voll or erg.get("gruende_neu"):
+                fdp_gruende_merken(_gm, plan_tag, _gn)
+        except Exception as e:
+            print(f"[funded-cfd] ⚠️ auto_plan_lauf (Gründe): {type(e).__name__}: {e}", flush=True)
     # Pläne der Funded-CFD-Konten (geplant/laufend/wartend oder seit 30 h gestartet/beendet) für „Zu bestätigen", „Läuft", „Heute beendet"
     seit = (jetzt - timedelta(hours=30)).isoformat()
     km = {str(a["id"]): a for a in konten}
@@ -62339,6 +62421,8 @@ def fcp_tick(jetzt=None):
                      fehler="" if erg.get("ok") else str(erg.get("msg") or ""))
     if erg.get("geplant"):
         print(f"[funded-cfd] {len(erg['geplant'])} Vorschläge, {len(erg.get('ziel') or [])} Ziel erreicht", flush=True)
+    if erg.get("gruende_neu"):   # 10.12.2026: nur wenn wirklich eine Gründe-Zeile geschrieben wurde
+        print(f"[funded-cfd] {erg['gruende_neu']} neue Auslass-Gründe protokolliert", flush=True)
     return erg
 
 
