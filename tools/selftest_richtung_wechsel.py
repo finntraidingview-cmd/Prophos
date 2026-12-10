@@ -131,7 +131,7 @@ def main():
     # .1483 (02514f15, Finn 13.10.2026: „läuft schon Tradeify long, wird der Winning Day einfach auch long gestartet … beide Trades
     # kommen durch"): das Erst-Verschieben (bis 3×) vom 09.10. ist aus — ein laufender Trade derselben ID × Firma dreht sofort
     # ohne Bindung an die tote Zeile „if(false && …)" (Hinweis Slave 2, 16.10.2026): darf beim Aufräumen wegfallen
-    check(not re.search(r"if\(\s*plan\.autoPlan && k\.quelle === 'lauf'\)", vs) and ".update({ richtung: ziel })" in vs,
+    check(not re.search(r"if\(\s*plan\.autoPlan && k\.quelle === 'lauf'\)", vs) and "rkRichtungSchreiben(plan, ziel)" in vs,   # 10.12.2026: UPDATE im Helfer rkRichtungSchreiben (Richtung gegengelesen)
           "Start-Wächter: Auto-Plan bei laufender Gegenrichtung dreht sofort (Erst-Verschieben seit .1483 aus)")
 
     print("\nALLES GRÜN" if not FEHLER else f"\n{len(FEHLER)} FEHLER")

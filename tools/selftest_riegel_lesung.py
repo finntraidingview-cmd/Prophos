@@ -100,7 +100,9 @@ check("const zaehlt = rkZaehlt(p.status, p.geclaimt, p.sf) || (p.status === 'rev
       "review zählt nur ungelesen als laufend")
 check("rkSaldoDrehen(plan, k, grundTxt){\n    const alt = plan.richtung" in HTML and "if(k && k.lauf === altSeite) return null" in HTML,
       "rkSaldoDrehen unverändert (Finn 00:02: CFD-Waage und Drehen bleiben)")
-check("async function rkRichtungDrehen(plan, k, ziel, zusatz){\n    const { data, error } = await supabase.from('trade_plans').update({ richtung: ziel })" in HTML,
+# 10.12.2026 (Prüfung „richtung-drehen"): das UPDATE liegt im Helfer rkRichtungSchreiben (Richtung gegengelesen) — weiter kein RPC vor dem Drehen
+check("async function rkRichtungDrehen(plan, k, ziel, zusatz){\n    const zeile = await rkRichtungSchreiben(plan, ziel)" in HTML
+      and "async function rkRichtungSchreiben(plan, ziel, opts){\n    let q = supabase.from('trade_plans').update({ richtung: ziel })" in HTML,
       "rkRichtungDrehen unverändert (kein RPC vor dem Drehen)")
 
 # (3) SQL-Datei

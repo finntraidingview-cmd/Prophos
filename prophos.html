@@ -68290,9 +68290,10 @@ ${arten}
       // Der WD ist über Fusion gehedgt und zählt im Saldo nicht, der Saldo-Riegel (.1501) gilt für ihn deshalb nicht.
       if(k && k.lauf && k.lauf !== (dir === 'sell' ? 'short' : 'long') && tpIstWdPlan(plan)){
         const ziel = k.lauf === 'short' ? 'sell' : 'buy', von = plan.richtung
-        const { data: dz, error: ez } = await supabase.from('trade_plans').update({ richtung: ziel })
-          .eq('id', plan.id).eq('status', 'planned').eq('richtung', von).select('*')
-        if(!ez && dz && dz.length){
+        // 10.12.2026: gegengelesen (rkRichtungSchreiben) — nimmt die DB die Drehung zurück (Tagesrichtung/Verbund), bleibt k stehen und der
+        // Richtungs-Schutz darunter greift; vorher lief der Start „gedreht" weiter, beim Fern-Start sogar mit richtung: ziel gegen die DB
+        const zz = await rkRichtungSchreiben(plan, ziel, { ohneClaimGuard: true }), dz = zz ? [zz] : null
+        if(dz){
           plan = rowToPlan(dz[0]); const iz = tradePlans.findIndex(x => String(x.id) === String(plan.id)); if(iz >= 0) tradePlans[iz] = plan
           try{ await baselinePatch(plan.id, { richtung_konflikt: { quelle: 'start', status: 'gedreht', um: new Date().toISOString(), von, nach: ziel, text: k.text } }, 'planned') }catch(_){}
           rkProtokoll(plan, { von_richtung: von, nach_richtung: ziel, von_start: plan.startUm, nach_start: plan.startUm,
@@ -68301,7 +68302,7 @@ ${arten}
           w = tpOrbitWerte(plan, (fern && fern.werte) ? { ...fern.werte, richtung: ziel } : null); ({ dir, lots, tp, sl, symbol } = w)
           try{ renderTradePlans() }catch(_){}
           k = null
-        } else console.warn('[richtung-start] Winning Day nicht drehbar', plan.id, ez)
+        } else console.warn('[richtung-start] Winning Day nicht drehbar', plan.id)
       }
       if(k && k.lauf && k.lauf !== (dir === 'sell' ? 'short' : 'long')){
         const t = k.text + ' — nicht gestartet (Richtungs-Schutz).'
@@ -73370,6 +73371,24 @@ ${arten}
       && isFinite(Date.parse(x.start)) && Date.parse(x.start) <= jetzt + 60 * 60000).length
   }
   const RK_SALDO_FREI_EUR = 400   // Rückfall, wenn /delta keine saldo_frei_eur liefert (app.py AP_SALDO_FREI_EUR, .1545)
+  /* RICHTUNG SCHREIBEN UND GEGENLESEN (10.12.2026, Prüfung „richtung-drehen"): der DB-Trigger trade_plans_a00_verbund_richtung nimmt eine
+   * Drehung weg von der Tagesrichtung der ID still zurück (new.richtung := old.richtung) — das UPDATE liefert trotzdem eine Zeile. Alle vier
+   * Dreh-Stellen prüften nur „Zeile getroffen" und meldeten „gedreht und gestartet", setzten den Merker 'gedreht' und schrieben das Protokoll,
+   * während die DB die alte Richtung hielt (seit 03.12.: 30 Pläne, 424 Protokollzeilen; drei geplante Pläne trugen den Merker in der alten
+   * Richtung). Die DB bleibt die Wahrheit: gedreht ist nur, was die zurückgegebene Zeile zeigt. Guards wie bisher (planned, alte Richtung,
+   * ungestartet — ohneClaimGuard für tpOrbitStartenKern, dort ist der Plan schon geclaimt). → Zeile | null (Fehler, Plan weg, DB lehnt ab) */
+  async function rkRichtungSchreiben(plan, ziel, opts){
+    let q = supabase.from('trade_plans').update({ richtung: ziel }).eq('id', plan.id).eq('status', 'planned').eq('richtung', plan.richtung)
+    if(!(opts && opts.ohneClaimGuard)) q = q.is('start_um_gestartet_at', null)
+    const { data, error } = await q.select('*')
+    if(error || !data || !data.length){ console.warn('[richtung-start] Drehen nicht möglich', plan.id, error); return null }
+    if(String(data[0].richtung) !== ziel){
+      rkPlanErsetzen(data[0])   // der Tab bekommt den echten Stand (alte Richtung)
+      console.warn('[richtung-start] DB hat die Drehung abgelehnt (Tagesrichtung/Verbund)', plan.id, plan.richtung, '→', ziel)
+      return null
+    }
+    return data[0]
+  }
   /* SALDO: DREHEN STATT WARTEN (.1546, Finn 14.10.2026 ~05:10 Dubai: „wir sind gerade mehr short … der nächste ist ein FTMO-Short — den kann
    * ich einfach long umdrehen, weil der Richtungsschutz eh nichts dagegen hat"): kippt ein Auto-Plan den Saldo der LAUFENDEN Trades weiter,
    * wird er auf die Gegenseite gedreht und startet — sofern bei derselben ID × Firma nichts in seiner alten Richtung läuft (k.lauf). Läuft
@@ -73378,9 +73397,9 @@ ${arten}
   async function rkSaldoDrehen(plan, k, grundTxt){
     const alt = plan.richtung, ziel = alt === 'buy' ? 'sell' : 'buy', altSeite = alt === 'buy' ? 'long' : 'short'
     if(k && k.lauf === altSeite) return null                       // Richtungsschutz: bei dieser ID+Firma läuft meine alte Richtung
-    const { data, error } = await supabase.from('trade_plans').update({ richtung: ziel })
-      .eq('id', plan.id).eq('status', 'planned').eq('richtung', alt).is('start_um_gestartet_at', null).select('*')
-    if(error || !data || !data.length){ console.warn('[richtung-start] Saldo-Drehen nicht möglich', plan.id, error); return null }
+    const zeile = await rkRichtungSchreiben(plan, ziel)   // 10.12.2026: gegengelesen — DB lehnt ab → null, der Aufrufer verschiebt
+    if(!zeile) return null
+    const data = [zeile]
     rkPlanErsetzen(data[0])
     const hand = rkHandTxt(plan)
     try{ await baselinePatch(plan.id, { richtung_konflikt: { quelle: 'start', status: 'gedreht', um: new Date().toISOString(), von: alt, nach: ziel, saldo: true, text: grundTxt + hand } }, 'planned') }catch(_){}
@@ -73413,9 +73432,9 @@ ${arten}
   const rkKlasseTxt = kl => kl === 'futures' ? 'Futures' : 'CFD'
   // Richtungsschutz: auf die laufende Richtung derselben ID × Firma drehen (Guard: ungestartet, alte Richtung) → { plan } | null
   async function rkRichtungDrehen(plan, k, ziel, zusatz){
-    const { data, error } = await supabase.from('trade_plans').update({ richtung: ziel })
-      .eq('id', plan.id).eq('status', 'planned').eq('richtung', plan.richtung).is('start_um_gestartet_at', null).select('*')
-    if(error || !data || !data.length) return null
+    const zeile = await rkRichtungSchreiben(plan, ziel)   // 10.12.2026: gegengelesen — DB lehnt ab → null, der Aufrufer verschiebt
+    if(!zeile) return null
+    const data = [zeile]
     rkPlanErsetzen(data[0])
     const durch = k.quelle === 'plan' ? 'vorher geplant' : 'läuft schon', hand = rkHandTxt(plan)
     try{ await baselinePatch(plan.id, { richtung_konflikt: { quelle: 'start', status: 'gedreht', um: new Date().toISOString(), von: plan.richtung, nach: ziel, text: k.text + (zusatz || '') + hand } }, 'planned') }catch(_){}
@@ -73442,6 +73461,16 @@ ${arten}
     let k = null
     try{ k = await v2RichtungKonflikt({ firm: plan.masterFirm, ohneId: plan.id, frisch: true }) }catch(_){ return null }
     const meine = plan.richtung === 'sell' ? 'short' : 'long', alt = rkFlag(plan)
+    // FALSCHEN MERKER 'gedreht' LÖSCHEN (10.12.2026, Prüfung „richtung-drehen"): drei geplante Pläne trugen richtung_konflikt 'gedreht' mit
+    // nach ≠ Richtung in der DB (die Drehung hatte der Tagesrichtungs-Trigger still zurückgenommen) — der Merker sperrt beim Winning Day das
+    // Nachziehen des Farmers. Nur nach frischem Lesen aus der DB (der Tab-Stand kann alt sein); Lesefehler = stehen lassen.
+    if(alt && alt.status === 'gedreht' && alt.nach && alt.nach !== plan.richtung){
+      try{
+        const { data: fr, error: ef } = await supabase.from('trade_plans').select('richtung, status, rk:mt5_baseline->richtung_konflikt').eq('id', plan.id).maybeSingle()
+        if(!ef && fr && fr.status === 'planned' && fr.rk && fr.rk.status === 'gedreht' && fr.rk.nach && fr.rk.nach !== fr.richtung)
+          await baselinePatch(plan.id, { richtung_konflikt: null }, 'planned')
+      }catch(_){}
+    }
     // ZWEI WAAGEN (17.10.2026) für Auto-Pläne (kein WD, keine Hand-Werte) — ersetzt Saldo-Riegel und Tages-Saldo am Start
     let waageGeprueft = false
     if(plan.autoPlan && plan.handWerteAt && !tpIstWdPlan(plan)) rkDeckelHinweis(plan)   // Werte von Hand: Deckel nur als Hinweis (23.10.2026)
@@ -73569,9 +73598,8 @@ ${arten}
     // .1503: Winning Day immer drehen, auch mit Hand-Werten (Finn 13.10.2026: „Winning Days müssen immer gemacht werden")
     if((plan.autoPlan && !plan.handWerteAt) || tpIstWdPlan(plan) || rkFcfd(plan)){
       const was = tpIstWdPlan(plan) ? 'Winning Day' : rkFcfd(plan) ? 'Funded-CFD-Echo' : 'Auto-Plan'
-      const { data, error } = await supabase.from('trade_plans').update({ richtung: ziel })
-        .eq('id', plan.id).eq('status', 'planned').eq('richtung', plan.richtung).is('start_um_gestartet_at', null).select('*')
-      if(!error && data && data.length){
+      const zeile = await rkRichtungSchreiben(plan, ziel), data = zeile ? [zeile] : null   // 10.12.2026: gegengelesen — DB lehnt ab → unten verschieben
+      if(data){
         rkPlanErsetzen(data[0])
         const durch = k.quelle === 'plan' ? 'vorher geplant' : 'läuft schon', hand = rkHandTxt(plan)
         try{ await baselinePatch(plan.id, { richtung_konflikt: { quelle: 'start', status: 'gedreht', um: new Date().toISOString(), von: plan.richtung, nach: ziel, text: k.text + hand } }, 'planned') }catch(_){}
