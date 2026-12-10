@@ -46863,7 +46863,7 @@ def ap_kette_abhaken(jetzt=None):
     P&L, blown und kette.tagesende, bleibt aber in Überprüfen, bis Finn das Tagesergebnis im Radar abhakt."""
     jetzt = jetzt or datetime.now(timezone.utc)
     rows = sb_select("trade_plans", {"select": "id,route,status,user_id,master_account_id,master_firm,master_pl,mt5_baseline,updated_at,"
-                                               "ended_at,completed_at,konto_typ,hedge_eur", "route": "eq.tsv2", "status": "eq.review",
+                                               "ended_at,completed_at,konto_typ,hedge_eur,slave_pl", "route": "eq.tsv2", "status": "eq.review",
                                      "mt5_baseline->kette->>nr": "in.(1,2)"}) or []
     fertig = []
     firmen = sperren = regeln = None
@@ -46980,15 +46980,23 @@ def ap_kette_abhaken(jetzt=None):
             continue
         # NV2 (10.12.2026, Emins Nova-Kette 494253ae: Fusion-Hedge +88,74 € stand in Überprüfen am Plan, das automatische Abhaken schrieb slave_pl = null
         # und buchte nichts — der Hedge-Gewinn war aus Gesamtkosten und Finanzen verschwunden): ein Ketten-Trade MIT Fusion-Hedge (Nova) wird hier nicht
-        # mehr fertig abgehakt. Er bekommt wie der letzte Trade des Tages P&L und blown und bleibt in Überprüfen — das Abhaken im Radar trägt den
-        # Fusion-P&L ein und bucht ihn (wie tt_abhak_werte: Orbit/Topstep mit Hedge bleibt bei Finn). Trade 2 hängt nicht am Status (Lesung reicht).
-        if (_wd_num(p.get("hedge_eur")) or 0) > 0 or bool(_kb.get("hedge")):   # wie _wd_plan_mit_hedge (hier ausgeschrieben: die Selbsttest-Lader laden den Block ohne sie)
-            if p.get("master_pl") is None:
-                try:
-                    sb_update("trade_plans", filt, {x: upd[x] for x in ("master_pl", "pl_quelle", "blown", "konto_typ", "ended_at") if x in upd})
-                except Exception as e:
-                    print(f"[auto-plan] ⚠️ Topstep-Kette (Nova) P&L {str(p['id'])[:8]}: {type(e).__name__}: {e}", flush=True)
-            continue
+        # mehr mit leerem Fusion-P&L abgehakt. Ist der Hedge belegt geschlossen (slave_pl am Plan = Summe aller Versuche, sonst hedge.pl bei status
+        # 'geschlossen'), wird wie bisher automatisch abgehakt — MIT slave_pl (Finn 02.11.: „ich will nur einmal abhaken“). Ohne Beleg bekommt er wie der
+        # letzte Trade des Tages P&L und blown und bleibt in Überprüfen, bis Finn im Radar abhakt. Trade 2 hängt nicht am Status (Lesung reicht).
+        # Eine wd_hedge-Buchung in Finanzen macht weiterhin nur das Abhaken im Radar.
+        _hd = _kb.get("hedge") if isinstance(_kb.get("hedge"), dict) else {}
+        if (_wd_num(p.get("hedge_eur")) or 0) > 0 or bool(_hd):   # wie _wd_plan_mit_hedge (hier ausgeschrieben: die Selbsttest-Lader laden den Block ohne sie)
+            _spl = _wd_num(p.get("slave_pl"))
+            if _spl is None and _hd.get("status") == "geschlossen":
+                _spl = _wd_num(_hd.get("pl"))
+            if _spl is None:
+                if p.get("master_pl") is None:
+                    try:
+                        sb_update("trade_plans", filt, {x: upd[x] for x in ("master_pl", "pl_quelle", "blown", "konto_typ", "ended_at") if x in upd})
+                    except Exception as e:
+                        print(f"[auto-plan] ⚠️ Topstep-Kette (Nova) P&L {str(p['id'])[:8]}: {type(e).__name__}: {e}", flush=True)
+                continue
+            upd["slave_pl"] = round(float(_spl), 2)
         try:
             if sb_update("trade_plans", filt, upd):
                 fertig.append(str(p["id"]))
