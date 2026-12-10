@@ -41345,7 +41345,11 @@ ${arten}
     }
     const je = () => (_tsxLage && 'jemals_s' in _tsxLage) ? _tsxLage.jemals_s : null
     let lage = tsxAugeUrteil(tsxLs.get('prophos_tsx_auge_gesehen_at'), tsxLs.get('prophos_tsx_auge_fehlt_at'), je(), Date.now())
-    if(lage === 'fehlt') return { ok: false, fehlt: true, grund: 'nie gemeldet, Probe vor < 24 h ohne Auge' }
+    // AU1 (Finn 10.12.2026, PC von Marc pc-7ftp5l: Auge frisch installiert, Start meldete weiter „nie gemeldet, Probe vor < 24 h ohne Auge"): das Urteil
+    // „fehlt" sperrte 24 h lang jeden weiteren Versuch — ein eben installiertes Userscript läuft aber erst nach dem Neuladen des TopstepX-Tabs, und genau
+    // das macht nur der Reparatur-Lauf unten. Deshalb gilt „fehlt" nur noch 5 min als Antwort; danach geht der Start in den Reparatur-Lauf (Tab neu
+    // laden + neuer Tab, weiter höchstens 1× je 30 min über tsxReparaturFrei). Meldet das Auge dann, startet Nova; sonst steht der Grund der Reparatur da.
+    if(lage === 'fehlt' && Date.now() - (Number(tsxLs.get('prophos_tsx_auge_fehlt_at')) || 0) < 5 * 60000) return { ok: false, fehlt: true, grund: 'nie gemeldet, Probe vor < 5 min ohne Auge' }
     if(lage === 'nie'){
       // Probe statt Reparatur: normales Lesen öffnet/zeigt den TopstepX-Tab — ein installiertes Auge meldet dann binnen Sekunden
       try{ await tvV2Lesen(konto, 45, plan) }catch(_){}
@@ -67367,7 +67371,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2479'
+  const OS_TAB_BUILD = '2026-09-22.2480'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
