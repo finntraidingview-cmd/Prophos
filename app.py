@@ -42434,7 +42434,12 @@ def ah_tick(jetzt=None, force=False):
     # NV2: Gesamtkosten nur für Konten, deren Firmen-Regel sie verlangt (eine Abfrage je Takt, 5 min gemerkt); None = nicht lesbar
     _gk_ids = sorted(str(a["id"]) for a in konten.values()
                      if (ap_regel_finden(ap_unt_firmen(a.get("user_id"), firmen, streng=False), a.get("firm")) or {}).get("hedge_wert") == "gesamtkosten")
-    gk = _rtp_gesamtkosten(_gk_ids, _ah_kosten_cache) if _gk_ids else {}
+    gk = {}
+    if _gk_ids:
+        # eigener App-Kontext: _admin_basis liest flask.g (Sicht-Filter) — im Takt-Thread gab es keinen („Working outside of application context“,
+        # erster Lauf 10.12.2026 07:30 UTC, alle Nova-Pläne standen auf „Gesamtkosten nicht lesbar“). Frisches g = Standard-Sicht.
+        with app.app_context():
+            gk = _rtp_gesamtkosten(_gk_ids, _ah_kosten_cache)
     if _gk_ids and gk is not None:
         # Trades in Überprüfen zählen mit: _rtp_gesamtkosten sieht nur abgehakte Pläne, der Fusion-P&L eines gerade beendeten Nova-Trades steht aber schon am
         # Plan (slave_pl, sonst hedge.pl). Ohne das hedgt der nächste Trade bis zu Finns Haken den alten Betrag. Lesefehler → nicht rechenbar (fail-closed).
