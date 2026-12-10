@@ -29746,7 +29746,9 @@ ${arten}
   ;(async () => {
     const holen = async () => {
       try{
-        const r = await fetch('/mt5-copier/VERSION', { cache: 'no-store' })
+        // 8-s-Limit (10.12.2026): ein hängender Abruf hielt sonst den Versions-Riegel beim Speichern und jede geteilte Prüfung offen
+        const r = await fetch('/mt5-copier/VERSION', { cache: 'no-store',
+          signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(8000) : undefined })
         if(!r.ok) return null
         const t = (await r.text()).trim()
         return /^\d{4}-\d{2}-\d{2}\.\d+$/.test(t) ? t : null
@@ -33230,18 +33232,57 @@ ${arten}
    * (security_invoker). Fehlt die Sicht (SQL noch nicht eingespielt / Schema-Cache), einmal direkt mt5_live wie bisher und
    * 10 min dabei bleiben — so kann der Push nie vor dem SQL die Flotte leer machen. */
   let _mt5FlotteFehltAt = 0
-  async function mt5FlotteZeilen(grenze){
+  // spalten (10.12.2026, „Speichern/Starten dauert"): nur firmLiveRichtungen liest schlank, alle anderen Leser bleiben bei '*'.
+  async function mt5FlotteZeilen(grenze, spalten){
+    const sp = spalten || '*'
     if(Date.now() - _mt5FlotteFehltAt > 10 * 60 * 1000){
-      const r = await supabase.from('mt5_live_flotte').select('*').gte('updated_at', grenze)
+      const r = await supabase.from('mt5_live_flotte').select(sp).gte('updated_at', grenze)
       const fehlt = r.error && (r.status === 404 || ['PGRST205', '42P01', 'PGRST200'].includes(String(r.error.code || '')))
       if(!fehlt) return r
       _mt5FlotteFehltAt = Date.now()
       console.warn('[flotte] Sicht mt5_live_flotte fehlt — lese mt5_live direkt', r.error && r.error.message)
     }
-    return await supabase.from('mt5_live').select('*').gte('updated_at', grenze)
+    return await supabase.from('mt5_live').select(sp).gte('updated_at', grenze)
   }
   window._mt5FlotteZeilen = mt5FlotteZeilen   // Diagnose: welche Quelle (Sicht/Rückfall) liefert gerade?
   window._mt5FlotteRueckfall = () => _mt5FlotteFehltAt ? new Date(_mt5FlotteFehltAt).toISOString() : null
+  /* ROHZEILEN GETEILT + SCHLANK (10.12.2026, Finn: „Speichern/Starten dauert eine halbe Ewigkeit"): firmLiveRichtungen zog je Aufruf
+   * die ganze Flotte mit vollem status (gemessen 281 Zeilen ≈ 2 MB) — im Speicher-Weg je Verbund-Firma (bis 3×), im Start-Check
+   * noch einmal, nach jedem Rendern je Firma erneut. Jetzt: (1) nur die Felder, die hier gebraucht werden (≈ 70 KB); schlägt die
+   * schlanke Auswahl fehl, sofort einmal mit '*' nachladen und 10 min dabei bleiben — der Echo-Teil des Richtungsschutzes fällt so
+   * nie still aus. (2) Gleichzeitige Aufrufer teilen sich EINEN laufenden Abruf, höchstens 3 s wiederverwendet (bewusst nicht
+   * länger: im Start-Check ist das ein echter Riegel). Die Frische-Regeln (75 s Duplikium, 20 s Echo) rechnen gegen die Abholzeit,
+   * nicht gegen „jetzt" — sonst fiele eine Zeile allein durch den Puffer heraus. Schlüssel mit eigener uid (Zeilen sind
+   * RLS-abhängig, Profilwechsel). Bei Fehler wird nichts gemerkt. Gepuffert werden nur die Rohzeilen, die Firmen-Zuordnung
+   * rechnet jeder Aufruf selbst. */
+  const FL_SCHLANK = 'instance,master_login,alive,updated_at,note:status->note,master_positions:status->master_positions'
+  let _flSchlankFehltAt = 0
+  let _flRoh = null   // { key, t, p }
+  function flRohZeilen(meUid, grenze){
+    const key = meUid + '|' + grenze
+    if(_flRoh && _flRoh.key === key && Date.now() - _flRoh.t < 3000) return _flRoh.p
+    const eintrag = { key, t: Date.now(), p: null }
+    eintrag.p = (async () => {
+      const mlLesen = async () => {
+        if(Date.now() - _flSchlankFehltAt > 10 * 60 * 1000){
+          const r = await mt5FlotteZeilen(grenze, FL_SCHLANK)
+          if(!r.error) return { r, schlank: true }
+          _flSchlankFehltAt = Date.now()
+          console.warn('[flotte] schlanke Auswahl für die Live-Richtung geht nicht — lese voll', r.error && r.error.message)
+        }
+        return { r: await mt5FlotteZeilen(grenze), schlank: false }
+      }
+      const [m, dl] = await Promise.all([
+        mlLesen(),
+        supabase.from('dup_live').select('*').gte('updated_at', grenze)
+      ])
+      if(m.r.error || dl.error){ if(_flRoh === eintrag) _flRoh = null }
+      return { ml: m.r, dl, schlank: m.schlank, t: Date.now() }
+    })()
+    eintrag.p.catch(() => { if(_flRoh === eintrag) _flRoh = null })
+    _flRoh = eintrag
+    return eintrag.p
+  }
   async function firmLiveRichtungen(firmName){
     const ziel = _dirNorm(firmName)
     const out = { long: [], short: [] }        // je Eintrag: {wer, quelle, symbol}
@@ -33253,11 +33294,7 @@ ${arten}
       const { data: { session } } = await supabase.auth.getSession()
       const meUid = String(session?.user?.id || '')
       const grenze = grenzeMinute(10 * 60 * 1000)   // stabile URL (01.10.2026)
-      const [ml, dl] = await Promise.all([
-        mt5FlotteZeilen(grenze),   // schlanke Sicht (SB2b 16.11.2026)
-        supabase.from('dup_live').select('*').gte('updated_at', grenze)
-      ])
-      const jetzt = Date.now()
+      const { ml, dl, schlank, t: jetzt } = await flRohZeilen(meUid, grenze)   // geteilt + schlank (10.12.2026), jetzt = Abholzeit
       const firmVon = (login, name) => {
         const w = fleetWer(login, name)
         // Fremde ID → geht uns nichts an (26.08.2026). Der Fallback über die
@@ -33288,9 +33325,9 @@ ${arten}
       // Echo: nur die MASTER-Positionen (der Fusion-Hedge steht absichtlich
       // in Gegenrichtung — der zählt hier nicht)
       for(const r of ((!ml.error && Array.isArray(ml.data)) ? ml.data : [])){
-        const s = r.status || {}
+        const s = schlank ? r : (r.status || {})   // schlank: note/master_positions stehen direkt in der Zeile (10.12.2026)
         if(!r.alive || s.note || jetzt - Date.parse(r.updated_at) > 20 * 1000) continue
-        for(const p of (s.master_positions || [])){
+        for(const p of (Array.isArray(s.master_positions) ? s.master_positions : [])){
           const f = firmVon(r.master_login, r.instance)
           if(f && f.firm === ziel) nimm(p.type, f, 'Echo', p.symbol)
         }
@@ -41338,8 +41375,20 @@ ${arten}
     // bis ~10 s gestreut (0,3–0,7 s) auf eine frische Meldung warten — ein träges Auge (Lücken von Sekunden, PC von Marco 29.10.2026)
     // löst so keinen Reparatur-Lauf aus, erst ein wirklich stummes
     const t0 = Date.now()
+    let erste = true
     for(;;){
+      const lageVor = _tsxLage
       if(await tsxAugeFrisch()) return { ok: true }
+      // URTEIL STEHT SCHON FEST (10.12.2026, PC von Marc pc-7ftp5l: „Auge fehlt" kam erst nach 13–21 s zurück): hat die ERSTE Lesung eine echte
+      // Panel-Antwort gebracht (neues Objekt, kein Timeout/_httpFail), kennt das Panel kein Auge (jemals_s vorhanden und leer), hat dieser PC nie
+      // eines gesehen und liegt die Probe ohne Auge < 5 min zurück (dieselbe Grenze wie AU1 unten), dann sofort dieselbe Antwort wie nach der
+      // Warteschleife. Jede andere Lage (Panel stumm, altes Panel ohne jemals_s, „gesehen", „nie", „fehlt" älter) wartet unverändert weiter.
+      if(erste){
+        erste = false
+        const l = _tsxLage, fa = Number(tsxLs.get('prophos_tsx_auge_fehlt_at')) || 0
+        if(l && l !== lageVor && 'jemals_s' in l && l.jemals_s == null && !tsxLs.get('prophos_tsx_auge_gesehen_at') && fa > 0 && Date.now() - fa < 5 * 60000)
+          return { ok: false, fehlt: true, grund: 'nie gemeldet, Probe vor < 5 min ohne Auge' }
+      }
       if(Date.now() - t0 >= TSX_START_WARTEN_MS) break
       await new Promise(res => setTimeout(res, 300 + Math.random() * 400))
     }
@@ -63057,7 +63106,7 @@ ${arten}
           ? `<button class="btn btn-ghost tc2-btn rsq-card-wait" data-plan-unqueue="${p.id}" title="Wartet auf den Auto-Start — Klick nimmt den Trade wieder aus der Warteschlange">⏳ Nr. ${qs.pos} in der Warteschlange ✕</button>`
           : wartetDup
             ? `<span class="rsq-card-run" title="Puls hat die Order in TradingView platziert — sobald Duplikum sie sieht, springt der Plan auf „Läuft" (nach 10 min ohne Erkennung erscheint „Starten" wieder)">⏳ Warte auf Duplikum…</span>${neuBtn}`
-            : `<button class="btn btn-primary tc2-btn" data-plan-orbit-start="${p.id}" title="Puls platziert die Order in TradingView: Konto → Asset → Order-Panel → Buy/Sell">Starten</button>`
+            : `<button class="btn btn-primary tc2-btn" data-plan-orbit-start="${p.id}"${tpStartPrueftSet().has(String(p.id)) ? ' disabled' : ''} title="Puls platziert die Order in TradingView: Konto → Asset → Order-Panel → Buy/Sell">${tpStartPrueftSet().has(String(p.id)) ? 'prüfe…' : 'Starten'}</button>`
       // Geplante Startzeit (22.09.2026): Chip statt Knopf, Klick nimmt die Zeit wieder raus.
       const _vc = p.status === 'planned' && p.mt5Baseline && p.mt5Baseline.vorcheck
       const vorcheckChip = (_vc && _vc.status === 'slave_nicht_bereit') ? `<span class="rsq-card-run" style="color:var(--danger)" title="${escapeHtml(String(_vc.grund || ''))}">⚠ Slave-Terminal nicht bereit · seit ${tpStartUmText(_vc.seit)} · ${Number(_vc.versuche) || 1} Versuche</span>`
@@ -63690,7 +63739,20 @@ ${arten}
     })
     document.querySelectorAll('[data-plan-orbit-start]').forEach(btn => {
       btn.addEventListener('click', () => {
-        if(typeof tpOrbitStarten === 'function') tpOrbitStarten(btn.dataset.planOrbitStart, null, { karte: !!btn.closest('section.view[data-view="trades"]') })   // karte: s. data-plan-jetzt
+        if(typeof tpOrbitStarten !== 'function') return
+        // SOFORT-RÜCKMELDUNG (10.12.2026, Finn: „Starten dauert, ich drücke dann öfter"): vor der ersten sichtbaren Reaktion laufen
+        // 8–10 Abfragen nacheinander (Sperren, Firmen-Abstand, Richtungsschutz) — der Knopf blieb so lange unverändert, ein zweiter
+        // Klick lief am PC dieselben Prüfungen doppelt. Jetzt: Knopf sofort „prüfe…" und gesperrt, je Plan gemerkt (überlebt das
+        // Neu-Rendern der Karte mitten im Lauf). Frei, sobald das Check-Popup offen ist bzw. der Plan in der Warteschlange steht
+        // (opts.vorbei), spätestens wenn der Lauf endet. Die Prüfungen selbst und ihre Reihenfolge sind unverändert.
+        const id = String(btn.dataset.planOrbitStart)
+        if(tpStartPrueftSet().has(id)) return
+        tpStartPrueftSet().add(id); btn.disabled = true; btn.textContent = 'prüfe…'
+        const vorbei = () => tpStartPrueftFrei(id)
+        let lauf
+        try{ lauf = tpOrbitStarten(id, null, { karte: !!btn.closest('section.view[data-view="trades"]'), vorbei }) }   // karte: s. data-plan-jetzt
+        catch(e){ vorbei(); throw e }
+        Promise.resolve(lauf).finally(vorbei).catch(() => {})
       })
     })
     // Warteschlangen-Knopf auf der Karte (09.09.2026): Klick = wieder raus,
@@ -66486,7 +66548,10 @@ ${arten}
     if(!master || !master.firm) return null
     try{
       let uid = null
-      if(ohnePlanId){ const r = await supabase.from('trade_plans').select('user_id').eq('id', ohnePlanId).maybeSingle(); uid = r.data?.user_id || null }
+      // Eigener Modus (10.12.2026, Speichern schneller): RLS zeigt auf trade_plans/accounts nur eigene Zeilen — beide Nachschläge
+      // lieferten dort ohnehin die eingeloggte ID oder nichts. Fremd-Modus (_tpFuer) unverändert.
+      if(!_tpFuer && typeof currentUserId !== 'undefined' && currentUserId) uid = currentUserId
+      else if(ohnePlanId){ const r = await supabase.from('trade_plans').select('user_id').eq('id', ohnePlanId).maybeSingle(); uid = r.data?.user_id || null }
       if(!uid){ const r = await supabase.from('accounts').select('user_id').eq('id', master.id).maybeSingle(); uid = r.data?.user_id || null }
       if(!uid && typeof currentUserId !== 'undefined') uid = currentUserId || null
       if(!uid) return null
@@ -68049,6 +68114,14 @@ ${arten}
     return t
   }
   window._faVorStart = plan => faVorStart(plan)   // Test-Haken (Stub)
+  // Klick-Sperre „prüfe…" je Plan für den Starten-Knopf der Karte (10.12.2026) — s. Handler data-plan-orbit-start
+  function tpStartPrueftSet(){ return window._tpStartPrueft || (window._tpStartPrueft = new Set()) }
+  function tpStartPrueftFrei(id){
+    if(!tpStartPrueftSet().delete(String(id))) return
+    document.querySelectorAll('[data-plan-orbit-start]').forEach(b => {
+      if(String(b.dataset.planOrbitStart) === String(id) && b.disabled){ b.disabled = false; b.textContent = 'Starten' }
+    })
+  }
   async function tpOrbitStarten(planId, fern, opts){
     sfLaeuftMarke(planId, true)   // CL1: Start läuft (auch Hand/Fern) — die Still-Nachkontrolle wartet
     try{ return await tpOrbitStartenMitMarke(planId, fern, opts) }finally{ sfLaeuftMarke(planId, false) }
@@ -68068,6 +68141,7 @@ ${arten}
   const tsxCdpFolgtText = r => `Topstep-Puls wird gerade umgebaut${r && r.etappe ? ' (Etappe ' + String(r.etappe).slice(0, 12) + ')' : ''} — dieser Schritt kommt noch. Plan bleibt stehen, NICHT erneut starten; bis dahin von Hand in TopstepX.`
   window._tpOrbitStarten = (id, fern) => tpOrbitStarten(id, fern)   // Test-Haken (Stub)
   async function tpOrbitStartenKern(planId, fern, opts){
+    if(!fern && opts && opts.karte && mt5BalOeffnetGerade()) atToast('Start wartet kurz: Balance-Lesung öffnet gerade ein MT5-Terminal …', 'start')   // 10.12.2026: sonst bis 60 s stumm
     await mt5BalOeffnenAbwarten(60000)   // öffnet eine Balance-Lesung gerade ein MT5-Terminal, nicht mitten hinein klicken (08.10.2026)
     await bigTradeHeimAbwarten()   // Heimweg nach der vorigen Order geht vor (03.11.2026, Finn: „kann nicht um eine Impuls-Order verzögert werden")
     let plan = tradePlans.find(x => String(x.id) === String(planId))
@@ -68118,6 +68192,7 @@ ${arten}
       if(fern) fern.melde({ ok:false, unklar:true, msg: t }); else toast(t, 'end')
       return
     }
+    const _vorbei = () => { try{ if(opts && typeof opts.vorbei === 'function') opts.vorbei() }catch(_){} }   // Karten-Knopf „prüfe…" wieder frei (10.12.2026)
     let extId = '', geschwister = []
     // Fehler gehören ins Order-Popup: dort bleiben sie stehen (ein Toast ist nach 5 s weg),
     // und dort sitzt auch „Diagnose kopieren".
@@ -68134,6 +68209,7 @@ ${arten}
       _pfEchoKnopf(false)
       const _inf = document.getElementById('pf-plan-info'); if(_inf) _inf.textContent = plan.route === 'tsv2' ? `${tpIstNova(plan) ? 'Nova' : 'Topstep V2'} · ${plan.masterName || '—'} — Puls in TopstepX${tpIstNova(plan) ? ', Fusion-Gegenhedge' : ''}${tsPulsModus() === 'lesen' ? ' (nur lesen)' : ''}` : tpIstWdPlan(plan) ? `Winning Day · ${plan.masterName || '—'} — Puls in TradingView, Fusion-Gegenhedge` : tpIstOrbitV3(plan) ? `Orbit · ${plan.masterName || '—'} — Puls in TradingView, Fusion-Gegenhedge, Userscript im Puls-Chrome schließt` : `Orbit V2 · ${plan.masterName || '—'} — ohne Duplikum, ohne Hedge`
       document.getElementById('tpPreflightModal')?.classList.add('open')
+      _vorbei()   // Check-Popup ist die sichtbare Reaktion
     }
     const imPopup = !fern && document.getElementById('tpPreflightModal')?.classList.contains('open')
     const pfEnde = (ok, text) => {
@@ -68267,6 +68343,7 @@ ${arten}
     if(!MT5_LOCAL && !fern) return _rsQueueAdd(plan, { hand: !!(opts && opts.karte) })   // hand: „Trotzdem starten" im Fenster (T1, 04.11.2026)
     if(!fern && !(opts && opts.nachCheck) && !pv2){
       if(_rsAktiv) return toast('Gerade läuft schon ein Remote-Lauf — gleich danach erneut „Starten".', 'end')
+      _vorbei()
       return tpPreflightAndStart(planId, { nurDup: true, karte: !!(opts && opts.karte), weiter: () => tpOrbitStarten(planId, null, { nachCheck: true, karte: !!(opts && opts.karte) }) })
     }
     if(typeof window.mtcApi !== 'function')
@@ -82585,12 +82662,30 @@ ${arten}
   /* Versions-Riegel (08.10.2026, Vorfall Jacob 04:46 Dubai: alter Build rechnete den Hedge noch über den TP): liegt ein echt neuerer Build
    * bereit (Build-Wächter, window._bwFormPruefen), kann nicht gespeichert werden — Zeile + „Jetzt neu laden". Ohne Wächter (z. B. VERSION
    * nicht lesbar) oder ohne Antwort in 4 s: nicht sperren. → true = gesperrt */
+  /* NICHT JEDEN KLICK NEU WARTEN (10.12.2026, Finn: „Speichern dauert eine halbe Ewigkeit"): die Prüfung läuft schon beim Öffnen des
+   * Fensters; der Speicher-Klick stieß sie trotzdem jedes Mal neu an und wartete darauf (bis 4 s, auf PCs mit kaltem Backend-Puffer
+   * real). Jetzt teilen sich Öffnen und Speichern EINE laufende Prüfung, und ein Ergebnis jünger als 30 s gilt ohne Warten — die neue
+   * Prüfung läuft dann im Hintergrund und sperrt nachträglich, falls doch ein Build da ist. 30 s bewusst kurz (Anlass des Riegels:
+   * Vorfall Jacob 08.10., Plan aus altem Build); so alt darf die Antwort wegen des Backend-Puffers ohnehin schon sein. */
+  let _tpVrLauf = null, _tpVrFertigAt = 0
+  function tpVersionPruefe(){
+    return _tpVrLauf || (_tpVrLauf = Promise.resolve().then(() => window._bwFormPruefen()).then(
+      b => { _tpVrFertigAt = Date.now(); _tpVrLauf = null; return b },
+      e => { _tpVrLauf = null; throw e }))   // Fehler zählt nicht als fertige Prüfung
+  }
   async function tpVersionRiegel(){
-    const el = document.getElementById('tp-version-riegel')
     let ziel = window._bwZielNeu || null
     if(typeof window._bwFormPruefen === 'function'){
-      try{ ziel = (await Promise.race([window._bwFormPruefen(), new Promise(r => setTimeout(() => r(undefined), 4000))])) ?? ziel }catch(_){}
+      if(_tpVrFertigAt && Date.now() - _tpVrFertigAt < 30000){
+        tpVersionPruefe().then(b => { if(b) tpVersionRiegelZeigen(b) }).catch(() => {})
+      } else {
+        try{ ziel = (await Promise.race([tpVersionPruefe(), new Promise(r => setTimeout(() => r(undefined), 4000))])) ?? ziel }catch(_){}
+      }
     }
+    return tpVersionRiegelZeigen(ziel)
+  }
+  function tpVersionRiegelZeigen(ziel){
+    const el = document.getElementById('tp-version-riegel')
     const knoepfe = ['tradePlanSave', 'tradePlanSaveStart'].map(id => document.getElementById(id)).filter(Boolean)
     if(!ziel){ if(el){ el.hidden = true; el.innerHTML = '' } knoepfe.forEach(b => { if(b.dataset.riegel){ b.disabled = false; delete b.dataset.riegel } }); return false }
     if(el){
@@ -82609,13 +82704,20 @@ ${arten}
   // + Richtungs-Schutz frisch aus der DB + Insert — und jeder Lauf legte einen Plan an. Jetzt EINE Sperre für beide Modi: Knöpfe sofort aus,
   // weitere Klicks tun nichts, bis die Antwort da ist.
   let _tpSpeichertGerade = false
+  const TP_SPEICHERT_TXT = 'Speichere …'
   async function saveTradePlanFromModal(startAfter){
     if(_tpSpeichertGerade) return
     _tpSpeichertGerade = true
     const knoepfe = ['tradePlanSave', 'tradePlanSaveStart'].map(id => document.getElementById(id)).filter(Boolean)
     knoepfe.forEach(b => { b.disabled = true })
+    // Sofort sichtbar (10.12.2026, Finn: „dauert eine halbe Ewigkeit"): bisher stand während Versions-Riegel + Richtungsschutz + Insert
+    // nichts im Fenster, nur graue Knöpfe. Fehler/Riegel überschreiben die Zeile wie bisher; steht sie am Ende noch, wird sie geleert
+    // (stille Ausstiege wie das Verknüpfen-Fenster). Knopftexte bleiben unberührt — die setzen andere Stellen je nach Weg.
+    const _mEl = document.getElementById('tradePlanMsg')
+    if(_mEl){ _mEl.textContent = TP_SPEICHERT_TXT; _mEl.className = 'modal-msg' }
     try{ await saveTradePlanFromModalInnen(startAfter) }
-    finally{ _tpSpeichertGerade = false; knoepfe.forEach(b => { if(!b.dataset.riegel) b.disabled = false }) }
+    finally{ _tpSpeichertGerade = false; knoepfe.forEach(b => { if(!b.dataset.riegel) b.disabled = false })
+      if(_mEl && _mEl.textContent === TP_SPEICHERT_TXT) _mEl.textContent = '' }
   }
   async function saveTradePlanFromModalInnen(startAfter){
     if(await tpVersionRiegel()) return
@@ -82639,7 +82741,7 @@ ${arten}
       const el = document.getElementById('tradePlanMsg')
       el.textContent = txt; el.className = 'modal-msg' + (kind ? ' '+kind : '')
     }
-    msg('')
+    msg(TP_SPEICHERT_TXT)   // statt leer (10.12.2026): Rückmeldung, solange die Prüfungen laufen
 
     // V2-Wege (23.09.2026): kein Slave — Master reicht.
     const v2 = routeIstV2(_tpRoute)
@@ -82744,8 +82846,16 @@ ${arten}
     // ist bei Ina, dann kannst du keinen short Trade speichern … wie es immer war“). Die Firmen-Prüfungen darunter sehen nur dieselbe
     // Firma; der Start-Riegel prüft inzwischen über alle Firmen der ID — dieselbe Funktion hier, sonst ließe sich speichern, was
     // beim Start mit „Gegenrichtung gesperrt“ scheitert. Nicht erreichbar → speichern wie bisher, der Trigger sperrt beim Start.
+    // GLEICHZEITIG statt nacheinander (10.12.2026, Finn: „bis die gespeichert werden, dauert es eine halbe Ewigkeit"): der Riegel (RPC)
+    // und die Firmen-Prüfung (Pläne frisch aus der DB + Live-Richtungen) hängen nicht voneinander ab — beide starten hier, ausgewertet
+    // wird in der alten Reihenfolge mit unveränderten Meldungen. Beide bleiben frisch und vollständig vor dem Schreiben; es gibt
+    // bewusst KEINE Zeitgrenze, nach der ohne Prüfung gespeichert würde. Die tvv2-Stelle weiter unten nutzt dasselbe Ergebnis.
+    const _pRg = (planObj.richtung === 'buy' || planObj.richtung === 'sell')
+      ? tpRiegelRichtungen(master, _editingPlanId, [planObj.richtung]) : Promise.resolve(null)
+    const _pK = (!_tpFuer && (_tpRoute === 'mt5v2' || _tpRoute === 'tsv2' || _tpRoute === 'tvv2') && (_tpDir === 'buy' || _tpDir === 'sell'))   // Fremd-Modus: prüft Railway gegen die Ziel-ID
+      ? v2RichtungKonflikt({ firm: master.firm, ohneId: _editingPlanId, frisch: true, geplanteHand: true }).catch(() => null) : Promise.resolve(null)
     if(planObj.richtung === 'buy' || planObj.richtung === 'sell'){
-      const rg = await tpRiegelRichtungen(master, _editingPlanId, [planObj.richtung])
+      const rg = await _pRg
       const x = rg && rg[planObj.richtung]
       if(x && x.frei === false){
         msg(`Nicht gespeichert — ${planObj.richtung === 'buy' ? 'LONG' : 'SHORT'} ist gesperrt (Richtungsschutz): ${x.grund || 'bei dieser ID läuft ein Trade in Gegenrichtung'}${x.plan ? ` · Plan ${String(x.plan).slice(0, 8)}` : ''}`, 'err')
@@ -82755,7 +82865,7 @@ ${arten}
     // Richtungs-Schutz auch für Echo V2 und Topstep V2 (25.09.2026 nachmittags, Finn-Fund bei Mike: zweiter FundedNext-Plan in
     // Gegenrichtung ließ sich speichern) — dieselbe Prüfung wie für Orbit V2 direkt darunter.
     if(!_tpFuer && (_tpRoute === 'mt5v2' || _tpRoute === 'tsv2') && (_tpDir === 'buy' || _tpDir === 'sell')){   // Fremd-Modus: prüft Railway gegen die Ziel-ID
-      let k = null; try{ k = await v2RichtungKonflikt({ firm: master.firm, ohneId: _editingPlanId, frisch: true, geplanteHand: true }) }catch(_){}
+      const k = await _pK
       if(k && k.lauf && k.lauf !== (_tpDir === 'sell' ? 'short' : 'long')){ msg(k.text + ' — nicht gespeichert (Richtungs-Schutz).', 'err'); return }
     }
     // Winning Day (24.09.2026 abends): Fusion-Gegenhedge aus der Staffel am Plan; „Orbit V2" ohne Winning Day nullt ihn
@@ -82766,7 +82876,7 @@ ${arten}
       const _editPlan = _editingPlanId ? tradePlans.find(x => String(x.id) === String(_editingPlanId)) : null
       // Richtungs-Schutz (25.09.2026): Pläne frisch aus der DB — Gegenrichtung zu einem laufenden/geplanten Trade wird nicht gespeichert
       if(!_tpFuer && (_tpDir === 'buy' || _tpDir === 'sell')){   // Fremd-Modus: prüft Railway gegen die Ziel-ID
-        let k = null; try{ k = await v2RichtungKonflikt({ firm: master.firm, ohneId: _editingPlanId, frisch: true, geplanteHand: true }) }catch(_){}
+        const k = await _pK
         if(k && k.lauf && k.lauf !== (_tpDir === 'sell' ? 'short' : 'long')){ msg(k.text + ' — nicht gespeichert (Richtungs-Schutz).', 'err'); return }
       }
       if(wdTs) Object.assign(v2Extra, { route: 'tsv2', winning_day: true })   // Topstep: Weg tsv2 mitschreiben (v2Extra liegt hinter route), Hedge-Felder wie Winning Day

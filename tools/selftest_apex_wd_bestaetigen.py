@@ -35,7 +35,7 @@ ok(a([dict(p, start_um=(j + timedelta(minutes=5)).isoformat())], ["apex"], {}, j
 ok(a([dict(p, hedge_freigabe_at="x")], ["apex"], {}, j) == [], "kein ⚪ nach Bestätigung")
 # Text-Riegel: Startwege im Tab
 for f, marke in (("async function tpOrbitStartenKern", "fern.melde({ ok:false, msg: _wdFehlt })"), ("async function tpJetztStarten", "atToast(_wdFehlt")):
-    i = html.index(f); ok(marke in html[i:i + 1400], f"{f}: Hand-Start gesperrt")
+    i = html.index(f); ok(marke in html[i:i + 1800], f"{f}: Hand-Start gesperrt")   # 1800 statt 1400 (10.12.2026): Wartehinweis-Zeile am Anfang von tpOrbitStartenKern
 ok("if(tpWdWartetAufBestaetigung(p)) return 'wartet auf deine Bestätigung" in html, "Start-Prädikat kennt das Gate")
 ok("!tpBestaetigenAusgenommen() && tpBestaetigenFirmen()" in html, "Tab kennt die Verwalter-Ausnahme")
 i = html.index("const tpWdWartetAufBestaetigung = p =>"); t = html[i:html.index("  /* Verwalter-Gruppen sind ausgenommen", i)]

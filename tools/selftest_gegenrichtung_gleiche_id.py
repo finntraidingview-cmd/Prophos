@@ -68,8 +68,10 @@ vk = HTML[i:HTML.index("\n  }\n", i)]
 check("!!(o && o.geplanteHand) && p.status === 'planned' && p.hand && p.heute" in vk and "verb: 'ist schon geplant', geplant: true" in vk,
       "v2RichtungKonflikt: geplante Hand-/WD-/V3-Pläne nur mit geplanteHand")
 check("hand: !p.autoPlan || tpIstWdPlan(p) || tpIstOrbitV3(p), heute: rkPlanHeute(p)" in vk, "Auto-Vorschläge zählen nicht (hand = Hand-Plan oder WD/V3)")
-check(HTML.count("geplanteHand: true") == 3 and "v2RichtungKonflikt({ firm: plan.masterFirm, ohneId: plan.id, frisch: true })" in HTML,
-      "nur Popup-Anzeige + 2 Speicher-Prüfungen nutzen geplanteHand; Start-Wächter/harte Sperre unverändert")
+# 10.12.2026 (Speichern schneller): die zwei Speicher-Stellen (mt5v2/tsv2 und tvv2) teilen sich EINEN Aufruf (_pK), beide werten ihn aus
+check(HTML.count("geplanteHand: true") == 2 and HTML.count("const k = await _pK") == 2
+      and "v2RichtungKonflikt({ firm: plan.masterFirm, ohneId: plan.id, frisch: true })" in HTML,
+      "nur Popup-Anzeige + 1 geteilte Speicher-Prüfung (2 Auswertungen) nutzen geplanteHand; Start-Wächter/harte Sperre unverändert")
 m2 = re.search(r"  function rkGilt\(p\)\{\n.*?\n  \}", HTML, re.S)
 check(m2 and "tpIstWdPlan" not in m2.group(0) and "tpIstOrbitV3" not in m2.group(0), "rkGilt nimmt Winning Day und Orbit V3 nicht mehr aus")
 
