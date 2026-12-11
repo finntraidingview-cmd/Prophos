@@ -254,8 +254,14 @@ def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, wa
     bank_ab = round(sum(K._num(b.get("betrag")) for b in nach), 2)
     k = kaeufe_rechnen(kaeufe_rows, eff)
     e = kaeufe_rechnen(eingaenge_rows, eff)
-    eur = str(waehrung or "EUR").upper() == "EUR"
+    w = str(waehrung or "EUR").upper()
+    eur = w == "EUR"
     vk, ve = (k["vorgemerkt"], e["vorgemerkt"]) if eur else (0.0, 0.0)
+    if not eur:
+        # PAYOUT-EINGANG IN KONTOWÄHRUNG (Finn 11.12.2026: Mike Apex 2.000 $ auf Revolut abgehakt, Konto blieb bei 0 $): seit „alles in USD“
+        # (06.12.) sind die Konten Dollar-Konten — angekommene Payouts in DERSELBEN Währung zählen ab dem Stichtag dazu. Käufe bleiben wie bisher.
+        ve = round(sum(abs(K._num(t.get("amount"))) for t in eingaenge_rows or []
+                       if str(t.get("currency") or "EUR").upper() == w and str(t.get("occurred_at") or "")[:10] > eff), 2)
     return {"saldo": round(K._num(stand.get("betrag")) + bank_ab - vk + ve, 2), "stand": round(K._num(stand.get("betrag")), 2), "stichtag": tag,
             "bank_ab": bank_ab, "n_ab": len(nach), "vorgemerkt_kaeufe": vk, "vorgemerkt_eingaenge": ve, "ab": eff, "kaeufe": k, "eingaenge": e}
 

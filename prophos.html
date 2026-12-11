@@ -26750,7 +26750,7 @@
       // FI9: gesetzter Stichtag-Stand → Saldo = Stand + Bewegungen danach (Server rechnet; vorgemerkt ab max(Stand, Bank-Stichtag))
       if(z.stand_saldo){ const ss = z.stand_saldo, w = z.stand?.waehrung || z.waehrung
         return { wert: ss.saldo, w, text: `Stand ${zmGeld(ss.stand, w)} am ${zmTag(ss.stichtag)}` + (ss.n_ab ? ` · ${ss.n_ab} ${ss.n_ab === 1 ? 'Buchung' : 'Buchungen'} danach` : '') +
-          (ss.vorgemerkt_kaeufe ? ` · −${zmGeld(ss.vorgemerkt_kaeufe, 'EUR')} vorgemerkt` : '') + (ss.vorgemerkt_eingaenge ? ` · +${zmGeld(ss.vorgemerkt_eingaenge, 'EUR')} Payout vorgemerkt` : '') } }
+          (ss.vorgemerkt_kaeufe ? ` · −${zmGeld(ss.vorgemerkt_kaeufe, 'EUR')} vorgemerkt` : '') + (ss.vorgemerkt_eingaenge ? ` · +${zmGeld(ss.vorgemerkt_eingaenge, w)} Payout vorgemerkt` : '') } }
       const k = zmKonto(z)
       // FI4: Prophos-Käufe nach dem letzten Kontoauszug bzw. der letzten Bank-Buchung sind noch nicht in den Bank-Buchungen → als „vorgemerkt“
       // abziehen (nur EUR-Konten; die Bank-Buchungen bleiben die Wahrheit, es wird nichts doppelt gebucht)
@@ -67555,7 +67555,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2481'
+  const OS_TAB_BUILD = '2026-09-22.2482'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
