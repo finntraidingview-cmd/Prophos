@@ -67560,7 +67560,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2483'
+  const OS_TAB_BUILD = '2026-09-22.2484'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -91160,9 +91160,8 @@ ${arten}
   // (Backend warnt, der Kauf steht dann unter „Käufe ohne Zahlungsmittel“ zum Nachtragen)
   window._zmPflicht = selId => {
     const sel = document.getElementById(selId); if(!sel || sel.closest('[data-zm-aus]')) return ''
-    const st = sel._zmStatus
-    if(st === 'laedt'){ zmPflichtZeigen(sel, 'Zahlungsmittel laden noch — gleich nochmal speichern.'); return 'Zahlungsmittel laden noch — gleich nochmal speichern.' }
-    if(st === 'ok' && !/^[0-9a-f-]{36}$/i.test(sel.value)){ const t = 'Zahlungsmethode wählen — mit welchem Zahlungsmittel wurde gekauft?'; zmPflichtZeigen(sel, t); sel.focus(); return t }
+    // KEIN PFLICHTFELD MEHR (Finn 11.12.2026: „dass jeder Account eine Zahlungsmethode braucht, bitte weglassen … mir geht's nur um das Revolut“):
+    // die Auswahl bleibt, wer sie leer lässt, speichert trotzdem. Pflicht ist nur noch „Payout an“ bei Topstep + Apex (payoutZielPflicht).
     zmPflichtZeigen(sel, ''); return ''
   }
   function zmPflichtZeigen(sel, text){
