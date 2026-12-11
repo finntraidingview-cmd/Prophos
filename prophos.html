@@ -22637,6 +22637,9 @@
     /* PAYOUT AN (Finn 06.12.2026: „ab jetzt Pflichtfeld, dass man dann immer auswählen muss, auf welches Zahlungsmittel“): Zahlungsmittel der ID aus
      * GET /zahlungsmittel/auswahl (dieselbe Quelle wie „Zahlungsmittel je Firma“). Vorwahl: der Payout-Eingang der ID (Finanzen → Einrichten, Schritt 4);
      * eine Zuordnung „Payout an“ je Firma gibt es in der DB noch nicht. Nur eins da → das. Ohne Auswahl wird nicht gespeichert. */
+    // Firmen, bei denen „Payout an“ Pflicht ist (Finn 11.12.2026): nur Topstep und Apex
+    const payoutZielPflicht = firma => /topstep|apex/i.test(String(firma || ''))
+    window._payoutZielPflicht = payoutZielPflicht
     let _admAnfrageZm = { uid: '', n: -1 }
     async function admAnfrageZmLaden(r){
       const sel = $('adm-anfrage-zm'), h = $('adm-anfrage-zm-hinweis'), uid = String(r.user_id || '')
@@ -22680,7 +22683,8 @@
       if(!(betrag > 0)){ msg.textContent = 'Betrag fehlt.'; msg.className = 'modal-msg err'; return }
       if(!am){ msg.textContent = 'Datum fehlt.'; msg.className = 'modal-msg err'; return }
       const zielZm = $('adm-anfrage-zm').value
-      if(!zielZm){   // Pflicht (Finn 06.12.2026)
+      // PFLICHT NUR TOPSTEP + APEX (Finn 11.12.2026: „für kein anderes ein Pflichtfeld“) — dort kommt der Payout aufs Bankkonto; sonst darf es leer bleiben
+      if(!zielZm && payoutZielPflicht(r.account_firm || r.firm)){
         msg.textContent = _admAnfrageZm.n === 0 ? 'Diese ID hat noch kein Zahlungsmittel — erst unter Finanzen → Einrichten anlegen, dann anfragen.'
           : _admAnfrageZm.n < 0 ? 'Zahlungsmittel noch nicht geladen — kurz warten oder Fenster neu öffnen.' : 'Bitte wählen, auf welches Zahlungsmittel der Payout kommt.'
         msg.className = 'modal-msg err'; $('adm-anfrage-zm').focus(); return
@@ -22692,7 +22696,7 @@
         const tok = session?.access_token
         if(!tok) throw new Error('nicht angemeldet')
         const res = await fetch(`${WATCHER_HOME}/admin/payout-anfragen?ansicht=admin`, { method:'POST', headers: { 'sb-token': tok, 'Content-Type':'application/json' },
-          body: JSON.stringify({ account_id: r.account_id, amount: betrag, currency: $('adm-anfrage-ccy').value, liegt_bei: $('adm-anfrage-bei').value.trim() || null, requested_at: am, naechster_payout: $('adm-anfrage-next').value || null, ziel_zahlungsmittel_id: zielZm, ...(trotzdem === true ? { trotzdem: true } : {}) }) })
+          body: JSON.stringify({ account_id: r.account_id, amount: betrag, currency: $('adm-anfrage-ccy').value, liegt_bei: $('adm-anfrage-bei').value.trim() || null, requested_at: am, naechster_payout: $('adm-anfrage-next').value || null, ziel_zahlungsmittel_id: zielZm || null, ...(trotzdem === true ? { trotzdem: true } : {}) }) })
         d = await res.json().catch(() => ({}))
         if(!res.ok) throw new Error(d.error || ('HTTP ' + res.status))
       }catch(e){
@@ -22708,7 +22712,8 @@
       // Lokalen Stand nachziehen — dieselben Felder, die /admin/overview liefert
       const z = d.pending || {}, k = d.account
       ;(admData.pending_payouts = admData.pending_payouts || []).push({ id: String(z.id || ''), account_id: r.account_id, user_id: r.user_id, person: r.person, person_mail: '', amount: Number(z.amount) || betrag,
-        currency: z.currency || $('adm-anfrage-ccy').value, liegt_bei: z.liegt_bei || '', requested_at: z.requested_at || am, account_name: z.account_name || r.account_name, account_firm: z.account_firm || r.account_firm, notes: z.notes || '' })
+        currency: z.currency || $('adm-anfrage-ccy').value, liegt_bei: z.liegt_bei || '', requested_at: z.requested_at || am, account_name: z.account_name || r.account_name, account_firm: z.account_firm || r.account_firm, notes: z.notes || '',
+        ziel_zahlungsmittel_id: z.ziel_zahlungsmittel_id || zielZm || null })   // 11.12.2026: fehlte → frische Anfrage zeigte „Payout an — wählen“, obwohl gespeichert (Ina Tradeify)
       admData.pending_payouts.sort((a, b) => String(a.requested_at).localeCompare(String(b.requested_at)))
       r.payouts_n = (Number(r.payouts_n) || 0) + 1
       if(k){
@@ -26750,7 +26755,7 @@
       // FI9: gesetzter Stichtag-Stand → Saldo = Stand + Bewegungen danach (Server rechnet; vorgemerkt ab max(Stand, Bank-Stichtag))
       if(z.stand_saldo){ const ss = z.stand_saldo, w = z.stand?.waehrung || z.waehrung
         return { wert: ss.saldo, w, text: `Stand ${zmGeld(ss.stand, w)} am ${zmTag(ss.stichtag)}` + (ss.n_ab ? ` · ${ss.n_ab} ${ss.n_ab === 1 ? 'Buchung' : 'Buchungen'} danach` : '') +
-          (ss.vorgemerkt_kaeufe ? ` · −${zmGeld(ss.vorgemerkt_kaeufe, 'EUR')} vorgemerkt` : '') + (ss.vorgemerkt_eingaenge ? ` · +${zmGeld(ss.vorgemerkt_eingaenge, w)} Payout vorgemerkt` : '') } }
+          (ss.vorgemerkt_kaeufe ? ` · −${zmGeld(ss.vorgemerkt_kaeufe, w)} vorgemerkt` : '') + (ss.vorgemerkt_eingaenge ? ` · +${zmGeld(ss.vorgemerkt_eingaenge, w)} Payout vorgemerkt` : '') } }
       const k = zmKonto(z)
       // FI4: Prophos-Käufe nach dem letzten Kontoauszug bzw. der letzten Bank-Buchung sind noch nicht in den Bank-Buchungen → als „vorgemerkt“
       // abziehen (nur EUR-Konten; die Bank-Buchungen bleiben die Wahrheit, es wird nichts doppelt gebucht)
@@ -67555,7 +67560,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2482'
+  const OS_TAB_BUILD = '2026-09-22.2483'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92072,7 +92077,7 @@ ${arten}
       }
       // PA2: Pflicht „Payout an“ — auch ohne Zahlungsmittel oder solange es lädt wird nicht gespeichert (anders als beim Kauf)
       const zSel = document.getElementById('fin-zm'), zielZm = window._zmGewaehlt?.('fin-zm') || ''
-      if(!zielZm){
+      if(!zielZm && (window._payoutZielPflicht ? window._payoutZielPflicht(acc?.firm) : true)){   // 11.12.2026: Pflicht nur Topstep + Apex
         const t = zSel?._zmStatus === 'leer' ? 'Diese ID hat noch kein Zahlungsmittel — erst unter Finanzen → Kunden anlegen, dann anfragen.'
           : zSel?._zmStatus === 'laedt' ? 'Zahlungsmittel laden noch — gleich nochmal speichern.'
           : zSel?._zmStatus === 'fehler' ? 'Zahlungsmittel nicht geladen — Fenster neu öffnen.' : 'Bitte wählen, auf welches Zahlungsmittel der Payout kommt.'
@@ -92082,7 +92087,7 @@ ${arten}
       try{
         const row = {
           user_id: currentUserId,
-          ziel_zahlungsmittel_id: zielZm,   // PA2
+          ziel_zahlungsmittel_id: zielZm || null,   // PA2
           account_id:   accountId,
           account_name: acc?.name || null,
           account_firm: acc?.firm || null,
