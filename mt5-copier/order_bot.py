@@ -21696,6 +21696,9 @@ def _tsx_cdp_login(s, trail):
     if not lg or tsx_login_art(lg) in ("google", "anmeldung"):   # TX4: leer = Seite leitet gerade weiter → der Google-Weg wartet (nie „angemeldet“)
         # TX1 (17.11.2026): TopstepX-Anmeldung über Google (Finn: „immer ‚Sign in with Google' wählen") — eigener, enger Weg. None = doch die
         # alte Login-Seite (Passwortfeld + „PLATFORM LOGIN" ohne Google-Knopf) → weiter wie bisher
+        # TX5 (14.12.2026, Finn: „wichtig: nur bei Amir“): PCs mit E-Mail-Login bei Topstep nehmen den E-Mail-Weg, nie den Google-Knopf
+        if tsx_mail_login_pc(_pc_id_lesen()):
+            return _tsx_mail_login(s, trail)
         g = _tsx_google_login(s, trail, blick_g, lg)
         if g is not None:
             return g
@@ -22106,6 +22109,262 @@ def _tsx_google_login(s, trail, blick, lg):
     _tsx_google_sperre(f"nach dem Google-Klick nicht angemeldet ({letzt})")
     return (f"TopstepX {int(TSX_GOOGLE_WARTEN_S)} s nach dem Google-Klick nicht angemeldet ({letzt}) — kein zweiter Versuch, "
             "bitte im Puls-Chrome nachsehen.")
+
+# ══ TOPSTEPX-ANMELDUNG ÜBER E-MAIL (TX5, 14.12.2026) — NUR AMIRS PC ════════════════════════════════════════════════════════════════════════
+# Finn 14.12.2026 (drei Fotos der Anmeldung login.topstep.com am PC von Amir): „Bei Amir gibt's Topstep schon, aber der hat sich über die
+# E-Mail damals registriert … er drückt ins E-Mail-Feld, dann auf die E-Mail beim Autofill, dann auf ‚Continue to TopstepX‘. Dann kommt man zum
+# nächsten Pop-up, wo man das Ganze bestätigen muss, indem man auf ‚Continue to TopstepX‘ drückt — das Passwort ist schon vorausgefüllt …
+# bei jeder einzelnen ID weiterhin nur auf ‚Continue with Google‘, aber bei Amir so. Wichtig: nur bei Amir.“ Bisher klickte Puls dort den
+# Google-Knopf (bringt bei Amir nichts) und sperrte sich danach 30 min.
+# Ablauf, eng wie TX1 (lieber abbrechen als falsch klicken):
+#   1. Seite 1 (ein E-Mail-Feld, kein Passwortfeld): ins E-Mail-Feld klicken (Fokus-Beweis) → Chromes Vorschlagsliste → die EINE gespeicherte
+#      Zeile mit der Windows-Maus (_tsx_autofill_klick, mehrere Zeilen = Abbruch) → E-Mail-Feld gefüllt → EIN Klick „Continue to TopstepX“.
+#   2. Seite 2 („Login with Email“, Passwortfeld): beide Felder gefüllt (von Chrome) → EIN Klick „Continue to TopstepX“.
+#   3. Warten, bis TopstepX wieder geladen ist. Nie tippen (höchstens Pfeil runter, um die Liste zu öffnen), nie Enter, keine Feldwerte lesen,
+#      keine Adresse in die Spur. Fehlermeldung, Code/Captcha, kein oder mehrere Vorschläge, leeres Passwort → Abbruch „braucht Hand“.
+#   4. Nach einem Klick auf „Continue to TopstepX“ ohne Erfolg 30 min kein neuer Versuch (dieselbe Sperre wie der Google-Weg).
+# Der Schalter steht hier im Bot (kein DB-Feld): PCs, deren TopstepX-Konto ein E-Mail-Login hat. Alle anderen PCs laufen unverändert über Google.
+TSX_MAIL_LOGIN_PCS = frozenset({"pc-i8vyq8"})   # PC von Amir
+TSX_MAIL_SEITE2_S = 15.0          # nach dem ersten „Continue to TopstepX“: so lange (nur lesen) auf die Passwort-Seite warten
+TSX_MAIL_RX_URL = re.compile(r"^https://([a-z0-9-]+\.)*topstepx?\.com(/|$)", re.I)
+
+# E-Mail-Anmeldung lesen (NUR LESEN, keine Feldwerte): das EINE E-Mail-Feld, das Passwortfeld (gefüllt/Autofill/Fokus als Ja/Nein),
+# die Knöpfe „Continue to TopstepX“, Fehlermeldung, Code/Captcha.
+TSX_MAIL_BLICK_JS = r"""(function () {
+  function sb(e) { try { if (!e || !e.getBoundingClientRect) return false; var r = e.getBoundingClientRect(); if (r.width < 3 || r.height < 3) return false;
+    if (r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return false; var s = getComputedStyle(e);
+    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; } catch (_) { return false; } }
+  function R(e) { var r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; }
+  function T(e) { return String((e && e.textContent) || '').replace(/\s+/g, ' ').trim(); }
+  function A(e, n) { try { return e.getAttribute(n) || ''; } catch (_) { return ''; } }
+  function Q(s, w) { try { return Array.prototype.slice.call((w || document).querySelectorAll(s)); } catch (_) { return []; } }
+  function innen(l) { return l.filter(function (e) { return !l.some(function (f) { return f !== e && e.contains(f); }); }); }
+  function af(e) { try { return e.matches(':-webkit-autofill'); } catch (_) { try { return e.matches(':autofill'); } catch (__) { return false; } } }
+  function F(e) { return { rect: R(e), gefuellt: String(e.value || '').length > 0, autofill: af(e), fokus: document.activeElement === e }; }
+  var o = { url: String(location.href).slice(0, 160), titel: String(document.title).slice(0, 80), bereit: document.readyState === 'complete' };
+  var pws = Q('input[type="password"]').filter(sb);
+  var ems = Q('input').filter(sb).filter(function (e) { var t = String(e.type || 'text').toLowerCase();
+    if ((t !== 'email' && t !== 'text') || e.readOnly || e.disabled) return false;
+    return t === 'email' || /mail|user|login|identifier/i.test(A(e, 'name') + ' ' + String(e.id || '') + ' ' + A(e, 'placeholder') + ' ' + A(e, 'autocomplete') + ' ' + A(e, 'aria-label')); });
+  o.email_n = ems.length; o.email = ems.length === 1 ? F(ems[0]) : null;
+  o.pw_n = pws.length; o.pw = pws.length === 1 ? F(pws[0]) : null;
+  var RX = /^\s*continue\s+to\s+topstep\s*x\s*$/i;
+  var wk = innen(Q('button,[role="button"],input[type="submit"]').filter(sb).filter(function (e) {
+    return RX.test(T(e)) || RX.test(A(e, 'value')) || RX.test(A(e, 'aria-label')); }));
+  o.weiter_n = wk.length;
+  o.weiter = wk.slice(0, 3).map(function (e) { return { rect: R(e), text: T(e).slice(0, 40), aus: !!(e.disabled || A(e, 'aria-disabled') === 'true') }; });
+  var bt = document.body ? String(document.body.innerText || '').replace(/\s+/g, ' ').trim() : '';
+  var fm = bt.match(/(invalid|incorrect|wrong password|login failed|access denied|locked|too many attempts|not found|doesn.t exist|try again)[^.]{0,80}/i);
+  o.fehler_text = fm ? fm[0].slice(0, 100) : null;
+  o.zwei_faktor = /captcha|verification code|two.?factor|2fa|one.?time (pass)?code|code (was )?sent|recaptcha/i.test(bt);
+  return o;
+})()"""
+
+
+def tsx_mail_login_pc(pc):
+    """REIN RECHNEND (testbar): läuft die TopstepX-Anmeldung dieses PCs über E-Mail statt Google? Nur PCs in TSX_MAIL_LOGIN_PCS (Amir)."""
+    return str(pc or "").strip().lower() in TSX_MAIL_LOGIN_PCS
+
+
+def tsx_mail_lage(mb):
+    """REIN RECHNEND (testbar): TSX_MAIL_BLICK_JS → 'mail' (Seite 1: genau ein E-Mail-Feld, kein Passwortfeld, Knopf „Continue to TopstepX“) |
+    'passwort' (Seite 2: genau ein Passwortfeld + der Knopf) | None (keine E-Mail-Anmeldung von Topstep, lädt noch oder nicht eindeutig)."""
+    b = mb if isinstance(mb, dict) else {}
+    if not TSX_MAIL_RX_URL.match(str(b.get("url") or "").strip()):
+        return None
+
+    def zahl(k):
+        try:
+            return int(b.get(k) or 0)
+        except (TypeError, ValueError):
+            return 0
+    if zahl("weiter_n") < 1:
+        return None
+    if zahl("pw_n") == 1 and isinstance(b.get("pw"), dict):
+        return "passwort"
+    if zahl("pw_n") == 0 and zahl("email_n") == 1 and isinstance(b.get("email"), dict):
+        return "mail"
+    return None
+
+
+def tsx_mail_weiter(mb):
+    """REIN RECHNEND (testbar): der EINE Knopf „Continue to TopstepX“ → (knopf, '') | (None, Grund). Rechteck ≥ 4 px, nicht gesperrt."""
+    b = mb if isinstance(mb, dict) else {}
+    alle = [k for k in (b.get("weiter") or []) if isinstance(k, dict) and isinstance(k.get("rect"), (list, tuple)) and len(k["rect"]) >= 4
+            and k["rect"][2] >= 4 and k["rect"][3] >= 4]
+    try:
+        n = max(int(b.get("weiter_n") or 0), len(alle))
+    except (TypeError, ValueError):
+        n = len(alle)
+    if n != 1 or len(alle) != 1:
+        return None, (f"{n} Knöpfe „Continue to TopstepX“ — nicht eindeutig" if n else "kein Knopf „Continue to TopstepX“")
+    if alle[0].get("aus"):
+        return None, "Knopf „Continue to TopstepX“ gesperrt (Feld leer?)"
+    return alle[0], ""
+
+
+def tsx_mail_pruef(kn):
+    """REIN RECHNEND (testbar): Ziel-Beweis für „Continue to TopstepX“ (win_ziel_pruef_js) — Text am Punkt, Tabu wie beim Google-Knopf."""
+    k = kn if isinstance(kn, dict) else {}
+    return {"rect": list(k.get("rect") or [])[:4], "text": "continue to topstep", "aria": "", "tabu": TSX_GOOGLE_TABU}
+
+
+def _tsx_mail_login(s, trail):
+    """TopstepX-Anmeldung über E-Mail + gespeichertes Passwort (TX5, Regeln oben; nur PCs in TSX_MAIL_LOGIN_PCS).
+    -> True (angemeldet) | Fehlertext. Nie None: der Google-Weg ist für diesen PC falsch."""
+    def mb():
+        try:
+            b_ = s.lese_js(TSX_MAIL_BLICK_JS, timeout=5)
+            return b_ if isinstance(b_, dict) else {}
+        except Exception:
+            return {}                                       # Seite lädt gerade neu (Weiterleitung)
+
+    def fertig():
+        try:
+            return tsx_google_fertig(s.lese_js(TSX_K0_BLICK_JS, timeout=5))
+        except Exception:
+            return False
+
+    def hand(grund):
+        return f"TopstepX-Login braucht Hand ({grund}) — bitte im Puls-Chrome von Hand anmelden."
+
+    n_spur = len(trail)
+    try:
+        ende = time.time() + TSX_GOOGLE_KNOPF_S
+        b = mb()
+        while tsx_mail_lage(b) is None and time.time() < ende:
+            if fertig():
+                trail.append("TopstepX: Anmeldung von selbst weg (Sitzung gültig)")
+                return True
+            _warte(0.8, 0.4)
+            b = mb()
+        lage = tsx_mail_lage(b)
+        if lage is None:
+            if fertig():
+                trail.append("TopstepX: Anmeldung von selbst weg (Sitzung gültig)")
+                return True
+            return hand("E-Mail-Anmeldung nicht erkannt: kein eindeutiges E-Mail-Feld mit „Continue to TopstepX“ — nichts geklickt")
+        trail.append(f"TopstepX abgemeldet — E-Mail-Weg (PC in TSX_MAIL_LOGIN_PCS), Seite {'1 (E-Mail)' if lage == 'mail' else '2 (Passwort)'}")
+        if b.get("zwei_faktor") or b.get("fehler_text"):
+            return hand(f"Seite zeigt {'Code/Captcha' if b.get('zwei_faktor') else 'eine Meldung'} — nichts geklickt")
+        sp = _tsx_google_sperre()
+        try:
+            seit = time.time() - float(sp["at"]) if sp.get("at") else 1e9
+        except (TypeError, ValueError):
+            seit = 1e9
+        if 0 <= seit < TSX_LOGIN_SPERRE_S:
+            return hand(f"{str(sp.get('grund') or 'letzter Versuch ohne Erfolg')[:80]}; letzter Login-Klick vor {int(seit // 60)} min, kein neuer Versuch")
+        _tsx_login_tabs_zu(trail, ausser=(getattr(s, "target_id", None),))
+        if _WIN_EINGABE:
+            try:
+                s._win_vorn()                               # Chrome zeigt die Vorschlagsliste nur im Fenster vorn
+            except Exception as e_:
+                trail.append(f"Login: Fenster nicht nach vorn ({type(e_).__name__})")
+        if lage == "mail":
+            em = b["email"]
+            if not em.get("gefuellt"):
+                r = list(em["rect"])[:4]
+                _tsx_pause()
+                if not (s.klick(r, "TopstepX-E-Mail-Feld (Autofill)") and s.fokus_im(r, "TopstepX-E-Mail-Feld")):
+                    return hand("Klick ins E-Mail-Feld kam nicht an (kein Fokus) — nichts gewählt")
+                trail.append("[Login] TopstepX: E-Mail-Feld geklickt, Fokus bewiesen — warte auf Chromes Vorschlagsliste")
+                gewaehlt = False
+                for versuch in (1, 2):
+                    if versuch == 2:
+                        if not s.fokus_im(r, "TopstepX-E-Mail-Feld"):
+                            break
+                        s.taste("ArrowDown")                # öffnet nur die Liste, schickt nie ab
+                        trail.append("[Login] TopstepX: Liste mit Pfeil runter neu geöffnet")
+                    _warte(0.8, 0.4)
+                    if _tsx_autofill_klick(s, r, trail, diag=(versuch == 1)):
+                        gewaehlt = True
+                        break
+                if not gewaehlt:
+                    try:
+                        s.taste("Escape")
+                    except Exception:
+                        pass
+                    return hand("Chrome zeigt unter dem E-Mail-Feld nicht genau einen gespeicherten Login — nichts gewählt")
+                _warte(0.8, 0.4)
+                b = mb()
+            lage = tsx_mail_lage(b)
+            if lage == "mail":
+                if not (b.get("email") or {}).get("gefuellt"):
+                    return hand("E-Mail-Feld nach dem Vorschlag leer — „Continue to TopstepX“ nicht geklickt")
+                kn, grund = tsx_mail_weiter(b)
+                if not kn:
+                    return hand(f"{grund} — nichts geklickt")
+                _tsx_google_sperre("E-Mail-Weg: nach „Continue to TopstepX“ nicht angemeldet")   # vor dem Druck merken (wie TX1)
+                _tsx_pause()
+                if not s.klick(kn["rect"], "Continue to TopstepX (E-Mail gewählt)", pruef=tsx_mail_pruef(kn)):
+                    _tsx_google_sperre("")                  # nicht gedrückt = kein Versuch
+                    return "Knopf „Continue to TopstepX“ nicht gedrückt (Klick ohne Beweis) — nichts weiter versucht."
+                trail.append("[Login] TopstepX: „Continue to TopstepX“ (Seite 1) geklickt — warte auf die Passwort-Seite")
+                ende = time.time() + TSX_MAIL_SEITE2_S
+                lage = None
+                while time.time() < ende:
+                    _warte(1.0, 0.4)
+                    if fertig():
+                        break
+                    b = mb()
+                    if b.get("zwei_faktor") or b.get("fehler_text"):
+                        return hand(f"nach der E-Mail zeigt die Seite {'Code/Captcha' if b.get('zwei_faktor') else 'eine Meldung'} — kein zweiter Versuch")
+                    lage = tsx_mail_lage(b)
+                    if lage == "passwort":
+                        break
+                    lage = None
+                if lage != "passwort" and not fertig():
+                    return hand(f"{int(TSX_MAIL_SEITE2_S)} s nach „Continue to TopstepX“ keine Passwort-Seite — kein zweiter Versuch")
+        if lage == "passwort":
+            for _ in range(6):                              # bis ~6 s auf Chromes Füllung (nur lesen)
+                pw, em = b.get("pw") or {}, b.get("email") or {}
+                if (pw.get("gefuellt") or pw.get("autofill")) and (em.get("gefuellt") or not b.get("email_n")):
+                    break
+                _warte(1.0, 0.3)
+                b = mb()
+                if tsx_mail_lage(b) != "passwort":
+                    break
+            if tsx_mail_lage(b) == "passwort":
+                pw, em = b.get("pw") or {}, b.get("email") or {}
+                if not (pw.get("gefuellt") or pw.get("autofill")):
+                    return hand("Passwort nicht vorausgefüllt (im Puls-Chrome gespeichert?) — „Continue to TopstepX“ nicht geklickt")
+                if b.get("email_n") and not em.get("gefuellt"):
+                    return hand("E-Mail auf der Passwort-Seite leer — „Continue to TopstepX“ nicht geklickt")
+                if b.get("zwei_faktor") or b.get("fehler_text"):
+                    return hand(f"Passwort-Seite zeigt {'Code/Captcha' if b.get('zwei_faktor') else 'eine Meldung'} — nichts geklickt")
+                kn, grund = tsx_mail_weiter(b)
+                if not kn:
+                    return hand(f"{grund} — nichts geklickt")
+                _tsx_google_sperre("E-Mail-Weg: nach dem Passwort-Klick nicht angemeldet")
+                _tsx_pause()
+                if not s.klick(kn["rect"], "Continue to TopstepX (Passwort vorausgefüllt)", pruef=tsx_mail_pruef(kn)):
+                    return "Knopf „Continue to TopstepX“ (Passwort-Seite) nicht gedrückt (Klick ohne Beweis) — nichts weiter versucht."
+                trail.append("[Login] TopstepX: „Continue to TopstepX“ (Seite 2) geklickt — warte auf TopstepX")
+        ende = time.time() + TSX_GOOGLE_WARTEN_S
+        letzt = "Anmeldeseite steht noch"
+        while time.time() < ende:
+            _warte(1.0, 0.4)
+            if fertig():
+                s._seite_abwarten(20.0)
+                s._augen_laden()
+                _tsx_google_sperre("")
+                trail.append("TopstepX angemeldet (über E-Mail) — weiter wie gewohnt")
+                return True
+            b = mb()
+            if b.get("zwei_faktor") or b.get("fehler_text"):
+                letzt = "Code/Captcha" if b.get("zwei_faktor") else "Meldung auf der Anmeldeseite"
+                _tsx_google_sperre(f"E-Mail-Weg: {letzt}")
+                return hand(f"nach dem Login-Klick: {letzt} — nicht angemeldet, kein zweiter Versuch")
+        _tsx_google_sperre(f"E-Mail-Weg: nach dem Login-Klick nicht angemeldet ({letzt})")
+        return (f"TopstepX {int(TSX_GOOGLE_WARTEN_S)} s nach „Continue to TopstepX“ nicht angemeldet ({letzt}) — kein zweiter Versuch, "
+                "bitte im Puls-Chrome nachsehen.")
+    finally:
+        # nie eine E-Mail-Adresse in der Spur (Vorschlagszeile, Text am Klickpunkt)
+        try:
+            for i in range(n_spur, len(trail)):
+                trail[i] = TSX_RX_MAIL.sub("[E-Mail]", str(trail[i]))
+        except Exception:
+            pass
 
 
 def tsx_k0_pruef(el):
