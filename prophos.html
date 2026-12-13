@@ -16260,8 +16260,9 @@
                oben nur eine schlanke Zeile „Geld gesamt“; der Balken je Person steht in ihrer Kunden-Zeile, nichts doppelt -->
           <div class="zk-gesamt"><span>Geld gesamt</span><b id="zk-k-ges">–</b><small id="zk-k-ges-s"></small><span class="zk-sp"></span><small id="zk-k-ein-s"></small></div>
           <div class="zk-bar">
-            <div class="zk-betrag"><span>Betrag</span><input id="zk-betrag" inputmode="decimal" placeholder="3.000" autocomplete="off"></div>
-            <div class="zk-hint">Betrag eingeben, dann ein Zahlungsmittel auf ein anderes <b>ziehen</b> — oder auf den Kunden (dann kurz wählen, an welches).</div>
+            <!-- 13.12.2026 (Finn: „jede einzelne Transaktion zu tracken ist unmöglich“): Betrag-Feld ausgeblendet, Buchen per Ziehen aus (ZK_OHNE_BUCHEN) -->
+            <div class="zk-betrag" style="display:none"><span>Betrag</span><input id="zk-betrag" inputmode="decimal" placeholder="3.000" autocomplete="off"></div>
+            <div class="zk-hint">Wo liegt Geld? Meta Wallets zählen live, Revolut über <b>Startstände</b>.</div>
             <button type="button" class="btn btn-ghost zk-btn" id="zk-b-start">Startstände</button>
             <button type="button" class="btn btn-ghost zk-btn" id="zk-b-neu" title="Neu laden">↻</button>
           </div>
@@ -27689,12 +27690,13 @@
       return { sd, usd: zkInUsd(sd.wert, sd.w) } }
     // Finanzen schlank (Finn 06.12.2026): oben nur „Geld gesamt“ (Wallets · Konten klein dahinter) + Einrichten-Zähler
     function zkKpis(){
-      const zms = (zmDaten.zahlungsmittel || []).filter(z => z.aktiv !== false)
+      const zms = (zmDaten.zahlungsmittel || []).filter(z => z.aktiv !== false && (!ZK_NUR || (!z.firma_konto && zkSichtbar(z))))
       let ges = 0, wal = 0, kto = 0, nK = 0
       for(const z of zms){ const { usd } = zkStandUsd(z); if(z.art !== 'wallet') nK++; if(usd == null) continue; ges += usd; if(z.art === 'wallet') wal += usd; else kto += usd }
       $('zk-k-ges').textContent = zkGeld(Math.round(ges), 'USD')
-      const fir = zkFirmaZms().reduce((a, z) => a + (zkStandUsd(z).usd || 0), 0)
-      $('zk-k-ges-s').textContent = `Wallets ${zkGeld(Math.round(wal - (fir || 0)), 'USD')} · Konten ${nK ? zkGeld(Math.round(kto), 'USD') : '— noch keine'}${fir ? ` · Firma ${zkGeld(Math.round(fir), 'USD')}` : ''}`
+      const fir = ZK_NUR ? 0 : zkFirmaZms().reduce((a, z) => a + (zkStandUsd(z).usd || 0), 0)
+      if(ZK_NUR) $('zk-k-ges-s').textContent = `Meta Wallets ${zkGeld(Math.round(wal), 'USD')} · Revolut ${nK ? zkGeld(Math.round(kto), 'USD') : '— noch keins'}`
+      else $('zk-k-ges-s').textContent = `Wallets ${zkGeld(Math.round(wal - (fir || 0)), 'USD')} · Konten ${nK ? zkGeld(Math.round(kto), 'USD') : '— noch keine'}${fir ? ` · Firma ${zkGeld(Math.round(fir), 'USD')}` : ''}`
       const pers = zkPersonen(), offen = pers.filter(p => !zkEinr(p.user_id)).length
       $('zk-k-ein-s').textContent = !pers.length ? '' : offen ? `Einrichten offen: ${offen} von ${pers.length} (Punkt am Kunden)` : 'alle eingerichtet ✓'
     }
@@ -27709,6 +27711,12 @@
     const zkSpalte = z => { if(z.art === 'wallet') return 'wallet'; const a = String(z.anbieter || '').toLowerCase()
       return ZK_SPALTEN.some(([k]) => k === a) ? a : 'sonstiges' }
     const ZK_SP_BREITE = 170
+    /* NUR META WALLET + REVOLUT (Finn 13.12.2026, Admin → Kasse → Kunden: „alles komplett wegmachen außer … Meta Wallets und Revolut. Das mit jeder einzelnen
+     * Transaktion zu tracken, ist unmöglich … mir ist nur wichtig, dass, wenn irgendwo Payouts ankommen, ich weiß, wo das Geld da liegt“): die Übersicht zeigt
+     * und zählt nur diese zwei Arten; ether.fi, Kast, Rise, die Firma-Zeile (Binance) und das Buchen (Betrag ziehen, „+ Transaktion“) sind ausgeblendet.
+     * Nichts gelöscht: die Zahlungsmittel bleiben in der DB und im aufgeklappten Kunden. Rückweg: ZK_NUR = null, ZK_OHNE_BUCHEN = false. */
+    const ZK_NUR = ['wallet', 'revolut'], ZK_OHNE_BUCHEN = true
+    const zkSichtbar = z => !ZK_NUR || ZK_NUR.includes(zkSpalte(z))
     function zkTabelle(){
       const startWerte = {}
       if(zkStartModus) document.querySelectorAll('#zk-tabelle .zk-start-in').forEach(i => { startWerte[i.dataset.zm] = i.value })
@@ -27721,12 +27729,12 @@
         try{ formOffen = (!!zmForm && !!pane.querySelector('[data-zm-form]')) || (!!zmStandForm && !!pane.querySelector('[data-zm-stand-form]')) || !!pane.querySelector('#zm-ids [data-zm-uname]') }catch(_){}
         parkplatz.appendChild(pane)
       }
-      const zkMax = Math.max(1, ...leute.map(p => zkZms(p.user_id).reduce((a, z) => a + Math.max(0, zkStandUsd(z).usd || 0), 0)))
-      const spBenutzt = new Set(leute.flatMap(p => zkZms(p.user_id).map(zkSpalte)))
+      const zkMax = Math.max(1, ...leute.map(p => zkZms(p.user_id).filter(zkSichtbar).reduce((a, z) => a + Math.max(0, zkStandUsd(z).usd || 0), 0)))
+      const spBenutzt = new Set(leute.flatMap(p => zkZms(p.user_id).filter(zkSichtbar).map(zkSpalte)))
       const spalten = ZK_SPALTEN.filter(([k]) => spBenutzt.has(k))
       const spRaster = `grid-template-columns:repeat(${spalten.length}, ${ZK_SP_BREITE}px) auto`
       const spKopf = spalten.length ? `<div class="zk-row zk-spaltenkopf"><div></div><div class="zk-mitte"><div class="zk-zms zk-spalten" style="${spRaster}">${spalten.map(([, t]) => `<div class="zk-zelle">${zkEsc(t)}</div>`).join('')}<div></div></div></div><div></div></div>` : ''
-      const fz = zkFirmaZms()
+      const fz = ZK_NUR ? [] : zkFirmaZms()
       const firmaZeile = fz.length ? (() => { let sum = 0
         const k = fz.map(z => { const { sd, usd } = zkStandUsd(z); if(usd != null) sum += usd; const w = String(sd.w || z.waehrung || '').toUpperCase()
           return `<div class="zk-zm${zkAuswahl === String(z.id) ? ' sel' : ''}" data-zk-zm="${zkEsc(z.id)}" title="${zkEsc(z.name)} · ${zkEsc(sd.text || '')}"><div class="zk-ic">${zkEsc(zkIc(z))}</div>
@@ -27737,7 +27745,7 @@
           <div class="zk-mitte"><div class="zk-zms">${k}${ro ? '' : '<button type="button" class="zk-neu" data-zk-ext="__firma" title="Zahlung an/von Extern buchen">+ Transaktion</button>'}</div></div>
           <div class="zk-tot"><b>${zkEsc(zkGeld(Math.round(sum), 'USD'))}</b><small>gesamt in $</small></div></div>` })() : ''
       $('zk-tabelle').innerHTML = firmaZeile + spKopf + (leute.length ? leute.map(p => {
-        const uid = String(p.user_id), zms = zkZms(uid)
+        const uid = String(p.user_id), zms = zkZms(uid).filter(zkSichtbar)
         let sum = 0
         const nF = new Set([...((zmDaten.firmen_std || {})[uid] || []).map(r => zmNormF(r.firma)), ...((zmDaten.firmen_payout || {})[uid] || []).map(r => zmNormF(r.firma))]).size
         const kachel = z => {
@@ -27765,7 +27773,7 @@
           <div class="zk-mitte"><div class="zk-zms zk-spalten" style="${spRaster}">${kacheln}${ro ? '' : `<button type="button" class="zk-neu" data-zk-neu="${zkEsc(uid)}" title="Zahlungsmittel hinzufügen">+${zms.length ? '' : ' Zahlungsmittel'}</button>`}</div>${strahl ? `<div class="zk-strahl-bahn">${strahl}</div>` : ''}</div>
           <div class="zk-tot"><b>${zkEsc(zkGeld(Math.round(sum), 'USD'))}</b><small>gesamt in $</small></div>
         </div>${auf ? `<div class="zk-detail" data-zk-host="${zkEsc(uid)}"><div class="zk-detail-leiste"><b>${zkEsc(p.name)}</b><span class="zk-sp"></span>
-          ${ro || !zms.length ? '' : `<button type="button" class="btn btn-primary zk-btn klein" data-zk-ext="${zkEsc(uid)}">+ Transaktion</button>`}
+          ${ro || !zms.length || ZK_OHNE_BUCHEN ? '' : `<button type="button" class="btn btn-primary zk-btn klein" data-zk-ext="${zkEsc(uid)}">+ Transaktion</button>`}
           <button type="button" class="btn btn-ghost zk-btn klein" data-zk-fv-auf="${zkEsc(uid)}">Zahlungsmittel je Firma</button>
           <button type="button" class="btn btn-ghost zk-btn klein" data-zk-zu>Schließen</button></div></div>` : ''}` }).join('') : '<div class="zk-leer">Keine IDs in dieser Gruppe.</div>')
       const host = zkOffen && $('zk-tabelle').querySelector(`[data-zk-host="${CSS.escape(zkOffen)}"]`)
@@ -27902,7 +27910,7 @@
     zkTab?.addEventListener('pointermove', e => {
       if(!zkZug) return
       if(!zkZug.aktiv){
-        if(Math.hypot(e.clientX - zkZug.x, e.clientY - zkZug.y) < 5 || zmDaten?.nur_lesen) return
+        if(Math.hypot(e.clientX - zkZug.x, e.clientY - zkZug.y) < 5 || zmDaten?.nur_lesen || ZK_OHNE_BUCHEN) return
         zkZug.aktiv = true
         const z = zkZm(zkZug.von), n = zkZahl($('zk-betrag').value)
         zkZug.geist = document.createElement('div'); zkZug.geist.className = 'zk-geist'
@@ -67619,7 +67627,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2486'
+  const OS_TAB_BUILD = '2026-09-22.2487'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
