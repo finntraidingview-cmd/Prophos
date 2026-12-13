@@ -6961,7 +6961,19 @@
     /* AP1 (Finn 08.12.2026: „anstatt Atlas Notiz — Atlas ist erstmal auf Pause"): Notiz nimmt die Atlas-Spalte mit ein */
     #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf, #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst{grid-template-areas:"wer ri datum notiz notiz pl"}
     #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst.wdl-z-sw-da{grid-template-areas:"wer ri datum notiz notiz pl" "sw sw sw sw sw sw"}
+    /* LIEGT BEI (Finn 13.12.2026, Radar → Review: „ganz rechts, wo Status steht … Finn oder Pascal anklicken, und dann leuchtet er“): eigene Spalte
+       rechts vom Status, der Kopf „Status“ steht über beiden */
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf, #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst{grid-template-columns:minmax(150px,1fr) 150px 100px minmax(140px,1.1fr) minmax(120px,1fr) 92px 122px;grid-template-areas:"wer ri datum notiz notiz pl bei"}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-kopf{grid-template-areas:"wer ri datum notiz notiz pl pl"}
+    #dashboard-view .wdl-tab-bst.wdl-tab-sek-review .wdl-z-bst.wdl-z-sw-da{grid-template-areas:"wer ri datum notiz notiz pl bei" "sw sw sw sw sw sw sw"}
   }
+  #dashboard-view .wdl-z-bei{grid-area:bei;display:flex;gap:4px;justify-content:flex-end;align-items:center;min-width:0}
+  #dashboard-view .wdl-z > .wdl-z-bei{overflow:visible}
+  .wdl-bst-bei{font:inherit;font-size:11px;font-weight:600;line-height:1;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--sub);cursor:pointer;transition:border-color .12s,box-shadow .12s,background .12s}
+  .wdl-bst-bei:hover{border-color:var(--violet);color:var(--ink)}
+  .wdl-bst-bei.ist-lesen{cursor:default}
+  .wdl-bst-bei.bei-finn.ist-an{background:#5049A2;border-color:#5049A2;color:#fff;box-shadow:0 0 0 3px rgba(80,73,162,.28)}
+  .wdl-bst-bei.bei-pascal.ist-an{background:#B45309;border-color:#B45309;color:#fff;box-shadow:0 0 0 3px rgba(180,83,9,.28)}
   /* AP1 (08.12.2026): Atlas pausiert → Spalte „Atlas“ + Zeitstrahl im Review ausgeblendet (nur CSS; Rückweg: die AP1-Zeilen löschen) */
   #dashboard-view .wdl-tab-sek-review .wdl-z-atlas, #dashboard-view .wdl-tab-sek-review .wdl-bst-strahl{display:none !important}
   #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-mi, #dashboard-view .wdl-tab-sek-review .wdl-z-kopf > .wdl-z-konto,
@@ -7181,6 +7193,7 @@
     #dashboard-view .wdl-tab-bst .wdl-z-kopf .wdl-z-notiz, #dashboard-view .wdl-tab-bst .wdl-z-kopf .wdl-z-atlas{display:none}
     #dashboard-view .wdl-z-atlas{padding-left:14px} #dashboard-view .wdl-bst-strahl{padding-left:22px}
     #dashboard-view .wdl-z-notiz{padding-left:14px}
+    #dashboard-view .wdl-tab-sek-review .wdl-z-bst > .wdl-z-bei{grid-area:zeit}   /* Handy: „liegt bei“ rechts neben der Phase (Zeit-Zelle ist in Review leer) */
     #dashboard-view .wdl-z-lauf .wdl-z-pl{font-size:14px}
     #dashboard-view .wdl-z > .wdl-sp{gap:6px;padding:0 4px}
     #dashboard-view .wdl-sp small i:not(:only-child){display:none}   /* Handy: nur der Betrag, das Label nur ohne Betrag */
@@ -47326,6 +47339,8 @@ ${arten}
   function bstNotizAbgleich(d){
     const am = (d && d.review_notizen) || {}, jetzt = Date.now()
     for(const [kid, o] of [..._bstNotizNeu]){ if(String(am[kid] || '') === o.text || jetzt - o.at > BST_NOTIZ_HALTEN_MS) _bstNotizNeu.delete(kid) }
+    const bm = (d && d.review_bei) || {}
+    for(const [kid, o] of [..._bstBeiNeu]){ if(String(bm[kid] || '') === o.wert || jetzt - o.at > BST_NOTIZ_HALTEN_MS) _bstBeiNeu.delete(kid) }
   }
   async function bstNotizSpeichern(kid, uid, roh){
     const text = String(roh || '').trim().slice(0, BST_NOTIZ_MAX)
@@ -47353,6 +47368,44 @@ ${arten}
     const { kid, uid } = _bstNotizEdit, txt = i.value
     _bstNotizEdit = null
     bstNotizSpeichern(kid, uid, txt)
+  }
+  /* LIEGT BEI FINN / PASCAL (Finn 13.12.2026, Radar → Bestanden → Review: „ganz rechts, wo Status steht … kann ich quasi Finn oder Pascal anklicken, und dann
+   * leuchtet er für die jeweiligen Personen“): accounts.review_bei („finn“, „pascal“ oder „finn,pascal“), gelesen aus /admin/handarbeit (review_bei), geschrieben
+   * über PATCH /admin/wd-plaene (aktion review_bei). Reine Anzeige wie die Notiz, gleiches Schreibrecht (bstNotizDarf). _bstBeiNeu hält den Klick, bis die
+   * Serverliste ihn führt. */
+  const BST_BEI = [['finn', 'Finn'], ['pascal', 'Pascal']]
+  const _bstBeiNeu = new Map()   // konto_id → { wert, at }
+  function bstBeiWert(kid){
+    const o = _bstBeiNeu.get(String(kid))
+    const s = o ? o.wert : String((((typeof _hand !== 'undefined' && _hand.d) || {}).review_bei || {})[String(kid)] || '')
+    return BST_BEI.map(b => b[0]).filter(w => s.split(',').includes(w))
+  }
+  function bstBeiZelle(kid, uid){
+    if(!kid) return ''
+    // Ohne Serverstand keine Knöpfe: ein Klick könnte einen gesetzten Namen überschreiben
+    if(!_bstBeiNeu.has(String(kid)) && !(typeof _hand !== 'undefined' && _hand.d && _hand.d.review_bei)) return '<span class="wdl-z-bei"></span>'
+    const an = bstBeiWert(kid), darf = bstNotizDarf(uid)
+    return `<span class="wdl-z-bei">${BST_BEI.filter(b => darf || an.includes(b[0])).map(([w, n]) => darf
+      ? `<button type="button" class="wdl-bst-bei bei-${w}${an.includes(w) ? ' ist-an' : ''}" data-wdl-bst-bei="${escapeHtml(String(kid))}" data-wdl-bst-bei-wert="${w}" data-wdl-bst-bei-uid="${escapeHtml(String(uid || ''))}" aria-pressed="${an.includes(w)}" title="${an.includes(w) ? 'Liegt bei ' + n + ' — Klick nimmt es weg' : 'Liegt bei ' + n + ' markieren'}">${n}</button>`
+      : `<span class="wdl-bst-bei ist-lesen bei-${w} ist-an" title="Liegt bei ${n}">${n}</span>`).join('')}</span>`
+  }
+  async function bstBeiUmschalten(kid, uid, w){
+    const alt = bstBeiWert(kid), neu = BST_BEI.map(b => b[0]).filter(x => x === w ? !alt.includes(x) : alt.includes(x)).join(',')
+    const vorher = _bstBeiNeu.get(kid)
+    _bstBeiNeu.set(kid, { wert: neu, at: Date.now() }); wdlRender()
+    try{
+      const tok = await _pushTok(); if(!tok) throw new Error('nicht angemeldet')
+      const fremd = !!uid && String(uid) !== String(currentUserId || '')
+      const r = await fetch(`${WATCHER_HOME}/admin/wd-plaene${fremd ? '?ansicht=admin' : ''}`, { method: 'PATCH', headers: { 'sb-token': tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ aktion: 'review_bei', account_id: kid, bei: neu }) })
+      const d = await r.json().catch(() => ({}))
+      if(!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status))
+      _bstBeiNeu.set(kid, { wert: String(d.bei || ''), at: Date.now() })
+      try{ handLaden() }catch(_){}
+    }catch(e){
+      if(vorher) _bstBeiNeu.set(kid, vorher); else _bstBeiNeu.delete(kid)
+      if(typeof atToast === 'function') atToast('Nicht gespeichert: ' + ((e && e.message) || e), 'end')
+      wdlRender()
+    }
   }
   function wdlKontoArchiviert(t){
     if(!t) return false
@@ -48835,7 +48888,7 @@ ${arten}
             // fremde Konten in Review zeigen keinen Chip mehr (nur „Tage sammeln" bleibt bei allen)
             + `<span class="wdl-z-pl ${fehlt ? 'wdl-bst-warte' : 'wdl-bst-ok'}" title="${escapeHtml(statusTip)}">${x.eigen ? zielStationChipHtml(x.a).replace(/>Tage sammeln \d+\/\d+</, '>Tage sammeln<').replace(/^<span class="type-badge acc-ziel-chip"/, m => (neu && !fehlt) ? `<span role="button" tabindex="0" class="type-badge acc-ziel-chip wdl-bst-review-knopf" data-wdl-bst-um="${escapeHtml(String(x.a.id))}"` : m) : fehlt ? `<span class="type-badge acc-ziel-chip acc-tage-chip" title="Mindesttage: ${Math.min(mt.count, mt.target)} von ${mt.target}">Tage sammeln</span>` : ''}${mini ? `<small class="wdl-bst-mini">${escapeHtml(mini.status === 'open' ? 'Mini läuft' : 'Mini ' + miniUhr)}</small>` : ''}</span>`
             + `<span class="wdl-z-zeit">${knopf}</span>`
-            + (fehlt ? '' : bstAtlasZelle(x.kid) + bstNotizZelle(x.kid, x.uid))
+            + (fehlt ? '' : bstAtlasZelle(x.kid) + bstNotizZelle(x.kid, x.uid) + bstBeiZelle(x.kid, x.uid))
             + '</div>' + (fehlt ? '' : bstAtlasStrahl(x.kid)) }
         })
     }
@@ -49108,6 +49161,9 @@ ${arten}
     // Finn 03.12.2026 („nicht nur so einen hässlichen Text … ein schönes kleines Pop-up"): der Chip öffnet das Verlauf-Pop-up statt den Text aufzuklappen
     if(ba){ const e = bstAtlasVon(ba.getAttribute('data-wdl-bst-atlas')); if(e) window._atlasVerlaufOeffnen?.(e); return }
     if(ev.target.closest('.wdl-bst-strahl')) return
+    // Liegt bei Finn / Pascal (13.12.2026): Klick schaltet den Namen an dieser Zeile an/aus
+    const bb = ev.target.closest('[data-wdl-bst-bei]')
+    if(bb){ bstBeiUmschalten(bb.getAttribute('data-wdl-bst-bei'), bb.getAttribute('data-wdl-bst-bei-uid') || '', bb.getAttribute('data-wdl-bst-bei-wert')); return }
     const bn = ev.target.closest('[data-wdl-bst-notiz]')
     if(bn){ const kid = bn.getAttribute('data-wdl-bst-notiz'); _bstNotizEdit = { kid, uid: bn.getAttribute('data-wdl-bst-notiz-uid') || '', text: bstNotizText(kid) }; wdlRender(); return }
     // REST VON HAND (20.10.2026): „→ Planer", „Abhaken" (derselbe Dialog wie die Erledigt-Zeilen, eigene/fremde Konten) und „Balance lesen"
@@ -67563,7 +67619,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2485'
+  const OS_TAB_BUILD = '2026-09-22.2486'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

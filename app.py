@@ -19492,7 +19492,8 @@ REVIEW_NOTIZ_MAX = 120
 def _review_notizen_lesen():
     """accounts.review_notiz (sql/2026-10-30_review_notiz.sql) → Zeilen {id, user_id, review_notiz}. Ein Lesefehler kostet nur die Notizen, nie den Radar."""
     try:
-        return _sb_all("accounts", {"select": "id,user_id,review_notiz,name,firm", "review_notiz": "not.is.null"}) or []
+        # review_bei (13.12.2026, sql/2026-12-13_review_bei.sql): dieselbe Lesung trägt auch „liegt bei Finn/Pascal“ — Konten mit Notiz ODER Zuständigem
+        return _sb_all("accounts", {"select": "id,user_id,review_notiz,review_bei,name,firm", "or": "(review_notiz.not.is.null,review_bei.not.is.null)"}) or []
     except Exception as e:
         print(f"[handarbeit] ⚠️ Notizen: {type(e).__name__}", flush=True)
         return []
@@ -19648,6 +19649,27 @@ def hand_atlas(zeilen, ablauf, ein, ausgeblendet, namen=None):
             e["punkte"].append({"at": None, "titel": w, "status": "Pending", "art": "pending",
                                 "text": "Prophos liest das Postfach der ID mit, eine KI ordnet die Mail dem Konto zu. 1–6 Stunden danach geht Atlas bei der Firma rein, liest das neue Konto und legt es als Nachfolger an." if mail else "", "id": ""})
             e["jetzt"], e["art"] = "Pending · " + ("wartet auf E-Mail" if mail else "wartet auf Nummer"), "pending"
+    return out
+
+
+REVIEW_BEI_WERTE = ("finn", "pascal")
+
+
+def review_bei_sauber(roh):
+    """REIN RECHNEND (testbar): „pascal, Finn“ → „finn,pascal“ — nur bekannte Namen, feste Reihenfolge, leer = keiner."""
+    teile = {t.strip().lower() for t in str(roh or "").split(",")}
+    return ",".join(w for w in REVIEW_BEI_WERTE if w in teile)
+
+
+def hand_review_bei(zeilen, ein, ausgeblendet):
+    """REIN RECHNEND (testbar): {konto_id: „finn,pascal“} — bei wem liegt das Konto in Review gerade (Finn 13.12.2026, Radar → Bestanden → Review: „Finn oder Pascal
+    anklicken, und dann leuchtet er für die jeweiligen Personen“). Sichtbarkeit wie hand_review_notizen."""
+    aus = set(ausgeblendet or ())
+    out = {}
+    for a in zeilen or ():
+        uid, w = str(a.get("user_id") or ""), review_bei_sauber(a.get("review_bei"))
+        if w and a.get("id") and (uid in ein if ein is not None else uid not in aus):
+            out[str(a["id"])] = w
     return out
 
 
@@ -19918,6 +19940,7 @@ def admin_handarbeit():
         antwort = {"ok": True, "at": datetime.now(timezone.utc).isoformat(), "n": sum(len(v) for v in gr.values()), "gruppen": gr,
                    "planer_gelesen": gelesen, "radar_bestanden": radar_best, "radar_waiting": radar_wait,
                    "review_notizen": hand_review_notizen(notiz_z, ein, aus_notiz),
+                   "review_bei": hand_review_bei(notiz_z, ein, aus_notiz),
                    "atlas": ki_naechste_anhaengen(hand_atlas_aus_notiz(hand_atlas(*_atlas_konten_lesen(), ein, aus_notiz, namen), notiz_z, ein, aus_notiz, namen))}   # Atlas je Konto (03.12.2026)
     except Exception as e:
         print(f"[handarbeit] ⚠️ {type(e).__name__}: {e}", flush=True)
@@ -20482,7 +20505,7 @@ def admin_wd_plaene():
                 else:
                     if akt in ("endlesung_stand", "balance_stand"):
                         tab, key = "order_signale", str(d.get("signal_id") or "").strip()
-                    elif akt in ("farm", "balance", "rest_planer", "rest_planer_weg", "review_notiz"):
+                    elif akt in ("farm", "balance", "rest_planer", "rest_planer_weg", "review_notiz", "review_bei"):
                         tab, key = "accounts", str(d.get("account_id") or "").strip()
                     elif akt in ("ende", "endlesung", "erledigt", "ansehen", "schliessen", "manuell", "manuell_weg", "vormerken", "vormerken_weg") + WD_HAND_AKTIONEN:
                         tab, key = "trade_plans", str(d.get("plan_id") or "").strip()
@@ -21148,6 +21171,30 @@ def admin_wd_plaene():
                 if "rest_planer_at" in str(getattr(getattr(e, "response", None), "text", "") or e):
                     return jsonify({"error": "Spalte accounts.rest_planer_at fehlt — sql/2026-10-20_accounts_rest_planer.sql einspielen"}), 409
                 return jsonify({"error": f"Feld nicht gesetzt ({type(e).__name__})"}), 502
+        if daten.get("aktion") == "review_bei":
+            # LIEGT BEI FINN / PASCAL (Finn 13.12.2026, Radar → Bestanden → Review): nur Anzeige, Recht wie die Review-Notiz. Leer = keiner.
+            aid = str(daten.get("account_id") or "").strip()
+            if len(aid) < 10:
+                return jsonify({"error": "account_id fehlt"}), 400
+            wert = review_bei_sauber(daten.get("bei"))
+            try:
+                bes = sb_select("accounts", {"select": "user_id", "id": f"eq.{aid}", "limit": "1"})
+                recht = review_notiz_recht(_admin_eingeschraenkt(), _admin_verwalter_gruppen_ids(admin_gruppen_daten()))
+            except Exception as e:
+                return jsonify({"error": f"Besitz nicht prüfbar ({type(e).__name__})"}), 502
+            if not bes:
+                return jsonify({"error": "Konto nicht gefunden"}), 404
+            if not review_notiz_darf(recht, bes[0].get("user_id")):
+                return jsonify({"error": "Diese ID darfst du nicht bearbeiten"}), 403
+            try:
+                rows = sb_update("accounts", {"id": f"eq.{aid}"}, {"review_bei": wert or None})
+            except Exception as e:
+                if "review_bei" in str(getattr(getattr(e, "response", None), "text", "") or ""):
+                    return jsonify({"error": "Spalte accounts.review_bei fehlt — sql/2026-12-13_review_bei.sql einspielen"}), 409
+                return jsonify({"error": f"Nicht gespeichert ({type(e).__name__})"}), 502
+            with _hand_lock:
+                _hand_cache.clear()
+            return jsonify({"ok": True, "account_id": aid, "bei": wert, "n": len(rows or [])})
         if daten.get("aktion") == "review_notiz":
             # NOTIZ JE KONTO IN REVIEW (Finn 30.10.2026: „OK, warten auf KYC"): nur Anzeige im Radar, Besitz/Gruppe oben geprüft. Leer löscht.
             aid = str(daten.get("account_id") or "").strip()
@@ -36492,7 +36539,7 @@ def wd_hand_konten(konten, pid, upd, von, at, zurueck=False):
     return out, ge
 
 
-PLANER_WD_AUTOMATIK = ("ende", "endlesung", "endlesung_stand", "balance", "balance_stand", "tab_neu_laden", "ansehen", "review_notiz")
+PLANER_WD_AUTOMATIK = ("ende", "endlesung", "endlesung_stand", "balance", "balance_stand", "tab_neu_laden", "ansehen", "review_notiz", "review_bei")
 # Nachholen verpasster Pläne (POST /admin/auto-plan/plan aktion nachholen) ruft sfTick in JEDEM PC-Tab automatisch — gesperrt fiele der Tab auf
 # start_um per supabase-js zurück, OHNE die Prüfungen von ap_nachhol_minute (Richtungsschutz, Abstände). Deshalb nie gesperrt.
 PLANER_PLAN_AUTOMATIK = ("nachholen",)
