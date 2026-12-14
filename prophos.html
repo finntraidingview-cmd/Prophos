@@ -36326,7 +36326,28 @@ ${arten}
     if(r && r.bracket_dialog) tv.bracket_dialog = String(r.bracket_dialog).slice(0, 80)
     if(r && PULS_FEHLERBILD_RE.test(String(r.bracket_dialog_bild || ''))) tv.bracket_dialog_bild = String(r.bracket_dialog_bild)
     const ein = r.einstieg != null ? tvKursZahl(r.einstieg) : null
-    if(ein > 1000){ tv.einstieg_nq = ein; tv.einstieg_quelle = 'fill'; tv.einstieg_beleg = (r && r.einstieg_quelle) || null; tv.einstieg_symbol = r.tv_symbol || null }
+    if(ein > 1000){
+      tv.einstieg_nq = ein; tv.einstieg_quelle = 'fill'; tv.einstieg_beleg = (r && r.einstieg_quelle) || null; tv.einstieg_symbol = r.tv_symbol || null
+      // TopstepX handelt einen anderen Kontrakt als der Feed (14.12.2026, s. hedgeKontraktBasis): Einstieg, TP- und SL-Level in Feed-Preise
+      // umrechnen (− Abstand) — Radar, Wächter und HG2 vergleichen sie mit dem Feed. Die rohen TopstepX-Preise bleiben als *_tsx stehen.
+      // Feed-Kurs des Klicks: Tab-Puffer, sonst Reader jetzt (nicht beim Nachholen), sonst der Feed-Einstieg des schon offenen Hedges.
+      try{
+        const wK = /^MNQ/i.test(String(plan.masterSymbol || plan.masterSymbolRoot || '')) ? 'MNQ' : 'NQ'
+        const kMs = Number(r.order_klick_ms) > 0 ? Number(r.order_klick_ms) : (r.klick_at ? Date.parse(r.klick_at) : 0)
+        const hK = plan.mt5Baseline && plan.mt5Baseline.hedge
+        let refK = (kMs > 0 && typeof hedgeFeedAmKlick === 'function') ? hedgeFeedAmKlick(wK, kMs) : null
+        if(!refK && !(opts && opts.ohneReader) && typeof wdKursJetzt === 'function') refK = wdKursJetzt(wK, 15000)
+        if(!refK && hK && /^feed/.test(String(hK.einstieg_quelle || '')) && Number(hK.einstieg_nq) > 1000) refK = { preis: Number(hK.einstieg_nq) }
+        if(!refK && hK && Number(hK.einstieg_feed_vorher) > 1000) refK = { preis: Number(hK.einstieg_feed_vorher) }
+        const basisT = (refK && typeof hedgeKontraktBasis === 'function') ? hedgeKontraktBasis(ein, refK.preis) : null
+        if(basisT != null){
+          const um = v => Math.round((Number(v) - basisT) * 100) / 100
+          tv.kontrakt_basis = basisT; tv.einstieg_tsx = ein; tv.einstieg_nq = um(ein)
+          if(zahl(tv.tp_level_nq) > 1000){ tv.tp_level_tsx = tv.tp_level_nq; tv.tp_level_nq = um(tv.tp_level_nq) }
+          if(zahl(tv.sl_level_nq) > 1000){ tv.sl_level_tsx = tv.sl_level_nq; tv.sl_level_nq = um(tv.sl_level_nq) }
+        }
+      }catch(e){ console.warn('[tsx] Kontrakt-Abstand', e) }
+    }
     else if(!(opts && opts.ohneReader)){
       const wurzel = /^MNQ/i.test(String(plan.masterSymbol || plan.masterSymbolRoot || '')) ? 'MNQ' : 'NQ'
       const k = (typeof wdKursJetzt === 'function') ? wdKursJetzt(wurzel, 15000) : null
@@ -36677,7 +36698,8 @@ ${arten}
     const n = v => (typeof v === 'number' && isFinite(v)) ? v : null
     tv = tv || {}; hedge = hedge || {}
     const ex = (hedge.master_exit && typeof hedge.master_exit === 'object') ? hedge.master_exit : {}
-    const ein = n(tv.einstieg_nq), aus = n(ex.preis), menge = n(ex.menge)
+    // einstieg_tsx (14.12.2026): roher Plattform-Fill, wenn einstieg_nq in Feed-Preise umgerechnet wurde — der Exit ist ein Plattform-Preis
+    const ein = n(tv.einstieg_tsx) != null ? n(tv.einstieg_tsx) : n(tv.einstieg_nq), aus = n(ex.preis), menge = n(ex.menge)
     if(ein == null || aus == null || !(menge > 0) || String(tv.einstieg_quelle || '') !== 'fill') return null
     const sym = String(ex.symbol || tv.einstieg_symbol || '').toUpperCase()
     const pv = sym.startsWith('MNQ') ? 2 : sym.startsWith('NQ') ? 20 : null
@@ -36801,7 +36823,7 @@ ${arten}
     const einstiegOk = v => !(seiteVon(v) && seiteVon(v) !== dir) && mengeOk(v)
     const exitOk = v => !(seiteVon(v) && seiteVon(v) !== gegen) && mengeOk(v)
     let entry = einstiegOk(tv.einstieg_fill) ? preisVon(tv.einstieg_fill) : null
-    if(!(entry > 1000) && tv.einstieg_quelle === 'fill') entry = orbitNum(tv.einstieg_nq)
+    if(!(entry > 1000) && tv.einstieg_quelle === 'fill') entry = orbitNum(tv.einstieg_tsx) > 1000 ? orbitNum(tv.einstieg_tsx) : orbitNum(tv.einstieg_nq)   // einstieg_tsx = roher Plattform-Fill (14.12.2026)
     if(!(entry > 1000) && /^puls avg_fill/.test(String(h.einstieg_quelle || ''))) entry = orbitNum(h.einstieg_nq)
     if(!(entry > 1000)) return null
     let exit = exitOk(fin.exit_fill) ? preisVon(fin.exit_fill) : null, exitQuelle = exit > 1000 ? 'Exit-Fill' : null
@@ -37912,6 +37934,13 @@ ${arten}
     const wPlan = ppl === 20 ? 'NQ' : 'MNQ'
     const klickMs = (r && Number(r.order_klick_ms) > 0) ? Number(r.order_klick_ms) : null
     const tpPreisTv = (r && r.tp_limit != null) ? Number(r.tp_limit) : null   // Puls: Preis der TP-Limit-Order aus der Meldung „Take Profit order placed … Sell 1 at …"
+    // Fill aus einem anderen Kontrakt als der Feed (14.12.2026, s. hedgeKontraktBasis) → wie „kein Fill“: Einstieg aus dem Feed
+    let fillFremd = null
+    if(einstieg > 1000){
+      const refK = (klickMs ? hedgeFeedAmKlick(wPlan, klickMs) : null) || await hedgeKursAktuell(wPlan)
+      const basisO = refK ? hedgeKontraktBasis(einstieg, refK.preis) : null
+      if(basisO != null){ fillFremd = { fill: einstieg, basis: basisO }; einstieg = null }
+    }
     if(!(einstieg > 1000) && klickMs) feedKlick = hedgeFeedAmKlick(wPlan, klickMs)
     const feedJetzt = (!(einstieg > 1000) && !feedKlick) ? await hedgeKursAktuell(wPlan) : null   // Plan-Wurzel bevorzugt, sonst die andere (Gegenprüfung 25.09.2026)
     const tpRef = (einstieg > 1000) ? einstieg : feedKlick ? feedKlick.preis : feedJetzt ? feedJetzt.preis : null
@@ -37932,7 +37961,8 @@ ${arten}
     const schliesstBeiOpen = (handTp && Number(handAlt.schliesst_bei_nq) > 0) ? Number(handAlt.schliesst_bei_nq)
       : hedgeSchliesstBei(plan.richtung, tpLevel, echterTp ? hedgePuffer() : hedgePuffer() + hedgePufferOhneFill())
     // Herkunft am Hedge festhalten (Nachweis für den ersten echten Lauf): Klickzeit, Fill-Quelle von Puls, roher TP-Preis aus TV
-    const herkunft = { order_klick_at: klickMs ? new Date(klickMs).toISOString() : null, einstieg_fill_quelle: (r && r.einstieg_quelle) || null,
+    const herkunft = { kontrakt_basis: fillFremd ? fillFremd.basis : null, einstieg_fill_fremd: fillFremd ? fillFremd.fill : null,
+      order_klick_at: klickMs ? new Date(klickMs).toISOString() : null, einstieg_fill_quelle: (r && r.einstieg_quelle) || null,
       tp_limit_tv: (tpPreisTv > 0) ? tpPreisTv : null, tp_quelle: handTp ? handAlt.tp_quelle : tpVonOrder ? (/^(tv_toast|tv_orders)$/.test(String((r && r.tp_limit_quelle) || '')) ? r.tp_limit_quelle : 'tv_limit') : (quelle === 'fill' ? 'fill_rechnung' : null),   // Backend .733: tv_toast | tv_orders   // fill_rechnung = Fill ± TP-Distanz (normaler Puffer)
       einstieg_klick_abstand_ms: feedKlick ? feedKlick.abstand_ms : null, tv_meldung_roh: (r && Array.isArray(r.meldung_roh)) ? r.meldung_roh.slice(0, 14) : null }
     // Winning Day (F22): zweites Level = Liquidation des Masters (Kontogröße + 100 $) statt Master-SL
@@ -38644,6 +38674,13 @@ ${arten}
       if(!x || tvSeiteNorm(x.seite) !== plan.richtung) return
       const fill = (typeof x.avg_fill === 'number') ? x.avg_fill : ((typeof tvKursZahl === 'function') ? tvKursZahl(String(x.avg_fill || '')) : NaN)
       if(!(fill > 1000)) return
+      // Fill aus einem anderen Kontrakt als der Feed (14.12.2026, s. hedgeKontraktBasis): NICHT übernehmen — Einstieg und Level bleiben
+      // in Feed-Preisen, sonst schließt der Wächter den Hedge sofort. Abstand + roher Fill einmal als Beleg an den Hedge.
+      const basisN = hedgeKontraktBasis(fill, h.einstieg_nq)
+      if(basisN != null){
+        if(h.kontrakt_basis == null) await baselinePatchIn(plan.id, 'hedge', { kontrakt_basis: basisN, einstieg_fill_fremd: fill, einstieg_fremd_at: new Date().toISOString() })
+        return
+      }
       // SEIT 28.09.2026 (Vorfall Jacob c28a7639) auch die LEVEL: Fill ± TP-Distanz (h.punkte, wie beim Open), zweites Level ∓ sl_punkte,
       // Schließ-Level mit normalem Puffer (echter Fill). Die Feed-Level bleiben als *_feed_vorher stehen. Ein von Hand gesetzter TP bleibt.
       const upd = { einstieg_nq: fill, einstieg_quelle: 'puls avg_fill (nachgetragen)', einstieg_feed_vorher: (h.einstieg_nq != null) ? h.einstieg_nq : null,
@@ -40525,6 +40562,20 @@ ${arten}
   }
   // REIN RECHNEND (Test-Haken window._hedgeTpPreisPasst): TP-Preis aus TradingViews Meldung nur nehmen, wenn er auf der richtigen
   // Seite liegt und sein Abstand zur Referenz (Fill, Feed zum Klick oder jetzt) ungefähr der TP-Distanz entspricht
+  /* ANDERER KONTRAKT ALS DER KURS-FEED (Finn 14.12.2026, Rolltag: TopstepX handelte schon NQH27 @ ~26.618, der Feed lief noch auf dem
+   * Dezember-Kontrakt @ ~26.340 — 278 Punkte Abstand. Der Fill-Nachtrag rechnete TP/Liq im März-Preis und der Wächter verglich sie mit
+   * dem Dezember-Feed: bei Shorts sofort „TP erreicht“, bei Longs sofort „Liq erreicht“ → Fusion ging nach 24–40 s wieder zu, der Master
+   * lief ungehedged bis TP/SL (16 von 16 Topstep-Challenges, Hedge-Summe +9 € statt ~3.000 €).
+   * REIN RECHNEND: Preis der Plattform gegen den Feed-Kurs desselben Moments. Liegt er weiter weg als 0,3 % (mind. 60 Punkte — Slippage
+   * und Feed-Verzug sind wenige Punkte, der Kontrakt-Abstand rund 1 %), ist es ein anderer Kontrakt → Abstand in Punkten, sonst null.
+   * Alle Level des Hedges bleiben in Feed-Preisen: Plattform-Preis − Abstand. */
+  function hedgeKontraktBasis(preis, feed){
+    const p = Number(preis), f = Number(feed)
+    if(!(p > 1000) || !(f > 1000)) return null
+    const d = p - f
+    return Math.abs(d) > Math.max(60, f * 0.003) ? Math.round(d * 100) / 100 : null
+  }
+  window._hedgeKontraktBasis = hedgeKontraktBasis
   function hedgeTpPreisPasst(tpPreis, ref, richtung, punkte){
     const tp = Number(tpPreis), e = Number(ref), p = Number(punkte)
     if(!(tp > 1000) || !(e > 1000) || !(p > 0)) return false
@@ -67733,7 +67784,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2502'
+  const OS_TAB_BUILD = '2026-09-22.2503'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
