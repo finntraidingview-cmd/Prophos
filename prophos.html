@@ -47385,10 +47385,13 @@ ${arten}
    * über PATCH /admin/wd-plaene (aktion review_bei). Reine Anzeige wie die Notiz, gleiches Schreibrecht (bstNotizDarf). _bstBeiNeu hält den Klick, bis die
    * Serverliste ihn führt. */
   const BST_BEI = [['finn', 'Finn'], ['pascal', 'Pascal']]
+  const BST_BEI_STD = 'finn'
   const _bstBeiNeu = new Map()   // konto_id → { wert, at }
   function bstBeiWert(kid){
     const o = _bstBeiNeu.get(String(kid))
-    const s = o ? o.wert : String((((typeof _hand !== 'undefined' && _hand.d) || {}).review_bei || {})[String(kid)] || '')
+    // Standard Finn (Finn 14.12.2026: „standardmäßig, dass alle Accounts bei Finn zugeordnet werden“): ohne gesetzten Namen liegt ein Review-Konto bei Finn —
+    // nur in der Anzeige, die Spalte bleibt leer. „Keiner“ gibt es damit nicht mehr: wird der letzte Name weggeklickt, steht wieder Finn da.
+    const s = (o ? o.wert : String((((typeof _hand !== 'undefined' && _hand.d) || {}).review_bei || {})[String(kid)] || '')) || BST_BEI_STD
     return BST_BEI.map(b => b[0]).filter(w => s.split(',').includes(w))
   }
   function bstBeiZelle(kid, uid){
@@ -47397,7 +47400,7 @@ ${arten}
     if(!_bstBeiNeu.has(String(kid)) && !(typeof _hand !== 'undefined' && _hand.d && _hand.d.review_bei)) return '<span class="wdl-z-bei"></span>'
     const an = bstBeiWert(kid), darf = bstNotizDarf(uid)
     return `<span class="wdl-z-bei">${BST_BEI.filter(b => darf || an.includes(b[0])).map(([w, n]) => darf
-      ? `<button type="button" class="wdl-bst-bei bei-${w}${an.includes(w) ? ' ist-an' : ''}" data-wdl-bst-bei="${escapeHtml(String(kid))}" data-wdl-bst-bei-wert="${w}" data-wdl-bst-bei-uid="${escapeHtml(String(uid || ''))}" aria-pressed="${an.includes(w)}" title="${an.includes(w) ? 'Liegt bei ' + n + ' — Klick nimmt es weg' : 'Liegt bei ' + n + ' markieren'}">${n}</button>`
+      ? `<button type="button" class="wdl-bst-bei bei-${w}${an.includes(w) ? ' ist-an' : ''}" data-wdl-bst-bei="${escapeHtml(String(kid))}" data-wdl-bst-bei-wert="${w}" data-wdl-bst-bei-uid="${escapeHtml(String(uid || ''))}" aria-pressed="${an.includes(w)}" title="${an.includes(w) ? (an.length === 1 && w === BST_BEI_STD ? 'Liegt bei ' + n + ' (Standard) — für Pascal dort klicken' : 'Liegt bei ' + n + ' — Klick nimmt es weg') : 'Liegt bei ' + n + ' markieren'}">${n}</button>`
       : `<span class="wdl-bst-bei ist-lesen bei-${w} ist-an" title="Liegt bei ${n}">${n}</span>`).join('')}</span>`
   }
   async function bstBeiUmschalten(kid, uid, w){
@@ -67632,7 +67635,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2489'
+  const OS_TAB_BUILD = '2026-09-22.2490'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
