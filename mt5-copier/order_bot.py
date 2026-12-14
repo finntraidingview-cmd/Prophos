@@ -23591,6 +23591,17 @@ def _tsx_k3_ticket(s, st, befehl, trail):
         return False, "anker_fehlt", (f"Order-Karte (order-card-container) nicht im Fenster — Fenster {fen} px. → In TopstepX rechts die "
                                       "Order-Karte einblenden. Nichts getan."), st, None
     ot = str((t.get("ordertyp") or {}).get("text") or "").strip() if isinstance(t.get("ordertyp"), dict) else ""
+    # LEER ≠ FALSCH (14.12.2026, Marc pc-7ftp5l, 4 Fehlstarts — Plan 13c6aae7 13:42 Dubai): 3,8 s nach dem Kontowechsel (K2) las die Karte den
+    # Order-Typ als '' → „steht auf '-', nicht Market“, obwohl nichts umgestellt war (die Order-Karte baut sich nach dem Wechsel neu auf). Ein LEERER
+    # Wert wird bis zu dreimal gestreut neu gelesen; ein eindeutig anderer Wert (Limit, Stop …) bricht wie bisher sofort ab. Nur Lesen, kein Klick.
+    for _i in range(3):
+        if ot:
+            break
+        _warte(1.4, 0.8)
+        st = s.stand()
+        t = _tsx_tk(st)
+        ot = str((t.get("ordertyp") or {}).get("text") or "").strip() if isinstance(t.get("ordertyp"), dict) else ""
+        trail.append(f"Order-Typ leer gelesen — {_i + 1}. Nachlesung: '{ot or '-'}'")
     if ot.lower() != "market":
         return False, "ordertyp", f"Order-Typ steht auf '{ot or '-'}', nicht Market — nichts getan (Prophos stellt ihn nicht um).", st, None
     ok, code, msg, st, ziel = _tsx_k3_contract(s, st, befehl["wurzel"], trail)
