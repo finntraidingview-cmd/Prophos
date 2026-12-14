@@ -32266,7 +32266,18 @@ TV_LOGIN_LAGE_JS = r"""(() => {
   const dlg = [...document.querySelectorAll('[role=dialog], [data-dialog-name], [class*=dialog-], [class*=overlap-manager] > div')].filter(sicht).map(txt).filter(Boolean).slice(0, 3)
   const toast = [...document.querySelectorAll('[class*=toast], [class*=notification], [class*=snackbar], [role=alert]')].filter(sicht).map(txt).filter(Boolean).slice(0, 3)
   const unten = [...document.querySelectorAll('#footer-chart-panel button, [class*=bottom-widgetbar] button, #bottom-area button')].filter(sicht).map(e => txt(e) || e.getAttribute('aria-label') || e.getAttribute('data-name') || '').filter(Boolean).slice(0, 8)
-  return { angemeldet: auth, anmelde_knopf: knopf.length ? knopf : null, dialoge: dlg, meldungen: toast, unten, url: String(location.href).slice(0, 120), titel: String(document.title).slice(0, 60) }
+  // Meldungs-Stapel im Wortlaut (14.12.2026, erster Befund: angemeldet true, aber 11 gestapelte Meldungen „Show more“ ohne Text): jede Meldung einzeln,
+  // ohne die „Show more“-Wiederholungen; dazu sichtbare Blatt-Texte mit Broker-/Sitzungs-Wörtern und die Knöpfe der unteren Leiste per Text.
+  const kurz = s => String(s || '').replace(/\s+/g, ' ').replace(/(Show more ?)+/gi, '').trim().slice(0, 220)
+  const einzeln = [...new Set([...document.querySelectorAll('[class*=toast-], [class*=toastGroup] > *, [class*=notification-], [role=alert], [role=status], [role=log] > *')]
+    .filter(sicht).map(e => kurz(e.innerText || e.textContent)).filter(x => x.length > 8))].slice(0, 6)
+  const rx = /tradovate|broker|trading panel|handelspanel|session|sitzung|disconnect|getrennt|limit|too many|device|ger\u00e4t|upgrade|connection|verbindung/i
+  const woerter = [...new Set([...document.querySelectorAll('span, div, p, button, a')].filter(e => !e.children.length && sicht(e))
+    .map(e => kurz(e.textContent)).filter(x => x.length > 3 && x.length < 200 && rx.test(x)))].slice(0, 12)
+  const leiste = [...document.querySelectorAll('button, [role=tab], [role=button]')].filter(sicht)
+    .filter(e => e.getBoundingClientRect().top > innerHeight - 90).map(e => kurz(e.textContent) || e.getAttribute('aria-label') || e.getAttribute('data-name') || '').filter(Boolean).slice(0, 14)
+  return { angemeldet: auth, anmelde_knopf: knopf.length ? knopf : null, dialoge: dlg, meldungen_n: toast.length, meldungen: einzeln, woerter, leiste_unten: leiste,
+           fenster: innerWidth + 'x' + innerHeight, url: String(location.href).slice(0, 120), titel: String(document.title).slice(0, 60) }
 })()"""
 
 
@@ -32841,7 +32852,7 @@ def _cdp_tradovate_verbinden(sitz, cmd, opts, trail, beleg=None, merk=None):
             except Exception as e_:
                 lage = {"fehler": type(e_).__name__}
             if isinstance(lage, dict):
-                trail.append("[Login] Lage TradingView: " + json.dumps(lage, ensure_ascii=False)[:700])
+                trail.append("[Login] Lage TradingView: " + json.dumps(lage, ensure_ascii=False)[:2200])
                 if lage.get("angemeldet") is False or (lage.get("angemeldet") is None and lage.get("anmelde_knopf")):
                     return "tv_abgemeldet", ("TradingView selbst ist im Puls-Chrome ABGEMELDET (kein TradingView-Benutzer) — darum öffnet der "
                                              "Tradovate-Link keinen Dialog. → Im Puls-Chrome bei TradingView anmelden, danach verbindet Puls Tradovate wieder selbst."), ""
