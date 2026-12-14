@@ -5621,6 +5621,11 @@
   /* KS2 (20.11.2026): Notiz-Feld je Kasse-Zeile — immer sichtbar, ruhig bis Hover/Fokus; „Heute getradet“ klein */
   #adm-f-cal-panel .adm-kn-feld, #adm-f-pend-panel .adm-kn-feld{width:100%;min-width:140px;max-width:240px;box-sizing:border-box;font:inherit;font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--ink);outline:none}
   #adm-f-cal-panel .adm-kn-feld::placeholder, #adm-f-pend-panel .adm-kn-feld::placeholder{color:var(--sub)}
+  /* PB1 (14.12.2026): Betrag in „Payouts unterwegs“ / „Alle Payouts“ anklickbar — sieht aus wie die Zahl, Stift erst beim Drüberfahren */
+  .adm-betrag-btn{all:unset;cursor:pointer;font:inherit;font-weight:inherit;color:inherit;padding:2px 6px;margin:-2px -6px;border-radius:6px;border:1px solid transparent}
+  .adm-betrag-btn:hover, .adm-betrag-btn:focus-visible{border-color:var(--border);background:var(--surface)}
+  .adm-betrag-btn:hover::after{content:' ✎';color:var(--sub);font-weight:400;font-size:11px}
+  .adm-betrag-feld{width:92px;box-sizing:border-box;font:inherit;font-size:12.5px;text-align:right;padding:3px 7px;border:1px solid var(--violet);border-radius:6px;background:var(--surface);color:var(--ink);outline:none}
   #adm-f-cal-panel .adm-kn-feld:hover, #adm-f-pend-panel .adm-kn-feld:hover{border-color:var(--sub)}
   #adm-f-cal-panel .adm-kn-feld:focus, #adm-f-pend-panel .adm-kn-feld:focus{border-color:var(--violet);background:var(--surface)}
   #adm-f-cal-panel .c-heute{font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -22321,6 +22326,77 @@
         sel.disabled = false; rand()
       })
     }
+    /* PB1 BETRAG BEARBEITEN (Finn 14.12.2026, Screenshots Kasse „Payouts unterwegs“ und „Alle Payouts“: „mach hier mal noch ein Bearbeiten-Feld, wo man die
+     * Summe anpassen kann … hier unten auch“): Klick auf den Betrag macht ihn zum Feld, Enter oder Feld verlassen speichert, Esc bricht ab. Geschrieben über
+     * PATCH /admin/payout-betrag (pending_id = offene Anfrage, tx_id = gebuchter Payout) — nur der Betrag, kein Status, kein Datum. Angezeigt und getippt
+     * wird in $ (wie admEur); eine €-Zeile wird beim Speichern zurückgerechnet. _admBetragEdit hält das offene Feld über einen Neuaufbau der Tabelle. */
+    let _admBetragEdit = null   // { key, text }
+    function admBetragZahl(roh){
+      let s = String(roh || '').replace(/[^0-9.,]/g, '')
+      if(s.includes(',')) s = s.replace(/\./g, '').replace(',', '.')
+      else if(/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '')   // „1.177“ ohne Komma = Tausenderpunkt
+      const v = Number(s)
+      return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null
+    }
+    function admBetragZelle(td, t, art){   // art: 'pend' (Payouts unterwegs) | 'recv' (Alle Payouts)
+      if(!td || !t) return
+      const anzeige = (art === 'recv' ? '+' : '') + admEur.format(txEur(t))
+      td.textContent = ''
+      if(!t.id){ td.textContent = anzeige; return }   // gemerkter Stand ohne ID → erst nach dem frischen Laden bearbeitbar
+      const key = art + ':' + String(t.id)
+      if(!(_admBetragEdit && _admBetragEdit.key === key)){
+        const b = document.createElement('button')
+        b.type = 'button'; b.className = 'adm-betrag-btn'; b.textContent = anzeige
+        b.title = 'Betrag ändern — klicken, tippen, Enter speichert'
+        b.addEventListener('click', e => {
+          e.stopPropagation()
+          _admBetragEdit = { key, text: (Math.round(eurZuUsd(txEur(t)) * 100) / 100).toLocaleString('de-DE', { useGrouping: false, maximumFractionDigits: 2 }) }
+          admBetragZelle(td, t, art)
+        })
+        td.appendChild(b)
+        return
+      }
+      const i = document.createElement('input')
+      i.type = 'text'; i.inputMode = 'decimal'; i.className = 'adm-betrag-feld'; i.value = _admBetragEdit.text
+      i.setAttribute('aria-label', 'Betrag in Dollar'); i.title = 'Betrag in $ — Enter speichert, Esc bricht ab'
+      const zu = () => { if(_admBetragEdit && _admBetragEdit.key === key) _admBetragEdit = null }
+      i.addEventListener('input', () => { _admBetragEdit = { key, text: i.value } })
+      i.addEventListener('keydown', e => {
+        if(e.key === 'Enter'){ e.preventDefault(); i.dataset.fertig = '1'; admBetragSpeichern(td, t, art, i.value) }
+        else if(e.key === 'Escape'){ e.preventDefault(); i.dataset.fertig = '1'; zu(); admBetragZelle(td, t, art) }
+      })
+      i.addEventListener('blur', () => {
+        if(i.dataset.fertig === '1') return
+        // Neuaufbau nimmt das Feld aus dem DOM (kann blur auslösen) → nicht speichern; Fenster ohne Fokus → weiter tippen (wie admKasseNotizZelle)
+        setTimeout(() => { if(i.isConnected && document.activeElement !== i){ i.dataset.fertig = '1'; admBetragSpeichern(td, t, art, i.value) } }, 0)
+      })
+      i.addEventListener('click', e => e.stopPropagation())
+      td.appendChild(i)
+      setTimeout(() => { if(i.isConnected && document.activeElement !== i){ i.focus(); try{ i.select() }catch(_){} } }, 0)
+    }
+    async function admBetragSpeichern(td, t, art, roh){
+      const key = art + ':' + String(t.id)
+      const zu = () => { if(_admBetragEdit && _admBetragEdit.key === key) _admBetragEdit = null }
+      const usd = admBetragZahl(roh), altUsd = Math.round(eurZuUsd(txEur(t)) * 100) / 100
+      if(usd == null){ zu(); admBetragZelle(td, t, art); if(String(roh || '').trim() && typeof atToast === 'function') atToast('Betrag nicht geändert: keine gültige Zahl', 'end'); return }
+      if(usd === altUsd){ zu(); admBetragZelle(td, t, art); return }
+      const cur = String(t.currency || 'USD').toUpperCase(), betrag = (cur === 'EUR' || cur === '€') ? Math.round(usdZuEur(usd) * 100) / 100 : usd
+      try{
+        const { data: { session } } = await supabase.auth.getSession()
+        const res = await fetch(`${WATCHER_HOME}/admin/payout-betrag?ansicht=admin`, { method: 'PATCH', headers: { 'sb-token': session?.access_token || '', 'Content-Type': 'application/json' },
+          body: JSON.stringify(art === 'pend' ? { pending_id: t.id, amount: betrag } : { tx_id: t.id, amount: betrag }) })
+        const d = await res.json().catch(() => ({}))
+        if(!res.ok || !d.ok) throw new Error(d.error || ('HTTP ' + res.status))
+        t.amount = Number(d.amount)
+        zu()
+        if(typeof atToast === 'function') atToast(`Betrag geändert: ${admEur.format(txEur({ amount: altUsd, currency: 'USD' }))} → ${admEur.format(txEur(t))}`, 'start')
+        try{ admFinRender() }catch(_){ admBetragZelle(td, t, art) }   // Block-Summen, Balken und KPI rechnen mit dem neuen Betrag
+        admPendZielFrisch()   // gemerkten Stand (IndexedDB) + Server-Kurzcache erneuern
+      }catch(e){
+        zu(); admBetragZelle(td, t, art)
+        if(typeof atToast === 'function') atToast('Betrag nicht gespeichert: ' + ((e && e.message) || e), 'end')
+      }
+    }
     const ADM_PEND_NOTIZ_MAX = 200
     let _admPendNotizEdit = null   // { id, text }
     function admPendNotizZelle(td, t){
@@ -23299,7 +23375,7 @@
               '<td><span class="pp-acc" style="font-size:12.5px"></span></td>' +
               '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-ziel"></div><div class="pp-note-box"></div></td>' +   // PZ1: „Payout an“ unter dem Status   // PU4: Status-Chip + Datum (PU5: „+ Notiz“ darunter nur noch, wenn eine Anfrage-Notiz existiert)
               '<td class="pp-kn-td"></td>' +   // PU5: Konto-Notiz (accounts.payout_notiz), dasselbe Feld wie in der Kasse
-              `<td class="adm-num" style="font-weight:600;color:var(--warn-ink, #b45309)">${admEur.format(txEur(t))}</td>` +
+              '<td class="adm-num pp-betrag" style="font-weight:600;color:var(--warn-ink, #b45309)"></td>' +   // PB1: Betrag bearbeitbar (admBetragZelle)
               `<td style="text-align:right;white-space:nowrap">${admPayoutSchrittHtml(t)}${t.id ? '<button type="button" class="btn btn-ghost btn-xs pp-loeschen" title="Anfrage löschen (nicht approved / zurückgenommen) — bucht nichts, zweiter Klick bestätigt" style="margin-left:6px;padding:3px 8px;color:var(--sub)">×</button>' : ''}</td>`
             // PA1 (Finn 12.11.2026): erst [Approved] (Konto fährt wieder, keine Buchung), dann „Approved am …“ + [✓ erhalten] (bucht wie bisher, Modal);
             // ohne id (älterer Backend-Stand) kein Knopf
@@ -23321,6 +23397,7 @@
             if(String(t.admin_notiz || '') || (_admPendNotizEdit && _admPendNotizEdit.id === String(t.id))) admPendNotizZelle(tr.querySelector('.pp-note-box'), t)
             if(t.account_id) admKasseNotizZelle(tr.querySelector('.pp-kn-td'), t)
             if(t.id) admPendZielZelle(tr.querySelector('.pp-ziel'), t)   // PZ1
+            admBetragZelle(tr.querySelector('.pp-betrag'), t, 'pend')   // PB1
             tb.appendChild(tr)
           }
         }
@@ -23401,11 +23478,12 @@
               '<td><span class="pr-person" style="font-weight:600"></span></td>' +
               `<td style="color:var(--sub);font-size:12.5px">${d ? d.toLocaleDateString('de-DE', { day:'2-digit', month:'short', year:'2-digit' }) : '—'}</td>` +
               '<td><span class="pr-acc" style="font-size:12.5px"></span></td>' +
-              `<td class="adm-num" style="font-weight:600;color:var(--good)">+${admEur.format(txEur(t))}</td>` +
+              '<td class="adm-num pr-betrag" style="font-weight:600;color:var(--good)"></td>' +   // PB1: Betrag bearbeitbar (admBetragZelle)
               '<td style="color:var(--sub);font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span class="pr-note"></span></td>'
             tr.querySelector('.pr-person').textContent = admShortName(t.person || '—')
             tr.querySelector('.pr-acc').textContent = t.account_name ? `${t.account_name} · ${t.account_firm || '–'}` : '—'
             tr.querySelector('.pr-note').textContent = t.notes || ''
+            admBetragZelle(tr.querySelector('.pr-betrag'), t, 'recv')   // PB1
             const noteTd = tr.querySelector('.pr-note').closest('td')
             if(noteTd) noteTd.title = t.notes || ''
             tb.appendChild(tr)
@@ -67637,7 +67715,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2491'
+  const OS_TAB_BUILD = '2026-09-22.2492'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -95906,6 +95984,17 @@ ${arten}
     fusion: { baseUsd: 1.00 }
   }
   window._fxUsdEur = FX_DEFAULT
+  /* KURS GEMERKT (Finn 14.12.2026, Admin-Übersicht „Geparktes Kapital“: „genau am Anfang ist immer eine falsche Zahl … dauert immer ein paar Sekunden, bis die
+   * richtige Zahl lädt“): Die Admin-Summen kommen in € und werden über diesen Kurs in $ gezeigt (admEur). Bis loadFxFromCloud den echten Kurs aus
+   * user_settings hatte, rechnete das erste Bild mit 0,85 — jede $-Zahl stand um echter Kurs ÷ 0,85 daneben. Jetzt startet die Seite mit dem zuletzt
+   * geladenen Kurs dieses Browsers (localStorage, ein Wert); nur beim allerersten Laden auf einem Gerät gilt noch kurz 0,85. */
+  const FX_MERK_KEY = 'prophos_fx_usd_eur'
+  // Gemerkt wird mit der ID: der Kurs steht je ID in user_settings — meldet sich an diesem Browser eine andere ID an, gilt für sie wieder 0,85, bis ihr
+  // eigener Kurs geladen ist (fxMerkPruefen am Anfang von loadFxFromCloud), nie der Kurs der vorigen ID in einer Hedge-Rechnung.
+  let _fxMerk = null
+  try{ const m = JSON.parse(localStorage.getItem(FX_MERK_KEY) || 'null'); if(m && Number(m.rate) > 0 && Number(m.rate) <= 5 && m.uid){ _fxMerk = m; window._fxUsdEur = Number(m.rate) } }catch(_){}
+  function fxMerken(){ if(!currentUserId) return; try{ localStorage.setItem(FX_MERK_KEY, JSON.stringify({ uid: String(currentUserId), rate: window._fxUsdEur })) }catch(_){} }
+  function fxMerkPruefen(){ if(_fxMerk && String(_fxMerk.uid) !== String(currentUserId || '')){ window._fxUsdEur = FX_DEFAULT; applyFxToPresets() } _fxMerk = null }
 
   function applyFxToPresets(){
     const fx = window._fxUsdEur || FX_DEFAULT
@@ -95968,6 +96057,7 @@ ${arten}
 
   async function loadFxRate(){
     if(!currentUserId) return
+    fxMerkPruefen()
     try {
       const { data, error } = await supabase
         .from('user_settings')
@@ -95982,6 +96072,7 @@ ${arten}
       if(data?.value && typeof data.value.rate === 'number' && isFinite(data.value.rate) && data.value.rate > 0){
         window._fxUsdEur = data.value.rate
         window._fxInfo = data.value
+        fxMerken()
         applyFxToPresets()
         if(typeof calcRecompute === 'function'){ try{ calcRecompute() }catch(_){} }
       }
@@ -96057,6 +96148,7 @@ ${arten}
       return
     }
     window._fxUsdEur = v
+    fxMerken()
     applyFxToPresets()
     renderFxSettings()
     if(typeof calcRecompute === 'function'){ try{ calcRecompute() }catch(_){} }

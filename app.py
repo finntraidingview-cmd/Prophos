@@ -8972,7 +8972,7 @@ def admin_build_overview(kapitel_id=None):
     # Finn: „man soll auch sehen, wo die ganzen Payouts ankamen"): dieselben
     # Zeilen speisen jetzt zusätzlich die Empfangs-Liste im Finanzen-Tab
     # (Person, Datum, Account, Notiz) — ein zweiter Fetch wäre doppelt.
-    txs       = _sb_all("transactions", {"select": "account_id,user_id,account_name,"
+    txs       = _sb_all("transactions", {"select": "id,account_id,user_id,account_name,"
                                                    "account_firm,amount,currency,occurred_at,notes",
                                          "kind": "eq.payout", **kf})
     # Accounts bleiben UNGEFILTERT (die Ketten brauchen die Vorgänger), aber
@@ -9262,6 +9262,7 @@ def admin_build_overview(kapitel_id=None):
         except (TypeError, ValueError):
             continue
         recv_rows.append({
+            "id": str(t.get("id") or ""),             # PB1 (14.12.2026): Betrag bearbeiten in „Alle Payouts“ (/admin/payout-betrag) braucht die Buchungs-ID
             "user_id": uid,
             "person": disp.get(uid) or names.get(uid, uid[:8] or "—"),
             "amount": round(amt, 2),
@@ -22149,6 +22150,63 @@ def admin_payout_ziel():
     if not upd:
         return jsonify({"error": "Anfrage ist inzwischen erhalten — neu laden"}), 409
     return jsonify({"ok": True, "ziel_zahlungsmittel_id": zid, "name": zm[0].get("name") or ""})
+
+
+@app.route("/admin/payout-betrag", methods=["PATCH", "OPTIONS"])
+def admin_payout_betrag():
+    """PB1 (Finn 14.12.2026, Admin → Kasse, Screenshots „Payouts unterwegs“ und „Alle Payouts“: „mach hier mal noch ein Bearbeiten-Feld, wo man die
+    Summe anpassen kann … hier unten auch“): ändert NUR den Betrag — einer OFFENEN Anfrage (Body {pending_id, amount}, pending_payouts.amount) oder
+    einer gebuchten Payout-Buchung (Body {tx_id, amount}, transactions.amount, nur kind payout). amount in der Währung der Zeile, > 0. Rechte wie
+    /admin/payout-ziel (Admin voll, Verwalter nur die eigene Gruppe). Bucht nichts Neues, ändert weder Status noch Datum."""
+    if request.method == "OPTIONS":
+        return "", 200
+    uid, err = _admin_voll()
+    gruppe = None
+    if err:
+        if err[1] != 403:
+            return err
+        uid, err2 = _wd_login()
+        if err2:
+            return err2
+        if not _admin_verwalter():
+            return err
+        gruppe = getattr(g, "admin_sicht", None)
+    b = request.get_json(silent=True) or {}
+    pid, tid = str(b.get("pending_id") or "").strip(), str(b.get("tx_id") or "").strip()
+    if bool(pid) == bool(tid) or not re.fullmatch(r"[0-9a-fA-F-]{36}", pid or tid):
+        return jsonify({"error": "pending_id ODER tx_id fehlt/ungültig"}), 400
+    try:
+        betrag = round(float(b.get("amount")), 2)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Betrag fehlt/ungültig"}), 400
+    if not (0 < betrag <= 10_000_000):
+        return jsonify({"error": "Betrag muss größer als 0 sein"}), 400
+    tabelle, zid = ("pending_payouts", pid) if pid else ("transactions", tid)
+    try:
+        rows = sb_select(tabelle, {"select": "id,user_id,amount,currency,account_name," + ("status" if pid else "kind"), "id": f"eq.{zid}", "limit": "1"}) or []
+    except Exception as e:
+        return jsonify({"error": f"nicht lesbar ({type(e).__name__})"}), 502
+    if not rows:
+        return jsonify({"error": "Zeile nicht gefunden — neu laden"}), 404
+    z = rows[0]
+    if gruppe is not None and str(z.get("user_id") or "") not in gruppe:
+        return jsonify({"error": "Nur Payouts der eigenen Gruppe"}), 403
+    if pid and str(z.get("status") or "") != "pending":
+        return jsonify({"error": f"Anfrage ist schon „{z.get('status')}“ — Betrag unten in „Alle Payouts“ ändern"}), 409
+    if tid and str(z.get("kind") or "") != "payout":
+        return jsonify({"error": "Buchung ist kein Payout"}), 400
+    try:
+        if pid:
+            upd = sb_update("pending_payouts", {"id": f"eq.{pid}", "status": "eq.pending"}, {"amount": betrag, "updated_at": datetime.now(timezone.utc).isoformat()})
+        else:
+            upd = sb_update("transactions", {"id": f"eq.{tid}", "kind": "eq.payout"}, {"amount": betrag})
+    except Exception as e:
+        print(f"[payout-betrag] ⚠️ {zid}: {type(e).__name__}: {e}", flush=True)
+        return jsonify({"error": f"nicht gespeichert ({type(e).__name__})"}), 502
+    if not upd:
+        return jsonify({"error": "Zeile hat sich inzwischen geändert — neu laden"}), 409
+    print(f"[payout-betrag] {tabelle} {zid} ({z.get('account_name')}): {z.get('amount')} → {betrag} {z.get('currency') or 'USD'} von {uid}", flush=True)
+    return jsonify({"ok": True, "amount": betrag, "currency": z.get("currency") or "USD"})
 
 
 def _kasse_notizen_lesen():
