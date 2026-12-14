@@ -23602,11 +23602,32 @@ def _tsx_k3_ticket(s, st, befehl, trail):
         t = _tsx_tk(st)
         ot = str((t.get("ordertyp") or {}).get("text") or "").strip() if isinstance(t.get("ordertyp"), dict) else ""
         trail.append(f"Order-Typ leer gelesen — {_i + 1}. Nachlesung: '{ot or '-'}'")
+    # KEIN CONTRACT GEWÄHLT ≠ FALSCHER ORDER-TYP (14.12.2026, Marc pc-7ftp5l, 20 Fehlstarts trotz der Nachlesung oben — Bildschirmfoto 13:00:
+    # die Order-Karte zeigt „Contract“ leer und „No Contract Selected“, das Feld Order-Typ gibt es dann gar nicht). Ist der Order-Typ LEER und
+    # das Contract-Feld leer, wählt Puls zuerst den Contract (derselbe Schritt wie sonst direkt danach) und liest den Order-Typ dann neu.
+    # Market bleibt Pflicht und wird weiter nie umgestellt; ein eindeutig anderer Wert bricht wie bisher ab.
+    ziel, contract_getan = None, False
+    c0 = t.get("contract") if isinstance(t.get("contract"), dict) else {}
+    if not ot and not str(c0.get("wert") or "").strip():
+        trail.append("Order-Typ leer und kein Contract gewählt („No Contract Selected“) — erst den Contract wählen, dann den Order-Typ neu lesen")
+        ok, code, msg, st, ziel = _tsx_k3_contract(s, st, befehl["wurzel"], trail)
+        if not ok:
+            return False, code, msg, st, None
+        contract_getan = True
+        for _i in range(3):
+            _warte(1.2, 0.6)
+            st = s.stand()
+            t = _tsx_tk(st)
+            ot = str((t.get("ordertyp") or {}).get("text") or "").strip() if isinstance(t.get("ordertyp"), dict) else ""
+            if ot:
+                break
+        trail.append(f"Order-Typ nach der Contract-Wahl: '{ot or '-'}'")
     if ot.lower() != "market":
         return False, "ordertyp", f"Order-Typ steht auf '{ot or '-'}', nicht Market — nichts getan (Prophos stellt ihn nicht um).", st, None
-    ok, code, msg, st, ziel = _tsx_k3_contract(s, st, befehl["wurzel"], trail)
-    if not ok:
-        return False, code, msg, st, None
+    if not contract_getan:
+        ok, code, msg, st, ziel = _tsx_k3_contract(s, st, befehl["wurzel"], trail)
+        if not ok:
+            return False, code, msg, st, None
     ok, code, msg, st = _tsx_k3_menge(s, st, befehl["menge"], trail)
     if not ok:
         return False, code, msg, st, ziel
@@ -32043,6 +32064,30 @@ def _cdp_tab_mit_link(sitz, url, trail):
     sitz[0] = _cdp_sitzung_auf(neu, trail, alt=alt)
     if alt is not None and alt.target_id and alt.target_id != neu.get("id"):
         _cdp_tab_zu(alt, trail)
+    _cdp_tv_tabs_ueberzaehlig_zu(neu.get("id"), trail)
+
+
+def _cdp_tv_tabs_ueberzaehlig_zu(behalten_id, trail):
+    """Jeden weiteren TradingView-Tab im Puls-Chrome schließen, nur der mit behalten_id bleibt. Wirft nie, klickt nie (DevTools /json/close).
+    Vorfall 14.12.2026 (Ina pc-xc5c52, 62 Fehlstarts; Carsten pc-8uf5j1, 108): ein verwaister zweiter TradingView-Tab blieb im Puls-Chrome
+    stehen. TradingView zeigt dann „Concurrent connection warning — Trading with this broker via multiple tabs is not possible“ und im
+    neuen ?trade-now-Tab weder Connect-Dialog noch Broker-Leiste → „Tradovate-Dialog erscheint nicht (40 s)“ bei jedem Lauf. Der Bot
+    schloss bisher nur SEINEN alten Tab, den verwaisten sah er nie. Beleg: Bildschirmfoto 12:59, nach dem Schließen von Hand wieder ein Tab.
+    -> Anzahl geschlossener Tabs"""
+    n = 0
+    try:
+        for t in augen_tv_targets(_cdp_http("/json/list")):
+            tid = str(t.get("id") or "")
+            if not tid or tid == str(behalten_id or ""):
+                continue
+            _cdp_http(f"/json/close/{tid}")
+            n += 1
+        if n:
+            _warte(0.8, 0.4)
+            trail.append(f"[Login] {n} weitere(r) TradingView-Tab(s) im Puls-Chrome geschlossen — sonst sperrt TradingView den Broker (Concurrent connection)")
+    except Exception as e_:
+        trail.append(f"[Login] weitere TradingView-Tabs nicht prüfbar ({type(e_).__name__})")
+    return n
 
 
 PULS_FENSTER_MIN_BREITE = 1200       # px (Fensterbreite in Normalgröße); kleiner → maximieren (Master 08.10.2026)
