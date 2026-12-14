@@ -49017,6 +49017,112 @@ def _ap_nachholen_kern(pid, alle, uid, jetzt=None, gruppe=None):
     return jsonify({"ok": True, "start": neu.astimezone(timezone.utc).isoformat(), "start_dubai": dubai})
 
 
+# AUTO-NACHHOLEN IM BACKEND (Finn 14.12.2026: „Es kann nicht sein, dass die ganze Zeit irgendwelche Trades verpasst werden, irgendwelche Fehlstarts
+# sind und Trades, die geplant werden, nicht gemacht werden … Fix es jetzt mal endlich“). Stand 14.12. 13:50 Dubai: 27 bestätigte Auto-Pläne des
+# Tages lagen, u. a. 13 × Fehlstart am PC mit Beleg „nichts platziert“ nach 2 Versuchen (Deckel SF_MAX im PC-Tab → „von Hand starten“), 5 × nie
+# geclaimt (PC-Tab lief zur Startzeit nicht), 4 × Gegenrichtung aufgegeben, 1 × Slave im Fenster nicht bereit. Bisher holte NUR der PC-Tab der ID
+# nach (sfTick, höchstens 2-mal) — danach blieb der Plan für den Tag liegen. Jetzt holt Railway nach, unabhängig vom Tab:
+#   · wer: bestätigter Auto-Plan, status planned, nichts gesendet (started_at/orbit_gesendet_at leer), Startzeit ≥ 12 min vorbei, höchstens 20 h alt
+#   · nie geclaimt → nachholen; geclaimt → nur mit rotem start_fehler, der NICHT unklar ist (Beleg: nichts gesendet) und ≥ 25 min alt ist (der PC-Tab
+#     hat seine eigenen Versuche gehabt); geclaimt ohne Beleg bleibt liegen (nie doppelt handeln)
+#   · nie: Winning-Day-Farmer (eigene Kette/Railway), Polar, Funded-CFD-Echo (eigenes Fensterende), Pläne ohne Startzeit (Hand-Start), Gründe, die
+#     kein neuer Versuch heilt (Konto weg/deaktiviert, Ziel erreicht, Payout offen, Handel gesperrt)
+#   · wie: derselbe Weg wie der Knopf — _ap_nachholen (ap_nachhol_minute: Richtungsschutz, Firmen-Abstand, Abstand je ID, Tagesfenster), Claim zurück,
+#     Bestätigung bleibt. Höchstens AN_MAX je Plan, frühestens AN_ABSTAND_MIN nach dem letzten Nachholen, je Takt höchstens AN_JE_TAKT Pläne
+#     (gestreut über die Takte statt alle auf einmal). Tagesfenster zu → Marke ende, kein weiterer Versuch.
+AN_TAKT_S, AN_MAX, AN_ABSTAND_MIN, AN_JE_TAKT, AN_UEBERFAELLIG_MIN, AN_FEHLER_ALT_MIN = 120, 5, 30, 3, 12, 25
+AN_NIE_RX = re.compile(r"No active accounts|nicht mehr vorhanden|nicht mehr in der TradingView-Kontoliste|Ziel erreicht|archiviert|Payout|"
+                       r"trade_allowed = False|Handel am Konto gesperrt|geblowt|deaktiviert", re.I)
+_an = {"at": 0.0, "fehler": "", "letzte": []}
+
+
+def _ap_iso(v):
+    """ISO-Text → datetime (UTC-bewusst) oder None."""
+    ts = _ap_iso_ts(v) if v else None
+    return datetime.fromtimestamp(ts, timezone.utc) if ts is not None else None
+
+
+def an_kandidat(p, jetzt):
+    """REIN (testbar): soll das Backend diesen liegen gebliebenen Plan nachholen? → (True, grund) | (False, warum nicht)."""
+    base = p.get("mt5_baseline") if isinstance(p.get("mt5_baseline"), dict) else {}
+    if p.get("winning_day") is True or "Winning-Day-Farmer" in str(p.get("notes") or ""):
+        return False, "Winning-Day-Farmer"
+    if str(p.get("route") or "") == "polar":
+        return False, "Polar"
+    if isinstance(base.get("funded_plan"), dict) and base["funded_plan"].get("art") == "cfd":
+        return False, "Funded-CFD-Echo"
+    su = _ap_iso(p.get("start_um"))
+    if not su or (jetzt - su).total_seconds() < AN_UEBERFAELLIG_MIN * 60:
+        return False, "nicht überfällig"
+    an = base.get("auto_nachholen") if isinstance(base.get("auto_nachholen"), dict) else {}
+    if an.get("ende"):
+        return False, "Tagesfenster zu"
+    if int(an.get("n") or 0) >= AN_MAX:
+        return False, f"schon {AN_MAX}× nachgeholt"
+    letzt = _ap_iso(an.get("at"))
+    if letzt and (jetzt - letzt).total_seconds() < AN_ABSTAND_MIN * 60:
+        return False, "Abstand zum letzten Nachholen"
+    sf = base.get("start_fehler") if isinstance(base.get("start_fehler"), dict) else {}
+    if AN_NIE_RX.search(str(sf.get("msg") or "")):
+        return False, "Grund heilt kein neuer Versuch"
+    if not p.get("start_um_gestartet_at"):
+        return True, "zur Startzeit nicht gestartet"
+    if sf.get("status") != "rot" or sf.get("unklar") is True:
+        return False, "geclaimt ohne Beleg, dass nichts gesendet wurde"
+    fa = _ap_iso(sf.get("at")) or _ap_iso(p.get("start_um_gestartet_at"))
+    if fa and (jetzt - fa).total_seconds() < AN_FEHLER_ALT_MIN * 60:
+        return False, "Fehlstart noch frisch (PC-Tab versucht selbst)"
+    return True, "Fehlstart, nichts gesendet: " + str(sf.get("schritt") or sf.get("code") or "?")
+
+
+def an_tick(jetzt=None, force=False):
+    """Alle AN_TAKT_S (ap_loop): liegen gebliebene Pläne regelkonform neu einplanen (s. Block-Kommentar). → {nachgeholt, ende, kandidaten} | None."""
+    if not force and time.time() - _an["at"] < AN_TAKT_S:
+        return None
+    _an["at"] = time.time()
+    jetzt = jetzt or datetime.now(timezone.utc)
+    roh = _sb_all("trade_plans", {
+        "select": "id,user_id,master_name,start_um,start_um_gestartet_at,start_claim_art,winning_day,route,notes,mt5_baseline",
+        "status": "eq.planned", "auto_plan": "is.true", "auto_bestaetigt_at": "not.is.null", "started_at": "is.null", "orbit_gesendet_at": "is.null",
+        "and": f"(start_um.lt.{(jetzt - timedelta(minutes=AN_UEBERFAELLIG_MIN)).isoformat()},start_um.gte.{(jetzt - timedelta(hours=20)).isoformat()})",
+        "order": "start_um.asc"})
+    kand = [(p, g) for p, (ok, g) in ((p, an_kandidat(p, jetzt)) for p in roh) if ok]
+    erg = {"nachgeholt": 0, "ende": 0, "kandidaten": len(kand)}
+    for p, grund in kand[:AN_JE_TAKT]:
+        pid = str(p["id"])
+        base = p.get("mt5_baseline") if isinstance(p.get("mt5_baseline"), dict) else {}
+        an = dict(base.get("auto_nachholen") if isinstance(base.get("auto_nachholen"), dict) else {})
+        try:
+            with app.app_context():
+                r = _ap_nachholen(pid, True, p.get("user_id"))
+            antwort, code = (r[0], r[1]) if isinstance(r, tuple) else (r, 200)
+            d = antwort.get_json(silent=True) or {}
+        except Exception as e:
+            _an["fehler"] = f"{type(e).__name__}: {e}"
+            print(f"[auto-nachholen] ⚠️ {pid[:8]}: {type(e).__name__}: {e}", flush=True)
+            continue
+        if code == 200 and d.get("ok"):
+            an.update(n=int(an.get("n") or 0) + 1, at=jetzt.isoformat(), grund=grund[:160], start=d.get("start"))
+            erg["nachgeholt"] += 1
+            try:                                   # alter Verbrauchs-Claim (verpasst/aufgegeben) darf den neuen Start nicht als „nur abschließen“ markieren
+                sb_update("trade_plans", {"id": f"eq.{pid}", "status": "eq.planned", "start_um_gestartet_at": "is.null"}, {"start_claim_art": None})
+            except Exception as e:
+                print(f"[auto-nachholen] ⚠️ {pid[:8]} Claim-Art: {type(e).__name__}: {e}", flush=True)
+            print(f"[auto-nachholen] ↻ {p.get('master_name') or pid[:8]} → {d.get('start_dubai')} Dubai ({an['n']}/{AN_MAX}) — {grund}", flush=True)
+        elif code == 409 and d.get("tagesende"):
+            an.update(ende=True, at=jetzt.isoformat(), grund=str(d.get("msg") or "Tagesfenster zu")[:160])
+            erg["ende"] += 1
+        else:                                      # 409 „läuft schon“ o. Ä.: Abstand halten, nicht jede Runde neu anfragen
+            an.update(at=jetzt.isoformat(), grund=("abgelehnt: " + str(d.get("msg") or code))[:160])
+        try:
+            _sb_pruefen(_sb_anfrage("POST", f"{SUPABASE_URL}/rest/v1/rpc/mt5_baseline_patch", headers=_sb_headers(), timeout=(5, 15),
+                                    json={"p_plan": pid, "p_patch": {"auto_nachholen": an}, "p_status": "planned"}))
+        except Exception as e:
+            print(f"[auto-nachholen] ⚠️ {pid[:8]} Marke: {type(e).__name__}: {e}", flush=True)
+    _an["letzte"] = [erg, jetzt.isoformat()]
+    return erg
+
+
 def ap_werte_pruefen(plan, body, jetzt=None, start=None):
     """REIN RECHNEND (testbar): TP/SL/Größe eines geplanten Trades von Hand (Finn 08.10.2026, Mini-Popup; Vertrag Master/Slave 5).
     plan = trade_plans-Zeile {status, start_um_gestartet_at, started_at, orbit_gesendet_at, route, master_symbol(_root), master_tp,
@@ -56046,6 +56152,12 @@ def ap_loop():
         except Exception as e:
             _ap_info["nachplan_fehler"] = f"{type(e).__name__}: {e}"
             print(f"[auto-plan] ⚠️ Nachplanen: {e}", flush=True)
+        try:
+            if an_tick() is not None:         # AUTO-NACHHOLEN (14.12.2026): liegen gebliebene Pläne neu einplanen — eigener try
+                _an["fehler"] = ""
+        except Exception as e:
+            _an["fehler"] = f"{type(e).__name__}: {e}"
+            print(f"[auto-nachholen] ⚠️ {e}", flush=True)
         # GRUPPEN-PLANER gp_tick AUS (30.10.2026, Finn: Emins Gruppe „eins zu eins mit der gleichen Logik wie Hermann Technologies") —
         # Funktion bleibt; jetzt plant der HT-Planer jede Verwalter-Gruppe getrennt zum Nachtlauf-Zeitpunkt (ap_gruppen_nacht_tick)
         try:
