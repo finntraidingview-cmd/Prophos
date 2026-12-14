@@ -44917,6 +44917,9 @@ ${arten}
     if(!u || u.wartet || _mwdErlStatusAngefasst) return
     // AP6: Phase/Challenge → „Phase bestanden“ nur hinzuwählen (nie zurück auf „Nichts ändern“: TP + Konto weg o. Ä. wählt bestanden schon vor, die Balance kann alt sein)
     // AP6: Funded Futures → „→ Winning Days“ genauso nur hinzuwählen (Zeile nur bei Funded einer Futures-Firma sichtbar)
+    // NV1 (Finn 14.12.2026, Radar-Popup bei Mike FundedNext Futures …7848: „standardmäßig immer ‚Nichts ändern‘ … ich will nicht direkt den Nachfolger anlegen,
+    // sondern erst mal, dass er zu Review kommt“): „Phase bestanden“ wird nie mehr vorgewählt — das Konto bleibt, die Ziel-Wache legt es in Radar → Review
+    if(u.schritt === 'passed') return
     if(u.schritt === 'passed' || u.schritt === 'winning_days'){
       const zp = document.getElementById(u.schritt === 'passed' ? 'mwd-erl-status-passed' : 'mwd-erl-status-wd'); if(!zp || zp.style.display === 'none') return
       const akt = document.querySelector('input[name="mwd-erl-status"]:checked')?.value || 'none'
@@ -45046,7 +45049,7 @@ ${arten}
     const msg = document.getElementById('mwdErledigtMsg'); if(msg){ msg.textContent = ''; msg.className = 'modal-msg' }
     // Blow erkannt (02.10.2026) / Konto weg (05.10.2026): „geblowt" vorbelegen — seit 20.10.2026 dieselbe Wahrheit wie die Radar-Gruppe
     // „Geblowt · archivieren" (wdlGeblowtUrteil: Balance an/unter der Liquidation, Konto weg, abgehakt geblowt); Finn kann umstellen
-    const stVor = document.querySelector(`input[name="mwd-erl-status"][value="${(!_mwdErlPolar && typeof wdlGeblowtVorschlag === 'function' && wdlGeblowtVorschlag(pw)) ? 'blown' : _tw ? 'passed' : (!_mwdErlPolar && wdlFcfdZielErreicht(pw)) ? 'waiting' : 'none'}"]`); if(stVor) stVor.checked = true
+    const stVor = document.querySelector(`input[name="mwd-erl-status"][value="${(!_mwdErlPolar && typeof wdlGeblowtVorschlag === 'function' && wdlGeblowtVorschlag(pw)) ? 'blown' : (!_mwdErlPolar && wdlFcfdZielErreicht(pw)) ? 'waiting' : 'none'}"]`); if(stVor) stVor.checked = true   // NV1 (14.12.2026): „TP + Konto weg“ wählt „Phase bestanden“ nicht mehr vor
     // Polar: zwei Konten zweier IDs — wer geblowt ist, entscheidet das große Erledigt-Popup im Login der ID (Backend lehnt hier ≠ none ab)
     const stFeld = document.querySelector('input[name="mwd-erl-status"]')?.closest('.field'); if(stFeld) stFeld.hidden = _mwdErlPolar
     // Winning Day (Finn 23.10.2026: „‚Account bestanden, Nachfolger anlegen' macht gar keinen Sinn"): bei einem WD-Konto keine Bestanden-Zeile,
@@ -48144,7 +48147,9 @@ ${arten}
           const mV = plZahl(document.getElementById('mwd-erl-master')?.value), fV = o.ohneHedge ? 0 : plZahl(document.getElementById('mwd-erl-fusion')?.value)
           // wie der Ein Klick (ruhig: !wdhCb.checked, ohne hidden): der Haken „war ein Winning Day“ wird erst nach der Rechte-Abfrage sichtbar — gesetzt = Entscheidung
           const wdh = !!document.getElementById('mwd-erl-wdh-cb')?.checked
-          const passt = blow ? st === 'blown' : ziel ? ['passed', 'waiting', 'winning_days'].includes(st) : ['none', 'waiting'].includes(st)
+          // NV1 (14.12.2026): Challenge/Phase am Ziel steht jetzt auf „Nichts ändern“ (Konto bleibt → Review) — das zählt im Sammel-Lauf als passend
+          const zielPhase = ziel && typeof window._wpSchritt === 'function' && (window._wpSchritt(t.konto_typ) || {}).art === 'phase'
+          const passt = blow ? st === 'blown' : ziel ? (['passed', 'waiting', 'winning_days'].includes(st) || (zielPhase && st === 'none')) : ['none', 'waiting'].includes(st)
           const unklar = (mV == null || !isFinite(mV)) ? 'P&L fehlt' : (fV == null || !isFinite(fV)) ? 'Fusion-P&L fehlt' : wdh ? 'Winning-Day-Vorschlag'
             : !passt ? `Popup schlägt „${WDL_SAMMEL_ST[st] || st}“ vor` : (o.eigen && st === 'passed') ? 'von Hand geplant, eigene ID — Nachfolger im Trades-Dialog anlegen' : ''
           if(unklar){ _mwdErlId = null; erg.stehen.push([name(t), unklar]); continue }
@@ -67627,7 +67632,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2488'
+  const OS_TAB_BUILD = '2026-09-22.2489'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -89316,6 +89321,7 @@ ${arten}
     // AP7: Challenge/Phase → „Phase bestanden“ nur aus „Nichts ändern“ heraus, nie gegen Finns Klick, geblowt oder TP + Konto weg; nicht im Winning-Day-Kompakt
     if(_tcWp && _tcArt === 'phase') _tcWp.then(u => {
       // Prüfer-MUSS: nie beim „Trade bearbeiten“ eines erledigten Plans — der ändert den Kontostatus nie von selbst
+      return   // NV1 (Finn 14.12.2026): auch im Trades-Dialog bleibt „Nichts ändern“ stehen — „Phase bestanden“ nur noch von Hand
       if(nr !== _tcKuNr || _tcStAngefasst || !u || !u.bereit || u.schritt !== 'passed' || String(_completingPlanId) !== String(p.id) || p.status === 'completed') return
       if(!document.getElementById('tradeCompleteModal')?.classList.contains('open') || (typeof tcWdKompaktAn === 'function' && tcWdKompaktAn())) return
       if((document.querySelector('input[name="tc-status"]:checked')?.value || 'none') !== 'none') return
