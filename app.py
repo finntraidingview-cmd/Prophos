@@ -42129,10 +42129,48 @@ def ap_unt_zeiten_aendern(std_zeiten, abw, aenderungen, standard=False):
     return abw, ap_unt_zeiten(std_zeiten, abw), None
 
 
-def ap_plan_modell(p, firmen, gruppen_modelle):
-    """REIN RECHNEND (testbar): Modell eines geplanten Futures-Plans (ID × Firma) — Regel der Firma aus firmen, Gruppe aus gruppen_modelle (ap_gruppen_modelle)."""
+_ap_kgr = {}   # account_id → (Zeitpunkt, Kontogröße) — nur für Firmen mit eigenem Modell je Größe (ap_plan_modell)
+
+
+def _ap_konto_groesse(account_id):
+    """Kontogröße eines Kontos, 30 min gemerkt. Nicht lesbar → None (= Modell der Firma, also eher MIT Hedge: fail-closed)."""
+    k = str(account_id or "")
+    if not k:
+        return None
+    hit = _ap_kgr.get(k)
+    if hit and time.time() - hit[0] < 1800:
+        return hit[1]
+    try:
+        z = sb_select("accounts", {"select": "account_size", "id": f"eq.{k}"}) or []
+        g = _wd_num(z[0].get("account_size")) if z else None
+    except Exception as e:
+        print(f"[orbit-prio2] ⚠️ Kontogröße {k[:8]}: {type(e).__name__}", flush=True)
+        return None
+    if len(_ap_kgr) > 2000:
+        _ap_kgr.clear()
+    _ap_kgr[k] = (time.time(), g)
+    return g
+
+
+def ap_plan_modell(p, firmen, gruppen_modelle, groesse_von=None):
+    """Modell eines geplanten Futures-Plans (ID × Firma) — Regel der Firma aus firmen, Gruppe aus gruppen_modelle (ap_gruppen_modelle).
+    MODELL JE KONTOGRÖSSE (Finn 14.12.2026: MyFundedFutures 50k Pro „Trades ohne Hedge, also mit einem ganz normalen Orbit-Modell“, 150k bleibt
+    Orbit Prio 2): regel.je_groesse[<Größe>].modell geht dem Firmen-Modell vor — nur HT (eine Verwalter-Gruppe wählt ihr Modell je Firma selbst) und
+    nur, wenn die Regel überhaupt so einen Eintrag trägt (alle anderen Firmen bitgleich, kein Konto-Lesen). groesse_von(account_id) → Größe (Test)."""
     firm = p.get("master_firm") or ""
-    return ap_firma_modell(ap_regel_finden(firmen, firm), firm, gruppen_modelle.get(str(p.get("user_id"))))
+    regel = ap_regel_finden(firmen, firm)
+    gm = gruppen_modelle.get(str(p.get("user_id")))
+    if gm is None and isinstance(regel, dict) and isinstance(regel.get("je_groesse"), dict):
+        je = {g: v.get("modell") for g, v in regel["je_groesse"].items() if isinstance(v, dict) and v.get("modell") in AP_MODELLE}
+        if je:
+            gr = (groesse_von or _ap_konto_groesse)(p.get("master_account_id"))
+            try:
+                v = je.get(str(int(float(gr)))) if gr else None
+            except (TypeError, ValueError):
+                v = None
+            if v:
+                return v
+    return ap_firma_modell(regel, firm, gm)
 
 
 def ah_param(regeln):
