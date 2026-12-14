@@ -22287,7 +22287,9 @@
       sel.title = 'Payout an — auf welches Zahlungsmittel der Payout kommt'
       sel.innerHTML = '<option value="">Payout an … lädt</option>'; sel.disabled = true
       box.appendChild(sel)
-      const rand = () => { sel.style.borderColor = sel.value ? '' : 'var(--danger, #dc2626)' }
+      // Kein roter Rand mehr bei „Payout an — wählen“ (Finn 14.12.2026 am Screenshot Payouts unterwegs: „mach mal, dass es hier nicht rot ist“) —
+      // das leere Feld sieht aus wie jedes andere, der Text „wählen“ sagt genug.
+      const rand = () => { sel.style.borderColor = '' }
       admZmDerId(String(t.user_id || '')).then(zms => {
         const ist = String(t.ziel_zahlungsmittel_id || '')
         if(!zms.length){ sel.innerHTML = '<option value="">kein Zahlungsmittel</option>'; rand(); return }
@@ -67635,7 +67637,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2490'
+  const OS_TAB_BUILD = '2026-09-22.2491'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
