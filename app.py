@@ -53515,7 +53515,7 @@ _ap_auto_best = {"at": 0.0, "tag": "", "aktiv": False, "umfang": None, "bestaeti
 # NUR CFD-CHALLENGES (A1, Finn 04.11.2026 ~00:20: „Ja für CFD-Challenge" — Futures-Challenges bleiben von Hand bestätigt): regeln.auto_bestaetigen
 # true = alle Auto-Pläne wie bisher, "cfd" (oder ["cfd"]) = nur Pläne auf CFD-Challenges (Kontoart challenge/phase1/phase2, Weg Echo/Echo V2 =
 # AP_CFD_ROUTEN, Minis „Tage sammeln" eingeschlossen); Futures (Orbit V2, Topstep V2, Apex, Tradeify, Lucid …) bleiben unbestätigt. Alles andere = aus.
-# Emins Gruppe: nie (sie steht nicht in auto_plan_regeln.user_ids, ap_planen setzt für Gruppen nie bestätigt — Finn 30.10.2026 „er bestätigt sie einzeln").
+# Emins Gruppe: seit 14.12.2026 genauso (eigener Durchgang in ap_auto_best_tick mit ihrer wirksamen Regel) — bis dahin nie (Finn 30.10.2026 „er bestätigt sie einzeln").
 AP_AUTO_BEST_CFD_TYPEN = ("challenge", "phase1", "phase2")
 
 
@@ -53624,8 +53624,45 @@ def ap_auto_best_tick(jetzt, reg=None):
     tag = jetzt.astimezone(_ap_tz(AP_TZ_TAG)).strftime("%Y-%m-%d")
     if _ap_auto_best.get("tag") != tag:
         _ap_auto_best.update(tag=tag, bestaetigt=[], gewartet=[])
-    if not aktiv or not reg.get("aktiv") or not uids:
+    if not reg.get("aktiv"):
         return None
+    # UNTERNEHMEN GENAUSO (Finn 14.12.2026: „dass dort jede einzelne Kategorie auch auto-bestätigt ist, genauso wie bei HT IDs" — bei Emin standen
+    # 13 nachgeplante CFD-Challenges unbestätigt, weil dieser Takt nur auto_plan_regeln.user_ids kannte; die Ansage vom 30.10. „er bestätigt sie
+    # einzeln" ist damit abgelöst). Jede aktive Verwalter-Gruppe läuft als eigener Durchgang mit IHRER wirksamen Regel (Standard + Abweichung,
+    # ap_reg_unternehmen): regeln.auto_bestaetigen = false in auto_plan_gruppe.regeln stellt es für das Unternehmen wieder ab. Die Hedge-Freigabe
+    # bleibt je Unternehmen (gehoert). Gruppen nicht lesbar → nur HT, der nächste Takt versucht es wieder.
+    laeufe = [(uids, umfang, None)] if aktiv and uids else []
+    try:
+        gz = {str(z.get("gruppe_id")): z for z in sb_select("auto_plan_gruppe", {"select": "*"}) or []}
+        for gr in ap_planer_gruppen(nur_aktiv=True):
+            g_umfang = ap_auto_best_umfang(ap_reg_unternehmen(reg, gz.get(str(gr.get("gruppe_id")))).get("regeln"))
+            g_ids = sorted(str(u) for u in (gr.get("ids") or ()) if str(u) not in uids)
+            if g_umfang is not None and g_ids:
+                laeufe.append((g_ids, g_umfang, (lambda u, _s=frozenset(g_ids): str(u) in _s)))
+    except Exception as e:
+        print(f"[auto-bestaetigen] ⚠️ Gruppen nicht lesbar: {type(e).__name__}: {e} — dieser Takt nur HT", flush=True)
+    if not laeufe:
+        return None
+    fertig, warten_alle, gelaufen = [], [], False
+    for l_uids, l_umfang, l_gehoert in laeufe:
+        f, w = _ap_auto_best_lauf(jetzt, l_uids, l_umfang, l_gehoert)
+        if f is not None:
+            gelaufen = True
+            fertig += f
+        warten_alle += w
+    _ap_auto_best["gewartet"] = warten_alle
+    if not gelaufen:
+        return None
+    _ap_auto_best["bestaetigt"] = (fertig + _ap_auto_best.get("bestaetigt", []))[:120]
+    if fertig:
+        print(f"[auto-bestaetigen] {tag}: {len(fertig)} Plan/Pläne von selbst bestätigt — "
+              + ", ".join(str(f["konto"]) for f in fertig) + (f" · {len(warten_alle)} warten" if warten_alle else ""), flush=True)
+    return fertig
+
+
+def _ap_auto_best_lauf(jetzt, uids, umfang, gehoert=None):
+    """Ein Durchgang des Von-selbst-Bestätigens für EIN Unternehmen (uids) → (fertig [..] | None wenn nichts offen war, gewartet [..]).
+    gehoert: Unternehmens-Prüfung für die Hedge-Freigabe (None = HT, wie bisher)."""
     in_uids = "in.(" + ",".join(uids) + ")"
     plaene = _sb_all("trade_plans", {"select": "id,user_id,master_account_id,master_name,status,auto_plan,auto_bestaetigt_at,notes,route,"
                                                "start_um_gestartet_at,started_at,orbit_gesendet_at,puls_pause:mt5_baseline->puls_pause,"
@@ -53633,8 +53670,7 @@ def ap_auto_best_tick(jetzt, reg=None):
                                      "user_id": in_uids, "status": "eq.planned", "auto_plan": "eq.true", "auto_bestaetigt_at": "is.null",
                                      "created_at": "gte." + (jetzt - timedelta(days=3)).isoformat()})
     if not plaene:
-        _ap_auto_best["gewartet"] = []
-        return None
+        return None, []
     kids = sorted({str(p.get("master_account_id") or "") for p in plaene if re.fullmatch(r"[0-9a-fA-F-]{36}", str(p.get("master_account_id") or ""))})
     accs = {}
     for i in range(0, len(kids), 150):
@@ -53647,9 +53683,8 @@ def ap_auto_best_tick(jetzt, reg=None):
                                                                 "master_account_id": "in.(" + ",".join(kids[i:i + 150]) + ")"})))
     echo_bal, dup_bal = _ap_balance_karten()
     ok, warten = ap_auto_best_kandidaten(plaene, accs, letzt, echo_bal, dup_bal, _ap_archiviert(), umfang=umfang)
-    _ap_auto_best["gewartet"] = warten
     if not ok:
-        return []
+        return [], warten
     je = {str(p.get("id")): p for p in plaene}
     fertig = []
     for i in range(0, len(ok), AP_EINGRIFF_MAX):
@@ -53661,12 +53696,8 @@ def ap_auto_best_tick(jetzt, reg=None):
             p = je.get(str(z.get("id")), {})
             fertig.append({"plan_id": str(z.get("id")), "konto": p.get("master_name") or z.get("master_name"), "user_id": str(p.get("user_id") or ""),
                            "at": body["auto_bestaetigt_at"]})
-        _ap_hedge_mit_freigeben(zeilen, "auto_bestaetigen")   # HF2 (06.11.2026): Auto-Bestätigen gibt Hedge-Pläne gleich mit frei
-    _ap_auto_best["bestaetigt"] = (fertig + _ap_auto_best.get("bestaetigt", []))[:120]
-    if fertig:
-        print(f"[auto-bestaetigen] {tag}: {len(fertig)} Plan/Pläne von selbst bestätigt — "
-              + ", ".join(str(f["konto"]) for f in fertig) + (f" · {len(warten)} warten" if warten else ""), flush=True)
-    return fertig
+        _ap_hedge_mit_freigeben(zeilen, "auto_bestaetigen", gehoert)   # HF2 (06.11.2026): Auto-Bestätigen gibt Hedge-Pläne gleich mit frei
+    return fertig, warten
 
 
 # ══ ZIEL-WACHE (07.10.2026, Finn: „dass ich eine Benachrichtigung kriege, wenn irgendwo ein Account sein Ziel erreicht hat, dass der
@@ -58477,7 +58508,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         erg["ausgelassen"].append(dict(rech[aid][1], aktion="aus", grund=ohne_grund.get(aid) or "kein freier Slot mehr im Fenster heute (Firmen-Abstand / Big Trade der ID)"))
     for aid, m in sorted(minuten.items(), key=lambda x: x[1]):
         a, r = rech[aid]
-        auto_k = auto_ok and str(a["user_id"]) in ht_uids     # Auto-Bestätigen nur für die HT-Liste — eine Gruppe bestätigt immer selbst (S4)
+        auto_k = auto_ok                                   # auch für Gruppen (Finn 14.12.2026: „jede Kategorie auto-bestätigt, genauso wie bei HT IDs" — vorher nur HT-Liste, S4)
         start = mitternacht + timedelta(minutes=m)
         richtung = rnd.choice(("buy", "sell"))          # Apex ohne Waage (AP_WAAGE_OHNE_FIRMEN), Gegenrichtung sperrt die DB
         _pz = fdp_ziel_puffer_text(r.get("ziel_puffer"))   # FP-PUF: „ (TP = Rest … + Puffer …[, gedeckelt …])“ hinter dem Ziel, vor dem Hedge-Ende (fdp_notiz_basis)
@@ -62296,7 +62327,7 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     for aid, m in sorted(minuten.items(), key=lambda x: x[1]):
         a, r = kmap[aid]
         uid = str(a["user_id"])
-        auto_k = auto_ok and uid not in gr_ids_fcp         # Auto-Bestätigen nie für eine Gruppe — sie bestätigt immer selbst (S4)
+        auto_k = auto_ok                                   # auch für Gruppen (Finn 14.12.2026: „jede Kategorie auto-bestätigt, genauso wie bei HT IDs" — vorher nie für eine Gruppe, S4)
         tkey = uid + "|" + _ap_norm(_firm_norm(a.get("firm")))
         richtung = fcp_richtung(fest_je.get(tkey), rnd)
         geschuetzt = tkey in fest_je                     # keine Bindung weiterer Konten im Lauf mehr (30.10.2026 ~08:05) — jedes würfelt selbst
