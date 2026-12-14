@@ -32276,7 +32276,16 @@ TV_LOGIN_LAGE_JS = r"""(() => {
     .map(e => kurz(e.textContent)).filter(x => x.length > 3 && x.length < 200 && rx.test(x)))].slice(0, 12)
   const leiste = [...document.querySelectorAll('button, [role=tab], [role=button]')].filter(sicht)
     .filter(e => e.getBoundingClientRect().top > innerHeight - 90).map(e => kurz(e.textContent) || e.getAttribute('aria-label') || e.getAttribute('data-name') || '').filter(Boolean).slice(0, 14)
+  // Dritter Blick (14.12.2026): die Fußleiste selbst (nur die untersten 44 px — die Datumsleiste darüber füllte die Liste), das Unterfeld, alles mit
+  // „trading“ im data-name und die Namen der gemerkten Trading-Einstellungen (nur Schlüssel + kurzer Wert, keine Zugangsdaten — die liegen dort nicht).
+  const fuss = [...new Set([...document.querySelectorAll('button, [role=tab], [role=button], a')].filter(sicht)
+    .filter(e => e.getBoundingClientRect().top > innerHeight - 44).map(e => kurz(e.textContent) || e.getAttribute('aria-label') || e.getAttribute('data-name') || '').filter(Boolean))].slice(0, 16)
+  const ba = document.getElementById('bottom-area'), bar = ba ? ba.getBoundingClientRect() : null
+  const dn = [...new Set([...document.querySelectorAll('[data-name]')].map(e => e.getAttribute('data-name')).filter(x => /trad|broker|order|account/i.test(x)))].slice(0, 14)
+  let ls = []
+  try{ ls = Object.keys(localStorage).filter(k => /trading|broker/i.test(k)).slice(0, 14).map(k => k + '=' + String(localStorage.getItem(k)).slice(0, 40)) }catch(_){}
   return { angemeldet: auth, anmelde_knopf: knopf.length ? knopf : null, dialoge: dlg, meldungen_n: toast.length, meldungen: einzeln, woerter, leiste_unten: leiste,
+           fuss, unterfeld: bar ? Math.round(bar.width) + 'x' + Math.round(bar.height) + '@' + Math.round(bar.top) : null, data_name: dn, gemerkt: ls,
            fenster: innerWidth + 'x' + innerHeight, url: String(location.href).slice(0, 120), titel: String(document.title).slice(0, 60) }
 })()"""
 
@@ -32852,7 +32861,7 @@ def _cdp_tradovate_verbinden(sitz, cmd, opts, trail, beleg=None, merk=None):
             except Exception as e_:
                 lage = {"fehler": type(e_).__name__}
             if isinstance(lage, dict):
-                trail.append("[Login] Lage TradingView: " + json.dumps(lage, ensure_ascii=False)[:2200])
+                trail.append("[Login] Lage TradingView: " + json.dumps(lage, ensure_ascii=False)[:3600])
                 if lage.get("angemeldet") is False or (lage.get("angemeldet") is None and lage.get("anmelde_knopf")):
                     return "tv_abgemeldet", ("TradingView selbst ist im Puls-Chrome ABGEMELDET (kein TradingView-Benutzer) — darum öffnet der "
                                              "Tradovate-Link keinen Dialog. → Im Puls-Chrome bei TradingView anmelden, danach verbindet Puls Tradovate wieder selbst."), ""
