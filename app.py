@@ -14824,10 +14824,18 @@ def wd_sl_balance(acc, fruehere, null_basiert=False):
     a = acc or {}
     tvb, tv_at = _wd_num(a.get("tv_balance")), str(a.get("tv_balance_at") or "")
     aid = str(a.get("id") or "")
+    # DUAL LIVE (Finn 14.12.2026, Chris · Tradeify Elite Dual S54068256): das Dual-Sim-Konto zeigt absolut (153.658 $), die Live-Rechnung erwartet
+    # 0-basiert wie bei Jacob. Ein 0-basiertes Konto mit einer Lesung ≥ halbe Kontogröße → minus Größe (wie tradeify_live.tl_netto). Nur echtgeld,
+    # Jacobs 0-basierte Stände (weit unter der halben Größe) und Topstep Express bleiben bitgleich.
+    _dg = _wd_konto_groesse(a) if (null_basiert and a.get("echtgeld") is True) else None
+
+    def _ab0(v):
+        return round(v - _dg, 2) if (v is not None and _dg and v >= _dg / 2.0) else v
+    tvb = _ab0(tvb)
     letzt = max((f for f in fruehere or () if str(f.get("master_account_id") or "") == aid and f.get("ended_at")),
                 key=lambda f: str(f["ended_at"]), default=None)
     if letzt is not None and (not tv_at or tv_at <= str(letzt["ended_at"])):
-        be = _wd_num(letzt.get("bal_end"))
+        be = _ab0(_wd_num(letzt.get("bal_end")))
         if be is not None and (be > 0 or null_basiert):   # TX2: Topstep Express zählt 0-basiert, dort sind 0 und negativ echte Stände
             return be, None
         return None, "Balance seit dem letzten Trade nicht nachgelesen — Puffer unbekannt"

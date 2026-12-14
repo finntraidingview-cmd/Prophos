@@ -35765,6 +35765,15 @@ ${arten}
       console.warn(`[tv-balance] nicht geschrieben: Puls zeigte „${String(kontoText).slice(0, 40)}" — nicht eindeutig ${(_acc && _acc.externalId) || accountId} (Balance ${b.balance})`)
       return false
     }
+    // DUAL LIVE AB 0 (Finn 14.12.2026, Chris · Tradeify Elite Dual S54068256 zu Winning Days verschoben: „behandelt das Konto jetzt genauso wie bei
+    // Jakob den Live-Account?“): das Dual-Sim-Konto zeigt in Tradovate absolut (153.658,52 $), Jacobs echte Live-Konten 0-basiert (3.876 $). Alle
+    // Live-Rechnungen (SL-Würfel, Hedge-Stufe, Liq, Anzeige „über 0“) erwarten 0-basiert — darum hier, an der EINEN Schreibstelle, umrechnen:
+    // Lesung ≥ halbe Kontogröße = absolut → minus Kontogröße (wie tradeify_live.tl_netto). Größe aus dem Namen („150k …“); ohne Größe unverändert.
+    if(_acc && _acc.dualSim === true){
+      const _gm = String(_acc.name || '').match(/(\d{2,3})\s*k\b/i), _g = _gm ? Number(_gm[1]) * 1000 : 0
+      if(_g > 0 && b.balance >= _g / 2) b = Object.assign({}, b, { balance: Math.round((b.balance - _g) * 100) / 100,
+        equity: (typeof b.equity === 'number' && isFinite(b.equity) && b.equity >= _g / 2) ? Math.round((b.equity - _g) * 100) / 100 : b.equity })
+    }
     try{
       // b.quelle 'auge' (Nova-Endlesung aus dem TopstepX-Auge, 29.10.2026) — sonst wie immer 'puls'
       const upd = { tv_balance: b.balance, tv_equity: (typeof b.equity === 'number' && isFinite(b.equity)) ? b.equity : null, tv_balance_at: at || new Date().toISOString(),
@@ -67722,7 +67731,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2494'
+  const OS_TAB_BUILD = '2026-09-22.2495'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
