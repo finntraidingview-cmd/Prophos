@@ -30074,6 +30074,11 @@ K3_RX_KONTONR4 = re.compile(r"[A-Z]{10,}\d{4}(?!\d)")
 # Ohne Live-Lauf bleibt jede Erkennung bitgleich. augen.js ≥ 0.9.0 bekommt dazu live:true (stand/konto_scroll).
 K3_RX_KONTONR_LIVE = re.compile(r"(?<![A-Za-z0-9_.,])\d{6,9}(?![A-Za-z0-9_.,])")
 _K3_LIVE = {"an": False}
+# DUAL LIVE (Finn 14.12.2026, Chris · Tradeify „Elite Dual 150k“ S54068256, pc-c19p2l 11:40 Dubai: Demo gewählt, Login verbunden, dann „Nach dem
+# Login zeigt TradingView kein Konto (40 s)“): Tradeifys Dual-Sim-Konten heißen in Tradovate „S“ + Ziffern — EIN Buchstabe, die alte Regel verlangt
+# zwei. Vierte Regel, in jedem Lauf (Dual lebt auf Demo), aber eng: freistehend „S“ + 7–9 Ziffern (kein Buchstabe/Ziffer/Punkt/Komma davor oder
+# danach). Läuft NACH den alten Regeln — jede bisher erkannte Nummer bleibt bitgleich. augen.js ≥ 0.9.2 kennt dieselbe Regel.
+K3_RX_KONTONR_DUAL = re.compile(r"(?<![A-Za-z0-9_.,])S\d{7,9}(?![A-Za-z0-9_.,])")
 
 
 def k3_live_setzen(an):
@@ -30099,6 +30104,8 @@ def k3_nr_treffer(text, am_anfang=False, live=None):
         m = K3_RX_KONTONR.match(t) or K3_RX_KONTONR4.match(t)
     else:
         m = K3_RX_KONTONR.search(t) or K3_RX_KONTONR4.search(t)
+    if not m:
+        m = K3_RX_KONTONR_DUAL.match(t) if am_anfang else K3_RX_KONTONR_DUAL.search(t)   # Dual Live (14.12.2026): „S“ + Ziffern
     if m or not (_K3_LIVE["an"] if live is None else live):
         return m
     return K3_RX_KONTONR_LIVE.match(t) if am_anfang else K3_RX_KONTONR_LIVE.search(t)
@@ -30110,6 +30117,8 @@ def k3_nr_im_text(text):
     der Nummer ('1234503 150,012.40' → '1234503150,012.40'), und Punkt/Komma trennen Kurse ('150000.00' ist nie ein Konto)."""
     roh = str(text or "")
     m = k3_nr_treffer(re.sub(r"\s", "", roh).upper(), live=False)
+    if not m:
+        m = K3_RX_KONTONR_DUAL.search(roh)   # Dual Live (14.12.2026): wie die Live-Folge nur auf dem ROHEN Text (ohne Leerzeichen klebt der Betrag an)
     if m or not _K3_LIVE["an"]:
         return m
     return K3_RX_KONTONR_LIVE.search(roh)

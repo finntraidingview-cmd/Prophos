@@ -42497,10 +42497,23 @@ def ah_tick(jetzt=None, force=False):
         _ah_spur(f"⚠️ Daily Loss nicht lesbar, Abstand = Polster: {type(e).__name__}")
         dll_konto = {}
 
+    # STARTWERT AUCH FÜR DEN HEDGE (Finn 14.12.2026, „Braucht dich“: Finn · MyFundedFutures 150k …4017/…4018 „Balance fehlt — der Bot liest von selbst
+    # nach“, Plan 0700a55b: „wartet auf Hedge, weil Balance des Kontos nicht lesbar“): seit 03.12. bekommt ein frisches Futures-Konto bewusst KEINEN
+    # Lese-Auftrag mehr (ap_bal_auto_frisch_filter, „die automatische Balance ist die Größe“), der Planer plant mit dem Startwert — nur der Hedge
+    # verlangte weiter eine echte Lesung, die niemand mehr holte: der Plan hing bis zum Fehlstart. Jetzt nimmt der Hedge für genau diese Konten
+    # denselben Startwert (ap_startwerte_laden: nie gelesen, nie gehandelt, kein Login-Zwilling). Eine echte Lesung hat immer Vorrang; Fehler → {} = wie bisher.
+    try:
+        ah_startwerte = ap_startwerte_laden(list(konten.values()), echo_bal, dup_bal) if konten else {}
+    except Exception as e:
+        _ah_spur(f"⚠️ Startwerte nicht lesbar, Hedge wartet auf Lesung wie bisher: {type(e).__name__}")
+        ah_startwerte = {}
+
     def rechnen(p, a):
         """→ (h, wert, polster, bal, liq, None) | (None, …, (code, grund))."""
         uid = str(p["user_id"])
         bal = acc_balance_wahl(a, echo_bal, dup_bal)[0]
+        if bal is None:
+            bal = _wd_num(ah_startwerte.get(str(a.get("id"))))   # frisches Konto: Startwert = Kontogröße (14.12.2026)
         if bal is None:
             return None, None, None, None, None, ("balance", "Balance des Kontos nicht lesbar (Kontowert und Boden für den Hedge)")
         fa = ap_unt_firmen(a.get("user_id") or p.get("user_id"), firmen, streng=False)   # UNT3: Kernwerte des Unternehmens
