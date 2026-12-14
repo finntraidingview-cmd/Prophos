@@ -32252,6 +32252,24 @@ def _cdp_tab_neu_laden(s, trail):
     return True
 
 
+# Nur lesen (14.12.2026): Login-Lage der TradingView-Seite, wenn nach ?trade-now kein Dialog kommt. angemeldet = true | false | null (nicht erkennbar).
+TV_LOGIN_LAGE_JS = r"""(() => {
+  const sicht = el => { if(!el) return false; const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 }
+  const txt = el => String((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim().slice(0, 90)
+  let auth = null
+  try{ if(typeof window.is_authenticated === 'boolean') auth = window.is_authenticated }catch(_){}
+  try{ if(auth === null && window.user && typeof window.user === 'object'){
+         if(typeof window.user.is_authenticated === 'boolean') auth = window.user.is_authenticated
+         else if(window.user.username) auth = true } }catch(_){}
+  const knopf = [...document.querySelectorAll('button, a, [role=button]')].filter(sicht)
+    .filter(e => /^(sign in|log in|anmelden|einloggen|get started|jetzt starten)$/i.test(txt(e))).map(txt).slice(0, 3)
+  const dlg = [...document.querySelectorAll('[role=dialog], [data-dialog-name], [class*=dialog-], [class*=overlap-manager] > div')].filter(sicht).map(txt).filter(Boolean).slice(0, 3)
+  const toast = [...document.querySelectorAll('[class*=toast], [class*=notification], [class*=snackbar], [role=alert]')].filter(sicht).map(txt).filter(Boolean).slice(0, 3)
+  const unten = [...document.querySelectorAll('#footer-chart-panel button, [class*=bottom-widgetbar] button, #bottom-area button')].filter(sicht).map(e => txt(e) || e.getAttribute('aria-label') || e.getAttribute('data-name') || '').filter(Boolean).slice(0, 8)
+  return { angemeldet: auth, anmelde_knopf: knopf.length ? knopf : null, dialoge: dlg, meldungen: toast, unten, url: String(location.href).slice(0, 120), titel: String(document.title).slice(0, 60) }
+})()"""
+
+
 def _cdp_nach_link_mit_neuladen(s, opts, trail):
     """Nach dem Link warten (_cdp_nach_link); kommt in 40 s weder Connect-Dialog noch Broker-Leiste ('nichts'), genau EIN Page.reload des
     ?trade-now-Tabs und noch einmal warten. Anlass 20.10.2026 15:42 Dubai (Finn + Pascal, Plan 150621d2): Abmelden sauber, neuer Tab mit
@@ -32814,6 +32832,19 @@ def _cdp_tradovate_verbinden(sitz, cmd, opts, trail, beleg=None, merk=None):
             trail.append("[Login] gesehen: " + json.dumps({"dialoge": [{"titel": d_.get("titel"), "knoepfe": [k3_label(k) for k in d_.get("knoepfe") or []][:8]}
                                                                         for d_ in bl2.get("dialoge") or [] if isinstance(d_, dict)][:3],
                                                            "leiste": bl2.get("leiste"), "url": bl2.get("url")}, ensure_ascii=False)[:500])
+            # WARUM KEIN DIALOG? (14.12.2026, PC von Carsten pc-8uf5j1 + PC von Ina pc-xc5c52: 118 Fehlstarts an einem Tag mit dialoge [] / leiste '' —
+            # die Spur sagte nicht, was TradingView stattdessen zeigt.) Nur LESEN: ist TradingView selbst angemeldet, steht ein Anmelde-Knopf oder eine
+            # Meldung/Sperrschicht da, gibt es den Trading-Panel-Knopf unten überhaupt. Abgemeldet → eigene, klare Meldung statt „Dialog erscheint nicht“.
+            lage = None
+            try:
+                lage = s.lese_js(TV_LOGIN_LAGE_JS) if hasattr(s, "lese_js") else None
+            except Exception as e_:
+                lage = {"fehler": type(e_).__name__}
+            if isinstance(lage, dict):
+                trail.append("[Login] Lage TradingView: " + json.dumps(lage, ensure_ascii=False)[:700])
+                if lage.get("angemeldet") is False or (lage.get("angemeldet") is None and lage.get("anmelde_knopf")):
+                    return "tv_abgemeldet", ("TradingView selbst ist im Puls-Chrome ABGEMELDET (kein TradingView-Benutzer) — darum öffnet der "
+                                             "Tradovate-Link keinen Dialog. → Im Puls-Chrome bei TradingView anmelden, danach verbindet Puls Tradovate wieder selbst."), ""
             return "dialog", "TradingView ist mit ?trade-now=TRADOVATE neu offen, aber der Tradovate-Dialog erscheint nicht (40 s).", ""
     # Muster „tradovate-login nicht geschafft (abgebrochen): tradingview bricht den login zweimal ab" (Routine 12.10.2026, 4 Fälle seit
     # 01.10., davon 3× 09.–11.10. auf einem PC): TradingView/Tradovate melden nach „Anmelden" erst „An error has occurred while logging
