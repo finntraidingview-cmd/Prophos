@@ -10,6 +10,7 @@
 #   Deckel je Trade c = 40 % × Z; Tag 1 genau 40 % von Z; danach TP = min(c, Rest), der letzte schließt den Rest — nach Verlust wird der
 #   Rest größer, c bleibt → mehr Tage, Ziel bleibt. SL Zufall 2.500–3.000 $ (150K, auf das DLL der Größe skaliert, nie über DLL − Puffer),
 #   NQ 2–3. Finn: „nicht so strikt, grob bei 40 % landen“ — nach Z kommen ohnehin Winning Days, die den Anteil drücken.
+#   50K (Finn 14.12.2026): dieselbe Logik, Z 14.000–16.000 $, 1 NQ, DLL 1.000 / MLL 2.000 — RTP_STANDARD.je_groesse, rtp_cfg_groesse.
 # ════════════════════════════════════════════════════════════════════════════
 import hashlib
 import math
@@ -31,6 +32,12 @@ RTP_STANDARD = {
     # Gesamtkosten ≤ 0 (Kette im Plus): fester Funded-Satz Topstep wie tpFundedHedgeVorgabe (prophos.html) — 900 € auf 4.500 $ Max Drawdown,
     # als € je $ Abstand zur Liquidation (wie AH2 im Funded-Planer). Master 20.11.: „Funded läuft bei uns nie ohne Hedge“
     "hedge_fest": [900, 4500],
+    "break_even_zuerst": True,       # im Minus erst zurück auf 0, dann der 40-%-Tag (Finn 14.12.2026, rtp_tag_tp)
+    # 50K IM RTP (Finn 14.12.2026: „wir machen es mit den 50k-Accounts … Overall-Ziel zwischen 14.000 und 16.000 … vom Ziel am ersten Tag 40 % … eins zu eins
+    # mit der gleichen Logik wie beim 150k-Account, nur mit den Parametern von dem 50k-Account“): Werte, die für genau diese Kontogröße die Firmen-Werte
+    # ersetzen (rtp_cfg_groesse). Ziel 14–16k, 1 NQ (Max Contract Limit 5 Minis; 150K fährt 2–3 von 15). DLL 1.000 / MLL 2.000 stehen schon oben je Größe,
+    # der SL skaliert wie bisher über das DLL (833–1.000 → höchstens DLL − Puffer = 900 $). Größen ohne Eintrag rechnen bitgleich wie vorher.
+    "je_groesse": {"50000": {"ziel": [14000, 16000], "kontrakte": [1, 1]}},
 }
 RTP_SL_BEZUG = 3000.0                # die SL-Spanne der Einstellung gilt für dieses DLL (150K)
 
@@ -64,6 +71,20 @@ def rtp_je_groesse(tab, groesse):
     return None
 
 
+def rtp_cfg_groesse(cfg, groesse):
+    """Regel für EINE Kontogröße: cfg.je_groesse[<Größe>] ersetzt die gleichnamigen Firmen-Werte (nur bekannte Schlüssel, nie je_groesse selbst).
+    Ohne Eintrag bzw. ohne Größe → cfg unverändert (150K bitgleich). 14.12.2026, 50K im RTP."""
+    tab = (cfg or {}).get("je_groesse")
+    g = _zahl(groesse)
+    if not isinstance(tab, dict) or g is None:
+        return cfg
+    for k, v in tab.items():
+        kz = _zahl(k)
+        if kz is not None and abs(kz - g) < 0.5 and isinstance(v, dict):
+            return dict(cfg, **{f: w for f, w in v.items() if f in RTP_STANDARD and f != "je_groesse" and w is not None})
+    return cfg
+
+
 def rtp_ziel(cfg, schluessel):
     """Ziel Z (Profit) je Konto, fest gewürfelt aus schluessel (Konto-ID) in der Spanne cfg.ziel, auf ganze 100 $."""
     lo, hi = [float(x) for x in (cfg.get("ziel") or [28000, 30000])[:2]]
@@ -85,7 +106,13 @@ def rtp_tag_tp(cfg, z, netto, tage):
     if rest <= (_zahl(cfg.get("ziel_tol")) or 0.0) + 1e-9:
         return dict(out, aktion="ziel", art=None, tp=None)
     tp_min = _zahl(cfg.get("tp_min")) or 0.0
-    if not werte:
+    # ERST BREAK-EVEN (Finn 14.12.2026: „Wenn wir den ersten Tag verlieren sollten, müssen wir am zweiten Tag erst wieder auf Break Even zurückkommen …
+    # und erst dann wieder ab Break Even diesen eigentlichen Trade mit den 40 % machen“): liegt das Konto im Minus, ist der Trade des Tages nur der Weg
+    # zurück auf 0 (TP = Minus). Der große 40-%-Tag startet immer bei Break-Even — aus dem Minus heraus brächten +40 % weniger als gedacht, und der
+    # Drawdown lockt erst über dem Start. Unter tp_min im Minus zählt als Break-Even (kein Mini-Trade).
+    if cfg.get("break_even_zuerst") is not False and netto < -max(tp_min, 0.0) - 0.005:
+        return dict(out, aktion="planen", art="breakeven", tp=round(min(-netto, c), 2))   # nie über dem Deckel (das Minus endet ohnehin am MLL)
+    if bester <= 0.005:   # noch kein Gewinntag (auch nach Verlust-/Break-Even-Tagen): der 40-%-Tag steht noch aus — vorher nur „noch kein Handelstag“
         t1 = round((_zahl(cfg.get("tag1_pct")) or 40) / 100.0 * z, 2)
         if t1 < rest - 0.005:
             return dict(out, aktion="planen", art="tag1", tp=t1)

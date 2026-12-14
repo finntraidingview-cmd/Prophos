@@ -54913,7 +54913,7 @@ ${arten}
     if(lvChip) chips.push(lvChip)
     // TS1-F (Finn 20.11.2026): Responsible Trader Programm — gesetzt je ID am Topstep-Tacho (addon_firma 'topstep'/'rtp'), hier nur Anzeige
     if(accTopstepRtpKonto(a) && firmaAddonAn('topstep', 'rtp'))
-      chips.push(`<span class="acc-addon an acc-addon-fest" title="${escapeHtml('Responsible Trader Programm an für diese ID — Ziel 28–30k $, Tag 1 = 40 %, je Trade ≤ 40 % vom Ziel, danach Winning Days. Schalten am Topstep-Tacho im Muster-Portfolio')}">RTP</span>`)
+      chips.push(`<span class="acc-addon an acc-addon-fest" title="${escapeHtml('Responsible Trader Programm an für diese ID — Ziel 28–30k $ (50k-Konten 14–16k $), Tag 1 = 40 %, je Trade ≤ 40 % vom Ziel, danach Winning Days. Schalten am Topstep-Tacho im Muster-Portfolio')}">RTP</span>`)
     return chips.length ? `<span class="acc-addons">${chips.join('')}</span>` : ''
   }
   async function accAddonUmstellen(id, art, btn){
@@ -67733,7 +67733,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2501'
+  const OS_TAB_BUILD = '2026-09-22.2502'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -105217,9 +105217,9 @@ ${stBlock}
       frageAus: '1 % Rule für Tradeify CFD bei dieser ID ausschalten?\nDie Tradeify-CFD-Konten laufen dann wieder mit dem normalen SL.' },
     'topstep': { firma: 'topstep', addon: 'rtp', name: 'RTP', fehler: 'RTP (Topstep)',
       tipLesen: 'Responsible Trader Programm an für alle Topstep-Funded-Futures dieser ID' + MP_ADMIN_TIP,
-      tipAn: 'Responsible Trader Programm an für alle Topstep-Funded-Futures dieser ID — Ziel 28–30k $, Tag 1 = 40 %, je Trade ≤ 40 % vom Ziel, danach Winning Days. Klick: ausschalten',
-      tipAus: 'Responsible Trader Programm für alle Topstep-Funded-Futures dieser ID anschalten — Ziel 28–30k $, Tag 1 = 40 %, je Trade ≤ 40 % vom Ziel, danach Winning Days',
-      frageAn: 'Responsible Trader Programm (RTP) für Topstep bei dieser ID anschalten?\nAlle Topstep-Funded-Futures der ID laufen dann auf das RTP-Ziel (28–30k $, je Trade ≤ 40 %) und danach in die Winning Days.',
+      tipAn: 'Responsible Trader Programm an für alle Topstep-Funded-Futures dieser ID — Ziel 28–30k $ (50k-Konten 14–16k $), Tag 1 = 40 %, je Trade ≤ 40 % vom Ziel, danach Winning Days. Klick: ausschalten',
+      tipAus: 'Responsible Trader Programm für alle Topstep-Funded-Futures dieser ID anschalten — Ziel 28–30k $ (50k-Konten 14–16k $), Tag 1 = 40 %, je Trade ≤ 40 % vom Ziel, danach Winning Days',
+      frageAn: 'Responsible Trader Programm (RTP) für Topstep bei dieser ID anschalten?\nAlle Topstep-Funded-Futures der ID laufen dann auf das RTP-Ziel (28–30k $, 50k-Konten 14–16k $, je Trade ≤ 40 %) und danach in die Winning Days.',
       frageAus: 'Responsible Trader Programm (RTP) für Topstep bei dieser ID ausschalten?\nDie Topstep-Konten laufen dann wieder normal.' }
   }
   function mpAddonHtml(f, darf){

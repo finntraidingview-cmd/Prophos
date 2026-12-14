@@ -41,11 +41,15 @@ pruef([p["tp"] for p in pl] == [11600, 11600, 5800] and abs(netto - 29000) < 0.0
 pruef([p["art"] for p in pl] == ["tag1", "pump", "rest"], f"A Arten: {[p['art'] for p in pl]}")
 pruef(abs(max(tage.values()) / netto - 0.40) < 1e-9, f"A bester Tag {max(tage.values()) / netto}")
 
-# B · Z 29.000, Tag 1 −2.700 (SL): Rest 31.700 → 11.600 / 11.600 / 8.500 → 29.000
+# B · Z 29.000, Tag 1 −2.700 (SL): erst zurück auf Break-Even (+2.700), dann der 40-%-Tag — 11.600 / 11.600 / 5.800 → 29.000 (Finn 14.12.2026)
 pl, netto, tage = lauf(29000, ergebnis=lambda i, p: -2700.0 if i == 0 else None)
-pruef([p["tp"] for p in pl[1:]] == [11600, 11600, 8500] and abs(netto - 29000) < 0.005 and abs(pl[1]["rest"] - 31700) < 0.005,
-      f"B: {[p['tp'] for p in pl]} → {netto}")
+pruef([p["tp"] for p in pl[1:]] == [2700, 11600, 11600, 5800] and abs(netto - 29000) < 0.005, f"B: {[p['tp'] for p in pl]} → {netto}")
+pruef([p["art"] for p in pl] == ["tag1", "breakeven", "pump", "pump", "rest"], f"B Arten: {[p['art'] for p in pl]}")
 pruef(abs(max(tage.values()) / netto - 0.40) < 1e-9, f"B bester Tag {max(tage.values()) / netto}")
+# B2 · zwei Verlusttage in Folge: Break-Even holt das ganze Minus; kleines Minus (< tp_min) zählt als Break-Even; Schalter aus = alter Weg
+pruef(rtp.rtp_tag_tp(CFG, 15000, -1700.0, {"t1": -850.0, "t2": -850.0})["tp"] == 1700 and rtp.rtp_tag_tp(CFG, 15000, -40.0, {"t1": -40.0})["art"] == "tag1",
+      "B2: Break-Even nach zwei Verlusten / kleines Minus")
+pruef(rtp.rtp_tag_tp(dict(CFG, break_even_zuerst=False), 29000, -2700.0, {"t1": -2700.0})["art"] in ("tag1", "pump"), "B2: Schalter aus")
 
 # C · Z 28.000: 11.200 / 11.200 / 5.600
 pl, netto, tage = lauf(28000)
@@ -55,6 +59,20 @@ pruef([p["tp"] for p in pl] == [11200, 11200, 5600] and abs(netto - 28000) < 0.0
 zs = [rtp.rtp_ziel(CFG, f"konto-{i}") for i in range(400)]
 pruef(all(28000 <= z <= 30000 and z % 100 == 0 for z in zs), "Ziel außerhalb 28–30k oder nicht auf 100 $")
 pruef(len(set(zs)) > 10 and rtp.rtp_ziel(CFG, "konto-7") == rtp.rtp_ziel(CFG, "konto-7"), "Ziel nicht gestreut bzw. nicht fest je Konto")
+
+# 50K (Finn 14.12.2026): Ziel 14–16k, 1 NQ, Tag 1 = 40 %; 150K und unbekannte Größen bitgleich
+C50 = rtp.rtp_cfg_groesse(CFG, 50000)
+zs50 = [rtp.rtp_ziel(C50, f"konto-{i}") for i in range(400)]
+pruef(all(14000 <= z <= 16000 and z % 100 == 0 for z in zs50) and len(set(zs50)) > 10, "50K: Ziel außerhalb 14–16k")
+pruef(rtp.rtp_kontrakte(C50, random.Random(1)) == 1, "50K: nicht 1 NQ")
+pruef(rtp.rtp_cfg_groesse(CFG, 150000) is CFG and rtp.rtp_cfg_groesse(CFG, None) is CFG and rtp.rtp_cfg_groesse(CFG, 100000) is CFG, "150K/100K nicht bitgleich")
+_p50 = rtp.rtp_tag_tp(C50, 15000, 0.0, {})
+pruef(_p50["art"] == "tag1" and abs(_p50["tp"] - 6000) < 0.005, f"50K Tag 1: {_p50}")
+_sl50, _g50 = rtp.rtp_sl(C50, rtp.rtp_je_groesse(C50["dll"], 50000), 2000, 0, random.Random(3))
+pruef(_sl50 is not None and 800 <= _sl50 <= 900, f"50K SL {_sl50} ({_g50})")
+pruef(rtp.rtp_cfg({"je_groesse": {"50000": {"ziel": [15000, 15000], "je_groesse": 1, "quatsch": 2}}}) and
+      rtp.rtp_cfg_groesse(rtp.rtp_cfg({"je_groesse": {"50000": {"ziel": [15000, 15000], "quatsch": 2}}}), 50000).get("ziel") == [15000, 15000]
+      and "quatsch" not in rtp.rtp_cfg_groesse(rtp.rtp_cfg({"je_groesse": {"50000": {"quatsch": 2}}}), 50000), "je_groesse aus der DB")
 
 for s in range(SEEDS):
     rnd = random.Random(s * 7919 + BASIS)

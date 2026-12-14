@@ -11696,6 +11696,25 @@ def vorrat_quoten(faelle, stufen_alle, param=None):
     return out
 
 
+# RTP KAUFT NUR 50K (Finn 14.12.2026: „sobald dann das Responsible Programm reinkommt, holen wir nur noch die 50k-Accounts“): ist bei einer ID das
+# Add-on RTP für Topstep an (addon_firma topstep/rtp, am Topstep-Tacho im Muster-Portfolio) und der globale Schalter rtp_regeln.aktiv, rechnet der
+# Nachkauf ihrer Topstep-Zelle mit der Kauf-Größe 50.000 (Preis, Chance und Kaufliste → Schablone „Topstep 50k Challenge“). Bestehende 150k-Konten der
+# ID zählen weiter zum Bestand und laufen normal zu Ende. Andere IDs und andere Firmen bitgleich.
+VORRAT_RTP_KAUF_GROESSE = 50000
+
+
+def vorrat_rtp_kauf_groesse(ziel, firma, uid, rtp):
+    """REIN (testbar): Ziel-Zeile der Zelle mit Kauf-Größe 50k, wenn firma Topstep ist und uid im RTP. rtp = (uids, groesse | None)."""
+    uids, gr = rtp or (frozenset(), None)
+    if not ziel or str(uid) not in (uids or ()) or "topstep" not in str(firma or "").lower():
+        return ziel
+    try:
+        g = float(gr) if gr else float(VORRAT_RTP_KAUF_GROESSE)
+    except (TypeError, ValueError):
+        g = float(VORRAT_RTP_KAUF_GROESSE)
+    return dict(ziel, kauf_groesse=g, kauf_einheit=f"{int(g // 1000)}k")
+
+
 def vorrat2_zelle(ziel, stufen, konten, status, param=None, faktoren=None, seed=0, kw=None):
     """REIN RECHNEND (testbar): Stufe 2 EINER Zelle (ID × Firma).
     ziel   = vorrat_ziele-Zeile (+ kauf_groesse, kauf_stufe), stufen = {stufe: regel} der Firma, status = frei|pausiert|gesperrt
@@ -12709,6 +12728,12 @@ def vorrat2_rechnen_lauf(quelle, nur_uid=None, alle_unternehmen=True):
               for z in ((alt.get("ergebnis") or {}).get("zellen") or []) + ((alt.get("ergebnis") or {}).get("zellen_gruppen") or [])}   # KP6
     bestellungen = _vorrat2_bestellungen()
     fn_ok = _vorrat2_fn_payout_uids() if "FundedNext Futures" in ziele else set()
+    try:   # RTP-IDs (addon_firma topstep/rtp) + Not-Aus rtp_regeln.aktiv — Lesefehler/aus → niemand, Nachkauf wie bisher 150k
+        _ru, _rr, _ra = _rtp_lesen()
+        _rtp_kauf = (_ru if _ra else frozenset(), (_rr or {}).get("kauf_groesse"))
+    except Exception as e:
+        _rtp_kauf = (frozenset(), None)
+        print(f"[vorrat2] ⚠️ RTP-IDs: {type(e).__name__}: {e}", flush=True)
     zellen = []
     for f in sorted(ziele, key=lambda x: (float(ziele[x].get("reihe") or 0), x)):
         for uid in uids:
@@ -12718,6 +12743,7 @@ def vorrat2_rechnen_lauf(quelle, nur_uid=None, alle_unternehmen=True):
             seed = zlib.crc32(f"{uid}|{f}".encode("utf-8")) % 1000003
             _st_u, _kw_u = _stufen_kw(uid, f)
             ziel_u = vorrat_ziele_fuer(ziele, zg, ug, uid)[f]       # KP3
+            ziel_u = vorrat_rtp_kauf_groesse(ziel_u, f, uid, _rtp_kauf)   # RTP-ID kauft bei Topstep nur noch 50k (14.12.2026)
             z = vorrat2_zelle(ziel_u, _st_u, liste, status, param, faktoren.get(f), seed, _kw_u)
             nr = z["nachkauf"]["n_roh"]
             # KP2: Deckel „max. laufend“ + FNF-Freischaltung VOR dem Totband — Anzeige, Tagesliste und Kaufliste rechnen damit
@@ -32794,6 +32820,10 @@ def ap_konto_rechnen(regel, phase, balance, u, peak=None, ppl=None, tage=None, m
     puffer = round(_ap_spanne(psp, u["puffer"], 1.0 if pjm else f) or 0)
     if not cfd and (regel.get("route") or "mt5v2") not in AP_CFD_ROUTEN:
         puffer = round(max(AP_PUFFER_JE_KT_FUT, AP_GEBUEHR_JE_KT_FUT) * float(menge))   # Futures: 2 NQ = 40 $, 3 NQ = 60 $ (Finn 16.10.2026); nie unter den Gebühren (20.10.2026)
+        # SYMBOL JE KONTOGRÖSSE (Finn 14.12.2026, Topstep 50k: „Die Trades mit MNQ“): je_groesse[<Größe>].symbol — der Puffer je Kontrakt gilt für NQ,
+        # bei MNQ (2 $/Pkt) ein Zehntel je Kontrakt, mindestens der Wert für einen NQ-Kontrakt (15 MNQ → 30 $ statt 300 $). Ohne Eintrag bitgleich.
+        if jg and jg.get("symbol") and str(jg["symbol"]).upper() in AP_PUNKTWERT_FUT and str(jg["symbol"]).upper() != "NQ":
+            puffer = round(max(AP_PUFFER_JE_KT_FUT, AP_GEBUEHR_JE_KT_FUT) * max(1.0, float(menge) * AP_PUNKTWERT_FUT[str(jg["symbol"]).upper()] / AP_PUNKTWERT_FUT["NQ"]))
     tp_sp = ph.get("tp")
     ober = float(ph["tp_max"]) * f if ph.get("tp_max") else (float(tp_sp[1]) * f if tp_sp else None)
     if cfd and ppl and klein is None:
@@ -32894,6 +32924,8 @@ def ap_konto_rechnen(regel, phase, balance, u, peak=None, ppl=None, tage=None, m
            "tp": tp, "sl": sl, "risiko": risiko, "stufe": stufe, "tages_grenze_usd": tg}
     if klein and klein.get("symbol"):
         out["symbol"] = klein["symbol"]          # Futures-Klein-Trade (MNQ) — ap_planen nimmt w.symbol vor dem Regel-Symbol (wie der Tage-Mini)
+    elif jg and jg.get("symbol") and not cfd and (regel.get("route") or "mt5v2") not in AP_CFD_ROUTEN:
+        out["symbol"] = str(jg["symbol"]).upper()   # Symbol der Kontogröße (Topstep 50k: MNQ, 14.12.2026) — geht als master_symbol an den Plan
     return out, None
 
 
@@ -57902,6 +57934,10 @@ def rtp_konto_rechnen(cfg, a, balance, basis, groesse, tage, liq, tag_verlust, k
         return {"aktion": "aus", "grund": "RTP: Modul rtp_topstep fehlt"}
     if not basis:
         return {"aktion": "aus", "grund": "RTP: kein Topstep-Express-Konto (XFA, 0-basiert) — Kontogröße bzw. Express-Kennung fehlt"}
+    # 50K IM RTP (Finn 14.12.2026: Ziel 14–16k $, Tag 1 = 40 %, „gleiche Logik wie beim 150k-Account, nur mit den Parametern von dem 50k-Account“):
+    # Werte je Kontogröße aus rtp_regeln.topstep.je_groesse bzw. dem Standard im Modul; 150K ohne Eintrag bitgleich. hasattr: älteres Modul auf einem PC
+    if hasattr(rtp_mod, "rtp_cfg_groesse"):
+        cfg = rtp_mod.rtp_cfg_groesse(cfg, groesse)
     z = rtp_mod.rtp_ziel(cfg, a.get("id"))
     netto = round(balance - basis, 2)
     t = rtp_mod.rtp_tag_tp(cfg, z, netto, tage)
