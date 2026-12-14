@@ -38880,15 +38880,6 @@ ${arten}
    * und nur als Rückfall für ältere Auszüge am Präfix von puls_fehler (06.10.2026). final.quelle bleibt die
    * Quelle des ENDES (level/demo/…): an ihr hängen die „≈ geschätzt"-Kennzeichen des Master-P&L. */
   const tvV2KontoWegAntwort = r => !!(r && !r.ok && r.code === 'konto_weg')
-  /* LOGIN OHNE KONTEN = KONTO WEG (Finn 14.12.2026, Aaron · FundedNext Futures 50k …6376: finaler Trade lief in die Liquidation (Hedge level_sl, +177 €),
-   * FundedNext schließt das Konto sofort — danach meldete der Tradovate-Login 7× in 11 h „Failed to login: No active accounts found for this environment“
-   * und der Plan hing unter „Wartet auf Balance“). Der Bot kommt bei diesem Text nie bis zur Kontoliste, darum kam code 'konto_weg' nie und das Auto-Abhaken
-   * (wdlKwAusgang, KW2) griff nicht. Der Text heißt: dieser Login hat bei der Firma KEIN aktives Konto mehr — also auch dieses nicht (Finn 05.11.2026,
-   * NA1). Gilt deshalb wie konto_weg: keine weitere Lesung, kontoWegFolge entscheidet am letzten Stand (bei Firmen ohne Schalter konto_weg_geblowt nur mit
-   * Liquidations-Beleg, planEndeLiq — Tradeify meldet den Text auch beim Wechsel in den Live-Rahmen). Schlüssel-Texte wie KK_RE in app.py. */
-  const TV_LOGIN_OHNE_KONTEN_RE = /No active accounts found|No trading accounts available/i
-  const tvV2LoginOhneKonten = r => !!(r && !r.ok && TV_LOGIN_OHNE_KONTEN_RE.test(String(r.msg || '')))
-  window._tvV2LoginOhneKonten = tvV2LoginOhneKonten   // Test-Haken
   // REIN RECHNEND: sagt final (bzw. der endlesung-Auszug von /admin/live-trades), dass das Konto beim Broker nicht mehr existiert?
   function tvV2KontoWeg(fin){
     return !!(fin && typeof fin === 'object' && (fin.konto_weg === true || (fin.puls_aufgegeben && /^konto_weg(:|$)/.test(String(fin.puls_fehler || '')))))
@@ -39575,10 +39566,15 @@ ${arten}
       if(p0.route === 'tsv2' && r && (r.konto_geblowt || r.konto_verletzungen || r.code === 'konto_geblowt')){ try{ await tsxGeblowtFolge(p0.masterAccountId, r, 'endlesung') }catch(_){} }
       // Login-Bremse: Login-/Verbindungsfehler zählen (auch beim Knopf „Jetzt lesen" — jeder Lauf ist ein Login)
       // Konto weg (05.10.2026): kein Login-Fehler und kein weiterer Versuch — die Lesung ist für diesen Plan beendet (s. tvV2KontoWeg)
-      const ohneKonten = !erg.ok && !tvV2KontoWegAntwort(r) && tvV2LoginOhneKonten(r)
-      const kontoWeg = !erg.ok && (tvV2KontoWegAntwort(r) || ohneKonten)
+      // RADAR LIQUIDIERT + 3× KEINE LESUNG = KONTO WEG (Finn 14.12.2026, Aaron · FundedNext Futures 50k …6376 hing 15 h unter „Wartet auf Balance“: „Wenn der in
+      // Radar als liquidiert ist und dann die Lesung dreimal nicht reinkommt, dann ist er liquidiert weg.“ Ein Login-Fehler ALLEIN heißt nichts — auch „No active
+      // accounts found“ kommt oft genug vorübergehend). Beleg = planEndeLiq (Hedge am Liq-Level, Demo liquidiert); „Position noch offen“ zählt nicht.
+      const _liqF = (typeof planEndeLiq === 'function') ? planEndeLiq : window._planEndeLiq
+      const liqWeg = !erg.ok && !nochOffen && !tvV2KontoWegAntwort(r) && versuch >= TV_LIQ_WEG_MIN
+        && !!(typeof _liqF === 'function' && _liqF(p0.mt5Baseline && p0.mt5Baseline.hedge, fin0, p0.mt5Baseline && p0.mt5Baseline.demo))
+      const kontoWeg = !erg.ok && (tvV2KontoWegAntwort(r) || liqWeg)
       if(kontoWeg) Object.assign(patch, { puls_aufgegeben: true, konto_weg: true, konto_weg_at: nowIso },
-        ohneKonten ? { konto_weg_quelle: 'login_ohne_konten', puls_fehler: 'konto_weg: Tradovate-Login ohne aktive Konten — ' + String(r.msg || '').slice(0, 240) } : {})
+        liqWeg ? { konto_weg_quelle: 'liq_3x_keine_lesung', puls_fehler: `konto_weg: Radar liquidiert + ${versuch}× keine Lesung — ` + String(erg.fehler || (r && r.msg) || '').slice(0, 220) } : {})
       const _lf = (erg.ok || kontoWeg) ? '' : tvV2LoginFehlerCode(r)
       if(_lf) Object.assign(patch, { puls_login_fehler: (Number(fin0.puls_login_fehler) || 0) + 1, puls_login_at: nowIso, puls_login_code: _lf.slice(0, 40) })
       // (B) Exit-Fill aus der Order-Historie (Bot, Ende-Modus) — unabhängig davon, ob Today's P&L gelesen wurde
@@ -39601,13 +39597,7 @@ ${arten}
         if(kontoWeg){
           // 29.10.2026: nicht mehr „vermutlich geblowt" vorweg — kontoWegFolge entscheidet am letzten Stand (bestanden / geblowt / prüfen) und toastet selbst
           if(typeof atToast === 'function') atToast(`${name}: Konto bei Tradovate nicht mehr vorhanden. Der Trade steht unter „Überprüfen".`, 'end')
-          // Login ohne Konten (14.12.2026): Konto-Folge (Status/Archiv) nur bei Firmen mit Schalter konto_weg_geblowt (FundedNext Futures) — Tradeify meldet
-          // denselben Text auch beim Wechsel in den Live-Rahmen (05.11.2026, Jacob), das ist kein Blow. Die Lesung endet trotzdem (puls_aufgegeben).
-          // Finn 14.12.2026: „Wenn das Konto nach der Liquidation weg ist → geblowt“ — mit Liquidations-Beleg am Plan (planEndeLiq) gilt das für jede Firma.
-          const _liqF = (typeof planEndeLiq === 'function') ? planEndeLiq : window._planEndeLiq
-          let _kwFolge = !ohneKonten || !!(typeof _liqF === 'function' && _liqF(p0.mt5Baseline && p0.mt5Baseline.hedge, fin0))
-          if(!_kwFolge){ try{ const lr = await liqRegelnLaden(); const acc = (accounts || []).find(a => String(a.id) === String(p0.masterAccountId)); _kwFolge = kontoWegGeblowtFirma(lr, (acc && acc.firm) || p0.masterFirm) }catch(_){ _kwFolge = false } }
-          if(_kwFolge) kontoWegFolge(p0.masterAccountId, r, 'endlesung')
+          kontoWegFolge(p0.masterAccountId, r, 'endlesung')
           try{ renderTradePlans() }catch(_){}
           return { ok: false, konto_weg: true, msg: 'Konto weg — bestanden oder geblowt entscheidet der letzte Stand; der Trade steht unter „Überprüfen"' }
         }
@@ -67819,7 +67809,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2505'
+  const OS_TAB_BUILD = '2026-09-22.2506'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

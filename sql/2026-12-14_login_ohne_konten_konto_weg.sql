@@ -17,3 +17,17 @@ update public.trade_plans
    and (mt5_baseline->'final'->>'balance_end') is null
    and coalesce((mt5_baseline->'final'->>'konto_weg')::boolean, false) = false
    and (mt5_baseline->'final'->>'puls_fehler') ~* 'No active accounts found|No trading accounts available';
+
+-- ══ ZURÜCK (Build .2506, Finn 14.12.2026: „so fix kannst du es nicht sagen, Login-Fehler sind oft — Radar liquidiert + Lesung 3× nicht = liquidiert weg“) ══
+-- Schritt 2 (lief ~19:40 Dubai): die 9 Tradeify-Pläne ohne Liq-Beleg zurück, Lesung läuft weiter wie vorher
+update public.trade_plans
+   set mt5_baseline = jsonb_set(mt5_baseline, '{final}', ((mt5_baseline->'final') - 'konto_weg' - 'konto_weg_at' - 'konto_weg_quelle')
+         || jsonb_build_object('puls_aufgegeben', false,
+              'puls_fehler', regexp_replace(mt5_baseline->'final'->>'puls_fehler', '^konto_weg: Tradovate-Login ohne aktive Konten — ', '')))
+ where mt5_baseline->'final'->>'konto_weg_quelle' = 'login_ohne_konten'
+   and not (coalesce(mt5_baseline->'hedge'->>'sl_art', '') = 'liquidation' and mt5_baseline->'hedge'->>'grund' in ('level_sl', 'sl_feed'))
+   and coalesce(mt5_baseline->'final'->>'grund', '') <> 'demo_liq';
+-- Schritt 3: Aaron (Liq-Beleg + 7 Fehllesungen) bleibt Konto weg, Quelle wie die neue Regel — war schon vom Auto-Abhaken als geblowt gebucht (−1.643,52 $)
+update public.trade_plans
+   set mt5_baseline = jsonb_set(mt5_baseline, '{final,konto_weg_quelle}', '"liq_3x_keine_lesung"')
+ where mt5_baseline->'final'->>'konto_weg_quelle' = 'login_ohne_konten';
