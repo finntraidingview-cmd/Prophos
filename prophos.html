@@ -40569,6 +40569,7 @@ ${arten}
    * REIN RECHNEND: Preis der Plattform gegen den Feed-Kurs desselben Moments. Liegt er weiter weg als 0,3 % (mind. 60 Punkte — Slippage
    * und Feed-Verzug sind wenige Punkte, der Kontrakt-Abstand rund 1 %), ist es ein anderer Kontrakt → Abstand in Punkten, sonst null.
    * Alle Level des Hedges bleiben in Feed-Preisen: Plattform-Preis − Abstand. */
+  const HEDGE_TSX_OHNE_RADAR = true   // Finn 14.12.2026: Topstep (tsv2) schließt Fusion nur über das TopstepX-Auge, nie über den Kurs-Feed (s. hedgeWacheTick)
   function hedgeKontraktBasis(preis, feed){
     const p = Number(preis), f = Number(feed)
     if(!(p > 1000) || !(f > 1000)) return null
@@ -42357,12 +42358,19 @@ ${arten}
           // des Puffers noch wartet oder am Ende der Notfall-SL im Terminal schließt
           // Prüfung 29.10.2026: nur der LIVE-Kurs (ein Docht „seit Open" nach Neuladen hätte „jetzt" gestempelt), TP-Seite mindestens 1 Tick
           // durch (ein Limit füllt beim bloßen Berühren nicht sicher), bei Einstieg nur aus dem Feed + Zuschlag wie hedgePufferFuer (TP geschätzt)
-          if(!h.master_weg_at && kurs > 0){
+          // TOPSTEP OHNE RADAR (Finn 14.12.2026, Rolltag — TopstepX auf NQH27, Kurs-Feed auf Dezember, ~280 Punkte auseinander: „Radar als Fallback
+          // rausmachen, nur bei Topstep, und das Einzige eben über Nova laufen lassen“): bei route tsv2 schließt der Kurs-Feed den Fusion-Hedge NICHT
+          // und stempelt kein Master-Ende. Fusion geht nur zu, wenn das TopstepX-Auge die Master-Position weg sieht (Tab-Wache + Panel), dazu wie
+          // bisher der Notfall-Stop im Terminal (Abstand in Punkten ab dem Fusion-Fill, unabhängig vom Kontrakt) und der Abgleich. Dafür läuft je ID
+          // nur EIN Topstep-Trade mit Hedge gleichzeitig (DB-Riegel prophos_nova, sql/2026-12-14_topstep_einer_ohne_radar.sql) — das Auge sieht
+          // nur das Konto, das im Puls-Chrome gerade offen ist. Zurück: HEDGE_TSX_OHNE_RADAR = false.
+          const ohneRadar = HEDGE_TSX_OHNE_RADAR && p.route === 'tsv2'
+          if(!ohneRadar && !h.master_weg_at && kurs > 0){
             const feedEin = /^feed/.test(String(h.einstieg_quelle || '')) && !/hand|tv_limit|tv_toast|tv_orders/.test(String(h.tp_quelle || ''))
             const dm = hedgeFeedEntscheidDetail(p.richtung, kurs, tpL, slL, 0.25 + (feedEin ? hedgePufferOhneFill() : 0), null, null)
             if(dm) hedgeMasterWegStempeln(p, 'feed', null, { master_weg_seite: dm.grund === 'tp_feed' ? 'tp' : 'sl', master_weg_ausloeser: dm.ausloeser, master_weg_level: dm.level, master_weg_wert: dm.wert })
           }
-          const det = hedgeFeedEntscheidDetail(p.richtung, kurs, tpL, slL, hedgePufferFuer(h, tpL), ext ? ext.hoch : null, ext ? ext.tief : null)   // 28.09.2026: ohne Fill größerer Puffer
+          const det = ohneRadar ? null : hedgeFeedEntscheidDetail(p.richtung, kurs, tpL, slL, hedgePufferFuer(h, tpL), ext ? ext.hoch : null, ext ? ext.tief : null)   // 28.09.2026: ohne Fill größerer Puffer
           if(det){
             // Auslöser mit Kerzen-Quelle, z. B. 'kerze_high MNQ ws' (Koordination 25.09.2026)
             const ausl = (det.ausloeser !== 'kurs' && ext) ? `${det.ausloeser} ${(det.ausloeser === 'kerze_high' ? ext.hoch_von : ext.tief_von) || (ext.wurzel + ' ' + ext.quelle)}` : det.ausloeser
@@ -67784,7 +67792,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2503'
+  const OS_TAB_BUILD = '2026-09-22.2504'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
