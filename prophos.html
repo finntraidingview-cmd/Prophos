@@ -15646,7 +15646,9 @@
           <!-- KAUFLISTE ALLER IDs (KP2d Zusatz 2, Finn 25.11.2026: unter Accounts nur die eigene ID, alle IDs hier) — je ID auf-/zuklappbar, dieselben
                Knöpfe (Gekauft · Später ▾ · Kästchen nur gleiche Vorlage, auch über IDs), Anlegen für die jeweilige ID über /admin/konto-anlegen,
                Puls-Stände aller IDs (pa1Stand {alle: true}). Sektion KAUFLISTE im Modul (Ort „admin"). -->
-          <div class="card kl-karte" id="kl-admin-karte" hidden>
+          <!-- WEG (Finn 14.12.2026: „dass die Kaufliste hier wegfällt“): Karte bleibt nur als Anker für die Sektion KAUFLISTE (Ort „admin“) im DOM, wird
+               aber nie mehr geöffnet (kein _klAdminOeffnen beim Reiterwechsel) und ist fest ausgeblendet. Die Kaufliste je ID unter Accounts bleibt. -->
+          <div class="card kl-karte" id="kl-admin-karte" hidden style="display:none">
             <div class="kl-kopf"><h3>Kaufliste · alle IDs</h3><span id="kl-admin-sub"></span></div>
             <div id="kl-admin-liste"></div>
           </div>
@@ -29569,7 +29571,7 @@ ${arten}
         if(name === 'stat') admBuysRender()   // Acc-Käufe unter Statistik (08.10.2026); Daten kommen aus admLoad — hier nur neu zeichnen
         if(name === 'fin')  admFinRender()
         if(name === 'konten') admKontenRender()
-        if(name === 'konten') window._klAdminOeffnen?.()   // Kaufliste aller IDs (KP2d, 25.11.2026)
+        // Kaufliste aller IDs (KP2d, 25.11.2026) seit 14.12.2026 hier weg (Finn: „dass die Kaufliste hier wegfällt“) — kein _klAdminOeffnen mehr
         if(name === 'kaufplan') window._vrKaufplanOeffnen?.()   // KP5: lädt /admin/vorrat, zeichnet die drei Einstellungs-Blöcke
         if(name === 'mail' && mailSicht === 'mails') window._admMailOeffnen?.()   // lädt /admin/mail bei jedem Öffnen, sonst nie (kein Takt)
         if(name === 'mail' && mailSicht === 'konten') window._admKontoMailOeffnen?.()   // Konten aus Mail (29.10.2026): lädt beim Öffnen, sonst nie
@@ -67731,7 +67733,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2495'
+  const OS_TAB_BUILD = '2026-09-22.2496'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -105400,7 +105402,7 @@ ${stBlock}
     const firmen = d.firmen || [], sichtbar = firmen.filter(f => f.status !== 'gesperrt' && (f.ids_n || 0) > 0), gesp = firmen.filter(f => (f.gesperrt_n || 0) > 0)
     if(_mpT.offen && !sichtbar.some(f => f.firma === _mpT.offen)) _mpT.offen = ''
     leiste.innerHTML = sichtbar.map((f, i) => mpTacho(f, i, f.firma === _mpT.offen, false, { pref: 'mp-total-verlauf', zeig: _mpT.zeig, sub: mpTotalSub,
-      tip: (x, v) => `${mpName(x.firma)} über alle IDs: ${Math.round(v)} % vom Muster erreicht · gesichert ${mpTotalSub(x)}${x.gesperrt_n ? ` · gesperrt bei ${mpIds(x.gesperrt_n)}` : ''}. Klick: Stand je ID` }))
+      tip: (x, v) => `${mpName(x.firma)} über alle IDs: ${Math.round(v)} % vom Muster erreicht · gesichert ${mpTotalSub(x)}${x.gesperrt_n ? ` · gesperrt bei ${mpIds(x.gesperrt_n)}` : ''}. Klick: Stand je ID + nur diese Firma in der Liste` }))
       .join('') + (_mpT.fehler ? `<div class="mp-fehler">${mpEsc(_mpT.fehler)}</div>` : '')
     ges.hidden = !gesp.length
     ges.textContent = gesp.length ? 'Gesperrt bei: ' + gesp.map(f => `${mpName(f.firma)} ${mpIds(f.gesperrt_n)}`).join(' · ') : ''
@@ -105413,13 +105415,28 @@ ${stBlock}
     void leiste.offsetWidth
     leiste.querySelectorAll('.mp-tacho').forEach(el => mpFahren(el, _mpT.zeig))
   }
+  /* TACHO = FIRMEN-FILTER (Finn 14.12.2026: „wenn ich oben aufs Musterportfolio auf die jeweilige Propfirm draufdrück, wie bei der jeweiligen ID,
+   * das Ganze als Filter genutzt wird und ich dann auch nur die jeweiligen Propfirms unten in der Account-Multirow angezeigt kriege“): der offene
+   * Tacho setzt das Firma-Select der Kontenliste (#adm-k-firm) und löst dessen eigenes change aus — kein zweiter Filterweg. Nochmal klicken = „Alle“.
+   * Gibt es die Firma im Select nicht (keine Konten in der Sicht), bleibt der Filter auf „Alle“. Wählt man im Select von Hand, folgt der Tacho. */
+  function mpTotalFiltern(){
+    const sel = document.getElementById('adm-k-firm'); if(!sel) return
+    const ziel = _mpT.offen && [...sel.options].some(o => o.value === _mpT.offen) ? _mpT.offen : ''
+    if(sel.value === ziel) return
+    sel.value = ziel; sel.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  document.getElementById('adm-k-firm')?.addEventListener('change', e => {
+    const v = e.target.value || ''; if(v === (_mpT.offen || '')) return
+    const d = _mpT.d; if(v && !(d && (d.firmen || []).some(f => f.firma === v))) return
+    _mpT.offen = v; mpTotalRender()
+  })
   document.getElementById('mp-total-leiste')?.addEventListener('click', e => {
     const t = e.target.closest('.mp-tacho[data-mp-firma]'); if(!t) return
-    _mpT.offen = _mpT.offen === t.dataset.mpFirma ? '' : t.dataset.mpFirma; mpTotalRender()
+    _mpT.offen = _mpT.offen === t.dataset.mpFirma ? '' : t.dataset.mpFirma; mpTotalRender(); mpTotalFiltern()
   })
   document.getElementById('mp-total-leiste')?.addEventListener('keydown', e => {
     if(e.key !== 'Enter' && e.key !== ' ') return
-    const t = e.target.closest('.mp-tacho[data-mp-firma]'); if(t && e.target === t){ e.preventDefault(); _mpT.offen = _mpT.offen === t.dataset.mpFirma ? '' : t.dataset.mpFirma; mpTotalRender() }
+    const t = e.target.closest('.mp-tacho[data-mp-firma]'); if(t && e.target === t){ e.preventDefault(); _mpT.offen = _mpT.offen === t.dataset.mpFirma ? '' : t.dataset.mpFirma; mpTotalRender(); mpTotalFiltern() }
   })
   window._mpTotalLaden = mpTotalLaden
   window._mpTotalStub = d => { _mpT.d = d; _mpT.at = Date.now() + 864e5; _mpT.fehler = ''; mpTotalRender() }   // Stub ohne Login (Design-Prüfung)
