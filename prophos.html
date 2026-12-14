@@ -34520,7 +34520,9 @@ ${arten}
    * ‚Verbinden‘ auf ‚Live‘ klicken und nicht auf ‚Demo‘“): Konto mit Live-Add-on = accounts.echtgeld (Tradeify Elite Live, TL1 19.11.2026) →
    * Marke '@umgebung=live' VORN in der geschwister-Brücke (das Panel reicht sie durch und kappt erst bei 60); Puls wählt dann im Tradovate-Dialog
    * „Live“ (order_bot puls_umgebung). Jedes andere Konto: keine Marke = Demo wie bisher. -> [] | ['@umgebung=live'] */
-  function tvUmgebungMarke(acc){ return (acc && acc.echtgeld === true) ? ['@umgebung=live'] : [] }
+  /* DUAL LIVE (Finn 14.12.2026: „Wenn der Planer einen Trade machen sollte, muss er nicht auf Live drücken wie beim echten Live-Account, weil es ja noch
+   * ein Dual-Account ist. Man muss hier weiterhin auf Demo bleiben“): Live-Add-on MIT accounts.dual_sim → keine Marke = Puls wählt Demo. */
+  function tvUmgebungMarke(acc){ return (acc && acc.echtgeld === true && acc.dualSim !== true) ? ['@umgebung=live'] : [] }
   window._tvUmgebungMarke = tvUmgebungMarke
   /* LETZTE BALANCE JE KONTO FÜR PULS (.1779, 27.10.2026, Finn nach pc-2zc2we: Umschalter „FNFTFAFINNSAMUELHE… 155,365.92 USD" ohne ⌄ —
    * „den sichtbaren Namensanfang gegen die Kennung prüfen UND die angezeigte Balance gegen die letzte bekannte Balance des Kontos auf den
@@ -53140,6 +53142,9 @@ ${arten}
       // TL1 (Finn 19.11.2026, Jacob Tradeify Elite Live): Konto mit echtem Geld, Start 0 $ — Merkmal für den WD-Schlüssel 'tradeifylive'
       // (sql/2026-11-19_tl1_accounts_echtgeld.sql; Spalte fehlt noch → false wie bisher)
       echtgeld: row.echtgeld === true,
+      // Tradeify Dual Live (Finn 14.12.2026, Chris „Elite Dual 150k“ S54068256): Live-Add-on, Konto lebt aber noch auf Tradovate Demo/Simulated —
+      // Puls bleibt auf „Demo“ (tvUmgebungMarke; sql/2026-12-14_dual_sim_chris_elite_dual_150k.sql; Spalte fehlt → false wie bisher)
+      dualSim: row.dual_sim === true,
       fcpZiel: row.fcp_ziel && typeof row.fcp_ziel === 'object' ? row.fcp_ziel : null,   // eigene Vorgabe je Konto (07.10.2026), nicht das Firmen-Limit
       autoPlaner: row.auto_planer !== false,   // Auto-Planer-Haken (08.10.2026): false = nie automatisch einplanen
       wdTp: row.wd_tp != null ? Number(row.wd_tp) : null,   // TP/SL-Vorgabe des Winning-Day-Farmers (23.09.2026) — nicht die Firmen-Limits
@@ -55278,7 +55283,9 @@ ${arten}
   const accLiveIst = a => !!a && (a.echtgeld === true || _liveStand.ids.has(String(a.id)))
   // TR1d: Abzeichen „Live“ in der Typ-Spalte (wie „On Demand“), damit man ein Echtgeld-Konto auch ohne Add-ons-Spalte sieht
   const accLiveChipHtml = a => accLiveIst(a)
-    ? ' <span class="type-badge acc-lv-chip" title="Live-Add-on: echtes Geld (Tradeify Elite Live) — Puls verbindet Tradovate mit „Live“ statt „Demo“">Live</span>' : ''
+    ? (a.dualSim === true   // 14.12.2026: Dual Live — Live-Regeln, aber Tradovate bleibt auf Demo
+      ? ' <span class="type-badge acc-lv-chip" title="Tradeify Dual Live: Live-Regeln, Konto lebt aber noch auf Tradovate „Demo/Simulated“ — Puls verbindet mit „Demo“">Dual</span>'
+      : ' <span class="type-badge acc-lv-chip" title="Live-Add-on: echtes Geld (Tradeify Elite Live) — Puls verbindet Tradovate mit „Live“ statt „Demo“">Live</span>') : ''
   // TR1e: Schalter nur für Admins (konten_live.admin), sonst nichts — Anzeige bleibt das Abzeichen in der Typ-Spalte
   function accLiveSchalterHtml(a, frei){
     if(!_liveStand.admin || !a || !(accLiveAnbietbar(a) || accLiveIst(a))) return ''
@@ -67715,7 +67722,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2492'
+  const OS_TAB_BUILD = '2026-09-22.2493'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
