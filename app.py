@@ -42638,6 +42638,26 @@ def ah_tick(jetzt=None, force=False):
             _ah_spur(f"⚠️ Gesamtkosten: Trades in Überprüfen nicht lesbar ({type(e).__name__}: {str(e)[:120]})")
             gk = None
 
+    # GEDREHT = FREIGABE ZURÜCK (Finn 14.12.2026, Topstep folgt jetzt der Tagesrichtung): die Tagesrichtung (DB-Trigger XH10b) nimmt beim Drehen
+    # hedge_freigabe_at weg. Kennung und Vorschau stehen dann schon — Schritt (1) schreibt nichts, ein längst bestätigter Plan hing für immer an
+    # „wartet auf Freigabe“ (Marc · Topstep …7223, Amir …3780 u. a., 13:23 Dubai gedreht). Wie HF2 („einmal Bestätigen, fertig“): bestätigt + von der
+    # Tagesrichtung gedreht (Marke verbund_richtung) + Kennung apex + ohne Freigabe → Freigabe wieder setzen; auch schon umgestellte (Nachziehen).
+    for p in plaene:
+        base = p.get("mt5_baseline") if isinstance(p.get("mt5_baseline"), dict) else {}
+        _hf = hf_frei_bei_kennung(p) if (base.get("hedge_art") == "apex" and isinstance(base.get("verbund_richtung"), dict)) else {}
+        if not _hf:
+            continue
+        try:
+            neu = sb_update("trade_plans", dict(_ah_guard(p, mit=True), hedge_freigabe_at="is.null"), _hf)
+            if neu:
+                p["hedge_freigabe_at"] = _hf["hedge_freigabe_at"]
+                p["updated_at"] = neu[0].get("updated_at")
+                if not p["updated_at"]:
+                    p["_ah_kein_guard"] = True
+                _ah_spur(f"{p.get('master_name') or '—'}: von der Tagesrichtung gedreht, schon bestätigt — Hedge wieder freigegeben (HF2)")
+        except Exception as e:
+            _ah_spur(f"⚠️ {str(p['id'])[:8]} Freigabe nach Drehung: {type(e).__name__}: {e}")
+
     nachziehen = [p for p in plaene if p.get("_ah_nach")]
     plaene = [p for p in plaene if not p.get("_ah_nach")]
     # (1) VORMERKEN — hedge_art + hedge_vorschau für den Bestätigen-Block
