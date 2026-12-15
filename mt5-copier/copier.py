@@ -2022,6 +2022,14 @@ def main():
                         _si.wShowWindow = 7   # SW_SHOWMINNOACTIVE
                     except Exception:
                         _si = None
+                # UP2b (15.12.2026): neuer MT5-Build wartet → Pakete parken, sonst fragt MT5 beim Start per Windows-Abfrage
+                # (Marc pc-7ftp5l: Abfragen „für C:\MT5-Hedge“). Das Panel spielt den Build still ein bzw. gleicht an.
+                try:
+                    _gp = getattr(provision, "liveupdate_parken", lambda d: 0)(os.path.dirname(os.path.abspath(hpath)))
+                    if _gp:
+                        log(f"Neuer MT5-Build wartet — {_gp} Update-Datei(en) geparkt, Start ohne Windows-Abfrage.")
+                except Exception:
+                    pass
                 subprocess.Popen([hpath], cwd=os.path.dirname(os.path.abspath(hpath)),
                                  startupinfo=_si)
                 time.sleep(20)  # Boot + Auto-Login abwarten; notfalls wiederholt die .bat

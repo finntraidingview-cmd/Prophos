@@ -2205,6 +2205,98 @@ def liveupdate_parken(install_dir):
         return 0, None
 
 
+# UP2b (15.12.2026, Finn: „bitte schauen, dass das auf anderen PCs allgemein in Zukunft nicht mehr vorkommt“; 14 Tage: Carsten 148
+# Abfragen, Aaron 44, Mike 33, Marc 32 …). Der Kaltstart-Haken allein reicht nicht: der Copier startet sein Hedge-Terminal selbst,
+# MetaTrader5.initialize() startet Terminals selbst. Deshalb im MU1-Takt (2–3 min) für ALLE nicht laufenden Installationen: wartet ein
+# neuerer Build, spielt die stille Aufgabe genau EINE davon ein (geparkte Pakete vorher zurück), alle übrigen werden geparkt.
+# Ohne funktionierende Aufgabe wird nur geparkt. Hintergrund-runas gibt es nicht mehr (eine unbeantwortete „Windows PowerShell“-Abfrage
+# blockiert Puls genauso) — die Aufgabe richtet nur noch der Panel-Knopf oder start-alles.bat ein, wenn jemand am PC sitzt.
+UPDATE_RUNDE = {"laeuft": False}
+
+
+def _geparkt_zurueck(data_dir):
+    """Geparkte Pakete + Updater zurück in den liveupdate-Ordner → Anzahl. Wirft nie."""
+    g, lu, n = os.path.join(data_dir, GEPARKT_ORDNER), os.path.join(data_dir, "liveupdate"), 0
+    try:
+        if not os.path.isdir(g):
+            return 0
+        os.makedirs(lu, exist_ok=True)
+        for f in os.listdir(g):
+            try:
+                os.replace(os.path.join(g, f), os.path.join(lu, f))
+                n += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return n
+
+
+def wartender_build(data_dir, installiert_build):
+    """Höchster Paket-Build > installiert im liveupdate- ODER geparkt-Ordner, sonst 0. Nur listdir, wirft nie."""
+    b = 0
+    for o in ("liveupdate", GEPARKT_ORDNER):
+        try:
+            for f in os.listdir(os.path.join(data_dir, o)):
+                m = _PAKET_RE.match(f)
+                if m and int(m.group(1)) > int(installiert_build or 0):
+                    b = max(b, int(m.group(1)))
+        except OSError:
+            pass
+    return b
+
+
+def _einspielen_hintergrund(pfad, aus):
+    try:
+        _update_einspielen(os.path.basename(pfad), aus)
+    finally:
+        with HEAL_LOCK:
+            UPDATE_LAEUFT.discard(pfad)
+            HEAL_ACTIVE.discard(pfad)
+        UPDATE_RUNDE["laeuft"] = False
+
+
+def _neuer_build_runde():
+    """Eine Runde (s. Block oben). Wirft nie."""
+    if os.name != "nt" or UPDATE_RUNDE["laeuft"]:
+        return
+    try:
+        kand = []
+        for _k, (pfad, dd, v, _art) in _build_installationen().items():
+            if dd and v:
+                b = wartender_build(dd, v[3])
+                if b and not ordner_pids([pfad, os.path.join(dd, "liveupdate")]):
+                    kand.append((pfad, dd, b))
+        if not kand:
+            return
+        jetzt, gewaehlt = time.time(), None
+        if getattr(provision, "update_aufgabe_ok", lambda: False)():
+            gewaehlt = next((x for x in kand if jetzt - UPDATE_FEHL.get(x[2], 0) > UPDATE_FEHL_S), None)
+        for x in kand:
+            if x is not gewaehlt:
+                liveupdate_parken(x[0])
+        if not gewaehlt:
+            return
+        pfad, dd, b = gewaehlt
+        _geparkt_zurueck(dd)
+        aus = provision.update_ausstehend({os.path.normcase(os.path.normpath(pfad)): dd})
+        if not aus:
+            liveupdate_parken(pfad)
+            return
+        with HEAL_LOCK:
+            if pfad in UPDATE_LAEUFT:
+                return
+            UPDATE_LAEUFT.add(pfad)
+            HEAL_ACTIVE.add(pfad)
+        UPDATE_RUNDE["laeuft"] = True
+        print(f"[mt5-update] Build {b}: still einspielen in {os.path.basename(pfad)} (ohne Windows-Abfrage), "
+              f"{len(kand) - 1} weitere geparkt — MU1 gleicht sie danach an", flush=True)
+        threading.Thread(target=_einspielen_hintergrund, args=(pfad, aus), daemon=True).start()
+    except Exception as e:
+        UPDATE_RUNDE["laeuft"] = False
+        print(f"[mt5-update] Runde: {type(e).__name__}: {e}", flush=True)
+
+
 # ── MT5-BUILD ANGLEICHEN OHNE ADMINRECHTE (MU1, 10.11.2026 — Master: Handy-Meldung „Windows-Abfrage offen … bitte per Parsec mit Ja
 # bestätigen“ 42× in 7 Tagen, Finn musste jedes Mal per Parsec „Ja“ klicken; „an der Ursache beheben“). Befund per Lotse (nur lesend):
 #  1. MetaQuotes legt einen neuen Build NICHT als neuere liveupdate\terminal64.exe ab, sondern als Pakete <Datenordner>\liveupdate\
@@ -2574,6 +2666,9 @@ def _build_angleich_waechter():
                 builds = sorted({v[2][3] for v in inst.values() if v[2]})
                 BUILD_ANGLEICH.update(at=datetime.now().isoformat(timespec="seconds"), installationen=len(inst), builds=builds[-4:],
                                       offen=offen[:20])
+            # UP2b: auch während eines Puls-Laufs (nur Dateien verschieben / versteckte Aufgabe) — sonst startet der Copier dazwischen
+            if not (PROV_JOB and not PROV_JOB.get("done")):
+                _neuer_build_runde()
         except Exception as e:
             print(f"[mt5-build] {type(e).__name__}: {e}", flush=True)
         time.sleep(random.uniform(*BUILD_TAKT_S))
@@ -2769,34 +2864,12 @@ def _mt5_update_waechter():
                 provision_frisch()
             except Exception as e:
                 print(f"[mt5-update] provision_frisch übersprungen ({type(e).__name__})", flush=True)
-            einspielen = getattr(provision, "mt5_updates_einspielen", None)
-            if einspielen and not provision.update_aufgabe_ok():
-                try:
-                    abgelehnt = time.time() - os.path.getmtime(UPDATE_ABGELEHNT) < 86400
-                except OSError:
-                    abgelehnt = False
-                if not abgelehnt:
-                    print("[mt5-update] Richte die stille MT5-Update-Aufgabe ein — am PC einmal "
-                          "'Ja' klicken (Windows PowerShell). Danach kommt die "
-                          "MT5-Update-Abfrage nicht mehr.", flush=True)
-                    if provision.update_aufgabe_einrichten():
-                        print("[mt5-update] Aufgabe eingerichtet.", flush=True)
-                    else:
-                        with open(UPDATE_ABGELEHNT, "w") as f:
-                            f.write(datetime.now().isoformat())
-                        print("[mt5-update] Nicht eingerichtet (Nein oder Zeitablauf) — "
-                              "neuer Versuch in 24 h.", flush=True)
-            if einspielen and provision.update_aufgabe_ok():
-                with PLANS_LOCK:
-                    aktiv = any(p["status"] in ("geplant", "laufend") for p in _load_plans())
-                if not aktiv:
-                    # UP2: nur EINE Installation je Build erhöht einspielen (nicht laufend, Build nicht gescheitert) — die übrigen
-                    # gleicht der MU1-Wächter danach still an
-                    jetzt = time.time()
-                    aus = [x for x in provision.update_ausstehend() if not provision.terminal_pids(x[0])
-                           and jetzt - UPDATE_FEHL.get(x[2][3], 0) > UPDATE_FEHL_S][:1]
-                    if aus:
-                        _update_einspielen(os.path.basename(aus[0][0]), aus)
+            # UP2b (15.12.2026): KEIN Hintergrund-runas mehr — eine unbeantwortete „Windows PowerShell“-Abfrage blockiert Puls genauso
+            # wie die MT5-Abfrage. Fehlt die Aufgabe (oder ist ihr Skript alt), parkt _neuer_build_runde nur; eingerichtet wird per
+            # Panel-Knopf oder start-alles.bat, wenn jemand am PC sitzt. Einspielen übernimmt _neuer_build_runde im MU1-Takt.
+            if not provision.update_aufgabe_ok():
+                print("[mt5-update] Stille Update-Aufgabe fehlt/veraltet — neue MT5-Builds werden geparkt (keine Windows-Abfrage). "
+                      "Einrichten: im Echo-Panel 'MT5-Update einrichten' klicken und einmal 'Ja'.", flush=True)
         except Exception as e:
             print(f"[mt5-update] {type(e).__name__}: {e}", flush=True)
         time.sleep(600 + random.uniform(0, 300))

@@ -870,6 +870,39 @@ def update_ausstehend(installs=None):
     return out
 
 
+def liveupdate_parken(install_dir):
+    """UP2b (15.12.2026): vor einem Terminal-Start außerhalb des Panels (Copier-Hedge): neuere Build-Pakete + Updater nach
+    <Datenordner>\\liveupdate-geparkt — sonst will MT5 beim Start per UAC einspielen. Gleiche Regel wie panel.liveupdate_parken.
+    → Anzahl verschobener Dateien; ohne Windows 0, wirft nie."""
+    if os.name != "nt" or not ist_mt5_ordner(install_dir or ""):
+        return 0
+    try:
+        inst = os.path.normcase(os.path.normpath(os.path.abspath(install_dir)))
+        dd = map_installs(terminals_root()).get(inst)
+        v = _datei_version(os.path.join(install_dir, "terminal64.exe"))
+        lu = os.path.join(dd or "", "liveupdate")
+        if not dd or not v or not os.path.isdir(lu) or terminal_pids(install_dir):
+            return 0
+        if os.path.exists(os.path.join(install_dir, UPDATE_LOCK)):
+            return 0   # stilles Update läuft gerade
+        namen = os.listdir(lu)
+        neu = [f for f in namen if (m := _PAKET_RE.match(f)) and int(m.group(1)) > v[3]]
+        if not neu:
+            return 0
+        ziel = os.path.join(dd, "liveupdate-geparkt")
+        os.makedirs(ziel, exist_ok=True)
+        n = 0
+        for f in neu + [f for f in namen if f.lower() == "terminal64.exe"]:
+            try:
+                os.replace(os.path.join(lu, f), os.path.join(ziel, f))
+                n += 1
+            except OSError:
+                pass
+        return n
+    except Exception:
+        return 0
+
+
 def paket_build(data_dir):
     """Höchster Build eines MetaQuotes-Pakets (mt5clw64.6410 …) im liveupdate-Ordner, sonst None. Nur listdir, wirft nie."""
     try:
