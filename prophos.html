@@ -39364,8 +39364,8 @@ ${arten}
    * Ende-Modus, eine Maus wie die Endlesung): Position offen → {offen:true}, Plan bleibt „Läuft"; flach → Ende mit gelesener Balance
    * (final quelle 'puls', grund 'beendet_knopf') → Überprüfen, Master-P&L = Balance nachher − vorher. Lesung gescheitert → nichts
    * geändert, der Knopf setzt dann von Hand (mklWdAktion). */
-  async function tvV2BeendetPruefen(p0){
-    const pid = String(p0.id)
+  async function tvV2BeendetPruefen(p0, opts){
+    const pid = String(p0.id), still = !!(opts && opts.still)
     if(!tvV2EndlesungPcPasst(p0)) return { ok: false, msg: `Plan gehört zu PC ${tvV2EndlesungPc(p0)} — dort prüft Puls` }
     // AU2 (02.12.2026, Vorfall a6f659c5 · Carsten · Topstep …4138: diese Lesung lud den Master-Tab neu, die leere Tabelle schloss Fusion): Topstep
     // mit offenem Fusion-Hedge und Auge zeigt den Master → kein Puls-Lauf. Sieht das Auge nichts, fährt die Lesung — dann mit Auge-Sperre (mtcApi/Panel).
@@ -39394,7 +39394,7 @@ ${arten}
     const erg = tvV2EndlesungAuswerten(r, w.symbol, dir, p0.route === 'tsv2')
     const name = p0.masterName || 'Plan'
     if(erg.offen){
-      if(typeof atToast === 'function') atToast(`${name}: Order läuft laut ${pulsPlattform(p0)} noch — nichts geändert`, 'start')
+      if(!still && typeof atToast === 'function') atToast(`${name}: Order läuft laut ${pulsPlattform(p0)} noch — nichts geändert`, 'start')
       // Trail mitgeben (08.10.2026): bisher stand im Signal nur die Meldung — ob Puls das richtige Konto/die richtige Tabelle gelesen hat, war nicht nachprüfbar
       return { ok: false, offen: true, msg: `Order läuft laut ${pulsPlattform(p0)} noch — Plan bleibt „Läuft"`, trail: String((r && r.trail) || '').slice(0, 1500) }
     }
@@ -39674,6 +39674,38 @@ ${arten}
   window._tvV2EndlesungJetzt = tvV2EndlesungJetzt
   window._tvHeim = { grund: tvV2EndlesungGrund, bis: tvV2HeimBis, pause: tvV2HeimPauseMs, versuch: tvV2EndlesungVersuch }   // Test-Haken (Stub, 22.10.2026)
   // Nachhol-Takt (60–100 s, gestreut): eine fällige Endlesung je Takt — eine Maus, und die Order geht vor (_tpOrbitLaeuft prüft der Versuch)
+  /* WO1 „WIEDER OFFEN“ LIEST SELBST NACH (Finn 15.12.2026, Chris · Lucid 150k …0026/…0028 standen 8 h unter „Läuft“ mit „wieder offen“: „Der ist
+   * schon längst durch. Einfach Balance auslesen, Tag abhaken, fertig.“). Ursache: Demo-TP am Feed (Rolltag: Feed NQZ, Konto handelt März) beendete
+   * den Plan zu früh, Puls sah die Position noch → zurück auf „Läuft“ (tvV2NochOffenZurueck). Danach war das Demo-Ende gesperrt und NICHTS las mehr
+   * nach — nur der Knopf „Beendet“. Jetzt macht der Takt genau diesen Knopf selbst (tvV2BeendetPruefen, still): alle 12–18 min je Plan, nur am PC
+   * des Plans; Position zu → Ende mit gelesener Balance → Überprüfen (Auto-Abhaken wie immer), Position offen → nichts. Zeitpunkt am Plan
+   * (final_verworfen.nachlesen_at), damit zwei Tabs nicht doppelt lesen. */
+  const TV_WO_NACHLESEN_MS = 12 * 60000, TV_WO_NACHLESEN_STREU_MS = 6 * 60000
+  const _tvWoNaechste = new Map()   // planId → frühester nächster Versuch (ms), mit Streuung
+  function tvV2WiederOffenNachlesen(plaene, jetzt){
+    try{
+      const p = (plaene || []).find(x => {
+        if(!x || x.status !== 'open' || !planIstPuls(x) || !tvV2EndlesungPcPasst(x) || _tvEndlesungLaeuft.has(String(x.id))) return false
+        const fv = x.mt5Baseline && x.mt5Baseline.final_verworfen
+        if(!fv || typeof fv !== 'object' || fv.verworfen_grund !== 'puls_noch_offen') return false
+        const letzt = Date.parse(fv.nachlesen_at || fv.verworfen_at || '') || 0
+        const naechst = Math.max(letzt + TV_WO_NACHLESEN_MS, _tvWoNaechste.get(String(x.id)) || 0)
+        return jetzt >= naechst
+      })
+      if(!p) return
+      const pid = String(p.id), fv = p.mt5Baseline.final_verworfen
+      _tvWoNaechste.set(pid, jetzt + TV_WO_NACHLESEN_MS + Math.random() * TV_WO_NACHLESEN_STREU_MS)
+      _tvEndlesungLaeuft.add(pid)
+      ;(async () => {
+        try{
+          await baselinePatchIn(pid, 'final_verworfen', { nachlesen_at: new Date().toISOString(), nachlesen_n: (Number(fv.nachlesen_n) || 0) + 1 }, 'open')
+          const r = await tvV2BeendetPruefen(p, { still: true })
+          console.info('[wieder offen] Nachlesung', p.masterName || pid, r && r.msg)
+        }catch(e){ console.warn('[wieder offen] Nachlesung', e) }
+        finally{ _tvEndlesungLaeuft.delete(pid) }
+      })()
+    }catch(e){ console.warn('[wieder offen] Takt', e) }
+  }
   function tvV2EndlesungTakt(){
     try{
       if(MT5_LOCAL){
@@ -39681,6 +39713,7 @@ ${arten}
         const jetzt = Date.now()
         const p = (_tp || []).find(x => tvV2EndlesungFaellig(x, jetzt) && tvV2EndlesungPcPasst(x) && !_tvEndlesungLaeuft.has(String(x.id)))
         if(p) tvV2EndlesungVersuch(p.id).catch(e => console.warn('[endlesung]', e))
+        else tvV2WiederOffenNachlesen(_tp, jetzt)
       }
     }catch(e){ console.warn('[endlesung] Takt', e) }
     // Spätestens zur nächsten fälligen Bestätigung aufwachen (29.09.2026): die Puls-Pille zählt die letzten 10 s auf genau diese Zeit
@@ -67822,7 +67855,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2515'
+  const OS_TAB_BUILD = '2026-09-22.2516'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
