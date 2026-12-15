@@ -28814,7 +28814,8 @@ def _cdp_ticket_fuellen(s, st, plan, symbol, opts, trail, _neu=False):
         t = str(knopf().get("symbol") or ticket().get("symbol") or "")
         return tv_symbol_root(t) == ziel and tv_monat_passt(t, symbol)
 
-    for _v in range(2):
+    _wl_geklickt, _getippt = False, False
+    for _v in range(3):
         ist_txt = str(knopf().get("symbol") or ticket().get("symbol") or "")
         ist = tv_symbol_root(ist_txt)
         if _sym_ok():
@@ -28822,19 +28823,25 @@ def _cdp_ticket_fuellen(s, st, plan, symbol, opts, trail, _neu=False):
             break
         _ss = ticket().get("symbolsuche") or {}
         wl, _wl_n = cdp_watchlist_wahl(_ss.get("watchlist"), symbol, _ss.get("watchlist_attr"))
-        if ist == ziel or (wl and not tv_monat_passt(str(wl.get("symbol") or ""), symbol)) \
-                or (wl and tv_symbol_monat(symbol) and not tv_symbol_monat(str(wl.get("symbol") or ""))):
-            # RO1 (15.12.2026): richtige Wurzel, falscher Kontraktmonat (MNQZ6 statt MNQH7) — die Watchlist hat den Plan-Monat nicht
-            # (Dauerkontrakt …1! zeigt bis zum Verfall noch Dezember). Den Kontrakt in den Chart tippen: Chart-Klick, „MNQH2027“, Enter.
+        # RO1 (15.12.2026): Watchlist-Zeile nur, wenn ihr Monat zum Plan passt — der Dauerkontrakt …1! (ohne Monat) zählt als passend:
+        # TradingView rollt ihn selbst (Finn: „alle anderen laufen auf MNQ1!, der sich nie ändert“; Chris' Chart stand auf MNQZ2026)
+        wl_ok = bool(wl) and tv_monat_passt(str(wl.get("symbol") or ""), symbol) and not _wl_geklickt
+        if not wl_ok:
             voll = tv_symbol_voll(symbol)
-            if not voll or _v:
+            if ist != ziel and not wl:
+                # FM1: echte Trefferzahl der Wurzel + was gelesen wurde (vorher hieß „2 Zeilen, keine eindeutig“ auch „Treffer 0“)
+                return (False, "asset", f"Symbol {ziel} nicht einstellbar (Ticket zeigt '{ist or '-'}', Watchlist-Treffer "
+                        f"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)}).", "asset", st, None)
+            if not voll or _getippt:
                 return (False, "asset", f"Kontrakt {voll or symbol} nicht einstellbar (Ticket zeigt '{ist_txt or '-'}') — nichts gesendet.",
                         "asset", st, None)
+            # Notweg: Kontrakt des Plans in den Chart tippen (Chart-Klick, „MNQH2027“, Enter) — danach wieder bewiesen
             g = s.lese_js(WIN_GEO_JS) or {}
             bw, bh = float(g.get("innerWidth") or 0), float(g.get("innerHeight") or 0)
             if bw < 200 or bh < 200:
                 return False, "asset", f"Kontrakt {voll}: Fenstergröße unlesbar — nichts gesendet.", "asset", st, None
-            trail.append(f"Kontraktmonat falsch ('{ist_txt or '-'}' statt {voll}) → in den Chart tippen")
+            _getippt = True
+            trail.append(f"Kontraktmonat falsch ('{ist_txt or '-'}' statt {voll}), keine passende Watchlist-Zeile → in den Chart tippen")
             s.klick([bw * 0.35 - 10, bh * 0.35 - 10, 20.0, 20.0], "Chart (Fokus für Symbol-Eingabe)")
             _warte(0.4, 0.2)
             s.tippen(voll)
@@ -28850,10 +28857,7 @@ def _cdp_ticket_fuellen(s, st, plan, symbol, opts, trail, _neu=False):
                     if cdp_rect(kachel_n):
                         s.klick(cdp_rect(kachel_n), f"Seite {plan['richtung'].upper()} (nach dem Kontrakt)")
             continue
-        if not wl or _v:
-            # FM1: echte Trefferzahl der Wurzel + was gelesen wurde (vorher hieß „2 Zeilen, keine eindeutig“ auch „Treffer 0“)
-            return (False, "asset", f"Symbol {ziel} nicht einstellbar (Ticket zeigt '{ist or '-'}', Watchlist-Treffer "
-                    f"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)}).", "asset", st, None)
+        _wl_geklickt = True
         if _wl_n > 1:
             trail.append(f"Watchlist: {_wl_n} Zeilen {ziel} — gewählt {wl.get('symbol')} (Monat des Plans/Dauerkontrakt)")
         s.klick(cdp_rect(wl), f"Watchlist {wl.get('symbol')}")
@@ -28874,6 +28878,9 @@ def _cdp_ticket_fuellen(s, st, plan, symbol, opts, trail, _neu=False):
                     _seite_nach = True
                     trail.append("Symbol nach dem Wechsel nicht lesbar (Ticket ohne Seite) → Seite " + plan["richtung"].upper())
                     s.klick(cdp_rect(kachel_n), f"Seite {plan['richtung'].upper()} (nach dem Symbol)")
+    if ticket().get("da") and not _sym_ok():   # RO1: nach allen Wegen nie mit falscher Wurzel/falschem Monat weiter
+        return (False, "asset", f"Symbol/Kontrakt passt nicht zum Plan {symbol} (Ticket zeigt "
+                f"'{knopf().get('symbol') or ticket().get('symbol') or '-'}') — nichts gesendet.", "asset", st, None)
     if not ticket().get("da"):
         return False, "ticket", "Order-Ticket im Puls-Chrome nicht offen — nichts getippt.", "ticket", st, None
     # --- Seite
