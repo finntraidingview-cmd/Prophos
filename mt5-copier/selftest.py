@@ -4580,7 +4580,7 @@ def test_puls_augen_cdp():
         and ob.cdp_watchlist_gelesen({"watchlist": [], "watchlist_gelesen": ["MI…", "NI…"]}) == "roh: MI…, NI…"
         and ob.cdp_watchlist_gelesen(None) == "–", "FM1: Meldung nennt, was in der Watchlist gelesen wurde")
     _q_asset = _i3.getsource(ob)
-    chk("wl, _wl_n = cdp_watchlist_wahl(_ss.get(\"watchlist\"), symbol, _ss.get(\"watchlist_attr\"))" in _q_asset and "Watchlist-Treffer \"\n                    f\"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)})." in _q_asset
+    chk("wl, _wl_n = cdp_watchlist_wahl(_ss.get(\"watchlist\"), symbol, _ss.get(\"watchlist_attr\"))" in _q_asset and "Watchlist-Treffer \"\n                        f\"{_wl_n}; gelesen: {cdp_watchlist_gelesen(_ss)})." in _q_asset
         and _q_asset.count("cdp_watchlist_wahl(") == 3 and _q_asset.count("s.klick(cdp_rect(wl)") == 1,
         "FM1: Asset-Schritt meldet echte Trefferzahl + gelesene Zeilen; kein neuer Klickweg (Wahl nur an dieser Stelle)")
     _js_fm1 = open(os.path.join(os.path.dirname(os.path.abspath(ob.__file__)), "augen.js"), encoding="utf-8").read()
