@@ -66876,6 +66876,8 @@ ${arten}
   // Gesperrte Gegenrichtung im Plan-Popup (Richtungs-Schutz V2, 25.09.2026): tpDirSet wählt sie nie — auch nicht über die
   // Kompass-Vorwahl oder beim Bearbeiten; stattdessen die laufende Richtung.
   let _tpDirSperre = null, _tpDirSchutzLauf = 0
+  // SP1 (15.12.2026): Ergebnis der Popup-Prüfung (Pläne frisch + Live-Richtungen) — Speichern nutzt es, statt alles neu zu holen
+  let _tpDirK = null
   function tpDirSet(dir){
     let d = (dir === 'buy' || dir === 'sell') ? dir : null
     if(d && _tpDirSperre && d === _tpDirSperre) d = (d === 'buy' ? 'sell' : 'buy')
@@ -66923,6 +66925,7 @@ ${arten}
     const masterId = document.getElementById('tp-master')?.value
     const master = (accounts || []).find(a => String(a.id) === String(masterId)) || null
     let k = null; try{ k = await v2RichtungKonflikt({ firm: master ? master.firm : '', ohneId: _editingPlanId, geplanteHand: true }) }catch(_){}
+    if(lauf === _tpDirSchutzLauf) _tpDirK = { k, master: String(masterId || ''), ohne: _editingPlanId, at: Date.now() }
     // DB-Riegel direkt fragen (04.12.2026, Vorfall Ina (Finn: „Ida“): das Popup zeigte LONG und SHORT frei, erst beim Ausführen kam
     // „Gegenrichtung gesperrt" vom Trigger order_signale_gegenrichtung). Die JS-Prüfung oben vergleicht Firmennamen exakt und
     // kennt nur open/planned — der Riegel rechnet mit prophos_firma_key + Firmen-Verbund, zählt „zu Ende, aber ungelesen",
@@ -67809,7 +67812,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2511'
+  const OS_TAB_BUILD = '2026-09-22.2512'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -83093,10 +83096,12 @@ ${arten}
   async function tpVersionRiegel(){
     let ziel = window._bwZielNeu || null
     if(typeof window._bwFormPruefen === 'function'){
-      if(_tpVrFertigAt && Date.now() - _tpVrFertigAt < 30000){
+      // SP1 (15.12.2026): 10 min statt 30 s — das Popup ist beim Speichern fast immer länger offen, jeder Klick wartete so bis 4 s; die
+      // Nachprüfung läuft weiter im Hintergrund und sperrt nachträglich (Neulade-Wächter lädt alte Tabs ohnehin neu)
+      if(_tpVrFertigAt && Date.now() - _tpVrFertigAt < 600000){
         tpVersionPruefe().then(b => { if(b) tpVersionRiegelZeigen(b) }).catch(() => {})
       } else {
-        try{ ziel = (await Promise.race([tpVersionPruefe(), new Promise(r => setTimeout(() => r(undefined), 4000))])) ?? ziel }catch(_){}
+        try{ ziel = (await Promise.race([tpVersionPruefe(), new Promise(r => setTimeout(() => r(undefined), 1500))])) ?? ziel }catch(_){}   // SP1: 1,5 s statt 4 s
       }
     }
     return tpVersionRiegelZeigen(ziel)
@@ -83269,8 +83274,13 @@ ${arten}
     // bewusst KEINE Zeitgrenze, nach der ohne Prüfung gespeichert würde. Die tvv2-Stelle weiter unten nutzt dasselbe Ergebnis.
     const _pRg = (planObj.richtung === 'buy' || planObj.richtung === 'sell')
       ? tpRiegelRichtungen(master, _editingPlanId, [planObj.richtung]) : Promise.resolve(null)
+    // SP1 (15.12.2026, Finn: „Pläne speichern dauert immer noch ewig … dass das immer instant gespeichert wird"): die Firmen-Prüfung (alle Pläne
+    // frisch + Flotten-Live-Richtungen, mehrere Abrufe hintereinander) lief schon beim Öffnen/Master-Wechsel (tpV2RichtungSchutz) — ist dieses
+    // Ergebnis für denselben Master jünger als 2 min, gilt es ohne neuen Abruf. Der DB-Riegel (_pRg, eine RPC) wird weiter frisch gefragt,
+    // und der Trigger sperrt beim Start ohnehin.
+    const _kAlt = (_tpDirK && _tpDirK.master === String(masterId) && _tpDirK.ohne === _editingPlanId && Date.now() - _tpDirK.at < 120000) ? _tpDirK : null
     const _pK = (!_tpFuer && (_tpRoute === 'mt5v2' || _tpRoute === 'tsv2' || _tpRoute === 'tvv2') && (_tpDir === 'buy' || _tpDir === 'sell'))   // Fremd-Modus: prüft Railway gegen die Ziel-ID
-      ? v2RichtungKonflikt({ firm: master.firm, ohneId: _editingPlanId, frisch: true, geplanteHand: true }).catch(() => null) : Promise.resolve(null)
+      ? (_kAlt ? Promise.resolve(_kAlt.k) : v2RichtungKonflikt({ firm: master.firm, ohneId: _editingPlanId, frisch: true, geplanteHand: true }).catch(() => null)) : Promise.resolve(null)
     if(planObj.richtung === 'buy' || planObj.richtung === 'sell'){
       const rg = await _pRg
       const x = rg && rg[planObj.richtung]
