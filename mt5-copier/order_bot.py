@@ -28296,6 +28296,26 @@ def tv_symbol_monat(s):
     return m.group(1), j % 10
 
 
+def tv_monat_passt(ist, plan_symbol):
+    """REIN (RO1, 15.12.2026 — Finns Screenshot FTMO Chris: „Market order rejected on MNQZ6 … Liquidation only, contract is about to be
+    expired“; alle FTMO-Futures-Konten betroffen): Puls verglich nur die Wurzel (MNQ), der Chart stand nach dem Rolltag weiter auf dem
+    Dezember-Kontrakt, Tradovate lehnt jede neue Order dort ab → „Ergebnis UNKLAR“, Master nie gefüllt. Trägt das Plan-Symbol einen
+    Monat (MNQH7), muss ein lesbarer Monat im Ticket derselbe sein. Ticket ohne Monat (Dauerkontrakt/unlesbar) oder Plan ohne Monat → wie bisher."""
+    p, i = tv_symbol_monat(plan_symbol), tv_symbol_monat(ist)
+    return not p or not i or p == i
+
+
+def tv_symbol_voll(plan_symbol):
+    """REIN: TradingView-Schreibweise des Plan-Kontrakts zum Eintippen: 'MNQH7' → 'MNQH2027', 'NQZ26' → 'NQZ2026'. Ohne Monat → None."""
+    m = tv_symbol_monat(plan_symbol)
+    w = tv_symbol_root(plan_symbol)
+    if not m or not w:
+        return None
+    heute = time.gmtime().tm_year
+    jahr = next(j for j in range(heute - 1, heute + 10) if j % 10 == m[1])
+    return f"{w}{m[0]}{jahr}"
+
+
 def cdp_watchlist_wahl(watchlist, symbol, watchlist_attr=None):
     """REIN RECHNEND (FM1, Muster „Symbol NQ nicht einstellbar … Watchlist-Treffer 0“, pc-onkrbk 62× seit 26.11.2026): Watchlist-Zeile mit derselben
     Wurzel wie das Plan-Symbol (MNQZ6 → MNQZ2026, nie NQ für MNQ) → (zeile|None, trefferzahl). Genau eine Zeile → sie (wie bisher). MEHRERE Zeilen
@@ -28790,13 +28810,46 @@ def _cdp_ticket_fuellen(s, st, plan, symbol, opts, trail, _neu=False):
             st = s.stand(opts)
 
     # --- Symbol
+    def _sym_ok():
+        t = str(knopf().get("symbol") or ticket().get("symbol") or "")
+        return tv_symbol_root(t) == ziel and tv_monat_passt(t, symbol)
+
     for _v in range(2):
-        ist = tv_symbol_root(str(knopf().get("symbol") or ticket().get("symbol") or ""))
-        if ist == ziel:
+        ist_txt = str(knopf().get("symbol") or ticket().get("symbol") or "")
+        ist = tv_symbol_root(ist_txt)
+        if _sym_ok():
             trail.append(f"Symbol steht: {knopf().get('symbol') or ticket().get('symbol')}")
             break
         _ss = ticket().get("symbolsuche") or {}
         wl, _wl_n = cdp_watchlist_wahl(_ss.get("watchlist"), symbol, _ss.get("watchlist_attr"))
+        if ist == ziel or (wl and not tv_monat_passt(str(wl.get("symbol") or ""), symbol)) \
+                or (wl and tv_symbol_monat(symbol) and not tv_symbol_monat(str(wl.get("symbol") or ""))):
+            # RO1 (15.12.2026): richtige Wurzel, falscher Kontraktmonat (MNQZ6 statt MNQH7) — die Watchlist hat den Plan-Monat nicht
+            # (Dauerkontrakt …1! zeigt bis zum Verfall noch Dezember). Den Kontrakt in den Chart tippen: Chart-Klick, „MNQH2027“, Enter.
+            voll = tv_symbol_voll(symbol)
+            if not voll or _v:
+                return (False, "asset", f"Kontrakt {voll or symbol} nicht einstellbar (Ticket zeigt '{ist_txt or '-'}') — nichts gesendet.",
+                        "asset", st, None)
+            g = s.lese_js(WIN_GEO_JS) or {}
+            bw, bh = float(g.get("innerWidth") or 0), float(g.get("innerHeight") or 0)
+            if bw < 200 or bh < 200:
+                return False, "asset", f"Kontrakt {voll}: Fenstergröße unlesbar — nichts gesendet.", "asset", st, None
+            trail.append(f"Kontraktmonat falsch ('{ist_txt or '-'}' statt {voll}) → in den Chart tippen")
+            s.klick([bw * 0.35 - 10, bh * 0.35 - 10, 20.0, 20.0], "Chart (Fokus für Symbol-Eingabe)")
+            _warte(0.4, 0.2)
+            s.tippen(voll)
+            _warte(1.6, 0.4)
+            s.taste("Enter")
+            for _b in range(8):
+                _warte(1.0, 0.4)
+                st = s.stand(opts)
+                if _sym_ok():
+                    break
+                if not tv_symbol_root(str(knopf().get("symbol") or ticket().get("symbol") or "")) and ticket().get("da"):
+                    kachel_n = ticket().get("kaufen" if plan["richtung"] == "buy" else "verkaufen")
+                    if cdp_rect(kachel_n):
+                        s.klick(cdp_rect(kachel_n), f"Seite {plan['richtung'].upper()} (nach dem Kontrakt)")
+            continue
         if not wl or _v:
             # FM1: echte Trefferzahl der Wurzel + was gelesen wurde (vorher hieß „2 Zeilen, keine eindeutig“ auch „Treffer 0“)
             return (False, "asset", f"Symbol {ziel} nicht einstellbar (Ticket zeigt '{ist or '-'}', Watchlist-Treffer "
