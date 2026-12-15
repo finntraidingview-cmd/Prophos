@@ -758,7 +758,9 @@ def uac_haken_entfernen():
 # Terminal nicht laeuft und der Build wirklich neuer ist.
 MT5_UPDATE_TASK = "Prophos MT5-Update"
 UPDATE_LOCK = "prophos-update.lock"
-_MT5_ORDNER_RE = re.compile(r'^[A-Za-z]:\\MT5-[^\\/:*?"<>|]+$')
+# re.I (15.12.2026): map_installs liefert normcase-Pfade „c:\mt5-…“ — ohne re.I traf update_ausstehend() nie eine Installation (Befund MU1)
+_MT5_ORDNER_RE = re.compile(r'^[A-Za-z]:\\MT5-[^\\/:*?"<>|]+$', re.I)
+_PAKET_RE = re.compile(r"^[a-z0-9_]+\.(\d{3,6})$", re.I)   # liveupdate\mt5clw64.6410 usw. (wie panel._PAKET_RE)
 
 # Inhalt der Aufgabe. Jede Aenderung hier loest auf jedem PC eine neue
 # Einrichtung (= eine Ja-Abfrage) aus — nur aendern, wenn es sein muss.
@@ -781,7 +783,12 @@ foreach ($dd in Get-ChildItem -LiteralPath $root -Directory -ErrorAction Silentl
     $upd = Join-Path $dd.FullName 'liveupdate\terminal64.exe'
     if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $upd)) { continue }
     $alt = V $exe; $neu = V $upd
-    if ($neu -le $alt) { continue }
+    # 15.12.2026: MetaQuotes legt neue Builds als Pakete liveupdate\mt5clw64.<Build> ab, der Updater ist die ALTE Exe
+    $pak = 0
+    foreach ($f in Get-ChildItem -LiteralPath (Join-Path $dd.FullName 'liveupdate') -File -ErrorAction SilentlyContinue) {
+      if ($f.Name -match '^[a-z0-9_]+\.(\d{3,6})$') { $b = [int]$Matches[1]; if ($b -gt $pak) { $pak = $b } }
+    }
+    if (($neu -le $alt) -and ($pak -le $alt.Revision)) { continue }
     $sig = Get-AuthenticodeSignature -LiteralPath $upd
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'MetaQuotes') { L "ABGELEHNT $inst Signatur $($sig.Status)"; continue }
     if (Get-Process terminal64 -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { L "UEBERSPRUNGEN $inst laeuft"; continue }
@@ -853,9 +860,23 @@ def update_ausstehend(installs=None):
             continue
         alt = _datei_version(os.path.join(inst, "terminal64.exe"))
         neu = _datei_version(os.path.join(data_dir, "liveupdate", "terminal64.exe"))
+        # 15.12.2026 (Chris pc-c19p2l: 16 Windows-Abfragen für Build 6410): der neue Build liegt als Paket mt5clw64.<Build> im
+        # liveupdate-Ordner, nicht als neuere Exe — das Paket zählt als „wartet“ (Versions-Tupel = installiert mit Paket-Build)
+        pak = paket_build(data_dir)
+        if alt and pak and pak > alt[3] and not build_neuer(alt[:3] + (pak,), neu):
+            neu = tuple(alt[:3]) + (pak,)
         if build_neuer(alt, neu):
             out.append((inst, alt, neu))
     return out
+
+
+def paket_build(data_dir):
+    """Höchster Build eines MetaQuotes-Pakets (mt5clw64.6410 …) im liveupdate-Ordner, sonst None. Nur listdir, wirft nie."""
+    try:
+        b = [int(m.group(1)) for f in os.listdir(os.path.join(data_dir or "", "liveupdate")) if (m := _PAKET_RE.match(f))]
+        return max(b) if b else None
+    except Exception:
+        return None
 
 
 def _run_still(cmd, timeout=30):

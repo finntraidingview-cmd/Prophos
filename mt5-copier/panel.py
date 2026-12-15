@@ -2034,8 +2034,15 @@ def _update_vor_start_noetig(install_dir):
     try:
         if not getattr(provision, "update_aufgabe_ok", lambda: False)():
             return None
+        # UP2 (15.12.2026): hat schon eine andere Installation des PCs den Build, gleicht MU1 still an (kein Einspielen nötig)
+        try:
+            build_angleichen(install_dir, schnell=True)
+        except Exception:
+            pass
         n = os.path.normcase(os.path.abspath(install_dir))
-        aus = [x for x in provision.update_ausstehend() if os.path.normcase(os.path.abspath(x[0])) == n]
+        jetzt = time.time()
+        aus = [x for x in provision.update_ausstehend() if os.path.normcase(os.path.abspath(x[0])) == n
+               and jetzt - UPDATE_FEHL.get(x[2][3], 0) > UPDATE_FEHL_S]   # gescheiterter Build: 6 h nicht vor jedem Start 5 min warten
         return aus or None
     except Exception as e:
         print(f"[mt5-update] Prüfung vor dem Start: {type(e).__name__}: {e}", flush=True)
@@ -2129,6 +2136,73 @@ def _vor_kaltstart(fname, install_dir):
             print(f"[mt5-build] {fname}: {txt}", flush=True)
     except Exception as e:
         print(f"[mt5-build] {fname}: übersprungen ({type(e).__name__}: {e})", flush=True)
+    # UP2 (15.12.2026): wartet jetzt NOCH ein neuerer Build (keine Installation des PCs hat ihn, die stille Aufgabe konnte nicht) →
+    # Pakete + Updater parken, sonst fragt MT5 beim Start per UAC — je Kaltstart eine neue Abfrage (Chris: 16 Stück)
+    try:
+        n, b = liveupdate_parken(install_dir)
+        if n:
+            print(f"[mt5-update] {fname}: Build {b} wartet, still einspielen ging nicht — {n} Datei(en) geparkt, Start ohne "
+                  f"Windows-Abfrage (eingespielt wird über die stille Aufgabe)", flush=True)
+    except Exception as e:
+        print(f"[mt5-update] {fname}: Parken übersprungen ({type(e).__name__}: {e})", flush=True)
+
+
+# ── NEUER MT5-BUILD OHNE WINDOWS-ABFRAGE (UP2, 15.12.2026 — Finn: „das habe ich schon öfters gesehen … bitte verhindern, dass diese
+# Windows-Abfragen immer kommen“; Chris pc-c19p2l: 16 offene Abfragen seit 03:30 Dubai, Build 6410, Puls-Logins scheiterten an
+# „fremdes Fenster vorn“). Befund: MU1 gleicht nur auf einen Build an, den schon EINE Installation des PCs hat (dort 6380). Für einen
+# wirklich neuen Build blieb nur MT5s eigenes /update = UAC — und weil niemand „Ja“ klickte, kam bei JEDEM weiteren Kaltstart eine
+# neue Abfrage dazu. Die stille Aufgabe sah den neuen Build nie (sie verglich nur liveupdate\terminal64.exe, die alte Exe).
+# Jetzt: (1) Aufgabe + update_ausstehend erkennen die Pakete (provision.py; neues Skript = einmal „Ja“ je PC), eingespielt wird EINE
+# Installation (Leerlauf-Wächter oder vor ihrem Kaltstart), die übrigen holt MU1 still nach; (2) klappt das nicht (Aufgabe fehlt oder
+# Versuch scheiterte), parkt Echo vor jedem Kaltstart die neueren Pakete samt Updater in <Datenordner>\liveupdate-geparkt — MT5 startet
+# ohne Abfrage auf dem alten Build. Keine Windows-Einstellung, UAC bleibt an.
+UPDATE_FEHL = {}           # Build → Zeitpunkt des gescheiterten stillen Einspielens (6 h kein neuer Versuch vor einem Start)
+UPDATE_FEHL_S = 6 * 3600
+GEPARKT_ORDNER = "liveupdate-geparkt"
+
+
+def parken_auswahl(namen, installiert_build):
+    """REIN (testbar): welche liveupdate-Dateien parken? Pakete mit Build > installiert, dazu der Updater terminal64.exe — nur wenn
+    überhaupt ein neueres Paket da ist. → (Namen, höchster Build | None)."""
+    neu = [(f, int(m.group(1))) for f in namen or () if (m := _PAKET_RE.match(str(f))) and int(m.group(1)) > int(installiert_build or 0)]
+    if not neu or not installiert_build:
+        return [], None
+    weg = [f for f, _b in neu] + [f for f in namen if str(f).lower() == "terminal64.exe"]
+    return weg, max(b for _f, b in neu)
+
+
+def liveupdate_parken(install_dir):
+    """Vor dem Kaltstart: neuere Pakete + Updater dieser Installation nach <Datenordner>\\liveupdate-geparkt verschieben → (Anzahl, Build).
+    Nur X:\\MT5-…, nur wenn weder Terminal noch Updater läuft. Ohne Windows (0, None). Wirft nie."""
+    if os.name != "nt" or not install_dir:
+        return 0, None
+    try:
+        inst = os.path.normcase(os.path.normpath(os.path.abspath(install_dir)))
+        if not _MT5_ORDNER_I.match(inst) or _stilles_update_dran(install_dir):
+            return 0, None
+        dd = provision.map_installs(provision.terminals_root()).get(inst)
+        v = provision._datei_version(os.path.join(install_dir, "terminal64.exe"))
+        if not dd or not v:
+            return 0, None
+        lu = os.path.join(dd, "liveupdate")
+        weg, b = parken_auswahl(os.listdir(lu) if os.path.isdir(lu) else [], v[3])
+        if not weg or ordner_pids([install_dir, lu]):
+            return 0, None
+        ziel = os.path.join(dd, GEPARKT_ORDNER)
+        os.makedirs(ziel, exist_ok=True)
+        n = 0
+        for f in weg:
+            try:
+                os.replace(os.path.join(lu, f), os.path.join(ziel, f))
+                n += 1
+            except OSError:
+                pass
+        if n:
+            BUILD_ANGLEICH["geparkt"] = {"at": datetime.now().isoformat(timespec="seconds"), "build": b,
+                                         "n": (BUILD_ANGLEICH.get("geparkt") or {}).get("n", 0) + 1, "letzte": os.path.basename(install_dir)}
+        return n, b
+    except Exception:
+        return 0, None
 
 
 # ── MT5-BUILD ANGLEICHEN OHNE ADMINRECHTE (MU1, 10.11.2026 — Master: Handy-Meldung „Windows-Abfrage offen … bitte per Parsec mit Ja
@@ -2539,6 +2613,15 @@ def _update_einspielen(fname, aus):
             print(f"[mt5-update] {fname}: {zeile}", flush=True)
     except Exception as e:
         print(f"[mt5-update] {fname}: {type(e).__name__}: {e}", flush=True)
+    # UP2: Build danach nicht da → merken (Parken statt Abfrage beim Start, kein erneutes 5-min-Warten vor jedem Start)
+    for inst, _alt, neu in aus or ():
+        try:
+            v = provision._datei_version(os.path.join(inst, "terminal64.exe"))
+            if provision.build_neuer(v, neu):
+                UPDATE_FEHL[neu[3]] = time.time()
+                print(f"[mt5-update] {fname}: Build {neu[3]} still NICHT eingespielt — 6 h kein neuer Versuch vor dem Start", flush=True)
+        except Exception:
+            pass
 
 
 def _update_dann_start(fname, install_dir, aus, creds):
@@ -2681,6 +2764,11 @@ def _mt5_update_waechter():
     time.sleep(90 + random.uniform(0, 60))
     while True:
         try:
+            # UP2 (15.12.2026): provision.py (neues Aufgaben-Skript) kommt sonst erst beim Copier-Neustart in dieses Panel
+            try:
+                provision_frisch()
+            except Exception as e:
+                print(f"[mt5-update] provision_frisch übersprungen ({type(e).__name__})", flush=True)
             einspielen = getattr(provision, "mt5_updates_einspielen", None)
             if einspielen and not provision.update_aufgabe_ok():
                 try:
@@ -2702,8 +2790,13 @@ def _mt5_update_waechter():
                 with PLANS_LOCK:
                     aktiv = any(p["status"] in ("geplant", "laufend") for p in _load_plans())
                 if not aktiv:
-                    for zeile in einspielen():
-                        print(f"[mt5-update] {zeile}", flush=True)
+                    # UP2: nur EINE Installation je Build erhöht einspielen (nicht laufend, Build nicht gescheitert) — die übrigen
+                    # gleicht der MU1-Wächter danach still an
+                    jetzt = time.time()
+                    aus = [x for x in provision.update_ausstehend() if not provision.terminal_pids(x[0])
+                           and jetzt - UPDATE_FEHL.get(x[2][3], 0) > UPDATE_FEHL_S][:1]
+                    if aus:
+                        _update_einspielen(os.path.basename(aus[0][0]), aus)
         except Exception as e:
             print(f"[mt5-update] {type(e).__name__}: {e}", flush=True)
         time.sleep(600 + random.uniform(0, 300))
