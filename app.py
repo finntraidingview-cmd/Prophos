@@ -19693,7 +19693,9 @@ REVIEW_BEI_WERTE = ("finn", "pascal")
 def review_bei_sauber(roh):
     """REIN RECHNEND (testbar): „pascal, Finn“ → „finn,pascal“ — nur bekannte Namen, feste Reihenfolge, leer = keiner."""
     teile = {t.strip().lower() for t in str(roh or "").split(",")}
-    return ",".join(w for w in REVIEW_BEI_WERTE if w in teile)
+    t = [w for w in REVIEW_BEI_WERTE if w in teile]
+    # EINE Person (Finn 15.12.2026: „entweder nur Finn oder nur Pascal“) — auch alte Tabs schicken noch „finn,pascal“: dann gilt der Nicht-Standard
+    return (next((w for w in t if w != "finn"), t[0]) if len(t) > 1 else (t[0] if t else ""))
 
 
 def hand_review_bei(zeilen, ein, ausgeblendet):
