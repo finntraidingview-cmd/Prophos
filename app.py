@@ -3776,6 +3776,14 @@ def admin_sicht_filter(sicht):
     return "in.(" + ",".join(ids) + ")" if ids else "eq.00000000-0000-0000-0000-000000000000"
 
 
+def radar_alle_ids(uid):
+    """RADAR NUR EIGENE (Finn 15.12.2026: „Unter Radar sieht in Zukunft nur die jeweilige ID ihre eigenen Trades … Nur Admins-ID sieht alle Trades“):
+    sieht dieser Login im Radar alle IDs? Nur die Admin-IDs — ADMIN_EMAILS oder admin_voll („Finn + Pascal“), wie unt0_darf_zuordnen. Verwalter einer
+    Gruppe (Emin) behalten ihre Gruppen-Sicht über admin_radar_lese_sicht. admin_voll nicht lesbar → nein (lieber zu wenig zeigen)."""
+    mail = str(getattr(g, "login_mail", "") or "").strip().lower()
+    return unt0_darf_zuordnen(uid, mail)
+
+
 def unt0_darf_zuordnen(uid, mail):
     """UNT0: darf dieser Login IDs ohne Unternehmen sehen und zuordnen? ADMIN_EMAILS oder admin_voll („Finn + Pascal", Fremd-Review UNT0: die
     Arbeits-ID steht nicht in ADMIN_EMAILS). admin_voll nicht lesbar → nein."""
@@ -16027,7 +16035,9 @@ def _wd_heute_zeile(p, acc, disp, vorher=None):
         # RA2/F3 (Master 11.11.2026, Befund RA1: zwei Echo-Pläne standen als „⚠ unklar: Plan … nie fertig“, der eigentliche Grund — Server „Only position
         # closing is allowed“ — stand nur in mt5_baseline.start_fehler): nur lesend, das Radar zeigt „nie gestartet · Grund: <msg>“. Fehlt start_fehler → kein Feld
         **({"start_fehler": {"msg": str(base["start_fehler"].get("msg") or "")[:200] + (globals().get("_wd_sl_nach_zusatz") or (lambda _b: ""))(base),   # SL2 "schritt": base["start_fehler"].get("schritt"),
-                             "unklar": base["start_fehler"].get("unklar")}} if isinstance(base.get("start_fehler"), dict) else {}),
+                             "unklar": base["start_fehler"].get("unklar"),
+                             # NG1 (15.12.2026): Sperre vor jedem Klick — das Radar erledigt solche Pläne selbst, statt sie als „nie gestartet“ zu zeigen
+                             **({"nicht_gesendet": True} if base["start_fehler"].get("nicht_gesendet") is True else {})}} if isinstance(base.get("start_fehler"), dict) else {}),
         # Endlesung (25.09.2026): Stand der Puls-Lesung nach dem Ende (Versuche, Fehler, Befund, Exit-Fill) — Statuszeile + „Jetzt lesen" (Design)
         "endlesung": _wd_endlesung_zeile(final),
         # MANUELLE ARBEIT (08.10.2026, Finn: Plan aus „Überprüfen" parken — „noch ein paar Winning Days mit 0,01 fahren, Notiz dran,
@@ -17814,6 +17824,9 @@ def admin_live_trades():
         # HT-Logins sehen nur HT (Standard-Ausblendung oben), ein Login einer Gruppe MIT Verwalter in der Admin-Ansicht die ganze Gruppe —
         # auch ein Mitglied ohne Code (bisher nur er selbst). Nur Lesen; Schreiben prüft weiter _admin_darf_uid.
         lese = None if nur_eigene else admin_radar_lese_sicht(me)
+        # RADAR NUR EIGENE (15.12.2026): ohne Gruppen-Sicht und ohne Einschränkung sah jeder HT-Login alle IDs — jetzt nur noch die Admin-IDs
+        if not nur_eigene and not lese and _admin_eingeschraenkt() is None and not radar_alle_ids(me):
+            nur_eigene = True
         if lese:
             excluded = set(disp) - set(lese)
         seit = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - tage * 86400, timezone.utc).isoformat()
@@ -19869,7 +19882,7 @@ def admin_handarbeit():
             mail = str((_auth_user_anfrage((request.headers.get("sb-token") or "").strip()).json() or {}).get("email") or "").strip().lower()
         except Exception:
             mail = ""
-        if mail not in ADMIN_EMAILS:
+        if mail not in ADMIN_EMAILS and not radar_alle_ids(me):   # 15.12.2026: admin_voll („Finn + Pascal“) zählt wie eine Admin-E-Mail
             sicht = frozenset({str(me)})
     # Standard-Sicht HT (09.10.2026): Finn ohne Gruppen-Chip sieht keine IDs der Gruppen MIT Verwalter
     try:
@@ -19893,6 +19906,8 @@ def admin_handarbeit():
         # deshalb mit der echten Login-Einschränkung (Verwalter/Mitglied, _admin_eingeschraenkt); die Gruppe „bestanden" des Popups bleibt
         # auf die Sicht gefiltert, der Radar bekommt die volle Liste als radar_bestanden.
         ein = lese_g or _admin_eingeschraenkt()
+        if ein is None and sicht is not None:   # RADAR NUR EIGENE (15.12.2026): nur Admin-IDs sehen die Bestanden-Liste aller IDs
+            ein = sicht
         uq_ziel = {"user_id": admin_sicht_filter(ein)} if (ein is not None and admin_sicht_filter(ein)) else {}
         ziel_alle = _sb_all("accounts", dict(uq_ziel, select="id,user_id,name,firm,account_type,external_id,starting_balance,"
                                                           "ziel_erreicht_at,ziel_erreicht_bal,ziel_usd,goal_kind,goal_target,goal_min_profit,goal_manual,"
