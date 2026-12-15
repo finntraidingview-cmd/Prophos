@@ -2140,6 +2140,10 @@ def _vor_kaltstart(fname, install_dir):
     # Pakete + Updater parken, sonst fragt MT5 beim Start per UAC — je Kaltstart eine neue Abfrage (Chris: 16 Stück)
     try:
         n, b = liveupdate_parken(install_dir)
+        # UP2c: danach den liveupdate-Ordner dieser Installation sperren (s. liveupdate_sperren)
+        _dd = provision.map_installs(provision.terminals_root()).get(os.path.normcase(os.path.normpath(os.path.abspath(install_dir))))
+        if _dd:
+            liveupdate_sperren(_dd)
         if n:
             print(f"[mt5-update] {fname}: Build {b} wartet, still einspielen ging nicht — {n} Datei(en) geparkt, Start ohne "
                   f"Windows-Abfrage (eingespielt wird über die stille Aufgabe)", flush=True)
@@ -2256,10 +2260,70 @@ def _einspielen_hintergrund(pfad, aus):
         UPDATE_RUNDE["laeuft"] = False
 
 
+# UP2c (15.12.2026, Finn: „kümmere dich drum, dass diese Windows-Dinger nie wieder kommen“): .2508 lief ab 11:07 Dubai, trotzdem
+# neue Abfragen bei Jacob (11:10–11:35) und Chris (11:54), dort wurde nie etwas geparkt — die Abfrage kommt also auch von LAUFENDEN
+# Terminals, die den Build selbst herunterladen und sofort einspielen wollen (Auslöser „vermutlich“, kein Updater-Prozess). Parken
+# vor dem Start reicht nicht. Jetzt: <Datenordner>\liveupdate wird durch eine DATEI gleichen Namens ersetzt (Inhalt nach
+# liveupdate-geparkt) — MT5 kann kein Update mehr ablegen, also auch keins einspielen wollen. Geht ohne Adminrechte, auch bei
+# laufendem Terminal (Ordner umbenennen klappt, solange gerade nichts heruntergeladen wird; sonst nächste Runde). Neue Builds kommen
+# nur noch über MU1 (Kopie aus einer neueren Installation des PCs) — UAC bleibt an, keine Windows-Einstellung.
+LIVEUPDATE_SPERRE_TEXT = "Prophos: MT5-LiveUpdate gesperrt (UP2c 15.12.2026) - verhindert Windows-Abfragen. Nicht loeschen.\n"
+
+
+def liveupdate_sperren(data_dir):
+    """liveupdate-Ordner → Sperr-Datei (s. Block oben). → 'gesperrt' | 'schon' | 'belegt' | 'aus'. Wirft nie."""
+    if os.name != "nt" or not data_dir:
+        return "aus"
+    lu = os.path.join(data_dir, "liveupdate")
+    try:
+        if os.path.isfile(lu):
+            return "schon"
+        if os.path.isdir(lu):
+            tmp = os.path.join(data_dir, "liveupdate-prophos-weg")
+            try:
+                os.replace(lu, tmp)            # scheitert, solange MT5 dort eine Datei offen hat → nächste Runde
+            except OSError:
+                return "belegt"
+            ziel = os.path.join(data_dir, GEPARKT_ORDNER)
+            os.makedirs(ziel, exist_ok=True)
+            for f in os.listdir(tmp):
+                try:
+                    os.replace(os.path.join(tmp, f), os.path.join(ziel, f))
+                except OSError:
+                    pass
+            try:
+                os.rmdir(tmp)
+            except OSError:
+                pass   # Rest bleibt liegen, stört nicht
+        with open(lu, "w", encoding="ascii") as f:
+            f.write(LIVEUPDATE_SPERRE_TEXT)
+        return "gesperrt"
+    except Exception:
+        return "aus"
+
+
+def _liveupdate_sperr_runde():
+    """Alle Datenordner der X:\\MT5-…-Installationen sperren; Stand für den Status. Wirft nie."""
+    n = {"gesperrt": 0, "schon": 0, "belegt": 0}
+    try:
+        for _k, (_pfad, dd, _v, _art) in _build_installationen().items():
+            if dd:
+                st = liveupdate_sperren(dd)
+                if st in n:
+                    n[st] += 1
+        if n["gesperrt"]:
+            print(f"[mt5-update] LiveUpdate gesperrt in {n['gesperrt']} Datenordner(n) — keine Windows-Abfrage mehr durch MT5-Updates",
+                  flush=True)
+        BUILD_ANGLEICH["liveupdate_sperre"] = dict(n, at=datetime.now().isoformat(timespec="seconds"))
+    except Exception as e:
+        print(f"[mt5-update] Sperr-Runde: {type(e).__name__}: {e}", flush=True)
+
+
 def _neuer_build_runde():
     """Eine Runde (s. Block oben). Wirft nie."""
     if os.name != "nt" or UPDATE_RUNDE["laeuft"]:
         return
+    _liveupdate_sperr_runde()   # UP2c — vor allem anderen
     try:
         kand = []
         for _k, (pfad, dd, v, _art) in _build_installationen().items():
