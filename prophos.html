@@ -39701,6 +39701,9 @@ ${arten}
           await baselinePatchIn(pid, 'final_verworfen', { nachlesen_at: new Date().toISOString(), nachlesen_n: (Number(fv.nachlesen_n) || 0) + 1 }, 'open')
           const r = await tvV2BeendetPruefen(p, { still: true })
           console.info('[wieder offen] Nachlesung', p.masterName || pid, r && r.msg)
+          // Ergebnis am Plan (15.12.2026: 7 Läufe bei Chris, Ergebnis stand nur in der Konsole des PCs) — nur solange der Plan noch läuft
+          if(!(r && r.ok)) await baselinePatchIn(pid, 'final_verworfen', { nachlesen_msg: String((r && r.msg) || '').slice(0, 300), nachlesen_offen: !!(r && r.offen),
+            nachlesen_trail: String((r && r.trail) || '').slice(0, 1500) }, 'open')
         }catch(e){ console.warn('[wieder offen] Nachlesung', e) }
         finally{ _tvEndlesungLaeuft.delete(pid) }
       })()
@@ -67855,7 +67858,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2516'
+  const OS_TAB_BUILD = '2026-09-22.2517'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
