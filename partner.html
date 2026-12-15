@@ -360,6 +360,26 @@ const SUPABASE_ANON_KEY = 'sb_publishable__LWDlDHJbNIr6X7kRwfqqg_tZcjwaDS'
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { storageKey: 'prophos-partner-auth', persistSession: true, detectSessionInUrl: true, flowType: 'implicit' }
 })
+// Datenzugriff läuft über db: normal die Partner-Sitzung (sb), für Finn ggf. die geliehene Prophos-Anmeldung.
+let db = sb, geliehen = false
+
+// Admin ohne Magic-Link (Finn 15.12.2026: seine Adresse war nicht freigeschaltet, Admin-Logins sind die
+// Prophos-IDs „Pascal“/„Finn“). Ist im selben Browser prophos.html eingeloggt, nehmen wir NUR deren
+// Access-Token (Standard-Schlüssel sb-<ref>-auth-token) — ohne Refresh, ohne Speichern, ohne signOut.
+// Ein eigener Refresh würde den Refresh-Token von Prophos verbrauchen und Finn dort abmelden.
+function prophosAnmeldung(){
+  try {
+    if (sessionStorage.getItem('partner-ohne-prophos')) return null
+    const s = JSON.parse(localStorage.getItem('sb-gxhkannmzpyuepxlepta-auth-token') || 'null')
+    return s?.access_token && s.user && s.expires_at * 1000 > Date.now() + 30000 ? s : null
+  } catch { return null }
+}
+function leihClient(tok){
+  return createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession:false, autoRefreshToken:false, detectSessionInUrl:false, storageKey:'prophos-partner-leih' },
+    global: { headers: { Authorization: 'Bearer ' + tok.access_token } }
+  })
+}
 
 // ── Formate & Effekte ─────────────────────────────────────────
 const eur = (v,d=0) => (v<0?'−':'') + Math.abs(v).toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d}) + ' €'
@@ -442,10 +462,10 @@ function stand(vm){
 
 async function laden(){
   const fehler = []
-  const r1 = await sb.rpc('vermittler_profit'); if (r1.error) fehler.push(r1.error.message); D.profit = r1.data || []
-  const r2 = await sb.from('vermittler_auszahlung').select('*').order('am', { ascending:false }); if (r2.error) fehler.push(r2.error.message); D.auszahlungen = r2.data || []
-  const r3 = await sb.from('vermittler').select('*').order('name'); if (r3.error) fehler.push(r3.error.message); D.vermittler = r3.data || []
-  if (istAdmin) { const r4 = await sb.rpc('vermittler_kunden_liste'); if (r4.error) fehler.push(r4.error.message); D.kunden = r4.data || [] }
+  const r1 = await db.rpc('vermittler_profit'); if (r1.error) fehler.push(r1.error.message); D.profit = r1.data || []
+  const r2 = await db.from('vermittler_auszahlung').select('*').order('am', { ascending:false }); if (r2.error) fehler.push(r2.error.message); D.auszahlungen = r2.data || []
+  const r3 = await db.from('vermittler').select('*').order('name'); if (r3.error) fehler.push(r3.error.message); D.vermittler = r3.data || []
+  if (istAdmin) { const r4 = await db.rpc('vermittler_kunden_liste'); if (r4.error) fehler.push(r4.error.message); D.kunden = r4.data || [] }
   if (fehler.length) { console.warn('[partner] Laden', fehler); toast('Laden teilweise fehlgeschlagen') }
 }
 
@@ -482,7 +502,7 @@ function renderLogin(meldung){
     if (!mail) return
     btn.disabled = true; btn.textContent = 'Prüfe …'
     // Nur bekannte Adressen: sonst legt Supabase für jede Eingabe einen neuen Auth-User an
-    const ok = await sb.rpc('partner_login_erlaubt', { p_email: mail })
+    const ok = await db.rpc('partner_login_erlaubt', { p_email: mail })
     if (ok.error) { btn.disabled = false; btn.textContent = 'Login-Link schicken'; return renderLogin({ art:'err', text:'Gerade nicht erreichbar — bitte gleich nochmal.' }) }
     if (!ok.data) return renderLogin({ art:'err', text:'Diese Adresse ist nicht freigeschaltet. Bitte bei Finn melden.' })
     const r = await sb.auth.signInWithOtp({ email: mail, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: true } })
@@ -663,7 +683,7 @@ async function neuLaden(msg){ await laden(); render(); if (msg) toast(msg) }
 app.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return
   const a = b.dataset.act, v = b.dataset.v
-  if (a === 'logout') { await sb.auth.signOut({ scope:'local' }); ich = null; istAdmin = false; meinVm = null; ansichtVm = null; render() }
+  if (a === 'logout') { if (geliehen) sessionStorage.setItem('partner-ohne-prophos', '1'); else await sb.auth.signOut({ scope:'local' }); db = sb; geliehen = false; ich = null; istAdmin = false; meinVm = null; ansichtVm = null; render() }
   else if (a === 'tab') { adminTab = v; render() }
   else if (a === 'ansicht') { ansichtVm = v; simP = null; render(); scrollTo(0,0) }
   else if (a === 'zurueck') { ansichtVm = null; render() }
@@ -671,7 +691,7 @@ app.addEventListener('click', async e => {
     const name = document.getElementById('nvName').value.trim(), email = document.getElementById('nvMail').value.trim().toLowerCase()
     if (!name || !email.includes('@')) return toast('Name und E-Mail nötig')
     const satz = Math.min(Math.max(+document.getElementById('nvSatz').value || 0, 0), 100) / 100
-    const r = await sb.from('vermittler').insert({ name, email, standard_satz:satz })
+    const r = await db.from('vermittler').insert({ name, email, standard_satz:satz })
     if (r.error) return toast(r.error.message)
     await neuLaden(`${name} angelegt — Login über ${location.host}${location.pathname}`)
   }
@@ -680,13 +700,13 @@ app.addEventListener('click', async e => {
     const vm = document.getElementById('azVm')?.value, betrag = +document.getElementById('azBetrag').value
     if (!vm) return toast('Erst einen Vermittler anlegen')
     if (!(betrag > 0)) return toast('Betrag fehlt')
-    const r = await sb.from('vermittler_auszahlung').insert({ vermittler_id:vm, betrag:Math.round(betrag*100)/100, notiz:document.getElementById('azNotiz').value.trim() || null })
+    const r = await db.from('vermittler_auszahlung').insert({ vermittler_id:vm, betrag:Math.round(betrag*100)/100, notiz:document.getElementById('azNotiz').value.trim() || null })
     if (r.error) return toast(r.error.message)
     await neuLaden('Auszahlung gebucht'); konfetti(60)
   }
   else if (a === 'azDel') {
     if (!confirm('Auszahlung löschen?')) return
-    const r = await sb.from('vermittler_auszahlung').delete().eq('id', v)
+    const r = await db.from('vermittler_auszahlung').delete().eq('id', v)
     if (r.error) return toast(r.error.message)
     await neuLaden('Auszahlung gelöscht')
   }
@@ -696,14 +716,14 @@ app.addEventListener('change', async e => {
   if (t.dataset.zu) {
     const kid = t.dataset.zu, k = D.kunden.find(x => x.user_id === kid)
     const r = t.value
-      ? await sb.from('vermittler_ids').upsert({ kunde_user_id:kid, vermittler_id:t.value, anzeige:k?.name || 'ID',
+      ? await db.from('vermittler_ids').upsert({ kunde_user_id:kid, vermittler_id:t.value, anzeige:k?.name || 'ID',
           satz: num(D.vermittler.find(v => v.id === t.value)?.standard_satz) })
-      : await sb.from('vermittler_ids').delete().eq('kunde_user_id', kid)
+      : await db.from('vermittler_ids').delete().eq('kunde_user_id', kid)
     if (r.error) return toast(r.error.message)
     await neuLaden(t.value ? 'ID zugeordnet' : 'Zuordnung entfernt')
   } else if (t.dataset.satz) {
     const satz = Math.min(Math.max(+t.value || 0, 0), 100) / 100
-    const r = await sb.from('vermittler_ids').update({ satz }).eq('kunde_user_id', t.dataset.satz)
+    const r = await db.from('vermittler_ids').update({ satz }).eq('kunde_user_id', t.dataset.satz)
     if (r.error) return toast(r.error.message)
     await neuLaden('Satz gespeichert')
   }
@@ -712,10 +732,20 @@ app.addEventListener('change', async e => {
 // ── Start ─────────────────────────────────────────────────────
 async function anmelden(session){
   ich = session?.user || null
-  if (!ich) { istAdmin = false; meinVm = null; return render() }
+  db = sb; geliehen = false
+  if (!ich) {
+    istAdmin = false; meinVm = null
+    const tok = prophosAnmeldung()
+    if (tok) {
+      app.innerHTML = '<div class="lade"><div><i></i>Lädt …</div></div>'
+      const leih = leihClient(tok), a = await leih.rpc('partner_bin_admin')
+      if (!a.error && a.data === true) { db = leih; geliehen = true; ich = tok.user; istAdmin = true; await laden(); return render() }
+    }
+    return render()
+  }
   app.innerHTML = '<div class="lade"><div><i></i>Lädt …</div></div>'
-  const a = await sb.rpc('partner_bin_admin'); istAdmin = !a.error && a.data === true
-  const v = await sb.rpc('vermittler_verknuepfen'); meinVm = v.error ? null : v.data
+  const a = await db.rpc('partner_bin_admin'); istAdmin = !a.error && a.data === true
+  const v = await db.rpc('vermittler_verknuepfen'); meinVm = v.error ? null : v.data
   await laden(); render()
 }
 let letzteUid  // undefined bis zum ersten Ereignis (INITIAL_SESSION), damit auch „nicht eingeloggt“ zeichnet
