@@ -45994,7 +45994,10 @@ ${arten}
     try{
       const { data: { session } } = await supabase.auth.getSession()
       const tok = session?.access_token; if(!tok) throw new Error('nicht angemeldet')
-      const ctrl = new AbortController(); const tm = setTimeout(() => ctrl.abort(), 15000)
+      // RADAR-ABBRUCH (Finn 16.12.2026, Ina: „Nicht ladbar: signal is aborted without reason“): /admin/live-trades braucht auf Railway
+      // inzwischen p99 bis 15 s (1 Worker unter Last) — der feste 15-s-Abbruch traf genau diese Abrufe, beim ersten Laden blieb der Radar
+      // dann leer. 35 s geben dem Backend Luft; der Takt fragt ohnehin nur, wenn kein Abruf läuft (wdl.laedt).
+      const ctrl = new AbortController(); const tm = setTimeout(() => ctrl.abort(), 35000)
       // &echo=1 nur hier (30.09.2026): PC-Tab-Takt und Winning-Days-Planzeilen fragen ohne und bekommen keine Echo-Zeilen
       // RADAR = ADMIN-ANSICHT (27.10.2026, Master: unter Emins Login zeigte der Radar nur seinen eigenen Trade, 10 offene + 11 Überprüfen
       // der Gruppe fehlten). Ohne ?ansicht=admin gilt für einen Verwalter nur die eigene ID (_wd_login, .1381: PC-Tab-Wege ohne Marker).
@@ -46013,7 +46016,10 @@ ${arten}
       try{ window._wdZyklusLaden?.({ admin: true }).then(g => { if(g) wdlRender() }).catch(() => {}) }catch(_){}   // Recovery-Chip (Tradeify, 03.11.2026)   // vorgemerkte Pläne mit frischer Lesung abhaken; Vorgänger eines Rest-Trades (02.11.2026)
       wdlLokalAnwenden()   // eben abgehakte/verschobene Zeilen nie mit einem älteren Backend-Stand zurückholen (08.10.2026)
       try{ await wdlPolarLaden() }catch(_){}   // Polar (20.10.2026): Stand je laufendem Polar-Plan (/polar/stand), 404 = Hand-Polar
-    }catch(e){ wdl.fehler = String((e && e.message) || e) }
+    }catch(e){
+      const abbruch = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)))
+      wdl.fehler = abbruch ? 'Backend antwortet gerade sehr langsam (> 35 s) — neuer Versuch läuft automatisch' : String((e && e.message) || e)
+    }
     try{
       const { data } = await supabase.from('tv_kurse').select('wurzel,preis,updated_at,stale,modus').order('updated_at', { ascending: false }).limit(12)
       const k = (data || []).find(x => x && Number(x.preis) > 0 && !x.stale && !/^delayed/.test(String(x.modus || '')))
@@ -67858,7 +67864,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2518'
+  const OS_TAB_BUILD = '2026-09-22.2519'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
