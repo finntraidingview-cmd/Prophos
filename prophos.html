@@ -67858,7 +67858,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2517'
+  const OS_TAB_BUILD = '2026-09-22.2518'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -83873,7 +83873,10 @@ ${arten}
     return g + (z.aktiv ? ' · Ausgleichs-Trade' : z.ausgleich_hand ? ' · Recovery von Hand' : z.grund_code === 'laeuft' ? ' · Ausgleich wartet' : ' · Payout gesperrt')
   }
   window._wdZyklusSperreTxt = wdZyklusSperreTxt   // Test-Haken (RC6)
-  function wdAusgleichFaellig(id){ const z = wdZyklusVon(id); return !!(z && z.art === 'tradeify') }
+  // RC7 (Finn 16.12.2026, Mike Apex 100k …0002: 5/5 WD, Zyklus 3 nach −3.503,66-Tag erst +265 $ < 2 × bester Tag 1.325,72 $ → seit 16.12. „Ziel schon voll“,
+  // „fehlt +2.628 $ · kein Plan“): ein aktiver Apex-Recoverer hält das Konto genauso im Farmer wie der Tradeify-Ausgleich — sonst bekommt er sein Ziel nie.
+  // wdZyklusVon liefert nur aktive Zyklen mit Ziel + Hedge (Railway rechnet erfüllt/Zyklus 1/Striking/Schalter aus bereits heraus).
+  function wdAusgleichFaellig(id){ const z = wdZyklusVon(id); return !!(z && (z.art === 'tradeify' || z.art == null)) }
   function wdZyklusVon(id){ const z = window._wdZyklusRoh?.(id); return (z && z.aktiv && Number(z.ziel) > 0 && Number(z.hedge_eur) > 0) ? z : null }
   // Antwort von /admin/wd-plaene: je Konto Feld setzen oder entfernen. zyklus_ok false = Railway konnte nicht rechnen: Stand behalten — sonst fiele ein
   // Plan für Minuten auf den Staffel-Hedge zurück und ein Würfel würde neu gewürfelt (Gegenprüfung 02.11.2026). Altes Backend schickt das Feld nicht.
