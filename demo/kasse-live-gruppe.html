@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kasse · Live-Gruppe · Demo</title>
+<!--
+  ADMIN → KASSE: LIVE-KONTEN IN EIGENER GRUPPE — DEMO (KL1, 16.12.2026). Regel seit 25.11.2026: erst Demo, nach Finns OK nach prophos.html.
+  Finn 16.12.2026: Tradeify-Live-Konten (Elite Live / Dual, accounts.echtgeld) fragt er bewusst erst am Monatsletzten an, damit sie fürs
+  „Accelerator Reward“ zählen. Bis dahin standen sie mit „anfragbar“ zwischen den normalen Winning Days und irritierten.
+  Was die Demo zeigt: „Winning Days“ ohne Live-Konten (Summe + Anzahl ohne sie), darunter die neue Gruppe „Live · Anfrage zum Monatsende“
+  mit eigener Summe und Hinweis „Accelerator Reward · Anfrage am Monatsletzten · noch N Tage“. Zeilen selbst unverändert (gleiche Zeile wie heute).
+  Erkennung im Einbau: dieselbe wie das „Live“/„Dual“-Abzeichen in Alle Accounts (accLiveIst: accounts.echtgeld bzw. RPC konten_live).
+  DATEN: erfundene Beispielwerte.
+-->
+<style>
+  :root{--bg:#121214;--bg2:#1a1a1e;--surface:#17171a;--border:#2a2a30;--ink:#ececf1;--sub:#8b8b96;--good:#22c55e;--violet:#8b7cf6}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 Inter,-apple-system,system-ui,sans-serif;padding:28px}
+  h1{font-size:16px;margin:0 0 4px} p.sub{color:var(--sub);font-size:12.5px;margin:0 0 18px}
+  table{width:100%;border-collapse:collapse}
+  th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--sub);font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--border)}
+  td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:middle}
+  .num{text-align:right;font-variant-numeric:tabular-nums}
+  .chip{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:6px;background:rgba(34,197,94,.12);color:var(--good);margin-left:8px}
+  .ext{font-size:11.5px;color:var(--sub)} .firm{color:var(--sub);font-size:12.5px}
+  .notiz{font:inherit;font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--ink);width:150px}
+  .type-badge{font-size:10px;padding:1px 6px;border-radius:5px;border:1px solid var(--border);color:var(--sub);margin-left:6px}
+</style>
+</head>
+<body>
+<h1>Admin · Kasse</h1>
+<p class="sub">Demo: Live-Konten (Tradeify Elite Live / Dual) aus „Winning Days“ heraus in eine eigene Gruppe darunter</p>
+<table>
+  <thead><tr><th>Person</th><th>Account</th><th>Firma</th><th>Stand</th><th>Heute getradet</th><th>Notiz</th><th class="num">Balance</th><th class="num">Anfragbar</th></tr></thead>
+  <tbody id="tb"></tbody>
+</table>
+<script>
+const wd = [
+  ['Person A','150k PRO-V2-DLL-111111','Topstep','5/5',true,'✓ 14:15',13875,4500],
+  ['Person B','100k PAAPEX670800000003','Apex Trader','Striking 5/5 Tage',true,'–',117690,2500],
+  ['Person C','150k FTDFYSLX150700000000','Tradeify','5/5',true,'–',152894,1302],
+  ['Person D','150k LFF150900000002','Lucid Trading','5/5',false,'✓ 11:51',162681,2700],
+  ['Person E','100k PAAPEX697400000001','Apex Trader','4/5',false,'✓ 08:39',111620,2000],
+]
+const live = [
+  ['Person B','150k 2300003','Tradeify','5/5',true,'–',4796,0,'Live'],
+  ['Person B','150k 2300002','Tradeify','5/5',true,'✓ 10:02',6210,1850,'Live'],
+  ['Person F','150k S54000000','Tradeify','3/5',false,'–',2140,0,'Dual'],
+]
+const de = v => v.toLocaleString('de-DE') + ' $'
+const heute = new Date(), letzter = new Date(heute.getFullYear(), heute.getMonth() + 1, 0)
+const nTage = Math.round((letzter - new Date(heute.getFullYear(), heute.getMonth(), heute.getDate())) / 86400000)
+const kopf = (titel, sub, list) => `<tr><td colspan="7" style="padding-top:12px;background:var(--bg2)"><span style="font-weight:700;font-size:13px">${titel}</span> <span style="color:var(--sub);font-size:11.5px;margin-left:6px">${sub} · ${list.length} Accounts</span></td><td class="num" style="background:var(--bg2);font-weight:700;padding-top:12px;color:var(--good)">${de(list.reduce((s, r) => s + r[7], 0))}</td></tr>`
+const zeile = r => `<tr><td style="font-weight:600">${r[0]}</td><td><span style="font-size:13px">${r[1]}</span>${r[8] ? `<span class="type-badge">${r[8]}</span>` : ''}<div class="ext">#${r[1].split(' ')[1]}</div></td><td class="firm">${r[2]}</td>
+  <td style="white-space:nowrap"><span style="color:var(--violet);font-weight:600">🏆 ${r[3]}</span>${r[4] ? '<span class="chip">anfragbar</span>' : ''}</td>
+  <td style="${r[5] === '–' ? 'color:var(--sub)' : 'color:var(--good);font-weight:600'}">${r[5]}</td><td><input class="notiz" placeholder="Notiz …"></td>
+  <td class="num" style="font-weight:600">${de(r[6])}<div class="ext">TV · 16.12., 10:36</div></td><td class="num" style="font-weight:700;color:${r[7] ? 'var(--good)' : 'var(--ink)'}">${de(r[7])}</td></tr>`
+document.getElementById('tb').innerHTML =
+  kopf('Winning Days', 'Futures · manuell gezählt · bei erreichtem Ziel anfragbar', wd) + wd.map(zeile).join('') +
+  kopf('Live · Anfrage zum Monatsende', `Accelerator Reward · Anfrage am Monatsletzten · ${nTage ? `noch ${nTage} Tag${nTage === 1 ? '' : 'e'}` : 'heute'}`, live) + live.map(zeile).join('')
+</script>
+</body>
+</html>

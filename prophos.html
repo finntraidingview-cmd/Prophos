@@ -23606,6 +23606,11 @@
         // Zwei Gruppen: Winning Days (Futures, Typ winning_days) · CFD (Waiting for Payout); Summen oben je Gruppe und gesamt.
         const cal = ((admData && admData.payout_ready) || []).filter(r => r.type === 'winning_days' || r.waiting_since)
         const istWd = r => r.type === 'winning_days'
+        // KL1 (Finn 16.12.2026): Live-Konten (Tradeify Elite Live / Dual) fragt Finn erst am Monatsletzten an (Tradeify „Accelerator Reward“) — eigene
+        // Gruppe unter den Winning Days, damit „anfragbar“ dort nicht irritiert. Erkennung wie das „Live“/„Dual“-Abzeichen in Alle Accounts (accLiveIst:
+        // accounts.echtgeld bzw. RPC konten_live, auch fremde IDs); kommt der Stand später, zeichnet liveStandLaden neu.
+        try{ window._liveStandLaden?.(() => { try{ admCalRender() }catch(_){} }) }catch(_){}
+        const istLive = r => istWd(r) && (r.echtgeld === true || !!window._accLiveIst?.({ id: r.account_id }))
         const calPanel = $('adm-f-cal-panel')
         if(!calPanel) return
         calPanel.hidden = !cal.length
@@ -23651,9 +23656,10 @@
           if(!r.calc.anf.regel) ohneRegel++
         }
         const sWd = new Map(), sCfd = new Map()
-        for(const r of cal) addErh(istWd(r) ? sWd : sCfd, r)
+        const sLive = new Map()
+        for(const r of cal) addErh(istLive(r) ? sLive : istWd(r) ? sWd : sCfd, r)   // KL1: Live zählt nicht in „Winning Days“
         const nRec = new Set(cal.filter(r => admRecInfo(r.account_id)).map(r => String(r.account_id))).size   // RC2: Konten im Recoverer-/Recovery-Zustand
-        for(const [lbl, m, farbe, gross] of [['Anfragbar', sAll, 'var(--good)', true], ['Fällig jetzt', sJetzt, 'var(--ink)'], ['Nächste 7 Tage', s7, 'var(--ink)'], ['Winning Days', sWd, 'var(--ink)'], ['CFD', sCfd, 'var(--ink)']]){
+        for(const [lbl, m, farbe, gross] of [['Anfragbar', sAll, 'var(--good)', true], ['Fällig jetzt', sJetzt, 'var(--ink)'], ['Nächste 7 Tage', s7, 'var(--ink)'], ['Winning Days', sWd, 'var(--ink)'], ...(sLive.size ? [['Live', sLive, 'var(--ink)']] : []), ['CFD', sCfd, 'var(--ink)']]){
           const d = document.createElement('div')
           d.innerHTML = `<div class="tnum" style="font-size:${gross ? 17 : 13}px;font-weight:${gross ? 800 : 700}"></div><div style="font-size:11px;color:var(--sub)"></div>`
           d.children[0].style.color = farbe
@@ -23726,13 +23732,16 @@
         clearTimeout(window._admWdAbTimer)
         if(isFinite(abNext)) window._admWdAbTimer = setTimeout(() => { try{ admCalRender() }catch(_){} }, Math.min(abNext - Date.now() + 2000, 2147000000))
         // PA1 (.2466) zurückgenommen (Finn 08.12.2026: „Alles wieder anzeigen“) — Winning-Days-Gruppe zeigt wieder alle WD-Konten
-        const wd = cal.filter(istWd)
+        const wdSort = (a, b) => (wdMinus(a) - wdMinus(b)) || (wdBereit(b) - wdBereit(a)) || (((admWdStand(b).count || 0) / (admWdStand(b).target || 1)) - ((admWdStand(a).count || 0) / (admWdStand(a).target || 1))) || String(a.person || '').localeCompare(String(b.person || ''))
+        const live = cal.filter(istLive).sort(wdSort)   // KL1
+        const wd = cal.filter(r => istWd(r) && !istLive(r))
           .sort((a, b) => (wdMinus(a) - wdMinus(b)) || (wdBereit(b) - wdBereit(a)) || (((admWdStand(b).count || 0) / (admWdStand(b).target || 1)) - ((admWdStand(a).count || 0) / (admWdStand(a).target || 1))) || String(a.person || '').localeCompare(String(b.person || '')))
         // PO1 (Finn 09.11.2026): anfragbar oben — fällige Termine (heute/überfällig) und erfüllte On-Demand-Konten zuerst, sonst wie bisher nach Termin
         const cfdAnf = r => (r.calc.tag ? r.calc.tage <= 0 : !!((r.calc.od && r.calc.od.ok === true) || r.waiting_since)) ? 0 : 1   // BS1: Waiting ohne Termin = anfragbar
         const cfd = cal.filter(r => !istWd(r))
           .sort((a, b) => (cfdAnf(a) - cfdAnf(b)) || String(a.calc.tag || '9999').localeCompare(String(b.calc.tag || '9999')) || String(a.person || '').localeCompare(String(b.person || '')))
         if(wd.length) gruppen.push(['wd', wd])
+        if(live.length) gruppen.push(['live', live])   // KL1: direkt unter den Winning Days
         if(cfd.length) gruppen.push(['cfd', cfd])
 
         // KS2 „HEUTE GETRADET“ (Finn 20.11.2026): je Konto ✓ + Uhrzeit, wenn heute (CME-Handelstag, tvV2Handelstag = app.py _cme_handelstag wie wd_gezaehlte_tage)
@@ -23903,6 +23912,11 @@
         }
         for(const [key, list] of gruppen){
           if(key === 'wd') tb.appendChild(kopfZeile('Winning Days', 'Futures · manuell gezählt · bei erreichtem Ziel anfragbar', list, 'var(--ink)', 'wd'))
+          else if(key === 'live'){
+            // KL1: Tage bis zum Monatsletzten (Berliner Kalendertag wie „heute“ oben)
+            const [jj, mm, tt] = heute.split('-').map(Number), nTage = new Date(Date.UTC(jj, mm, 0)).getUTCDate() - tt
+            tb.appendChild(kopfZeile('Live · Anfrage zum Monatsende', `Accelerator Reward · Anfrage am Monatsletzten · ${nTage > 0 ? `noch ${nTage} Tag${nTage === 1 ? '' : 'e'}` : 'heute'}`, list, 'var(--ink)', 'live'))
+          }
           else tb.appendChild(kopfZeile('CFD', 'Waiting for Payout · Termin = ab wann anfragbar', list, 'var(--ink)', 'cfd'))
           for(const r of list) tb.appendChild(zeile(r))
         }
@@ -55466,7 +55480,7 @@ ${arten}
       return true
     }catch(e){ if(btn) btn.disabled = false; if(typeof atToast === 'function') atToast('Live nicht gespeichert: ' + ((e && e.message) || e), 'end'); return false }
   }
-  window._accLiveUmstellen = accLiveUmstellen; window._accLiveSchalterHtml = accLiveSchalterHtml; window._accLiveChipHtml = accLiveChipHtml; window._liveStandLaden = liveStandLaden
+  window._accLiveUmstellen = accLiveUmstellen; window._accLiveIst = accLiveIst; window._accLiveSchalterHtml = accLiveSchalterHtml; window._accLiveChipHtml = accLiveChipHtml; window._liveStandLaden = liveStandLaden
   function accZielFestText(a){
     const z = a && a.fcpZiel, usd = z && Number(z.usd)
     if(!(usd > 0)) return ''
@@ -67889,7 +67903,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2520'
+  const OS_TAB_BUILD = '2026-09-22.2521'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
