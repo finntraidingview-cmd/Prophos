@@ -40538,6 +40538,27 @@ ${arten}
   window._hedgeRegelnSicher = hedgeRegelnSicher   // Test-Haken
   // Vorladen (08.10.2026): PC-Tab lädt die Regeln gleich nach dem Start, nicht erst im wdTick — bis es klappt (Login), alle 30 s erneut
   setTimeout(function hedgeRegelnVorladen(){ try{ if(typeof MT5_LOCAL !== 'undefined' && MT5_LOCAL) hedgeRegelnSicher().then(ok => { if(!ok) setTimeout(hedgeRegelnVorladen, 30000) }) }catch(_){ setTimeout(hedgeRegelnVorladen, 30000) } }, 3000)
+  /* TOPSTEP: NOTFALL-TP AM MASTER-SL (Finn 17.12.2026, Plan 0b01d96b: Master 1:2 — TP 65,5 / SL 32,75 Punkte —, in Fusion standen die Level ~1:1, weil der
+   * Fusion-TP an der Tagesgrenze lag (72,5 Punkte); „es ist ja nur ein Notfall-TP/SL, aber der soll trotzdem stimmen“). Trifft jeden Topstep-Trade, dessen Master-SL
+   * enger ist als Tagesgrenze/MLL (erster Trade der Kette). REIN RECHNEND → {sl_level_nq, sl_punkte, sl_usd} | null (= alles wie bisher).
+   * Nur mit belegtem Risk aus TopstepX (hedgeWdSlRiskBelegt + tv.sl_level_nq) und nur, wenn der SL NÄHER liegt als das stehende Liq-Level. Gerechnet wird mit dem
+   * ABSTAND Einstieg–SL aus TopstepX, nicht mit dem Preis: am Rolltag steht h.einstieg_nq im Feed-Kontrakt, tv.* im TopstepX-Kontrakt. */
+  const HEDGE_TSX_MASTER_SL_AB = Date.parse('2026-12-17T09:19:00Z')   // nur Hedges, die danach geöffnet wurden — laufende Positionen nicht umstellen (Zusage an Finn)
+  function hedgeTsxMasterSl(p, h){
+    if(!(Date.parse((h && h.opened_at) || '') >= HEDGE_TSX_MASTER_SL_AB)) return null
+    if(!p || p.route !== 'tsv2' || !h || h.sl_art !== 'liquidation' || !(Number(p.masterSl) > 0) || !hedgeWdSlRiskBelegt(p)) return null
+    const plus = p.richtung === 'buy' ? 1 : p.richtung === 'sell' ? -1 : 0
+    const tv = (p.mt5Baseline && p.mt5Baseline.tv) || {}, einT = Number(tv.einstieg_nq), slT = Number(tv.sl_level_nq), ein = Number(h.einstieg_nq)
+    if(!plus || !(einT > 1000) || !(slT > 1000) || !(ein > 1000)) return null
+    const ppl = hedgePplFuer(tv.einstieg_symbol || h.symbol_nq || ''), kt = Number(p.masterContracts) || 0
+    if(!(ppl > 0) || !(kt > 0)) return null
+    const pkt = Math.round(plus * (einT - slT) * 100) / 100, soll = Number(p.masterSl) / (ppl * kt)
+    if(!(pkt > 0) || Math.abs(pkt - soll) > Math.max(8, soll * 0.4)) return null   // falsche Seite / fremder Wert (gleiche Toleranz wie hedgeSlNqEcht)
+    const liqPkt = plus * (ein - Number(h.sl_level_nq))
+    if(Number(h.sl_level_nq) > 1000 && !(pkt < liqPkt)) return null                 // Liquidation/Tagesgrenze liegt näher → bleibt
+    return { sl_level_nq: Math.round((ein - plus * pkt) * 100) / 100, sl_punkte: pkt, sl_usd: Math.round(pkt * ppl * kt * 100) / 100 }
+  }
+  window._hedgeTsxMasterSl = hedgeTsxMasterSl   // Test-Haken
   const HEDGE_LEVEL_PAUSE_MS = 2 * 60000          // keine Antwort/Verbindung weg: nach 2 min erneut, ohne Fehlversuch zu zählen
   const _hedgeLevelAbgleich = new Map()   // plan_id → { key, versuche, busy, basisFehlt, pauseBis, pufferKey }
   async function hedgeTerminalLevelAbgleich(p, h){
@@ -40587,6 +40608,15 @@ ${arten}
         await hedgeAmPlanSchreiben(p.id, { nas_nq_verhaeltnis: vh, nas_mitte: Math.round(nasMitte * 100) / 100, verhaeltnis_feed_nq: x.preis, verhaeltnis_feed_wurzel: x.wurzel, verhaeltnis_abstand_ms: Math.round(x.t - tNas) })
       }
       const tv = p.mt5Baseline && p.mt5Baseline.tv
+      // Topstep: Notfall-TP am Master-SL statt an der Tagesgrenze, wenn der SL enger ist (17.12.2026). sl_art 'master_sl_wuerfel' = Level am Master-SL (kennen
+      // Radar, Texte und app.py schon) — bliebe 'liquidation' stehen, würde ein dort gefüllter Fusion-TP (level_sl) als geblowtes Konto gelesen.
+      const tsxSl = hedgeTsxMasterSl(p, h)
+      if(tsxSl){
+        const neu = { sl_level_nq: tsxSl.sl_level_nq, sl_punkte: tsxSl.sl_punkte, sl_usd_hedge: tsxSl.sl_usd, sl_art: 'master_sl_wuerfel', liq_art: 'master_sl_wuerfel',
+          sl_level_vor_master_sl: h.sl_level_nq ?? null, liq_art_vor_master_sl: h.liq_art ?? null }
+        await hedgeAmPlanSchreiben(p.id, neu)
+        h = Object.assign({}, h, neu)
+      }
       const slE = hedgeSlNqEcht(p.richtung, h, tv)
       // Radar soll am echten SL schließen, nicht am Fill-SL (sl_feed): sl_level_nq nachziehen (nie bei Liquidation)
       if(slE && slE.quelle !== 'liquidation' && slE.quelle !== 'einstieg' && Math.abs(slE.sl - Number(h.sl_level_nq || 0)) >= 0.25)
@@ -67914,7 +67944,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2526'
+  const OS_TAB_BUILD = '2026-09-22.2527'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
