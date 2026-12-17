@@ -454,15 +454,18 @@ def _payout_wege():
 
 
 def _payouts_der_ids(uids, wege):
-    """Erhaltene Payouts der Bank-Firmen dieser IDs (pending_payouts) — Fehler/Spalten fehlen → []."""
-    bank_firmen = [f for f, w in (wege or {}).items() if w == "bank"]
-    if not uids or not bank_firmen:
+    """Erhaltene Payouts dieser IDs (pending_payouts): alle der Bank-Firmen (Schritt „auf der Bank angekommen“) UND jeder, der schon einem Konto
+    gutgeschrieben ist (bank_zahlungsmittel_id), egal welche Firma. Vorfall 17.12.2026 (Chris Lucid 2.650 $ → Revolut): der Trigger hatte gebucht, der Saldo
+    blieb bei 15 $, weil hier nur Apex/Topstep (payout_wege) gelesen wurden. payout_liste filtert weiter selbst auf 'bank'. Fehler/Spalten fehlen → []."""
+    if not uids:
         return []
+    bank_firmen = [f for f, w in (wege or {}).items() if w == "bank"]
+    wahl = (["account_firm.in.(" + ",".join('"' + f.replace('"', '') + '"' for f in bank_firmen) + ")"] if bank_firmen else []) + ["bank_zahlungsmittel_id.not.is.null"]
     try:
         return A["_sb_all"]("pending_payouts", {"select": "id,user_id,account_firm,account_name,amount,currency,status,received_at,received_tx_id,"
                                                           "bank_angekommen_at,bank_zahlungsmittel_id",
                                                 "user_id": K._in(uids), "status": "eq.received",
-                                                "account_firm": "in.(" + ",".join('"' + f.replace('"', '') + '"' for f in bank_firmen) + ")",
+                                                "or": "(" + ",".join(wahl) + ")",
                                                 "order": "id.asc"}) or []
     except Exception as e:
         print(f"[zm] ⚠️ Payouts: {type(e).__name__}", flush=True)
