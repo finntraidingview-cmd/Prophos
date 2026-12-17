@@ -58429,6 +58429,26 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         print(f"[funded-planer] ⚠️ nicht_im_planer: {type(_e).__name__}: {_e}", flush=True)
         erg["nicht_im_planer"] = []
     konten = [a for a in konten if str(a.get("id")) not in archiv]
+    # WD-ZWILLING (Finn 17.12.2026, Simon Tihar Tradeify 150k …2952): das Konto stand seit 01.12. als winning_days im WD-Farmer, am 16.12. 11:33
+    # legte ein Browser eine ZWEITE Zeile mit derselben External ID als „funded" an — der Funded-Planer pumpte diese Zeile (3 NQ ohne SL,
+    # −4.627 $) und blowte damit das echte WD-Konto. Regel: einmal Winning Days = nie wieder Pump (außer Recoverer im WD-Farmer). Darum
+    # fällt hier jedes funded-Konto weg, dessen External ID bei derselben ID schon als nicht archiviertes WD-Konto (winning_days/wd_farm) steht.
+    try:
+        _wd_ext = {(str(w.get("user_id")), str(w.get("external_id") or "").strip().upper())
+                   for w in (_sb_all("accounts", {"select": "id,user_id,external_id,account_type,wd_farm,deaktiviert_at",
+                                                  "user_id": "in.(" + ",".join(sorted({str(a.get("user_id")) for a in konten})) + ")",
+                                                  "or": "(account_type.eq.winning_days,wd_farm.is.true)"}) if konten else []) or []
+                   if str(w.get("external_id") or "").strip() and not w.get("deaktiviert_at") and str(w.get("id")) not in archiv}
+        _zw = [a for a in konten if str(a.get("account_type")) == "funded"
+               and (str(a.get("user_id")), str(a.get("external_id") or "").strip().upper()) in _wd_ext]
+        if _zw:
+            print(f"[funded-planer] WD-Zwilling: {len(_zw)} funded-Konto/en mit External ID eines WD-Kontos — kein Pump: "
+                  + ", ".join(str(a.get("name")) for a in _zw), flush=True)
+            _zw_ids = {str(a.get("id")) for a in _zw}
+            konten = [a for a in konten if str(a.get("id")) not in _zw_ids]
+    except Exception as _e:   # lieber kein Pump als ein Pump auf ein WD-Konto
+        print(f"[funded-planer] ⚠️ WD-Zwilling nicht prüfbar ({type(_e).__name__}: {_e}) — funded-Konten mit External ID ausgelassen", flush=True)
+        konten = [a for a in konten if not (str(a.get("account_type")) == "funded" and str(a.get("external_id") or "").strip())]
     ids = [str(a["id"]) for a in konten]
     plaene, payouts = [], {}
     for i in range(0, len(ids), 80):
