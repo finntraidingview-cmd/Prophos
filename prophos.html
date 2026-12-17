@@ -15648,7 +15648,7 @@
                Puls-Stände aller IDs (pa1Stand {alle: true}). Sektion KAUFLISTE im Modul (Ort „admin"). -->
           <!-- WEG (Finn 14.12.2026: „dass die Kaufliste hier wegfällt“): Karte bleibt nur als Anker für die Sektion KAUFLISTE (Ort „admin“) im DOM, wird
                aber nie mehr geöffnet (kein _klAdminOeffnen beim Reiterwechsel) und ist fest ausgeblendet. Die Kaufliste je ID unter Accounts bleibt. -->
-          <div class="card kl-karte" id="kl-admin-karte" hidden style="display:none">
+          <div class="card kl-karte" id="kl-admin-karte" hidden>
             <div class="kl-kopf"><h3>Kaufliste · alle IDs</h3><span id="kl-admin-sub"></span></div>
             <div id="kl-admin-liste"></div>
           </div>
@@ -29594,7 +29594,9 @@ ${arten}
         if(name === 'stat') admBuysRender()   // Acc-Käufe unter Statistik (08.10.2026); Daten kommen aus admLoad — hier nur neu zeichnen
         if(name === 'fin')  admFinRender()
         if(name === 'konten') admKontenRender()
-        // Kaufliste aller IDs (KP2d, 25.11.2026) seit 14.12.2026 hier weg (Finn: „dass die Kaufliste hier wegfällt“) — kein _klAdminOeffnen mehr
+        // Kaufliste aller IDs (KP2d, 25.11.2026) seit 14.12.2026 hier weg (Finn: „dass die Kaufliste hier wegfällt“); KL7 (Finn 17.12.2026: „unter Admin
+        // alle Accounts bei Emins ID wieder diese Kaufliste aktivieren … bei uns gerne auslassen“) → wieder da, aber nur die Gruppen-Abschnitte (Emin), ohne HT
+        if(name === 'konten') window._klAdminOeffnen?.()
         if(name === 'kaufplan') window._vrKaufplanOeffnen?.()   // KP5: lädt /admin/vorrat, zeichnet die drei Einstellungs-Blöcke
         if(name === 'mail' && mailSicht === 'mails') window._admMailOeffnen?.()   // lädt /admin/mail bei jedem Öffnen, sonst nie (kein Takt)
         if(name === 'mail' && mailSicht === 'konten') window._admKontoMailOeffnen?.()   // Konten aus Mail (29.10.2026): lädt beim Öffnen, sonst nie
@@ -67912,7 +67914,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2523'
+  const OS_TAB_BUILD = '2026-09-22.2524'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -105933,6 +105935,8 @@ ${stBlock}
       const wk = wahlKey()
       const summe = l => klEur(l.reduce((a, x) => a + klPreis(x.z), 0))
       const oben = zeilen.filter(x => !x.z._gruppe)   // KP6b: Kopf-Summe = Hermann Technologies (bzw. Sicht), Gruppen-Abschnitte zählen extra
+      // KL7: Admin-Karte zeigt nur die Gruppen (Emin) — Kopf zählt deren Zeilen, Hermann Technologies bleibt unter Accounts je ID
+      if(cfg.alle){ const gz = zeilen.filter(x => x.z._gruppe); sub.textContent = gz.length ? `${gz.length} zu kaufen · ${summe(gz)} · ${new Set(gz.map(x => x.z.user_id)).size} IDs` : (I.fehler ? '' : 'nichts zu kaufen') } else
       sub.textContent = (oben.length ? `${oben.length} zu kaufen · ${summe(oben)}${cfg.alle ? ` · ${new Set(oben.map(x => x.z.user_id)).size} IDs` : ''}` : zeilen.length ? 'Hermann Technologies: nichts zu kaufen' : (I.fehler ? '' : 'nichts zu kaufen'))
         + (I.ausSpeicher ? ` · Stand ${new Date(I.ausSpeicher).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : '')   // KP4: gemerkter Stand, frisch lädt
       const box = (attr, wert, gew, z, label) => {
@@ -105995,13 +105999,14 @@ ${stBlock}
       if(cfg.alle){
         // KP6b: Abschnitt je Unternehmen — Hermann Technologies (bzw. die Sicht des Logins) zuerst, dann je Gruppe mit Verwalter; eigene Summe, nie gemischt
         const abschn = (I.d && I.d.gruppen_abschnitte) || []
-        const htZ = zeilen.filter(x => !x.z._gruppe)
-        if(abschn.length) h += `<div class="kl-gr-kopf erst"><b>Hermann Technologies</b><span>${htZ.length} zu kaufen</span><span class="kl-gr-sum">${summe(htZ)}</span></div>`
-        h += idsHtml(htZ, !abschn.length)
+        // KL7 (Finn 17.12.2026): Hermann Technologies hier ausgelassen — nur die Gruppen-Abschnitte (Emin)
+        if(!abschn.length) h += '<div style="color:var(--sub);font-size:13px;padding:8px 2px">Keine Gruppe mit Verwalter sichtbar.</div>'
+        let erst = true
         for(const g of abschn){
           const gz = zeilen.filter(x => x.z._gruppe === g.id)
-          h += `<div class="kl-gr-kopf"><b>${klEsc(g.name)}</b><span>${g.fehler ? 'nicht geladen: ' + klEsc(g.fehler) : `${gz.length} zu kaufen`}</span>${g.fehler ? '' : `<span class="kl-gr-sum">${summe(gz)}</span>`}</div>`
+          h += `<div class="kl-gr-kopf${erst ? ' erst' : ''}"><b>${klEsc(g.name)}</b><span>${g.fehler ? 'nicht geladen: ' + klEsc(g.fehler) : `${gz.length} zu kaufen`}</span>${g.fehler ? '' : `<span class="kl-gr-sum">${summe(gz)}</span>`}</div>`
           if(!g.fehler) h += idsHtml(gz, true)
+          erst = false
         }
       } else h += liste_(zeilen)
       h += spaeterHtml()
