@@ -36174,14 +36174,12 @@ ${arten}
     // 18.10. 13:21 UTC + 17 Fälle 06.10. auf einem zweiten PC): der Auto-Planer schickte die Lesung 40 s nach dem Anlegen der Konten, die
     // Kontenliste dieses Tabs kannte sie noch nicht → „Konto ohne External ID“, obwohl die ID im Signal stand; 100 min später lief dieselbe
     // Lesung durch. Jetzt: fehlt das Konto hier oder seine External ID, einmal frisch aus Supabase holen (wie mt5_provision) und erst dann urteilen.
-    // EXT-FRISCH (Finn 17.12.2026, Amir Topstep …13023780): External ID im Haupt-Tab nachträglich geändert (13023780 → volle Kennung), der Tab
-    // im anderen Fenster las weiter mit der alten → „Konto 13023780 … nicht in der Liste (0×)“. Jetzt vor JEDER Lesung frisch aus Supabase.
-    if(true){
+    if(!acc || !acc.externalId){
       try{
         const { data } = await supabase.from('accounts').select('*').eq('id', accountId).maybeSingle()
         const frisch = data ? rowToAccount(data) : null
         if(frisch && !acc){ acc = frisch; accounts.unshift(frisch); try{ renderAccounts() }catch(_){} }
-        else if(frisch && frisch.externalId && acc.externalId !== frisch.externalId){ acc.externalId = frisch.externalId; acc.name = frisch.name }
+        else if(frisch && frisch.externalId) acc.externalId = frisch.externalId
       }catch(e){ console.warn('[tv-balance] Konto frisch holen', (e && e.message) || e) }
     }
     if(!acc) return { ok: false, msg: 'Konto nicht gefunden — nicht in der Kontenliste dieses Tabs und nicht (mehr) in Supabase' }
@@ -67916,7 +67914,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2525'
+  const OS_TAB_BUILD = '2026-09-22.2526'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
