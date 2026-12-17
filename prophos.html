@@ -67903,7 +67903,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2521'
+  const OS_TAB_BUILD = '2026-09-22.2522'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -89506,7 +89506,12 @@ ${arten}
     // Manuelle Zählung (15.09.2026): Stand auf 0, letzter Haken weg — der
     // heutige Tag darf nach der Anfrage wieder abgehakt werden (neuer Zyklus).
     const patch = k.manual ? { goal_done_offset: 0, goal_manual_last: null, ...zielPersistFelder(k) } : { goal_since: morgen }
-    if(k.manual && a.goalWdKorrektur !== undefined) Object.assign(patch, { goal_wd_seit: new Date().toISOString(), goal_wd_korrektur: 0, goal_wd_hand_tage: [] })   // automatisch (03.11.2026): neuer Zyklus ab jetzt
+    // automatisch (03.11.2026): neuer Zyklus — seit 17.12.2026 erst ab Ende des laufenden CME-Handelstags (Finn, Marco Topstep …50634844: ein
+    // WD-Trade am Anfrage-Tag zählte im neuen Zyklus mit, Prophos 5/5, Topstep 4/5; app.py payout_anfrage_konto_felder rechnet gleich)
+    if(k.manual && a.goalWdKorrektur !== undefined){
+      const _e = (typeof wdTagEndeMs === 'function') ? wdTagEndeMs(tvV2Handelstag()) : 0
+      Object.assign(patch, { goal_wd_seit: new Date(_e > Date.now() ? _e : Date.now()).toISOString(), goal_wd_korrektur: 0, goal_wd_hand_tage: [] })
+    }
     try{
       const { data, error } = await supabase
         .from('accounts').update(patch).eq('id', a.id).select('*').single()

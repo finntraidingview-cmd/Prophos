@@ -22334,7 +22334,11 @@ def payout_anfrage_konto_felder(konto, naechster, morgen):
     if typ != "live":
         if "goal_wd_korrektur" in konto and wd_auto_konto(konto):
             # automatische Zählung (03.11.2026): neuer Zyklus ab jetzt, Korrektur auf 0 (goal_done_offset als alter Stand mit auf 0)
-            out.update(goal_wd_seit=datetime.now(timezone.utc).isoformat(), goal_wd_korrektur=0, goal_wd_hand_tage=[])
+            # ANFRAGE-TAG ZÄHLT ZUM ALTEN ZYKLUS (Finn 17.12.2026, Marco Topstep 150k …50634844: Anfrage 09.12. 12:18 Dubai, WD-Trade 12:22
+            # desselben Handelstags zählte im neuen Zyklus mit → Prophos 5/5, Topstep 4/5). Neuer Zyklus erst ab Ende des laufenden
+            # CME-Handelstags — dieselbe Regel wie wd_zyklus_stand und der Trade-Verlauf am Konto.
+            _seit = _cme_tag_ende(_cme_handelstag()) or datetime.now(timezone.utc)
+            out.update(goal_wd_seit=_seit.isoformat(), goal_wd_korrektur=0, goal_wd_hand_tage=[])
         if futures and typ in ("funded", "winning_days"):
             out.update(goal_done_offset=0, goal_manual_last=None, goal_kind="winning_days", goal_manual=True, goal_target=ziel if ziel > 0 else 5)
         elif kind == "winning_days" and ziel > 0:
