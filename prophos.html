@@ -53064,6 +53064,19 @@ ${arten}
       return
     }
 
+    // DOPPEL-SPERRE (17.12.2026): External ID darf es bei dieser ID noch nicht geben — außer beim Vorgänger selbst
+    if(!(_sucAngelegt && String(_sucAngelegt.parentId) === String(parentId))){
+      let dp = null
+      try{ dp = await kontoDoppelDb(externalId, [parentId]) }
+      catch(e){ msgEl.textContent = String((e && e.message) || e) + ' — nichts angelegt, bitte nochmal.'; msgEl.className = 'modal-msg err'; return }
+      if(dp){
+        let arch = false; try{ arch = !!((typeof getArchive === 'function' ? getArchive() : {})[dp.id]?.archived) }catch(_){}
+        msgEl.textContent = `External ID ${externalId} gibt es schon: ${dp.name || externalId}${arch ? ' (archiviert)' : ''} — nicht angelegt. Bitte die External ID des NEUEN Kontos eintragen.`
+        msgEl.className = 'modal-msg err'
+        return
+      }
+    }
+
     // NS1: Sperre erst NACH den Pflichtfeld-Prüfungen — die frühen return oben sperren nichts; frei im finally
     const sucKnopf = document.getElementById('successorConfirm')
     _sucSpeichertGerade = true
@@ -56823,6 +56836,18 @@ ${arten}
   function kontoDoppelFinden(ext, liste){
     const k = extIdNorm(ext); if(!k) return null
     return (liste || []).find(a => extIdNorm(a.externalId ?? a.external_id) === k || (k.length >= 8 && extIdNorm(a.name).includes(k))) || null
+  }
+  /* DOPPEL-SPERRE NACHFOLGER/BULK (Finn 17.12.2026, Simon Tihar Tradeify 150k …2952): beim Nachfolger-Anlegen wurde die External ID des
+   * laufenden WD-Kontos eingetippt — zweite Zeile „funded", der Funded-Planer pumpte sie (−4.627 $, Konto geblowt). Bisher prüfte nur
+   * saveAccount. → das vorhandene Konto (auch archiviert) oder null; ohneIds = erlaubte Zeilen (beim Nachfolger der Vorgänger selbst). */
+  async function kontoDoppelDb(ext, ohneIds){
+    const ohne = new Set((ohneIds || []).map(String))
+    const fil = l => (l || []).filter(a => !ohne.has(String(a.id)))
+    let d = kontoDoppelFinden(ext, fil(accounts))
+    if(d) return d
+    const { data, error } = await supabase.from('accounts').select('id,name,external_id').eq('user_id', currentUserId)
+    if(error) throw new Error('Doppel-Prüfung nicht möglich: ' + (error.message || error))
+    return kontoDoppelFinden(ext, fil(data))
   }
   function kontoDoppelMelden(doppel, ext){
     const lokal = (accounts || []).find(x => String(x.id) === String(doppel.id)) || null
@@ -67864,7 +67889,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2519'
+  const OS_TAB_BUILD = '2026-09-22.2520'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
