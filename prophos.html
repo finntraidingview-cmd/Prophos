@@ -58295,6 +58295,7 @@ ${arten}
 
     function applyTemplate(id){
       bulkVorlageAktiv = null
+      bEl.costHand = false   // BU-PREIS: neuer Schablonenpreis im Feld = nicht von Hand
       if(String(id).startsWith('z:')){
         const v = bulkZentral.find(x => 'z:' + x.id === String(id)); if(!v) return
         const w = x => x != null ? x : ''
@@ -58441,7 +58442,7 @@ ${arten}
       bEl.type.value     = 'phase1'
       bEl.size.value     = String(BULK_STD_GROESSE)   // F14: keine Eingabe mehr, Standard 150.000
       bEl.balance.value  = String(BULK_STD_GROESSE)
-      bEl.cost.value     = ''
+      bEl.cost.value     = ''; bEl.costHand = false
       bEl.maxdd.value    = ''
       if(bEl.maxDailyDd) bEl.maxDailyDd.value = ''
       if(bEl.maxLossTrade)   bEl.maxLossTrade.value   = ''
@@ -59050,7 +59051,12 @@ ${arten}
     })
     bEl.firm?.addEventListener('input', () => bulkPasteRender())
     bEl.type?.addEventListener('change', () => bulkPasteRender())
-    bEl.cost?.addEventListener('input', () => bulkPasteRender())
+    /* BU-PREIS (Finn 18.12.2026, Pascal: Carsten · MyFundedFutures 50k — „132 Dollar hingeschrieben, nicht 159, das war die Vorlage“): beim Anlegen
+       gewann der Preis der Block-Schablone IMMER über das Feld „Kaufpreis“ — ein von Hand geänderter Preis (Rabattcode) wurde stumm verworfen, Konto
+       und Kauf-Buchung (und damit die Abbuchung vom Zahlungsmittel) bekamen den Schablonenpreis. Jetzt: wer das Feld von Hand ändert, dessen Preis
+       gilt für alle Konten dieses Fensters (so rechnet auch die Zeile „Gesamtkosten“). Schablone wählen oder Fenster leeren setzt das zurück. */
+    bEl.costHand = false   // am bEl-Objekt (früh angelegt), damit applyTemplate es auch beim Start schon setzen darf
+    bEl.cost?.addEventListener('input', e => { if(e && e.isTrusted) bEl.costHand = true; bulkPasteRender() })
 
     /* KONTO PER SCREENSHOT (SC3 Stufe 3, 30.11.2026, Finn: „Einfach nur Schablone auswählen, Screenshot reinpasten, fertig. Einen Knopf
      * drücken, der Rest wird alles automatisch gemacht. Dass ich auch mehrere Accounts gleichzeitig machen kann und immer in die
@@ -59281,7 +59287,7 @@ ${arten}
         const row = {
           user_id: currentUserId, name, firm, account_type: typRow,
           external_id: x.id, account_size: gr, starting_balance: gr,
-          purchase_cost: vv('purchase_cost', pos(costRaw)), max_drawdown: vv('max_drawdown', pos(maxddRaw)),
+          purchase_cost: (bEl.costHand && costRaw >= 0) ? costRaw : vv('purchase_cost', pos(costRaw)) /* BU-PREIS: Hand-Preis vor Schablone */, max_drawdown: vv('max_drawdown', pos(maxddRaw)),
           max_daily_drawdown: vv('max_daily_drawdown', pos(dailyRaw)), max_loss_per_trade: vv('max_loss_per_trade', pos(lossRaw)), max_profit_per_trade: vv('max_profit_per_trade', pos(profitRaw)),
           wd_farm: typRow === 'winning_days',   // F17 (27.09.2026): nie beim Anlegen — außer Typ Winning Days (Finn 03.11.2026: Haken von selbst), wie der DB-Trigger
           ...((v && v.goal_kind) ? { goal_kind: v.goal_kind, goal_target: v.goal_target || null } : (bulkVorlageAktiv && bulkVorlageAktiv.goal_kind) ? { goal_kind: bulkVorlageAktiv.goal_kind, goal_target: bulkVorlageAktiv.goal_target || null }
@@ -68013,7 +68019,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2530'
+  const OS_TAB_BUILD = '2026-09-22.2531'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
