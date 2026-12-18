@@ -33,3 +33,23 @@ delete from public.trade_plans
    and start_um_gestartet_at is null and started_at is null and orbit_gesendet_at is null
    and mt5_baseline->'puls_pause'->>'grund' like 'Jona: heute kein Trade%';
 -- RÜCKWEG noch heute: update public.accounts set handeln_ab = null where user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf' and handeln_ab = date '2026-12-19';
+
+-- NACHTRAG 2 (Finn: „jona pc ausstellen für heute, keine balance lesung, nix, mt5 soll nicht geöffnet werden“): Der PC lässt sich aus der
+-- Ferne nicht ausschalten — deshalb schickt Railway ihm heute nichts mehr: Auto-Planer-Haken ALLER Konten der ID aus (Muster
+-- 2026-11-18_puls_pause_finn_pascal_kursfeed.sql). Der Haken sperrt auch die Lese-Aufträge des Balance-Takts (Futures → Puls, CFD → Echo-
+-- Terminal/MT5). Liste der umgestellten Konten in user_settings key 'jona_pause_2026_12_18' → Rückweg stellt genau diese wieder an.
+insert into public.user_settings (user_id, key, value, updated_at)
+select 'fcd47013-9bc8-4278-8768-5f8dec5fafcf', 'jona_pause_2026_12_18',
+       jsonb_build_object('konten_auto_planer', coalesce(jsonb_agg(a.id), '[]'::jsonb), 'at', now(), 'grund', 'Jona: heute nichts mehr am PC (Finn 18.12.2026)'), now()
+from public.accounts a
+where a.user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf' and a.auto_planer = true
+  and not exists (select 1 from public.user_settings s where s.user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf' and s.key = 'jona_pause_2026_12_18');
+update public.accounts a set auto_planer = false
+where a.user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf' and a.auto_planer = true
+  and a.id::text in (select jsonb_array_elements_text(value->'konten_auto_planer') from public.user_settings
+                      where user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf' and key = 'jona_pause_2026_12_18');
+-- RÜCKWEG (vor dem nächsten Handelstag, spätestens So 20.12. abends — sonst plant der Nachtlauf Jona nicht):
+-- update public.accounts a set auto_planer = true where a.user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf'
+--   and a.id::text in (select jsonb_array_elements_text(value->'konten_auto_planer') from public.user_settings
+--                       where user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf' and key = 'jona_pause_2026_12_18');
+-- delete from public.user_settings where user_id = 'fcd47013-9bc8-4278-8768-5f8dec5fafcf' and key = 'jona_pause_2026_12_18';
