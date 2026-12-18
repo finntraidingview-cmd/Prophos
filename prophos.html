@@ -7170,6 +7170,83 @@
   #dashboard-view .wdl-tab-manuell.wdl-tab-leer .wdl-z-kopf{border-style:dashed}
   #dashboard-view .wdl-ug-geparkt.wdl-tab-leer .wdl-z-kopf{border-style:dashed}
   #rv-liste .wdl-tab-leer{display:none}   /* Review-Ansicht (18.12.2026): kein Ziehen, keine Drop-Ziele */
+  /* SUPPORT-FÄLLE (Finn 18.12.2026: „sehr viele Support-Anfragen … da vergisst man gerne Support-Anfragen“): Liste unter den Review-Konten und im
+     Admin-Reiter „Support“ — dieselben Klassen sp-*, zwei Container (.sp-bereich). Kacheln oben = Filter, Zeile aufklappen = Stand + Verlauf. */
+  #dashboard-view .sp-bereich{margin-top:22px}
+  #dashboard-view .sp-kopf{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  #dashboard-view .sp-kopf h2{font-size:15px;font-weight:600;margin:0;color:var(--ink)}
+  #dashboard-view .sp-kopf .sp-luft{flex:1}
+  #dashboard-view .sp-filter{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  #dashboard-view .sp-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--ink-2);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+  #dashboard-view .sp-chip:hover{background:var(--surface-tint)}
+  #dashboard-view .sp-chip.is-on{border-color:var(--violet);background:var(--violet-tint);color:var(--violet)}
+  #dashboard-view .sp-chip b{font-weight:700;font-variant-numeric:tabular-nums}
+  #dashboard-view .sp-pkt{width:7px;height:7px;border-radius:50%;flex:none;background:var(--sub)}
+  #dashboard-view .sp-pkt.sp-wir{background:var(--danger)}
+  #dashboard-view .sp-pkt.sp-support{background:var(--warn)}
+  #dashboard-view .sp-pkt.sp-zu{background:var(--good)}
+  #dashboard-view .sp-liste{border:1px solid var(--border);border-radius:12px;background:var(--surface);overflow:hidden}
+  #dashboard-view .sp-leer{padding:22px 14px;text-align:center;color:var(--sub);font-size:12.5px}
+  #dashboard-view .sp-fall{border-bottom:1px solid var(--border-soft)}
+  #dashboard-view .sp-fall:last-child{border-bottom:0}
+  #dashboard-view .sp-zeile{display:grid;grid-template-columns:10px minmax(110px,170px) minmax(0,1fr) 150px 84px;gap:10px;align-items:center;width:100%;padding:9px 14px;border:0;background:transparent;font:inherit;color:inherit;text-align:left;cursor:pointer}
+  #dashboard-view .sp-zeile:hover{background:var(--surface-tint)}
+  #dashboard-view .sp-fall.is-auf > .sp-zeile{background:var(--violet-tint)}
+  #dashboard-view .sp-wer{display:flex;align-items:center;gap:6px;min-width:0;font-weight:600;font-size:12.5px}
+  #dashboard-view .sp-wer span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #dashboard-view .sp-wer .adm-dot{flex:none}
+  #dashboard-view .sp-mitte{min-width:0}
+  #dashboard-view .sp-titel{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #dashboard-view .sp-fall.sp-ist-zu .sp-titel{font-weight:500;color:var(--sub)}
+  #dashboard-view .sp-kurz{font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #dashboard-view .sp-marke{justify-self:start;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
+  #dashboard-view .sp-marke.sp-wir{color:var(--danger-ink);background:color-mix(in srgb, var(--danger) 10%, transparent)}
+  #dashboard-view .sp-marke.sp-support{color:var(--warn-ink);background:color-mix(in srgb, var(--warn) 12%, transparent)}
+  #dashboard-view .sp-marke.sp-zu{color:var(--good-ink);background:color-mix(in srgb, var(--good) 10%, transparent)}
+  #dashboard-view .sp-seit{font-size:11.5px;color:var(--sub);text-align:right;white-space:nowrap}
+  #dashboard-view .sp-seit.sp-alt{color:var(--warn-ink);font-weight:600}
+  #dashboard-view .sp-auf{padding:4px 14px 14px 34px}
+  #dashboard-view .sp-stand{padding:10px 12px;border-radius:10px;background:var(--violet-tint);font-size:13px}
+  #dashboard-view .sp-stand small{display:block;font-size:11px;font-weight:600;color:var(--violet);margin-bottom:2px}
+  #dashboard-view .sp-stand .sp-naechst{margin-top:7px;padding-top:7px;border-top:1px solid var(--border-soft);font-size:12.5px}
+  #dashboard-view .sp-hinweis{display:flex;align-items:center;gap:10px;margin-top:8px;padding:7px 10px;border-radius:10px;font-size:12.5px;color:var(--good-ink);background:color-mix(in srgb, var(--good) 10%, transparent)}
+  #dashboard-view .sp-hinweis span{flex:1}
+  #dashboard-view .sp-einf{margin-top:10px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface)}
+  #dashboard-view .sp-einf:focus-within{border-color:var(--violet)}
+  #dashboard-view .sp-einf textarea{display:block;width:100%;min-height:64px;border:0;outline:0;resize:vertical;padding:9px 11px;background:transparent;color:var(--ink);font:inherit;font-size:12.5px}
+  #dashboard-view .sp-einf-fuss{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 8px;border-top:1px solid var(--border-soft);background:var(--surface-tint)}
+  #dashboard-view .sp-einf-fuss .sp-luft{flex:1}
+  #dashboard-view .sp-einf-fuss > small{font-size:11.5px;color:var(--sub)}
+  #dashboard-view .sp-seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface)}
+  #dashboard-view .sp-seg button{height:26px;padding:0 9px;border:0;background:transparent;color:var(--sub);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+  #dashboard-view .sp-seg button.is-on{background:var(--violet);color:#fff}
+  #dashboard-view .sp-knopf{height:28px;padding:0 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap}
+  #dashboard-view .sp-knopf:hover{background:var(--surface-tint)}
+  #dashboard-view .sp-knopf.sp-haupt{background:var(--violet);border-color:var(--violet);color:#fff}
+  #dashboard-view .sp-knopf.sp-leise{border-color:transparent;color:var(--sub)}
+  #dashboard-view .sp-knopf:disabled{opacity:.55;cursor:default}
+  #dashboard-view .sp-akt{display:flex;gap:6px;justify-content:flex-end;margin-top:10px}
+  #dashboard-view .sp-verlauf{margin-top:12px}
+  #dashboard-view .sp-verlauf > small{display:block;font-size:11px;font-weight:600;color:var(--sub);margin-bottom:6px}
+  #dashboard-view .sp-msg{max-width:88%;margin-bottom:7px;padding:8px 11px;border:1px solid var(--border-soft);border-radius:10px;font-size:12.5px}
+  #dashboard-view .sp-msg.sp-von-wir{margin-left:auto;border-color:transparent;background:var(--violet-tint)}
+  #dashboard-view .sp-msg small{display:block;font-size:11px;color:var(--sub);margin-bottom:2px}
+  #dashboard-view .sp-msg small b{color:var(--ink);font-weight:600}
+  #dashboard-view .sp-msg div{white-space:pre-wrap;word-break:break-word}
+  #dashboard-view #spFallModal .sp-einf{margin-top:0}
+  #dashboard-view #spFallModal .sp-einf textarea{min-height:150px}
+  #dashboard-view #spFallModal .sp-zwei{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  #dashboard-view #spFallModal .modal-msg:empty{display:none}
+  #dashboard-view #spFallModal .modal-msg{margin-top:8px;font-size:12px;color:var(--danger-ink)}
+  @media (max-width:760px){
+    #dashboard-view .sp-zeile{grid-template-columns:10px minmax(0,1fr) auto;grid-template-areas:"p wer seit" "p mitte mitte" "p marke marke";row-gap:3px}
+    #dashboard-view .sp-zeile > .sp-pkt{grid-area:p;align-self:start;margin-top:5px}
+    #dashboard-view .sp-zeile > .sp-wer{grid-area:wer} #dashboard-view .sp-zeile > .sp-mitte{grid-area:mitte}
+    #dashboard-view .sp-zeile > .sp-marke{grid-area:marke} #dashboard-view .sp-zeile > .sp-seit{grid-area:seit}
+    #dashboard-view .sp-auf{padding-left:14px}
+    #dashboard-view .sp-msg{max-width:100%}
+    #dashboard-view #spFallModal .sp-zwei{grid-template-columns:1fr}
+  }
   #wdl-liste:not(.is-ziehen) .wdl-tab-leer{display:none}   /* leere Drop-Ziele nur beim Ziehen (13.10.2026); am Handy „→ manuell/→ parken" */
   #dashboard-view .wdl-ug-geparkt .wdl-man-hinweis,
   #dashboard-view .wdl-tab-manuell .wdl-man-hinweis{grid-column:mi-start / zeit-end;text-align:right;font-weight:400;letter-spacing:0;text-transform:none;color:var(--sub)}
@@ -10568,9 +10645,11 @@
       <!-- REVIEW (Finn 18.12.2026: „in der Navigation einen neuen Punkt ‚Review', wo alle Review-Accounts sind … man geht auf Radar und muss
            jedes Mal ganz runterscrollen … unter Accounts und über Radar"): eigene Ansicht nur mit dem Bestanden-Block des Radars (Review zuoberst).
            Dieselben Zeilen und Knöpfe (wdlRender im Review-Modus → #rv-liste), ohne Chart, ohne Live-Takt. Radar selbst unverändert. -->
+      <!-- „Review“ heißt seit 18.12.2026 „Support“ (Finn: „Review zu Support umbenennen … ganz oben noch alle Review-Accounts“): oben die
+           Review-Konten wie bisher, darunter die Support-Fälle. data-view="review", rv-* und alle Handler bleiben. -->
       <button class="sb-link" data-view="review">
-        <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-        Review
+        <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Support
       </button>
       <button class="sb-link" data-view="wdlive">
         <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>
@@ -14332,14 +14411,18 @@
     <section class="view" data-view="review">
       <div class="view-head">
         <div>
-          <h1 class="view-title">Review</h1>
-          <p class="view-sub">Bestandene Konten aller IDs</p>
+          <h1 class="view-title">Support</h1>
+          <p class="view-sub">Review-Konten und Support-Fälle</p>
         </div>
         <div style="display:flex;gap:10px;align-items:center">
           <button class="btn btn-ghost" id="rv-refresh" style="font-size:12px;padding:6px 11px" title="neu laden">↻</button>
+          <!-- Support-Fall öffnen (Finn 18.12.2026: „oben rechts Support-Fälle öffnen … den Account auswählen oder keinen Account“) -->
+          <button class="btn btn-primary" id="sp-neu" style="font-size:12.5px;padding:7px 12px">+ Support-Fall</button>
         </div>
       </div>
       <div id="rv-liste"></div>
+      <!-- SUPPORT-FÄLLE (18.12.2026): gezeichnet von spRender, Daten GET /admin/support (eigene ID · Verwalter Gruppe · Admin alle) -->
+      <div class="sp-bereich" id="sp-bereich" data-sp-ort="view"></div>
     </section>
     <section class="view" data-view="wdlive">
       <div class="view-head">
@@ -14740,6 +14823,9 @@
           <button class="subtab adm-tab" data-admtab="wallet">Finanzen</button>
           <!-- Kapital (29.10.2026, Finn: Fusion-Report, Geschäftskonto, „insgesamt geparkt“ je Gruppe) — HT sieht alle Gruppen, ein Verwalter (Emin) nur seine (Server-Gate _gate, ?ansicht=admin) -->
           <button class="subtab adm-tab" data-admtab="kapital">Kapital</button>
+          <!-- Support (Finn 18.12.2026: „Unter Admin Support sehe ich alle Dinger“): Support-Fälle aller IDs, dieselbe Liste wie im Navigationspunkt
+               Support (spRender) — der Server entscheidet, wer welche ID sieht (Verwalter nur seine Gruppe) -->
+          <button class="subtab adm-tab" data-admtab="support">Support</button>
           <!-- Kompass + Rechnungen ganz rechts unter „sperren", klein und gedämpft (Finn 30.09.2026: „ganz nach rechts, unter das
                ‚sperren', wo man sie quasi nicht sieht. Braucht man eh nicht, fast ganz weg, aber behalten") — Pane/Umschaltung unverändert -->
           <!-- Kompass + Rechnungen AUSGEBLENDET (29.10.2026, Finn: „Im Admin-Terminal aufräumen, es wird zu viel. Kompass komplett weg, visuell
@@ -16041,6 +16127,9 @@
              Geschäftskonto, „insgesamt geparkt" = Wallets + Fusion + Geschäftskonto + Kontowerte (Gesamtkosten wie die Accounts-Kachel).
              Daten nur über Railway /admin/kapital (kapital_app.py, Gate wie Kunden-Zahlungen: nur Voll-Admins). Eigene Gruppenwahl, weil
              die übrigen Admin-Reiter in der HT-Sicht die Emin-IDs ausblenden. Eigene Verdrahtung kis* im Modul. -->
+        <div id="adm-pane-support" hidden>
+          <div class="sp-bereich" id="adm-sp-bereich" data-sp-ort="admin" style="margin-top:6px"></div>
+        </div>
         <div id="adm-pane-kapital" hidden>
           <div class="adm-toolbar">
             <select id="kis-gruppe" class="adm-f" title="Gruppe" hidden></select><!-- ausgeblendet (29.10.2026): Kapital folgt dem Gruppen-Umschalter oben (kisSichtGruppe) -->
@@ -17204,6 +17293,44 @@
        ‚Trade erledigt', gebe Master- und Slave-P&L von Hand ein, fertig. Auf ‚Erledigt' wird es in Finanzen gebucht."):
        eigene Pläne nutzen das bestehende tradeCompleteModal, fremde dieses Popup → PATCH /admin/wd-plaene {aktion:'erledigt'}.
        Eigene Verdrahtung in MARKT LIVE (mklWdErledigt*), kein Sammel-Handler. -->
+  <!-- SUPPORT-FALL ÖFFNEN (Finn 18.12.2026): ID + Konto (oder keins) wählen, Nachricht einfügen, speichern — Titel und Stand schreibt die KI -->
+  <div class="modal-bg" id="spFallModal">
+    <div class="modal" style="max-width:560px">
+      <div class="modal-head">
+        <h3>Support-Fall öffnen</h3>
+        <button class="modal-x" id="spFallClose" aria-label="Schließen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="sp-zwei">
+          <div class="field" id="sp-f-id-feld">
+            <label for="sp-f-id">ID</label>
+            <select class="input" id="sp-f-id"></select>
+          </div>
+          <div class="field">
+            <label for="sp-f-konto">Account</label>
+            <select class="input" id="sp-f-konto"><option value="">Kein Account</option></select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label for="sp-f-text">Nachricht</label>
+          <div class="sp-einf">
+            <textarea id="sp-f-text" placeholder="Nachricht hier einfügen — unsere Anfrage oder die Antwort vom Support …"></textarea>
+            <div class="sp-einf-fuss">
+              <small>Von</small>
+              <span class="sp-seg" id="sp-f-von"><button type="button" data-sp-von="auto" class="is-on">Automatisch</button><button type="button" data-sp-von="support">Support</button><button type="button" data-sp-von="wir">Wir</button></span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-msg" id="sp-f-msg"></div>
+      </div>
+      <div class="modal-foot" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+        <button class="btn btn-ghost" id="spFallAbbrechen">Abbrechen</button>
+        <button class="btn btn-primary" id="spFallSpeichern">Speichern</button>
+      </div>
+    </div>
+  </div>
   <div class="modal-bg" id="mwdErledigtModal">
     <div class="modal" style="max-width:440px">
       <div class="modal-head">
@@ -29606,6 +29733,8 @@ ${arten}
           $('adm-fin-zurueck-text').textContent = 'Konto' + (admFinZurueckText ? ' · ' + admFinZurueckText : '')
         }
         $('adm-pane-kapital').hidden  = name !== 'kapital'   // Kapital (29.10.2026)
+        if($('adm-pane-support')) $('adm-pane-support').hidden = name !== 'support'   // Support-Fälle aller IDs (18.12.2026)
+        if(name === 'support') window._spOeffnen?.()
         $('adm-pane-rg').hidden       = name !== 'rg'
         $('adm-pane-wd').hidden       = name !== 'wd'
         // Funded CFD (30.10.2026, Master nach .1926: „aufgebaut wie der Challenge Planer"): läuft im Planer-Bereich (#adm-pane-planer) mit
@@ -49780,8 +49909,192 @@ ${arten}
     wdlRender()
     try{ if(typeof handLaden === 'function' && (!_hand.d || Date.now() - (_hand.at || 0) > 60000)) handLaden() }catch(_){}
     if(Date.now() - (wdl.ladeAt || 0) > 30000) wdlLaden(true)
+    window._spOeffnen?.()   // Support-Fälle (18.12.2026): unter den Review-Konten
   }
-  document.getElementById('rv-refresh')?.addEventListener('click', () => { try{ _hand.at = 0; handLaden() }catch(_){} wdlLaden(true) })
+  document.getElementById('rv-refresh')?.addEventListener('click', () => { try{ _hand.at = 0; handLaden() }catch(_){} wdlLaden(true); window._spOeffnen?.(true) })
+  /* ═══ SUPPORT-FÄLLE (Finn 18.12.2026: „wir haben mittlerweile sehr viele Support-Anfragen … da vergisst man gerne Support-Anfragen, weil es zu
+   * viele werden“) ═══ Je ID Fälle führen: „+ Support-Fall“ oben rechts → ID + Account (oder keiner) + Nachricht einfügen → Speichern; die KI im
+   * Backend (POST /admin/support, kleines Modell wie bei den Mails) schreibt Titel, Stand, nächsten Schritt und wer am Zug ist. Jede weitere
+   * Nachricht als Update in der aufgeklappten Zeile. Zwei Orte, eine Liste: Navigationspunkt Support (#sp-bereich, unter den Review-Konten) und
+   * Admin → Support (#adm-sp-bereich). Wer welche ID sieht, entscheidet der Server (eigene ID · Verwalter seine Gruppe · Admin alle).
+   * Reine Liste über den Schriftverkehr — plant, sperrt und bewertet nichts. Demo dazu: demo/support.html. */
+  const sp = { daten: null, laedt: false, at: 0, fehler: '', filter: 'offen', person: '', auf: null, entwurf: {}, von: {}, sendet: null, konten: {} }
+  const SP_ORTE = ['sp-bereich', 'adm-sp-bereich']
+  const SP_MARKE = { wir: 'Wir sind dran', support: 'Wartet auf Support', zu: 'Geschlossen' }
+  const SP_NACHHAKEN_MS = 3 * 86400e3   // so lange ohne Antwort vom Support → Zeit rot („nachhaken“), reine Anzeige
+  async function spTok(){ const { data: { session } } = await supabase.auth.getSession(); return session?.access_token || '' }
+  async function spAbruf(methode, query, body){
+    const tok = await spTok(); if(!tok) throw new Error('nicht angemeldet')
+    // ?ansicht=admin: nur damit gilt für einen Verwalter seine Gruppe (_wd_login) — für jede andere ID ändert es nichts
+    const r = await fetch(`${WATCHER_HOME}/admin/support?ansicht=admin${query || ''}`, Object.assign({ method: methode, cache: 'no-store',
+      headers: Object.assign({ 'sb-token': tok }, body ? { 'Content-Type': 'application/json' } : {}) }, body ? { body: JSON.stringify(body) } : {}))
+    const d = await r.json().catch(() => ({}))
+    if(!r.ok || d.error) throw new Error(d.error || ('HTTP ' + r.status))
+    return d
+  }
+  async function spLaden(){
+    if(sp.laedt) return
+    sp.laedt = true
+    try{ sp.daten = await spAbruf('GET'); sp.fehler = ''; sp.at = Date.now() }
+    catch(e){ sp.fehler = String((e && e.message) || e) }
+    finally{ sp.laedt = false; spRender() }
+  }
+  window._spOeffnen = (zwang) => { spRender(); if(zwang || !sp.daten || Date.now() - sp.at > 30000) spLaden() }
+  const spName = uid => String((sp.daten?.personen || {})[uid] || String(uid || '').slice(0, 8))
+  function spSeit(iso){
+    const d = Date.now() - new Date(iso).getTime()
+    if(!(d >= 0)) return ''
+    if(d < 3600e3) return 'gerade eben'
+    if(d < 86400e3) return 'vor ' + Math.floor(d / 3600e3) + ' h'
+    const t = Math.floor(d / 86400e3); return t === 1 ? 'vor 1 Tag' : 'vor ' + t + ' Tagen'
+  }
+  const spZeit = iso => { try{ return new Date(iso).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) }catch(_){ return '' } }
+  const spAlt = f => f.status === 'support' && Date.now() - new Date(f.aktualisiert_at).getTime() > SP_NACHHAKEN_MS
+  function spSichtbar(){
+    const rang = { wir: 0, support: 1, zu: 2 }
+    return (sp.daten?.faelle || [])
+      .filter(f => !sp.person || String(f.user_id) === sp.person)
+      .filter(f => sp.filter === 'offen' ? f.status !== 'zu' : f.status === sp.filter)
+      // wir am Zug zuerst; offene: am längsten liegend oben, geschlossene: jüngste oben
+      .sort((a, b) => (rang[a.status] - rang[b.status]) || (a.status === 'zu' ? String(b.aktualisiert_at).localeCompare(String(a.aktualisiert_at)) : String(a.aktualisiert_at).localeCompare(String(b.aktualisiert_at))))
+  }
+  function spFallHtml(f){
+    const auf = sp.auf === f.id, konto = [f.firma, f.konto_name].filter(Boolean).join(' · '), alt = spAlt(f)
+    let h = `<div class="sp-fall${auf ? ' is-auf' : ''}${f.status === 'zu' ? ' sp-ist-zu' : ''}">`
+      + `<button type="button" class="sp-zeile" data-sp-fall="${escapeHtml(f.id)}" aria-expanded="${auf}">`
+      + `<span class="sp-pkt sp-${escapeHtml(f.status)}"></span>`
+      + `<span class="sp-wer"><span class="adm-dot" style="background:${idFarbe(f.user_id)}"></span><span>${escapeHtml(spName(f.user_id))}</span></span>`
+      + `<span class="sp-mitte"><div class="sp-titel">${escapeHtml(f.titel || 'Support-Fall')}</div><div class="sp-kurz">${escapeHtml([konto, f.stand].filter(Boolean).join(' — '))}</div></span>`
+      + `<span class="sp-marke sp-${escapeHtml(f.status)}">${SP_MARKE[f.status] || ''}</span>`
+      + `<span class="sp-seit${alt ? ' sp-alt' : ''}"${alt ? ' title="seit über 3 Tagen keine Antwort — nachhaken"' : ''}>${escapeHtml(spSeit(f.aktualisiert_at))}</span></button>`
+    if(auf){
+      const zu = f.status === 'zu', von = sp.von[f.id] || 'auto', laeuft = sp.sendet === f.id, n = f.nachrichten || []
+      h += `<div class="sp-auf">`
+        + `<div class="sp-stand"><small>✦ Stand (KI)</small>${escapeHtml(f.stand || '—')}`
+        + (f.naechster_schritt && !zu ? `<div class="sp-naechst"><b>Als Nächstes:</b> ${escapeHtml(f.naechster_schritt)}</div>` : '') + `</div>`
+        + (f.schliessbar && !zu ? `<div class="sp-hinweis"><span>Die letzte Antwort klingt nach erledigt.</span><button type="button" class="sp-knopf" data-sp-akt="schliessen">✓ Fall schließen</button></div>` : '')
+        + (!zu ? `<div class="sp-einf"><textarea data-sp-text placeholder="Update einfügen — Antwort vom Support oder das, was wir geschrieben haben …"${laeuft ? ' disabled' : ''}>${escapeHtml(sp.entwurf[f.id] || '')}</textarea>`
+          + `<div class="sp-einf-fuss"><small>Von</small><span class="sp-seg">`
+          + [['auto', 'Automatisch'], ['support', 'Support'], ['wir', 'Wir']].map(([k, t]) => `<button type="button" data-sp-von="${k}"${von === k ? ' class="is-on"' : ''}>${t}</button>`).join('')
+          + `</span><span class="sp-luft"></span><button type="button" class="sp-knopf sp-haupt" data-sp-akt="update"${laeuft ? ' disabled' : ''}>${laeuft ? 'KI liest …' : 'Update hinzufügen'}</button></div></div>` : '')
+        + `<div class="sp-verlauf"><small>Verlauf · ${n.length} ${n.length === 1 ? 'Nachricht' : 'Nachrichten'} · angelegt ${escapeHtml(spZeit(f.erstellt_at))}</small>`
+        + n.slice().reverse().map(m => `<div class="sp-msg sp-von-${m.von === 'wir' ? 'wir' : 'support'}"><small><b>${m.von === 'wir' ? 'Wir' : escapeHtml((f.firma || '') + ' Support').trim()}</b> · ${escapeHtml(spZeit(m.erstellt_at))}</small><div>${escapeHtml(m.text)}</div></div>`).join('')
+        + `</div><div class="sp-akt">`
+        + (zu ? `<button type="button" class="sp-knopf" data-sp-akt="oeffnen">Wieder öffnen</button>` : `<button type="button" class="sp-knopf" data-sp-akt="schliessen">✓ Fall schließen</button>`)
+        + `<button type="button" class="sp-knopf sp-leise" data-sp-akt="loeschen">Löschen</button></div></div>`
+    }
+    return h + `</div>`
+  }
+  function spRender(){
+    const alle = sp.daten?.faelle || [], basis = alle.filter(f => !sp.person || String(f.user_id) === sp.person)
+    const z = s => basis.filter(f => f.status === s).length
+    const chips = [['offen', '', 'Offen', basis.filter(f => f.status !== 'zu').length], ['wir', 'wir', SP_MARKE.wir, z('wir')], ['support', 'support', SP_MARKE.support, z('support')], ['zu', 'zu', SP_MARKE.zu, z('zu')]]
+    // ID-Chips nur, wenn Fälle mehrerer IDs da sind (eine einzelne ID sieht ohnehin nur sich)
+    const je = new Map(); for(const f of alle){ if(f.status !== 'zu') je.set(String(f.user_id), (je.get(String(f.user_id)) || 0) + 1); else if(!je.has(String(f.user_id))) je.set(String(f.user_id), 0) }
+    const ids = [...je.keys()].sort((a, b) => spName(a).localeCompare(spName(b), 'de'))
+    const liste = spSichtbar()
+    for(const ort of SP_ORTE){
+      const el = document.getElementById(ort); if(!el) continue
+      // Entwurf im Update-Feld überlebt das Neuzeichnen (Fokus + Cursor zurück, wenn gerade getippt wird)
+      const akt = document.activeElement, tippt = akt && akt.matches?.('[data-sp-text]') && el.contains(akt), pos = tippt ? akt.selectionStart : null
+      el.innerHTML = `<div class="sp-kopf"><h2>Support-Fälle</h2><span class="sp-luft"></span>`
+        + (ort === 'adm-sp-bereich' ? `<button type="button" class="sp-knopf" data-sp-akt="laden" title="neu laden">↻</button><button type="button" class="sp-knopf sp-haupt" data-sp-akt="neu">+ Support-Fall</button>` : '') + `</div>`
+        + `<div class="sp-filter">` + chips.map(([k, p, t, n]) => `<button type="button" class="sp-chip${sp.filter === k ? ' is-on' : ''}" data-sp-filter="${k}">${p ? `<span class="sp-pkt sp-${p}"></span>` : ''}${t} <b>${n}</b></button>`).join('')
+        + (ids.length > 1 ? `<span style="width:8px"></span>` + ids.map(u => `<button type="button" class="sp-chip${sp.person === u ? ' is-on' : ''}" data-sp-person="${escapeHtml(u)}"><span class="adm-dot" style="background:${idFarbe(u)}"></span>${escapeHtml(spName(u))} <b>${je.get(u)}</b></button>`).join('') : '') + `</div>`
+        + `<div class="sp-liste">` + (!sp.daten ? `<div class="sp-leer">${sp.fehler ? 'Nicht ladbar: ' + escapeHtml(sp.fehler) : 'lädt …'}</div>`
+          : liste.length ? liste.map(spFallHtml).join('')
+          : `<div class="sp-leer">${alle.length ? 'Keine Fälle in dieser Ansicht.' : 'Noch kein Support-Fall — oben rechts „+ Support-Fall“.'}</div>`) + `</div>`
+      if(tippt){ const t = el.querySelector('[data-sp-text]'); if(t){ t.focus(); try{ t.setSelectionRange(pos, pos) }catch(_){} } }
+    }
+  }
+  async function spAktion(fid, aktion){
+    const f = (sp.daten?.faelle || []).find(x => x.id === fid); if(!f) return
+    try{
+      if(aktion === 'update'){
+        const text = String(sp.entwurf[fid] || '').trim(); if(!text) return
+        sp.sendet = fid; spRender()
+        const d = await spAbruf('POST', '', { aktion: 'update', fall_id: fid, text, von: sp.von[fid] || 'auto' })
+        delete sp.entwurf[fid]; delete sp.von[fid]
+        if(d.ki_fehler && typeof atToast === 'function') atToast('Update gespeichert — Stand ohne KI: ' + d.ki_fehler)
+      } else if(aktion === 'loeschen'){
+        if(!confirm(`Support-Fall „${f.titel}“ mit dem ganzen Verlauf löschen?`)) return
+        await spAbruf('POST', '', { aktion, fall_id: fid }); if(sp.auf === fid) sp.auf = null
+      } else {
+        const d = await spAbruf('POST', '', { aktion, fall_id: fid })
+        if(d.fall) Object.assign(f, d.fall)
+        if(aktion === 'oeffnen' && sp.filter === 'zu') sp.filter = 'offen'
+      }
+    }catch(e){ if(typeof atToast === 'function') atToast('Support: ' + String((e && e.message) || e)) }
+    finally{ sp.sendet = null; sp.laedt = false; await spLaden() }
+  }
+  // ZWEI ORTE, DIESELBEN HANDLER: je Container ein Klick- und ein Eingabe-Lauscher (wie wdlListen) — nichts hängt an .modal-bg oder am Dokument
+  for(const ort of SP_ORTE){
+    const el = document.getElementById(ort); if(!el) continue
+    el.addEventListener('input', ev => { const t = ev.target.closest?.('[data-sp-text]'); if(t && sp.auf) sp.entwurf[sp.auf] = t.value })
+    el.addEventListener('click', ev => {
+      const b = ev.target.closest('button'); if(!b || !el.contains(b)) return
+      if(b.dataset.spFilter){ sp.filter = b.dataset.spFilter; spRender() }
+      else if(b.dataset.spPerson){ sp.person = sp.person === b.dataset.spPerson ? '' : b.dataset.spPerson; spRender() }
+      else if(b.dataset.spFall){ sp.auf = sp.auf === b.dataset.spFall ? null : b.dataset.spFall; spRender() }
+      else if(b.dataset.spVon && sp.auf){ sp.von[sp.auf] = b.dataset.spVon; spRender() }
+      else if(b.dataset.spAkt === 'neu') spFallAuf()
+      else if(b.dataset.spAkt === 'laden') spLaden()
+      else if(b.dataset.spAkt && sp.auf) spAktion(sp.auf, b.dataset.spAkt)
+    })
+  }
+  // ── Fenster „Support-Fall öffnen“ (eigene Verdrahtung nur für #spFallModal) ──
+  let spFVon = 'auto', spFSendet = false
+  const spF = id => document.getElementById(id)
+  async function spFKonten(){
+    const uid = spF('sp-f-id').value, sel = spF('sp-f-konto')
+    sel.innerHTML = '<option value="">Kein Account</option>'
+    if(!uid) return
+    try{
+      if(!sp.konten[uid]) sp.konten[uid] = (await spAbruf('GET', '&konten=' + encodeURIComponent(uid))).konten || []
+      if(spF('sp-f-id').value !== uid) return   // ID inzwischen gewechselt
+      sel.innerHTML = '<option value="">Kein Account</option>' + sp.konten[uid].map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml([a.firm, a.name].filter(Boolean).join(' · '))}</option>`).join('')
+    }catch(e){ spF('sp-f-msg').textContent = 'Accounts nicht ladbar: ' + String((e && e.message) || e) }
+  }
+  async function spFallAuf(){
+    if(!sp.daten){ await spLaden(); if(!sp.daten){ if(typeof atToast === 'function') atToast('Support: ' + (sp.fehler || 'nicht ladbar')); return } }
+    const pers = Object.keys(sp.daten.personen || {}).sort((a, b) => spName(a).localeCompare(spName(b), 'de'))
+    const vor = (sp.person && pers.includes(sp.person)) ? sp.person : (pers.includes(sp.daten.ich) ? sp.daten.ich : pers[0] || sp.daten.ich)
+    spF('sp-f-id').innerHTML = pers.map(u => `<option value="${escapeHtml(u)}"${u === vor ? ' selected' : ''}>${escapeHtml(spName(u))}</option>`).join('')
+    spF('sp-f-id-feld').style.display = pers.length > 1 ? '' : 'none'   // eine einzelne ID wählt nichts aus
+    spF('sp-f-text').value = ''; spF('sp-f-msg').textContent = ''; spFVon = 'auto'
+    spF('sp-f-von').querySelectorAll('button').forEach(x => x.classList.toggle('is-on', x.dataset.spVon === 'auto'))
+    spF('spFallSpeichern').disabled = false; spF('spFallSpeichern').textContent = 'Speichern'
+    spF('spFallModal').classList.add('open')
+    spFKonten(); setTimeout(() => spF('sp-f-text').focus(), 60)
+  }
+  function spFallZu(){ if(!spFSendet) spF('spFallModal')?.classList.remove('open') }
+  async function spFallSpeichern(){
+    const text = spF('sp-f-text').value.trim()
+    if(!text){ spF('sp-f-msg').textContent = 'Bitte die Nachricht einfügen.'; spF('sp-f-text').focus(); return }
+    if(spFSendet) return
+    spFSendet = true; spF('sp-f-msg').textContent = ''
+    spF('spFallSpeichern').disabled = true; spF('spFallSpeichern').textContent = 'KI liest …'
+    try{
+      const d = await spAbruf('POST', '', { aktion: 'neu', user_id: spF('sp-f-id').value, account_id: spF('sp-f-konto').value || null, text, von: spFVon })
+      spFSendet = false; spFallZu()
+      if(d.fall){ sp.auf = d.fall.id; sp.filter = 'offen'; if(sp.person && sp.person !== String(d.fall.user_id)) sp.person = '' }
+      if(d.ki_fehler && typeof atToast === 'function') atToast('Fall gespeichert — Stand ohne KI: ' + d.ki_fehler)
+      sp.laedt = false; await spLaden()
+    }catch(e){
+      spF('sp-f-msg').textContent = 'Nicht gespeichert: ' + String((e && e.message) || e)
+      spF('spFallSpeichern').disabled = false; spF('spFallSpeichern').textContent = 'Speichern'
+    }finally{ spFSendet = false }
+  }
+  spF('sp-neu')?.addEventListener('click', spFallAuf)
+  spF('spFallClose')?.addEventListener('click', spFallZu)
+  spF('spFallAbbrechen')?.addEventListener('click', spFallZu)
+  spF('spFallSpeichern')?.addEventListener('click', spFallSpeichern)
+  spF('sp-f-id')?.addEventListener('change', spFKonten)
+  spF('sp-f-von')?.addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-sp-von]'); if(!b) return
+    spFVon = b.dataset.spVon; spF('sp-f-von').querySelectorAll('button').forEach(x => x.classList.toggle('is-on', x === b))
+  })
+  // Klick neben das Fenster schließt es NICHT (ein eingefügter langer Text ginge sonst mit einem Fehlklick verloren) — nur ✕ und Abbrechen
   document.querySelectorAll('#wdl-tage [data-wdl-tage]').forEach(b => b.addEventListener('click', () => {
     wdl.tage = Number(b.dataset.wdlTage) || 2
     document.querySelectorAll('#wdl-tage [data-wdl-tage]').forEach(x => x.classList.toggle('active', x === b))
@@ -68035,7 +68348,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2533'
+  const OS_TAB_BUILD = '2026-09-22.2534'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
