@@ -950,6 +950,11 @@
     padding:6px;min-width:220px;
     opacity:0;visibility:hidden;transform:translateY(-4px);
     transition:all .15s var(--ease);z-index:40;
+    /* Höhe gedeckelt (18.12.2026, Finn: „die Navigation links zieht nach dem Neuladen/Ansicht-Wechsel einen Tick nach oben"): die ID-Liste war
+       mit 1.032 px höher als das Fenster (947 px). Auch zugeklappt (nur visibility:hidden) verlängerte sie die Seite um 133 px — in kurzen
+       Ansichten (Trades, Challenge Planer, News) ließ sich die Seite dadurch über ihr Ende hinaus scrollen und die Navigation rutschte mit.
+       Jetzt endet das Menü immer im Fenster und scrollt in sich; damit sind auch die untersten Einträge wieder erreichbar. */
+    max-height:calc(100vh - 64px);overflow-y:auto;overscroll-behavior:contain;
   }
   #dashboard-view .user-dropdown.open{opacity:1;visibility:visible;transform:translateY(0)}
   /* ID-Wechsel läuft (29.09.2026): Vollbild-Hinweis bis zum Neuladen — kein zweiter Tipp, sichtbar, dass etwas passiert */
@@ -68030,7 +68035,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2532'
+  const OS_TAB_BUILD = '2026-09-22.2533'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
