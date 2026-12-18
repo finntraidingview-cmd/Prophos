@@ -5621,6 +5621,10 @@
   /* KS2 (20.11.2026): Notiz-Feld je Kasse-Zeile — immer sichtbar, ruhig bis Hover/Fokus; „Heute getradet“ klein */
   #adm-f-cal-panel .adm-kn-feld, #adm-f-pend-panel .adm-kn-feld{width:100%;min-width:140px;max-width:240px;box-sizing:border-box;font:inherit;font-size:12px;padding:3px 7px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--ink);outline:none}
   #adm-f-cal-panel .adm-kn-feld::placeholder, #adm-f-pend-panel .adm-kn-feld::placeholder{color:var(--sub)}
+  /* PU6 (Finn 18.12.2026, Screenshot „Payouts unterwegs“: „dass die Notiz länger ist … mehr Prozent vom Overall Column“): die Notiz-Spalte bekommt
+     rund ein Drittel der Tabellenbreite und das Feld füllt sie ganz (vorher höchstens 240 px, daneben viel leerer Platz vor den Knöpfen). Nur hier —
+     die Kasse (adm-f-cal-panel) bleibt bei 240 px. Am Handy unverändert schmal, dort scrollt die Tabelle waagerecht. */
+  @media (min-width:761px){ #adm-f-pend-panel .pp-kn-td{width:32%;min-width:260px} #adm-f-pend-panel .adm-kn-feld{max-width:none} }
   /* PB1 (14.12.2026): Betrag in „Payouts unterwegs“ / „Alle Payouts“ anklickbar — sieht aus wie die Zahl, Stift erst beim Drüberfahren */
   .adm-betrag-btn{all:unset;cursor:pointer;font:inherit;font-weight:inherit;color:inherit;padding:2px 6px;margin:-2px -6px;border-radius:6px;border:1px solid transparent}
   .adm-betrag-btn:hover, .adm-betrag-btn:focus-visible{border-color:var(--border);background:var(--surface)}
@@ -68009,7 +68013,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2529'
+  const OS_TAB_BUILD = '2026-09-22.2530'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
