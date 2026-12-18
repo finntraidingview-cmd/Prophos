@@ -59083,7 +59083,7 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         for _ka in konten:
             for _pp in je_plan.get(str(_ka["id"]), []):
                 _fp = _pp.get("funded_plan") if isinstance(_pp.get("funded_plan"), dict) else None
-                if _fp is None or str((_f_pp.get("pump") or {}).get("nr") or "") == "2":
+                if _fp is None or str((_fp.get("pump") or {}).get("nr") or "") == "2":
                     continue
                 _tt = _pp.get("started_at") or ((_pp.get("start_um") or _pp.get("fp_start")) if _pp.get("status") in ("planned", "open") else None)
                 if not _tt or _cme_handelstag(_tt) != cme_heute:
