@@ -202,7 +202,7 @@ def _kauf_zeilen(ids):
     if not ids:
         return {}
     try:
-        rows = A["_sb_all"]("transactions", {"select": "id,zahlungsmittel_id,amount,currency,occurred_at,account_name,account_firm",
+        rows = A["_sb_all"]("transactions", {"select": "id,zahlungsmittel_id,amount,currency,occurred_at,created_at,account_name,account_firm",
                                              "kind": "eq.account_purchase", "zahlungsmittel_id": K._in(ids), "order": "id.asc"}) or []
     except Exception as e:
         print(f"[zm] ⚠️ Käufe: {type(e).__name__}", flush=True)
@@ -235,6 +235,7 @@ def _stichtage(konto_ids, bank=None):
 # Finn: „jeden einzelnen Kunden einmal fragen … wie viel Geld ganz genau gerade auf seinem Konto drauf ist. Dann ab diesem Datum jede einzelne
 # Transaktion damit tracken.“ Es gilt der Stand mit dem jüngsten Stichtag (gleicher Tag: zuletzt gesetzt); ältere = Verlauf.
 STAND_VERLAUF = 5
+KAEUFE_AB_ALLE = "2026-12-18"   # Konto-Zahlungsmittel außer Revolut: Käufe NACH diesem Tag gehen vom Stand ab (Finn 18.12.2026)
 
 
 def stand_aktiv(rows):
@@ -271,8 +272,22 @@ def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, wa
         # zog kein Dollar-Konto mehr Käufe ab (s. oben). Jetzt nur dort, wo auch die Payout-Gutschrift landet (kaeufe_ab = Revolut-Konto, wie der
         # Trigger pending_payouts_ziel_gutschrift): Käufe in Kontowährung NACH dem Stichtag gehen vom Stand ab. Alle anderen Konten (ether.fi, KAST,
         # Rise …) bleiben wie am 11.12. entschieden ohne Kauf-Abzug — dort wird nachgeladen, ohne dass Prophos es sieht.
+        # JEDES KONTO-ZAHLUNGSMITTEL (Finn 18.12.2026, zweite Ansage: „dass in Zukunft immer die Werte stimmen, also wenn man Accounts kauft mit der
+        # Zahlungsmethode, dass die dann auch der Zahlungsmethode abgebucht werden“): kaeufe_ab = True → alle Käufe nach dem Stichtag (Revolut,
+        # rückwirkend); kaeufe_ab = 'JJJJ-MM-TT' → nur Käufe NACH diesem Tag (ether.fi, KAST, Rise … ab 19.12. — rückwirkend stünden sie wieder im
+        # Minus, weil dort bis heute ohne Buchung nachgeladen wurde).
+        # KAUF AM STICHTAG NACH DEM STAND (Marc 10.12.2026: Stand 0 $ um 20:18 gesetzt, 3 Topstep-Käufe um 20:19 → zählten nie): ein Kauf am Tag
+        # des Stands zählt, wenn er NACH dem Setzen des Stands angelegt wurde. Davor angelegte stecken im Stand (Mike 17.12.: 5 Käufe, dann 584 $).
         if kaeufe_ab:
-            vk = _ab(kaeufe_rows)
+            grenze = eff if kaeufe_ab is True else max(eff, str(kaeufe_ab)[:10])
+            st_um = str(stand.get("created_at") or "")
+            def _zaehlt(t):
+                d = str(t.get("occurred_at") or "")[:10]
+                if d > grenze:
+                    return True
+                return bool(d == tag == grenze and st_um and str(t.get("created_at") or "") > st_um)
+            vk = round(sum(abs(K._num(t.get("amount"))) for t in kaeufe_rows or []
+                           if str(t.get("currency") or "EUR").upper() == w and _zaehlt(t)), 2)
     return {"saldo": round(K._num(stand.get("betrag")) + bank_ab - vk + ve, 2), "stand": round(K._num(stand.get("betrag")), 2), "stichtag": tag,
             "bank_ab": bank_ab, "n_ab": len(nach), "vorgemerkt_kaeufe": vk, "vorgemerkt_eingaenge": ve, "ab": eff, "kaeufe": k, "eingaenge": e}
 
@@ -982,7 +997,7 @@ def registrieren(app, ns, bank_app):
                     else:
                         ss = stand_saldo(st, buch_je.get(str(z.get("bank_konto_id") or "")) or [], stich.get(str(z.get("bank_konto_id") or "")),
                                          k_roh, e_roh, st.get("waehrung") or z.get("waehrung") or "EUR",
-                                         kaeufe_ab=(z.get("art") == "konto" and str(z.get("anbieter") or "").lower() == "revolut"))
+                                         kaeufe_ab=(True if str(z.get("anbieter") or "").lower() == "revolut" else KAEUFE_AB_ALLE))
                         z["kaeufe"], z["eingaenge"] = ss.pop("kaeufe"), ss.pop("eingaenge")
                         if z.get("waehrung") == BEIDES:
                             fx = K._num(kurs_heute().get("fx")) or 0.85          # € je $
