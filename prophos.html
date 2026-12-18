@@ -7152,6 +7152,7 @@
   #dashboard-view .wdl-tab-manuell.is-ziel{border-color:var(--violet);box-shadow:0 0 0 1px var(--violet) inset;background:var(--surface-tint)}
   #dashboard-view .wdl-tab-manuell.wdl-tab-leer .wdl-z-kopf{border-style:dashed}
   #dashboard-view .wdl-ug-geparkt.wdl-tab-leer .wdl-z-kopf{border-style:dashed}
+  #rv-liste .wdl-tab-leer{display:none}   /* Review-Ansicht (18.12.2026): kein Ziehen, keine Drop-Ziele */
   #wdl-liste:not(.is-ziehen) .wdl-tab-leer{display:none}   /* leere Drop-Ziele nur beim Ziehen (13.10.2026); am Handy „→ manuell/→ parken" */
   #dashboard-view .wdl-ug-geparkt .wdl-man-hinweis,
   #dashboard-view .wdl-tab-manuell .wdl-man-hinweis{grid-column:mi-start / zeit-end;text-align:right;font-weight:400;letter-spacing:0;text-transform:none;color:var(--sub)}
@@ -10547,6 +10548,13 @@
       </button>
       <!-- Radar (vorher „Live Trades", 26.09.2026). Seit 30.09.2026 direkt nach Accounts, vor Winning Days (Finn: „Trades · Accounts ·
            Radar · Winning Days · Accounts je Firma") — nur Markup verschoben, data-view="wdlive" und Handler unverändert -->
+      <!-- REVIEW (Finn 18.12.2026: „in der Navigation einen neuen Punkt ‚Review', wo alle Review-Accounts sind … man geht auf Radar und muss
+           jedes Mal ganz runterscrollen … unter Accounts und über Radar"): eigene Ansicht nur mit dem Bestanden-Block des Radars (Review zuoberst).
+           Dieselben Zeilen und Knöpfe (wdlRender im Review-Modus → #rv-liste), ohne Chart, ohne Live-Takt. Radar selbst unverändert. -->
+      <button class="sb-link" data-view="review">
+        <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        Review
+      </button>
       <button class="sb-link" data-view="wdlive">
         <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>
         Radar
@@ -14300,6 +14308,19 @@
     <!-- LIVE TRADES (26.09.2026, Finn): je Orbit-V2-Trade Einstieg, TP- und Liquidations-Level (NQ), Demo-Ausführung gegen den Reader-Kurs,
          Balance beim Platzieren und nach der Nachlesung (1–120 min nach dem Ende, seit 29.09.2026), exakter P&L = Balance nachher − vorher.
          Daten: GET /admin/live-trades (Railway, alle IDs), Verdrahtung im Modul (Sektion WINNING DAYS LIVE TRADES), eigene IDs wdl-*. -->
+    <!-- REVIEW-ANSICHT (18.12.2026): nur der Bestanden-Block des Radars — gezeichnet von wdlRender im Review-Modus, Klicks über dieselben Handler (wdlListen) -->
+    <section class="view" data-view="review">
+      <div class="view-head">
+        <div>
+          <h1 class="view-title">Review</h1>
+          <p class="view-sub">Bestandene Konten aller IDs</p>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <button class="btn btn-ghost" id="rv-refresh" style="font-size:12px;padding:6px 11px" title="neu laden">↻</button>
+        </div>
+      </div>
+      <div id="rv-liste"></div>
+    </section>
     <section class="view" data-view="wdlive">
       <div class="view-head">
         <div>
@@ -18799,6 +18820,7 @@
     firmen:    ['Accounts je Firma', 'Je ID: was heute noch offen ist'],
     propbaum:  ['Prop-Baum', 'Alle Prop-Accounts je Firma und Stufe'],   // 03.10.2026
     vorrat:    ['Vorrat', 'Je ID und Firma: Funnel und Bestand gegen das Ziel'],   // 05.10.2026
+    review:    ['Review', 'Bestandene Konten aller IDs'],   // 18.12.2026
     wdlive:    ['Radar', 'Trades aller IDs'],   // seit 30.09.2026 auch Echo (CFD)
     news:      ['News', 'USD-Kalender & Alerts (Forex Factory)'],
     kasse:     ['Admin', 'Kapitalverteilung über alle Personen'],
@@ -18872,6 +18894,7 @@
     if(name === 'atlas' && typeof window._atlOeffnen === 'function') window._atlOeffnen()   // Atlas je ID (03.12.2026): lädt bei jedem Öffnen, kein Takt
     if((name === 'kasse' || name === 'planer') && typeof kasseOnEnter === 'function') kasseOnEnter()
     if(name === 'wdlive' && typeof window.wdlOnEnter === 'function') window.wdlOnEnter()   // Live Trades (26.09.2026)
+    if(name === 'review' && typeof window.rvOnEnter === 'function') window.rvOnEnter()     // Review-Ansicht (18.12.2026)
     if(name === 'firmen' && typeof window.afOnEnter === 'function') window.afOnEnter()      // Accounts je Firma (27.09.2026)
     if(name === 'propbaum'){ if(typeof window._pbTabOeffnen === 'function') window._pbTabOeffnen() }   // Prop-Baum (03.10.2026)
     else if(typeof window._pbTabSchliessen === 'function') window._pbTabSchliessen()
@@ -45604,7 +45627,7 @@ ${arten}
           const arch = getArchive()
           if(!(arch[ar.konto_id] && arch[ar.konto_id].archived)){ arch[ar.konto_id] = { archived: true, reason: 'passed_pending', at: new Date().toISOString() }; _origLocalStorageSetItem.call(localStorage, ARCH_LS, JSON.stringify(arch)) }
           if(typeof renderAccounts === 'function') renderAccounts()
-          if(typeof wdlAktiv === 'function' && wdlAktiv()) wdlRender()
+          if(typeof wdlSichtbar === 'function' && wdlSichtbar()) wdlRender()
           if(nachfolgerNochOffen(arch[ar.konto_id])) setTimeout(() => { if(ab2) ab2Zu(ab2.el); openSuccessorWizard(ar.konto_id) }, 200)   // AB2: der Assistent ist der nächste Schritt — Strahl weg
         }
       }catch(e){ console.warn('[abhaken] Nachfolger öffnen', e) }
@@ -46049,6 +46072,11 @@ ${arten}
     }).join('')
   }
   const wdlAktiv = () => { const v = document.querySelector('#dashboard-view .view[data-view="wdlive"]'); return !!(v && v.classList.contains('active')) }
+  // REVIEW-ANSICHT (Finn 18.12.2026): eigener Navigationspunkt mit dem Bestanden-Block. rvAktiv = die Ansicht ist offen; wdlSichtbar = Radar ODER
+  // Review ist offen (für alle Stellen, die nach neuen Daten nur neu zeichnen). wdlAktiv bleibt allein der Radar — Takt, Chart und Live-Zahlen laufen
+  // in der Review-Ansicht bewusst nicht.
+  function rvAktiv(){ const v = document.querySelector('#dashboard-view .view[data-view="review"]'); return !!(v && v.classList.contains('active')) }
+  function wdlSichtbar(){ return wdlAktiv() || rvAktiv() }
   const WDL_SICHT = 'ansicht=admin'   // Radar = Admin-Ansicht (27.10.2026, s. wdlLaden)
   async function wdlLaden(voll){
     if(wdl.laedt) return
@@ -46073,7 +46101,7 @@ ${arten}
       clearTimeout(tm)
       const d = await r.json().catch(() => ({}))
       if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status))
-      wdl.daten = d; wdl.fehler = ''
+      wdl.daten = d; wdl.fehler = ''; wdl.ladeAt = Date.now()   // ladeAt (18.12.2026): die Review-Ansicht lädt beim Betreten nur, wenn der Stand älter als 30 s ist
       setTimeout(() => { try{ wdlVorgemerktTick() }catch(_){} try{ wdlRestVorgaengerTick() }catch(_){} try{ wdlNieGestartetTick() }catch(_){} try{ wdlKwAutoTick() }catch(_){} }, 0)   // RN1 · KW2
       try{ window._wdZyklusLaden?.({ admin: true }).then(g => { if(g) wdlRender() }).catch(() => {}) }catch(_){}   // Recovery-Chip (Tradeify, 03.11.2026)   // vorgemerkte Pläne mit frischer Lesung abhaken; Vorgänger eines Rest-Trades (02.11.2026)
       wdlLokalAnwenden()   // eben abgehakte/verschobene Zeilen nie mit einem älteren Backend-Stand zurückholen (08.10.2026)
@@ -46098,6 +46126,8 @@ ${arten}
     // Offenes Notiz-Feld (Manuelle Arbeit, 08.10.2026): der Takt baut die Liste nicht neu, sonst ginge das Getippte verloren
     if(!voll && _wdlManNotiz && document.querySelector('#wdl-liste [data-wdl-man-notiz]')){ wdlEchoLive(); wdlFusionLive(); return }
     if(_wdlManNotiz && !document.querySelector('#wdl-liste [data-wdl-man-notiz]')) _wdlManNotiz = null   // Feld weg (Fehler/Neuaufbau) → Sperre sicher aufheben
+    // Review-Ansicht offen (18.12.2026): nur #rv-liste wird gezeichnet — die Radar-Liste bleibt stehen, darum Signatur leeren (der Radar baut beim nächsten Takt neu)
+    if(rvAktiv()){ wdl.sig = ''; wdlRender(); return }
     wdl.sig = sig
     wdlRender()
   }
@@ -46456,7 +46486,7 @@ ${arten}
         _bstLokal.set(kid, { at: Date.now(), z: { art: 'bestanden', lokal: true, user_id: wdlUid(t), user: t.person || '', konto_id: kid, firma: k.firma || '',
           konto: k.name || '', ende4: String(k.kontonr_ende || ''), typ: t.konto_typ || null, start_balance: null, seit: new Date().toISOString(),
           bal: bal != null ? bal : null, ziel: t.ziel_usd != null ? Number(t.ziel_usd) : null } })
-        if(_hand.d){ bstLokalAnwenden(_hand.d); try{ if(typeof wdlAktiv === 'function' && wdlAktiv()) wdlRender() }catch(_){} }
+        if(_hand.d){ bstLokalAnwenden(_hand.d); try{ if(typeof wdlSichtbar === 'function' && wdlSichtbar()) wdlRender() }catch(_){} }
       }
     }catch(e){ console.warn('[radar] Bestanden lokal', e) }
     ;(async () => {
@@ -46477,7 +46507,7 @@ ${arten}
       const r = await fetch(`${WATCHER_HOME}/admin/handarbeit?ansicht=admin${gq}`, { headers: { 'sb-token': tok }, cache: 'no-store' })
       const d = await r.json().catch(() => null)
       // Radar-Abschnitt Bestanden nutzt _hand.d (09.10.2026) — nach dem Laden neu zeichnen, wenn der Radar offen ist
-      if(r.ok && d && d.ok){ _hand.d = d; _hand.at = Date.now(); _hand.fehler = ''; _hand.fehlVersuche = 0; handRadarMerken(d); handZielAbgleich(d); bstLokalAnwenden(d); try{ bstNotizAbgleich(d) }catch(_){} try{ if(typeof wdlAktiv === 'function' && wdlAktiv()) await archivCloudAbgleich() }catch(_){} try{ if(typeof wdlAktiv === 'function' && wdlAktiv()) wdlRender() }catch(_){} } else _hand.fehler = (d && d.error) || ('HTTP ' + r.status)
+      if(r.ok && d && d.ok){ _hand.d = d; _hand.at = Date.now(); _hand.fehler = ''; _hand.fehlVersuche = 0; handRadarMerken(d); handZielAbgleich(d); bstLokalAnwenden(d); try{ bstNotizAbgleich(d) }catch(_){} try{ if(typeof wdlAktiv === 'function' && wdlAktiv()) await archivCloudAbgleich() }catch(_){} try{ if(typeof wdlSichtbar === 'function' && wdlSichtbar()) wdlRender() }catch(_){} } else _hand.fehler = (d && d.error) || ('HTTP ' + r.status)
     }catch(e){ _hand.fehler = (e && e.message) || String(e) }
     finally{
       _hand.laedt = false; handKnopf(); if(document.getElementById('handModal')?.classList.contains('open')) handRender()
@@ -46486,7 +46516,7 @@ ${arten}
       // BS1: abgebrochen/Fehler → bald neu versuchen (5 s, höchstens HAND_SCHNELL_MAX-mal), nicht erst im 60-s-Takt; der Radar zeigt so lange den gemerkten Stand + Hinweis
       if(_hand.fehler){
         _hand.fehlVersuche = (_hand.fehlVersuche || 0) + 1
-        try{ if(typeof wdlAktiv === 'function' && wdlAktiv()) wdlRender() }catch(_){}
+        try{ if(typeof wdlSichtbar === 'function' && wdlSichtbar()) wdlRender() }catch(_){}
         if(_hand.fehlVersuche <= HAND_SCHNELL_MAX && !_hand.schnell) _hand.schnell = setTimeout(() => { _hand.schnell = null; try{ handLaden() }catch(_){} }, 5000)
       }
     }
@@ -48736,9 +48766,19 @@ ${arten}
   const SW_MASTER_QUELLE = { fill: 'TradingView-Meldung: Master-Order ausgeführt (Exit-Fill)', feed: 'Kurs-Feed kreuzte den Master-Level', reader: 'Reader/Userscript sah die Master-Position weg', auge: 'TopstepX-Auge zeigte das Konto flach' }
   window._swAuswertung = swAuswertung   // Test-Haken
   window._swBisZuTxt = swBisZuTxt
+  /* REVIEW-MODUS (Finn 18.12.2026, neuer Navigationspunkt „Review"): ist die Review-Ansicht offen, zeichnet derselbe Code nur den Bestanden-Block
+   * nach #rv-liste (Review zuoberst) — #wdl-liste, Kopf, Modell- und ID-Leiste des Radars bleiben unberührt, damit der Radar beim Zurückkommen so
+   * steht wie vorher (04.12.2026 „Radar bleibt stehen"). Der ID-/Modell-Filter des Radars gilt hier nicht (seine Chips sind in dieser Ansicht nicht
+   * zu sehen) — für die Dauer des Zeichnens ausgesetzt und danach zurückgesetzt. */
   function wdlRender(){
-    const kopf = document.getElementById('wdl-kopf'), liste = document.getElementById('wdl-liste'); if(!kopf || !liste) return
-    wdl.renderAt = Date.now()
+    if(!rvAktiv()) return wdlRenderKern(false)
+    const p = wdl.person, m = wdl.modell
+    wdl.person = null; wdl.modell = null
+    try{ wdlRenderKern(true) } finally{ wdl.person = p; wdl.modell = m }
+  }
+  function wdlRenderKern(rvM){
+    const kopf = document.getElementById('wdl-kopf'), liste = document.getElementById(rvM ? 'rv-liste' : 'wdl-liste'); if(!kopf || !liste) return
+    if(!rvM) wdl.renderAt = Date.now()
     // Geplante raus (30.09.2026, Finn: „Geplante Trades komplett rausmachen. Die gehören nur unter die jeweilige ID in die
     // Trade-Planung") — Liste, ID-Chips und Auswahl sehen status planned nicht mehr; das Backend liefert sie weiter
     const alleTrades = ((wdl.daten && wdl.daten.trades) || []).filter(t => t.status !== 'planned')
@@ -48752,10 +48792,10 @@ ${arten}
              .map(t => ({ id: t.konto_id, ende: Date.parse(t.ended_at || '') || 0 }))]) } }catch(_){}
     // Auswahl, deren Trade aus den Daten gefallen ist, aufheben — sonst bliebe sie unsichtbar gesetzt (30.09.2026, s. mklAuswahlTrade)
     if(wdl.auswahl && wdl.daten && !alleTrades.some(x => wdlTid(x) === wdl.auswahl)) wdl.auswahl = null
-    try{ polarRadarLeiste(alleTrades) }catch(_){}   // Polar über alle IDs oben (21.10.2026), unabhängig von Modell-/ID-Filter
-    wdlModelleRender(alleTrades)
+    if(!rvM){ try{ polarRadarLeiste(alleTrades) }catch(_){} }   // Polar über alle IDs oben (21.10.2026), unabhängig von Modell-/ID-Filter
+    if(!rvM) wdlModelleRender(alleTrades)
     const modellTrades = alleTrades.filter(wdlModellPasst)
-    wdlIdsRender(modellTrades)
+    if(!rvM) wdlIdsRender(modellTrades)
     // VM1 (25.11.2026): vorgemerkte Zeilen sind still weg (kein Zähler mehr); was seit ≥ 24 h ohne Lesung steht, kommt nur in die ruhige Zeile unten in Erledigt
     const ohneLesungLang = modellTrades.filter(wdlPasst).filter(wdlOhneLesungLang)
     const trades = modellTrades.filter(wdlPasst).filter(t => !wdlVorgemerktVersteckt(t) && !wdlOhneLesungLang(t))
@@ -48777,8 +48817,8 @@ ${arten}
     // Letzter guter Stand vom Backend (09.10.2026: Server erreichte Supabase kurz nicht → stand_alt + stand_at statt 502) — nur Anzeige
     const standAlt = !kopfFehler && wdl.daten && wdl.daten.stand_alt ? new Date(wdl.daten.stand_at || '') : null
     const standTxt = standAlt && !isNaN(standAlt) ? `Stand ${standAlt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} (Server konnte Datenbank kurz nicht erreichen)` : ''
-    kopf.style.display = (kopfFehler || standTxt) ? '' : 'none'
-    kopf.innerHTML = kopfFehler ? `<span style="font-size:12px;color:var(--warn-ink, #b45309)">Nicht aktualisiert: ${escapeHtml(wdl.fehler)}</span>`
+    if(!rvM) kopf.style.display = (kopfFehler || standTxt) ? '' : 'none'
+    if(!rvM) kopf.innerHTML = kopfFehler ? `<span style="font-size:12px;color:var(--warn-ink, #b45309)">Nicht aktualisiert: ${escapeHtml(wdl.fehler)}</span>`
       : standTxt ? `<span style="font-size:12px;color:var(--warn-ink, #b45309)">${escapeHtml(standTxt)}</span>` : ''
     // ZEILE (30.09.2026, Finn: „Warum Balance vorher, live, Liquidation, Kontogröße unbekannt …? So viele unnötige Sachen"): nur, was
     // man zum Handeln braucht, je Wert EINE Angabe, die Spaltenköpfe einmal je Gruppe. Raus aus der Anzeige: Balance vorher/live/
@@ -49335,10 +49375,12 @@ ${arten}
       const nachZiel = arr => [...arr].map(t => ({ t, ts: tsVon(t) })).sort(bstTsSort).map(x => x.t)
       const zz = bstZeilen(), rev = (revTr || []).map(t => ({ fehlt: false, ts: tsVon(t), html: zeileDatum(t).replace(/<\/div>$/, () => bstAtlasZelle(String(t.konto_id || '')) + bstNotizZelle(String(t.konto_id || ''), wdlUid(t)) + '</div>') + bstAtlasStrahl(String(t.konto_id || '')) }))
       let rvh = []; try{ rvh = rvhZeilen(alleTr) }catch(e){ console.warn('[radar] Rest von Hand', (e && e.message) || e); rvh = [] }
-      const kaesten = gruppe('Trade abhaken', nachZiel(bestTr || []), ['Ergebnis', 'Konto · Boden → Ziel', 'Bestanden', 'P&amp;L', 'Zu'], 'wdl-tab-konto wdl-tab-bst wdl-tab-sek-bestanden', null, bestAlle || [], null, zeileDatum)
+      // REVIEW ZUOBERST (Finn 18.12.2026, eigene Review-Ansicht): dort steht die Station „Review" vor „Trade abhaken"; im Radar bleibt die Reihenfolge
+      const kRev = bstTab([...rev, ...zz.filter(z => !z.fehlt)].sort(bstTsSort), 'Review', 'Ziel und Mindesttage erfüllt — liegt hier, bis die neuen Daten der Firma da sind und der Nachfolger angelegt ist', 'wdl-tab-sek-review')
+      const kaesten = (rvM ? kRev : '') + gruppe('Trade abhaken', nachZiel(bestTr || []), ['Ergebnis', 'Konto · Boden → Ziel', 'Bestanden', 'P&amp;L', 'Zu'], 'wdl-tab-konto wdl-tab-bst wdl-tab-sek-bestanden', null, bestAlle || [], null, zeileDatum)
         + bstTab(rvh, 'Rest von Hand', 'Noch nicht bestanden — es fehlen ein paar Dollar bis zum Ziel. „→ Planer": der Bot holt den Rest; „Abhaken": den Rest von Hand holen, als manuell nachtragen und den Nachfolger anlegen', 'wdl-tab-sek-rvh')
         + bstTab(zz.filter(z => z.fehlt), 'Tage sammeln', 'Ziel erreicht, Mindesttage fehlen noch — der Auto-Planer legt je Handelstag einen Mini-Trade, danach wandert das Konto nach Review', 'wdl-tab-sek-tage', 'Heute getradet')
-        + bstTab([...rev, ...zz.filter(z => !z.fehlt)].sort(bstTsSort), 'Review', 'Ziel und Mindesttage erfüllt — liegt hier, bis die neuen Daten der Firma da sind und der Nachfolger angelegt ist', 'wdl-tab-sek-review')
+        + (rvM ? '' : kRev)
       // BS1 (19.11.2026): On Demand im Waiting for Payout als letzte Station (wtZeilen) — Fehler hier nehmen nur diese Station mit
       let wt = []; try{ wt = wtZeilen() }catch(e){ console.warn('[radar] Waiting for Payout', (e && e.message) || e); wt = [] }
       const kaestenWt = kaesten + bstTab(wt, 'Waiting for Payout', 'On Demand: Ziel erreicht, wartet auf den Payout — anfragen in Admin → Kasse → Payouts', 'wdl-tab-sek-wt', 'Wartet seit')
@@ -49434,6 +49476,7 @@ ${arten}
         + gruppe('Geblowt · archivieren', nachEnde(blow), kopf4, 'wdl-tab-konto wdl-tab-sek-geblowt', null, blowA)
         + manuell(g, a)
       const best = bestanden(g.pr.filter(istBest), a.pr.filter(istBest), nachAblage(gep), [...g.pr, ...g.er])   // Rest von Hand (20.10.2026): beendete + abgehakte Zeilen
+      if(rvM) return og3('Bestanden', best.n, 'Review → Trade abhaken → Rest von Hand → Tage sammeln → Waiting for Payout', 'wdl-og3-bestanden', best.html)   // Review-Ansicht (18.12.2026)
       return og3('Läuft', g.la.length, 'Trades am Markt', 'wdl-og3-lauf', gruppe('Am Markt', nachStart(g.la), ['Spanne', 'P&amp;L', 'Seit'], 'wdl-tab-lauf wdl-tab-sek-lauf', null, a.la) || '<div class="wdl-og3-leer">Gerade läuft nichts.</div>')
         + og3('Erledigt', erledigtN, erledigtN ? 'zu — oben abhaken, was normal lief' : 'alles abgehakt', 'wdl-og3-erledigt',
               ((erledigt || (ohneLesungLang.length ? '' : '<div class="wdl-og3-leer">Nichts abzuhaken.</div>')) + wdlOhneLesungHtml(ohneLesungLang)))
@@ -49445,6 +49488,8 @@ ${arten}
     // Bestanden-Zeilen (08.10.2026, seit 09.10.2026 eigener Abschnitt) auch ohne Trades im Zeitraum zeigen — sonst stünde nur „Keine Trades"
     liste.innerHTML = (trades.length || bstZeilen().length || wtZeilen().length || ohneLesungLang.length) ? gruppen(trades, modellTrades.filter(t => !wdlVorgemerktVersteckt(t) && !wdlOhneLesungLang(t)))   // VM1: Chips ohne still/ruhige
       : `<div class="mwd-leer">${wdl.daten ? (wdl.modell ? `Keine ${escapeHtml(wdl.modell)}-Trades im Zeitraum.` : 'Keine Trades im Zeitraum.') : (wdl.fehler ? 'Nicht ladbar: ' + escapeHtml(wdl.fehler) : 'Lade Radar…')}</div>`
+    // Review-Ansicht (18.12.2026): nichts in Bestanden → eigener Leer-Text statt „Keine Trades im Zeitraum"
+    if(rvM && (!liste.firstElementChild || liste.querySelector(':scope > .mwd-leer'))) liste.innerHTML = `<div class="mwd-leer">${(wdl.daten || _hand.d) ? 'Gerade liegt kein Konto in Review.' : 'Lade Review…'}</div>`
     for(const e of liste.querySelectorAll('[data-wdl-kp]')){ const x = kpScroll.get(e.getAttribute('data-wdl-kp')); if(x) e.scrollLeft = x }
     // Offenes Notiz-Feld (Manuelle Arbeit) nach dem Neuaufbau wieder fokussieren — Cursor ans Ende
     if(_bstNotizEdit && !_bstNotizEdit.keinFokus){ const i = liste.querySelector('[data-wdl-bst-notiz-feld]'); if(i){ i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length) }catch(_){} } else _bstNotizEdit = null }
@@ -49452,7 +49497,10 @@ ${arten}
     try{ if(wdlAktiv() && typeof mklChartZeichnen === 'function') mklChartZeichnen() }catch(_){}
   }
   // Klick auf eine Karte (oder ihren Punkt) schaltet die Linien dieses Trades — eigener Handler am Listen-Container
-  document.getElementById('wdl-liste')?.addEventListener('click', ev => {
+  // ZWEI LISTEN, DIESELBEN HANDLER (18.12.2026, Review-Ansicht): #rv-liste trägt dieselben Zeilen wie der Bestanden-Block in #wdl-liste — jeder Handler
+  // des Radars hängt deshalb an beiden Listen (Nachfolger-Knopf, Notiz, „liegt bei", Abhaken …), damit sich die Ansichten nie unterscheiden.
+  const wdlListen = (typ, fn) => { for(const id of ['wdl-liste', 'rv-liste']) document.getElementById(id)?.addEventListener(typ, fn) }
+  wdlListen('click', ev => {
     // Notiz je Konto in Review (30.10.2026): Klick öffnet das Feld in der Zeile; Klick ins Feld bleibt dort
     if(ev.target.closest('[data-wdl-bst-notiz-feld]')) return
     // Atlas je Konto (03.12.2026): Klick auf den Stand klappt den Zeitstrahl auf/zu; Klicks IM Zeitstrahl öffnen nichts anderes
@@ -49599,7 +49647,7 @@ ${arten}
     }
   })
   // Verlauf-Schalter (19.10.2026): eigene Verdrahtung am Listen-Container (kein Sammel-Handler); Zustand nur im Speicher, Seite neu = aus
-  document.getElementById('wdl-liste')?.addEventListener('change', ev => {
+  wdlListen('change', ev => {
     const s = ev.target.closest && ev.target.closest('[data-wdl-verlauf-an]'); if(!s) return
     wdl.verlauf.an = !!s.checked; wdlRender()
   })
@@ -49615,25 +49663,25 @@ ${arten}
     wdlManuellSchreiben(pid, txt, schritt)
   }
   // Notiz je Konto in Review (30.10.2026): Enter oder Klick daneben speichert, Esc verwirft, leer löscht
-  document.getElementById('wdl-liste')?.addEventListener('input', ev => { const i = ev.target.closest && ev.target.closest('[data-wdl-bst-notiz-feld]'); if(i && _bstNotizEdit){ _bstNotizEdit.text = i.value; _bstNotizEdit.keinFokus = false } })
-  document.getElementById('wdl-liste')?.addEventListener('keydown', ev => {
+  wdlListen('input', ev => { const i = ev.target.closest && ev.target.closest('[data-wdl-bst-notiz-feld]'); if(i && _bstNotizEdit){ _bstNotizEdit.text = i.value; _bstNotizEdit.keinFokus = false } })
+  wdlListen('keydown', ev => {
     const i = ev.target.closest && ev.target.closest('[data-wdl-bst-notiz-feld]'); if(!i) return
     ev.stopPropagation()
     if(ev.key === 'Enter'){ ev.preventDefault(); bstNotizFertig(i) }
     else if(ev.key === 'Escape'){ ev.preventDefault(); _bstNotizEdit = null; wdlRender() }
   })
-  document.getElementById('wdl-liste')?.addEventListener('focusout', ev => {
+  wdlListen('focusout', ev => {
     const i = ev.target.closest && ev.target.closest('[data-wdl-bst-notiz-feld]'); if(!i) return
     setTimeout(() => { if(document.contains(i) && _bstNotizEdit) bstNotizFertig(i) }, 0)   // Neuaufbau nimmt das Feld aus dem DOM: dann nicht speichern, wdlRender zeichnet es wieder
   })
-  document.getElementById('wdl-liste')?.addEventListener('keydown', ev => {
+  wdlListen('keydown', ev => {
     const i = ev.target.closest && (ev.target.closest('[data-wdl-man-notiz]') || ev.target.closest('[data-wdl-man-schritt]')); if(!i) return
     const zelle = i.closest('.wdl-z-akt'), inp = zelle && zelle.querySelector('[data-wdl-man-notiz]'); if(!inp) return
     if(ev.key === 'Enter'){ ev.preventDefault(); wdlManSpeichernAus(inp) }
     else if(ev.key === 'Escape'){ ev.preventDefault(); _wdlManNotiz = null; wdlRender() }
   })
   // Blur = speichern (Klick außerhalb, Tab weg); Fokuswechsel innerhalb derselben Zelle (Auswahl ↔ Feld) zählt nicht
-  document.getElementById('wdl-liste')?.addEventListener('focusout', ev => {
+  wdlListen('focusout', ev => {
     const i = ev.target.closest && (ev.target.closest('[data-wdl-man-notiz]') || ev.target.closest('[data-wdl-man-schritt]')); if(!i) return
     const zelle = i.closest('.wdl-z-akt'); if(zelle && ev.relatedTarget && zelle.contains(ev.relatedTarget)) return
     const inp = zelle && zelle.querySelector('[data-wdl-man-notiz]'); if(!inp) return
@@ -49642,14 +49690,14 @@ ${arten}
   // Drag & Drop (Manuelle Arbeit, 08.10.2026): Überprüfen-Zeile (draggable, data-wdl-drag) auf den Kasten „Manuelle Arbeit"
   // (.wdl-tab-manuell) ziehen — eigene Verdrahtung am Listen-Container, kein Sammel-Handler. Hover-Zustand is-ziel am Kasten.
   let _wdlDrag = null
-  document.getElementById('wdl-liste')?.addEventListener('dragstart', ev => {
+  wdlListen('dragstart', ev => {
     const z = ev.target.closest && ev.target.closest('[data-wdl-drag]'); if(!z){ ev.preventDefault(); return }
     _wdlDrag = z.getAttribute('data-wdl-drag'); z.classList.add('is-drag')
     // Leere Drop-Ziele nur beim Ziehen (Finn 13.10.2026: „Manuelle Arbeit · 0" / „Geparkt · 0" stören) — einen Takt später, sonst bricht Chrome das Ziehen ab
     setTimeout(() => { if(_wdlDrag) document.getElementById('wdl-liste')?.classList.add('is-ziehen') }, 0)
     try{ ev.dataTransfer.setData('text/plain', _wdlDrag); ev.dataTransfer.effectAllowed = 'move' }catch(_){}
   })
-  document.getElementById('wdl-liste')?.addEventListener('dragend', ev => {
+  wdlListen('dragend', ev => {
     _wdlDrag = null
     const l = document.getElementById('wdl-liste'); if(!l) return
     l.classList.remove('is-ziehen')
@@ -49658,17 +49706,17 @@ ${arten}
   })
   // Drop-Ziele (12.10.2026): Kasten „Manuelle Arbeit" ODER Untergruppe „Geparkt" in Überprüfen — Geparkt gewinnt, weil sie innen liegt
   const wdlDropZiel = ev => ev.target.closest && (ev.target.closest('.wdl-ug-geparkt') || ev.target.closest('.wdl-tab-manuell'))
-  document.getElementById('wdl-liste')?.addEventListener('dragover', ev => {
+  wdlListen('dragover', ev => {
     const k = wdlDropZiel(ev); if(!k || !_wdlDrag) return
     ev.preventDefault(); try{ ev.dataTransfer.dropEffect = 'move' }catch(_){}
     k.classList.add('is-ziel')
   })
-  document.getElementById('wdl-liste')?.addEventListener('dragleave', ev => {
+  wdlListen('dragleave', ev => {
     const k = wdlDropZiel(ev); if(!k) return
     if(ev.relatedTarget && k.contains(ev.relatedTarget)) return
     k.classList.remove('is-ziel')
   })
-  document.getElementById('wdl-liste')?.addEventListener('drop', ev => {
+  wdlListen('drop', ev => {
     const k = wdlDropZiel(ev); if(!k) return
     ev.preventDefault(); k.classList.remove('is-ziel')
     let pid = _wdlDrag; try{ pid = pid || ev.dataTransfer.getData('text/plain') }catch(_){}
@@ -49704,6 +49752,16 @@ ${arten}
     try{ setTimeout(() => mklTick(!mkl.kerzen.length), 80) }catch(_){}
   }
   document.getElementById('wdl-refresh')?.addEventListener('click', () => wdlLaden(true))
+  /* REVIEW-ANSICHT BETRETEN (Finn 18.12.2026: „wo ich nicht immer alle Trades neu lade, die gerade im Radar live sind"): sofort zeichnen aus dem, was
+   * da ist (eigene Konten + zuletzt gemerkter Stand der anderen IDs), kein Chart, kein 15-s-Takt, keine Live-Zahlen. Im Hintergrund EIN Abruf der
+   * Trades, wenn der Stand älter als 30 s ist — er liefert die Review-Trades („→ Review") und die Regel „ein Konto nur einmal" (Konten mit laufendem
+   * oder geplantem Plan stehen nicht in Review). Die Konten der anderen IDs hält der 60-s-Takt von handLaden frisch; ↻ lädt beides sofort. */
+  window.rvOnEnter = () => {
+    wdlRender()
+    try{ if(typeof handLaden === 'function' && (!_hand.d || Date.now() - (_hand.at || 0) > 60000)) handLaden() }catch(_){}
+    if(Date.now() - (wdl.ladeAt || 0) > 30000) wdlLaden(true)
+  }
+  document.getElementById('rv-refresh')?.addEventListener('click', () => { try{ _hand.at = 0; handLaden() }catch(_){} wdlLaden(true) })
   document.querySelectorAll('#wdl-tage [data-wdl-tage]').forEach(b => b.addEventListener('click', () => {
     wdl.tage = Number(b.dataset.wdlTage) || 2
     document.querySelectorAll('#wdl-tage [data-wdl-tage]').forEach(x => x.classList.toggle('active', x === b))
@@ -53043,7 +53101,7 @@ ${arten}
   // Nach „Anlegen" und „Später eintragen", egal von wo der Assistent kam (Radar, Accounts, Reiter Bestanden, Dashboard, Abhaken): Radar sofort neu zeichnen, die
   // Serverliste jetzt und nach Ablauf ihres Caches nachladen (30.10.2026). Die Callbacks der Aufrufer zeichnen nur teils den Radar neu.
   function nachfolgerRadarNachziehen(){
-    try{ if(typeof wdlAktiv === 'function' && wdlAktiv()) wdlRender() }catch(e){ console.warn('[nachfolger] Radar neu zeichnen', e) }
+    try{ if(typeof wdlSichtbar === 'function' && wdlSichtbar()) wdlRender() }catch(e){ console.warn('[nachfolger] Radar neu zeichnen', e) }
     try{ handLaden() }catch(_){}
     setTimeout(() => { try{ handLaden() }catch(_){} }, 32000)
   }
@@ -67951,7 +68009,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2528'
+  const OS_TAB_BUILD = '2026-09-22.2529'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
