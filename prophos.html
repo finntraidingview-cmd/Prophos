@@ -1188,6 +1188,14 @@
     font:inherit;font-size:13.5px;line-height:1.5;color:var(--ink);background:transparent;outline:none;
   }
   #dashboard-view .note-ta::placeholder{color:var(--sub-2)}
+  /* Zettel mit Datei (18.12.2026): Datei-Zeile oben (Name, Größe, Download), darunter ein kleineres Textfeld für eine Bemerkung */
+  #dashboard-view .note-datei{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border-soft);min-width:0}
+  #dashboard-view .note-datei-info{flex:1;min-width:0}
+  #dashboard-view .note-datei-name{font-size:13px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #dashboard-view .note-datei-gr{font-size:11px;color:var(--sub-2);font-family:var(--mono)}
+  #dashboard-view .note-card.hat-datei .note-ta{min-height:64px}
+  #dashboard-view .note-btn.note-btn-dl{background:var(--violet);border-color:transparent;color:#fff;padding:6px 12px;flex:none}
+  #dashboard-view .note-btn.note-btn-dl:hover{background:var(--violet);color:#fff;filter:brightness(1.08)}
   /* UMBRUCH STATT ABSCHNEIDEN (04.11.2026, Finn: „Bei Zetteln, die für alle IDs sind, sieht man den Löschknopf nicht"): Datum + Chip
      „von <ID>" + Schalter + Kopieren + 🗑 passten auf ~310 px nicht, die Karte (overflow hidden) schnitt den Mülleimer ab. Jetzt bricht die
      Fußzeile um: Knöpfe rücken in eine eigene Zeile, immer rechtsbündig, nichts wird abgeschnitten. */
@@ -14150,10 +14158,13 @@
       <div class="view-head">
         <div>
           <h1 class="view-title">Notizzettel</h1>
-          <p class="view-sub">Schnell was reinschreiben — synct automatisch zwischen allen Geräten (PC ↔ MacBook ↔ Handy).</p>
+          <p class="view-sub">Schnell was reinschreiben oder eine Datei hochladen — synct automatisch zwischen allen Geräten (PC ↔ MacBook ↔ Handy).</p>
         </div>
         <div style="display:flex;align-items:center;gap:12px">
           <span id="notesSyncState" style="font-size:12px;color:var(--sub)"></span>
+          <!-- Datei von PC zu PC (18.12.2026): eigener Knopf + verstecktes Datei-Feld, die Datei wird ein Zettel mit Anhang -->
+          <button class="btn" id="notesFileBtn">+ Neue Datei</button>
+          <input type="file" id="notesFileInput" multiple hidden>
           <button class="btn btn-primary" id="notesAddBtn">+ Neuer Zettel</button>
         </div>
       </div>
@@ -14161,7 +14172,7 @@
       <div id="notesEmpty" class="empty" style="display:none">
         <div class="empty-ico">📝</div>
         <h3>Noch keine Zettel</h3>
-        <p>Klick „+ Neuer Zettel" — was du hier reinschreibst, ist auf all deinen Geräten sofort da.</p>
+        <p>Klick „+ Neuer Zettel" oder „+ Neue Datei" — was du hier ablegst, ist auf all deinen Geräten sofort da.</p>
       </div>
     </section>
 
@@ -68019,7 +68030,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2531'
+  const OS_TAB_BUILD = '2026-09-22.2532'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -92837,8 +92848,15 @@ ${arten}
     }
     if(empty) empty.style.display = 'none'
     grid.innerHTML = notes.map(n => { const fremd = noteFremd(n); return `
-      <div class="note-card" data-note-id="${n.id}">
-        <textarea class="note-ta" data-note-input="${n.id}" placeholder="Hier reinschreiben…">${escapeHtml(n.content || '')}</textarea>
+      <div class="note-card${n.datei_pfad ? ' hat-datei' : ''}" data-note-id="${n.id}">
+        ${n.datei_pfad ? `<div class="note-datei">
+          <div class="note-datei-info"><div class="note-datei-name" title="${escapeHtml(n.datei_name || 'Datei')}">${escapeHtml(n.datei_name || 'Datei')}</div><div class="note-datei-gr">${noteGroesse(n.datei_groesse)}</div></div>
+          <button class="note-btn note-btn-dl" data-note-dl="${n.id}" title="Datei herunterladen">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Download
+          </button>
+        </div>` : ''}
+        <textarea class="note-ta" data-note-input="${n.id}" placeholder="${n.datei_pfad ? 'Bemerkung zur Datei (optional)…' : 'Hier reinschreiben…'}">${escapeHtml(n.content || '')}</textarea>
         <div class="note-foot">
           <span class="note-time" data-note-time="${n.id}">${NOTE_FMT(n.updated_at)}${fremd ? ` <span class="note-von" title="Für alle IDs geteilt von ${escapeHtml(n.geteilt_von || 'anderer ID')}"><i style="background:${idFarbe(n.user_id)}"></i>von ${escapeHtml(n.geteilt_von || 'anderer ID')}</span>` : ''}</span>
           <div class="note-actions">
@@ -92889,6 +92907,66 @@ ${arten}
     document.querySelectorAll('[data-note-share]').forEach(sw => {
       sw.addEventListener('change', () => noteTeilen(sw.dataset.noteShare, sw.checked))
     })
+    document.querySelectorAll('[data-note-dl]').forEach(btn => {
+      btn.addEventListener('click', () => noteDateiLaden(btn.dataset.noteDl, btn))
+    })
+  }
+
+  /* ── DATEIEN IM NOTIZZETTEL (18.12.2026, Finn: „von PC 1 zu PC 2 eine Datei schicken … muss immer E-Mail nutzen") ──
+   * Eine Datei ist ein Zettel mit Anhang: Zeile in notes (datei_pfad / datei_name / datei_groesse), die Datei liegt im privaten
+   * Bucket notiz-dateien unter <user_id>/<zufall>.<endung> (sql/2026-12-18_notiz_dateien.sql). Der Schlüssel im Bucket ist bewusst
+   * NICHT der Dateiname — Umlaute, Leerzeichen und Klammern lehnt der Speicher ab; der echte Name steht in der Zeile und kommt beim
+   * Download wieder dran. Teilen „für alle IDs" und Löschen laufen wie beim Zettel, die Rechte regelt RLS. */
+  const NOTE_DATEI_BUCKET = 'notiz-dateien'
+  const NOTE_DATEI_MAX = 50 * 1024 * 1024
+  const noteGroesse = b => {
+    b = Number(b) || 0
+    if(b < 1024) return b + ' B'
+    if(b < 1024 * 1024) return (b / 1024).toFixed(0) + ' KB'
+    return (b / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB'
+  }
+  async function noteDateiHoch(dateien){
+    if(!currentUserId){ alert('Nicht eingeloggt.'); return }
+    const liste = Array.from(dateien || [])
+    for(let i = 0; i < liste.length; i++){
+      const f = liste[i]
+      if(f.size > NOTE_DATEI_MAX){ alert('„' + f.name + '" ist größer als 50 MB — so große Dateien gehen hier nicht.'); continue }
+      notesSetSync('… lädt hoch' + (liste.length > 1 ? ' (' + (i + 1) + '/' + liste.length + ')' : ''))
+      const m = /\.([A-Za-z0-9]{1,8})$/.exec(f.name || '')
+      const zufall = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2))
+      const pfad = currentUserId + '/' + zufall + (m ? '.' + m[1].toLowerCase() : '')
+      try{
+        const up = await supabase.storage.from(NOTE_DATEI_BUCKET).upload(pfad, f, { contentType: f.type || 'application/octet-stream', upsert: false })
+        if(up.error) throw up.error
+        const { data, error } = await supabase.from('notes')
+          .insert({ user_id: currentUserId, content: '', datei_pfad: pfad, datei_name: String(f.name || 'Datei').slice(0, 200), datei_groesse: f.size })
+          .select('*').single()
+        if(error){ try{ await supabase.storage.from(NOTE_DATEI_BUCKET).remove([pfad]) }catch(_){} throw error }   // keine Datei ohne Zettel liegen lassen
+        notes.unshift(data)
+        renderNotes()
+      }catch(e){
+        notesSetSync('⚠ nicht hochgeladen')
+        alert('Hochladen fehlgeschlagen („' + f.name + '"): ' + ((e && e.message) || e))
+        return
+      }
+    }
+    notesSetSync('✓ hochgeladen')
+    setTimeout(() => { if(!_noteSaveTimers.size) notesSetSync('') }, 1500)
+  }
+  // Download: kurzlebiger Link (60 s) mit dem echten Dateinamen — der Browser speichert direkt in den Download-Ordner.
+  async function noteDateiLaden(id, btn){
+    const n = notes.find(x => String(x.id) === String(id))
+    if(!n || !n.datei_pfad) return
+    const orig = btn ? btn.innerHTML : ''
+    if(btn){ btn.disabled = true; btn.textContent = '… lädt' }
+    try{
+      const { data, error } = await supabase.storage.from(NOTE_DATEI_BUCKET).createSignedUrl(n.datei_pfad, 60, { download: n.datei_name || true })
+      if(error) throw error
+      const a = document.createElement('a')
+      a.href = data.signedUrl; a.download = n.datei_name || ''; a.rel = 'noopener'
+      document.body.appendChild(a); a.click(); a.remove()
+    }catch(e){ alert('Download fehlgeschlagen: ' + ((e && e.message) || e)) }
+    finally{ if(btn){ btn.disabled = false; btn.innerHTML = orig } }
   }
 
   // Slider „für alle IDs" (29.10.2026): an = alle IDs der Gruppe sehen und verwalten den Zettel (RLS: lesen/ändern/löschen), aus = nur noch
@@ -92954,6 +93032,9 @@ ${arten}
     // Ohne Rückfrage (29.09.2026, Finn: „einfach direkt löschen, ist eh nie was Wichtiges — nur Sachen, die ich von PC zu PC kopiere")
     if(_noteSaveTimers.has(id)){ clearTimeout(_noteSaveTimers.get(id)); _noteSaveTimers.delete(id) }
     try{
+      // Anhang ZUERST löschen (18.12.2026): bei einem geteilten Zettel hängt das Lösch-Recht an der Datei am Zettel — ist der weg, bliebe sie liegen.
+      const alt = notes.find(n => String(n.id) === String(id))
+      if(alt && alt.datei_pfad){ const r = await supabase.storage.from(NOTE_DATEI_BUCKET).remove([alt.datei_pfad]); if(r.error) console.warn('[notes] datei löschen:', r.error) }
       const { error } = await supabase.from('notes').delete().eq('id', id)
       if(error) throw error
       notes = notes.filter(n => String(n.id) !== String(id))
@@ -92962,6 +93043,12 @@ ${arten}
   }
 
   document.getElementById('notesAddBtn')?.addEventListener('click', noteAdd)
+  document.getElementById('notesFileBtn')?.addEventListener('click', () => document.getElementById('notesFileInput')?.click())
+  document.getElementById('notesFileInput')?.addEventListener('change', async ev => {
+    const feld = ev.target, dateien = Array.from(feld.files || [])
+    feld.value = ''   // sonst löst dieselbe Datei beim zweiten Mal kein change aus
+    if(dateien.length) await noteDateiHoch(dateien)
+  })
   // Entwickler-Haken wie _admStub (29.10.2026): Zettel ohne Login zeichnen — Liste + eigene user_id, für den Boot-Check der geteilten Zettel
   window._notesStub = (liste, me) => { if(me && !currentUserId) currentUserId = me; notes = Array.isArray(liste) ? liste : []; renderNotes() }
 
