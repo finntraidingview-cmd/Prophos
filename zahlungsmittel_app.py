@@ -243,7 +243,7 @@ def stand_aktiv(rows):
     return max(rows, key=lambda r: (str(r["stichtag"])[:10], str(r.get("created_at") or "")), default=None)
 
 
-def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, waehrung="EUR"):
+def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, waehrung="EUR", kaeufe_ab=False):
     """REIN RECHNEND (Selbsttest), FI9: Saldo eines Zahlungsmittels ab seinem Stand = Stand + Bank-Buchungen NACH dem Stichtag (Sheet, Hand,
     übernommene Auszug-Zeilen) − vorgemerkte Käufe + vorgemerkte Payout-Eingänge. Vorgemerkt wie FI4/FI6, aber frühestens ab dem Stand:
     eff = max(Stand-Stichtag, jüngste Auszug-/Sheet-Buchung) — so zählt nichts doppelt. Vorgemerkt nur auf EUR-Zahlungsmitteln (wie bisher).
@@ -266,6 +266,13 @@ def stand_saldo(stand, buchungen, bank_stichtag, kaeufe_rows, eingaenge_rows, wa
         # Käufe NICHT (Finn 11.12.2026, nach einem Versuch am selben Tag: „die ganzen Accountsachen brauche ich nicht“ — 7 Konten standen im Minus).
         # Eingänge gibt es nur noch auf Revolut-Konten (Trigger pending_payouts_ziel_gutschrift) bzw. von Hand über payout-bank.
         ve = _ab(eingaenge_rows)
+        # KÄUFE AUF REVOLUT ZÄHLEN WIEDER (Finn 18.12.2026, über Pascal: „bei mehreren IDs Accounts gekauft, Zahlungsmittel Revolut ausgewählt, und dann
+        # wird die Revolut-Balance vom Accountkauf nicht abgezogen“ — Carsten 17./18.12. Tradeify, Mike 17.12. von Hand nachgetragen). Seit dem 11.12.
+        # zog kein Dollar-Konto mehr Käufe ab (s. oben). Jetzt nur dort, wo auch die Payout-Gutschrift landet (kaeufe_ab = Revolut-Konto, wie der
+        # Trigger pending_payouts_ziel_gutschrift): Käufe in Kontowährung NACH dem Stichtag gehen vom Stand ab. Alle anderen Konten (ether.fi, KAST,
+        # Rise …) bleiben wie am 11.12. entschieden ohne Kauf-Abzug — dort wird nachgeladen, ohne dass Prophos es sieht.
+        if kaeufe_ab:
+            vk = _ab(kaeufe_rows)
     return {"saldo": round(K._num(stand.get("betrag")) + bank_ab - vk + ve, 2), "stand": round(K._num(stand.get("betrag")), 2), "stichtag": tag,
             "bank_ab": bank_ab, "n_ab": len(nach), "vorgemerkt_kaeufe": vk, "vorgemerkt_eingaenge": ve, "ab": eff, "kaeufe": k, "eingaenge": e}
 
@@ -974,7 +981,8 @@ def registrieren(app, ns, bank_app):
                                             "vorgemerkt_eingaenge": 0.0, "ab": str(st["stichtag"])[:10], "extern_ab": x_ab}
                     else:
                         ss = stand_saldo(st, buch_je.get(str(z.get("bank_konto_id") or "")) or [], stich.get(str(z.get("bank_konto_id") or "")),
-                                         k_roh, e_roh, st.get("waehrung") or z.get("waehrung") or "EUR")
+                                         k_roh, e_roh, st.get("waehrung") or z.get("waehrung") or "EUR",
+                                         kaeufe_ab=(z.get("art") == "konto" and str(z.get("anbieter") or "").lower() == "revolut"))
                         z["kaeufe"], z["eingaenge"] = ss.pop("kaeufe"), ss.pop("eingaenge")
                         if z.get("waehrung") == BEIDES:
                             fx = K._num(kurs_heute().get("fx")) or 0.85          # € je $
