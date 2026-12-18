@@ -56655,7 +56655,35 @@ FDP_SL_MIN_USD = 100                      # darunter kein Trade (Abstand zur Liq
 # abstand_id_min 90 (Master 27.10.2026): mit 0 lägen zwei Funded derselben ID evtl. 16 min auseinander — der zweite würde von der Big-Trade-
 # Sperre immer wieder um 15 min geschoben und rutschte im Zweifel aus dem Fenster. Sonst alles zufällig.
 FDP_ZEITEN_STANDARD = {"tz": "Asia/Dubai", "von": "02:00", "bis": "20:00", "max_je_id_tag": 2, "firma_abstand_min": 15,
-                      "abstand_id_min": 90, "vorlauf_min": 15}
+                      "abstand_id_min": 90, "vorlauf_min": 15, "open_anteil_pct": 50}
+# NY-OPEN-REGEL (Finn 18.12.2026: „aktuell starten mir zu wenig Trades beim Market Opening … 50 % aller Funded Trades sollen von 9:15 Uhr bis 9:45 Uhr
+# gestartet werden, 50 % davor, über den ganzen Tag verteilt“ — Befund 10.–18.12.: von 144 Funded-Futures-Starts lagen 2 in diesem Fenster). Nur dieser
+# Planer (Funded Futures). Das Fenster ist fest New-Yorker Zeit (läuft mit der US-Sommerzeit mit), der Anteil steht in zeiten.open_anteil_pct (0 = Regel aus).
+FDP_OPEN_TZ = "America/New_York"
+FDP_OPEN_VON, FDP_OPEN_BIS = (9, 15), (9, 45)
+FDP_OPEN_DAVOR_MIN = 30          # „davor“ nur deckeln, wenn bis zum Fensterbeginn noch mindestens so viel Platz ist — ein später Lauf verliert sonst den Trade
+
+
+def fdp_open_fenster(tag, mitternacht):
+    """REIN RECHNEND (testbar): NY-Open-Fenster (09:15–09:45 New York) am Plan-Tag 'YYYY-MM-DD' → (von_min, bis_min) in Minuten ab mitternacht | None."""
+    try:
+        j, m, d = (int(x) for x in str(tag)[:10].split("-"))
+        tz = _ap_tz(FDP_OPEN_TZ)
+        lo = datetime(j, m, d, FDP_OPEN_VON[0], FDP_OPEN_VON[1], tzinfo=tz)
+        hi = datetime(j, m, d, FDP_OPEN_BIS[0], FDP_OPEN_BIS[1], tzinfo=tz)
+    except (TypeError, ValueError):
+        return None
+    return (lo - mitternacht).total_seconds() / 60.0, (hi - mitternacht).total_seconds() / 60.0
+
+
+def fdp_open_soll(anteil_pct, schon_alle, schon_open, neu):
+    """REIN RECHNEND (testbar): wie viele der neu zu planenden Trades ins NY-Open-Fenster sollen, damit über den ganzen Tag (schon geplante/gelaufene
+    Funded-Trades + neue) der Anteil stimmt → 0..neu. Spätere Läufe (neue Konten, Nachholen) gleichen so den Tag aus, statt je Lauf neu zu halbieren."""
+    try:
+        a = max(0.0, min(100.0, float(anteil_pct))) / 100.0
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(int(neu), int(round(a * (int(schon_alle) + int(neu)))) - int(schon_open)))
 # Standard-Regeln = Seed aus sql/2026-10-27_funded_planer.sql. Die Vorschau rechnet damit, solange die Tabelle fehlt (dann für alle IDs der
 # Gruppe „Hermann Technologies“); scharf plant nur eine eingespielte Zeile mit aktiv = true.
 FDP_FIRMEN_STANDARD = [
@@ -59040,8 +59068,57 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     # ID-Abstand für die übrigen Konten (fdp_zeiten arbeitet auf Kopien). Ohne Pump-Konten bitgleich wie bisher.
     minuten, ohne = {}, []
     ohne_grund = {}   # 10.12.2026: eigener Grund je Konto, wenn das Fenster schlicht vorbei ist (sonst der allgemeine „kein freier Slot“-Text)
+    # NY-OPEN-REGEL (Finn 18.12.2026): die Hälfte aller Funded-Trades des Tages startet 09:15–09:45 New York, der Rest davor. Gezählt wird der ganze Tag
+    # (schon geplante/gelaufene Funded-Pläne + dieser Lauf). Die Abstände bleiben (15 min je Firma — auch der DB-Trigger schiebt sonst —, Abstand je ID,
+    # Handelstag/Marktpause): passt ein Konto nicht mehr ins Fenster, läuft es wie bisher „davor“. Trade 1 einer Pump-Kette bleibt draußen — Trade 2 muss
+    # vor t2_bis (18:30 Dubai) starten und fiele sonst weg. Anteil 0 oder Fenster vorbei → kein Würfel wird gezogen, der Lauf ist bitgleich wie vorher.
+    open_ids, davor_bis = set(), None
+    _oa = _wd_num(zeiten.get("open_anteil_pct"))
+    _of = fdp_open_fenster(cme_heute, mitternacht) if (_oa or 0) > 0 else None
+    if _of and gewaehlt:
+        o_lo, o_hi = _of
+        if o_lo - ab_min >= FDP_OPEN_DAVOR_MIN:
+            davor_bis = o_lo
+        o_alle = o_schon = 0
+        for _ka in konten:
+            for _pp in je_plan.get(str(_ka["id"]), []):
+                _fp = _pp.get("funded_plan") if isinstance(_pp.get("funded_plan"), dict) else None
+                if _fp is None or str((_f_pp.get("pump") or {}).get("nr") or "") == "2":
+                    continue
+                _tt = _pp.get("started_at") or ((_pp.get("start_um") or _pp.get("fp_start")) if _pp.get("status") in ("planned", "open") else None)
+                if not _tt or _cme_handelstag(_tt) != cme_heute:
+                    continue
+                o_alle += 1
+                try:
+                    _m = (datetime.fromisoformat(str(_tt).replace("Z", "+00:00")).astimezone(tz) - mitternacht).total_seconds() / 60.0
+                    o_schon += 1 if o_lo <= _m <= o_hi else 0
+                except ValueError:
+                    pass
+        o_soll = fdp_open_soll(_oa, o_alle, o_schon, len(gewaehlt)) if ab_jetzt < o_hi else 0
+        if o_soll > 0:
+            # Reihenfolge: Zufall, dann reihum je Firma — je Firma passen wegen der 15 min nur 2–3 Starts ins Fenster, so füllen es alle Firmen
+            _kand = [(u, k) for u, k in gewaehlt if not rech[k][1].get("kette")]
+            rnd.shuffle(_kand)
+            _jf = {}
+            for u, k in _kand:
+                _jf.setdefault(gk(u, rech[k][1]["firma_key"]), []).append((u, k))
+            _reihe = [x for i in range(max((len(v) for v in _jf.values()), default=0)) for v in _jf.values() if i < len(v) for x in (v[i],)]
+            for u, k in _reihe:
+                if len(open_ids) >= o_soll:
+                    break
+                m_o, _rest = fdp_zeiten([(u, k, gk(u, rech[k][1]["firma_key"]))], belegt_id, belegt_firma, max(ab_jetzt, o_lo), o_hi,
+                                        id_abst, f_abst, rnd, versuche=80, erlaubt=im_tag)
+                if k in m_o:
+                    minuten[k] = m_o[k]
+                    open_ids.add(k)
+                    belegt_firma.setdefault(gk(u, rech[k][1]["firma_key"]), []).append(m_o[k])
+                    belegt_id.setdefault(str(u), []).append(m_o[k])
+        erg["ny_open"] = {"anteil_pct": _oa, "von": hhmm(o_lo), "bis": hhmm(o_hi), "tz": tzname, "tag_alle": o_alle + len(gewaehlt),
+                          "tag_im_fenster": o_schon + len(open_ids), "soll_neu": o_soll, "neu_im_fenster": len(open_ids)}
     pump_fe = {}
     for u, k in gewaehlt:
+        if k in open_ids:
+            continue
         pm = rech[k][1].get("pump")
         if pm:
             pump_fe.setdefault((pm.get("t1_von") or "03:00", pm.get("t1_bis") or "16:00"), []).append((u, k))
@@ -59057,6 +59134,8 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         if ab_jetzt >= hi:
             for _u, k in gruppe:
                 ohne_grund[k] = f"Pump-Fenster heute vorbei (bis {fb} Dubai, frühester Start jetzt + Vorlauf = {hhmm(ab_jetzt)}) — nächster Handelstag"
+        if davor_bis is not None and davor_bis - max(ab_jetzt, lo) >= FDP_OPEN_DAVOR_MIN:
+            hi = min(hi, davor_bis)   # NY-Open-Regel: die andere Hälfte „davor“ (bei t1_bis 16:00 Dubai ohnehin so)
         m_p, o_p = fdp_zeiten([(u, k, gk(u, rech[k][1]["firma_key"])) for u, k in gruppe], belegt_id, belegt_firma,
                               max(ab_jetzt, lo), hi, id_abst, f_abst, rnd, erlaubt=im_tag, letzt=letzt_je)
         minuten.update(m_p)
@@ -59065,8 +59144,10 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             u = str(rech[k][0].get("user_id"))
             belegt_firma.setdefault(gk(u, rech[k][1]["firma_key"]), []).append(m)
             belegt_id.setdefault(u, []).append(m)
-    m_n, o_n = fdp_zeiten([(u, k, gk(u, rech[k][1]["firma_key"])) for u, k in gewaehlt if not rech[k][1].get("pump")], belegt_id, belegt_firma,
-                          ab_min, float(bis_min), id_abst, f_abst, rnd, erlaubt=im_tag, letzt=letzt_je)
+    # NY-Open-Regel: die andere Hälfte endet vor dem Fenster (davor_bis); liegt der Lauf schon zu nah am Fenster oder dahinter, bleibt das Planer-Fenster
+    m_n, o_n = fdp_zeiten([(u, k, gk(u, rech[k][1]["firma_key"])) for u, k in gewaehlt if not rech[k][1].get("pump") and k not in open_ids],
+                          belegt_id, belegt_firma, ab_min, float(bis_min) if davor_bis is None else min(float(bis_min), davor_bis),
+                          id_abst, f_abst, rnd, erlaubt=im_tag, letzt=letzt_je)
     minuten.update(m_n)
     ohne += o_n
     frontcode = _wd_futures_frontcode(jetzt)
@@ -59136,10 +59217,11 @@ def fdp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
                                                  **({"striking": dict(r["striking"], instr=r.get("instr"))} if r.get("striking") else {}),   # SK1: Kennung + Stand
                                                  **({"rtp": dict(r["rtp"], tag_verlust=r.get("tag_verlust") or 0.0)} if r.get("rtp") else {}),   # TS1: Kennung + Stand
                                                  **({"tradeify_live": dict(r["tl"])} if r.get("tl") else {}),   # TR1: Kennung + Stand (Phase, Monat, Ziel, Boden)
+                                                 **({"ny_open": True} if aid in open_ids else {}),   # NY-Open-Regel 18.12.2026: Start im Fenster 09:15–09:45 New York
                                                  start_um=start.astimezone(timezone.utc).isoformat()),
                              **({"kette": mb_pump["kette"]} if mb_pump.get("kette") else {})}})
         erg["geplant"].append(dict(r, start=start.strftime("%H:%M"), start_um=start.astimezone(timezone.utc).isoformat(), richtung=richtung,
-                                   vorschlag=not auto_k))
+                                   vorschlag=not auto_k, ny_open=aid in open_ids))
     if not trocken:
         for z in zeilen:
             try:
@@ -60072,7 +60154,8 @@ FDP_FEST_TEXT = [   # Regeln ohne Zahl, fest im Code (fdp_planen / fdp_konto_rec
 ]
 # Untergrenze 1 (Gegenprüfung 04.11.2026): 0 rechnet der Planer nicht als 0 — vorlauf_min „or 15", abstand_id_min beim Bestätigen „or 90"
 _FDP_ZEIT_FELDER = {"max_je_id_tag": (0, 6, True),   # FE1b: 0 = Tagesdeckel je ID aus
-                     "abstand_id_min": (1, 600, False), "vorlauf_min": (1, 120, False)}
+                     "abstand_id_min": (1, 600, False), "vorlauf_min": (1, 120, False),
+                     "open_anteil_pct": (0, 100, False)}   # NY-Open-Regel 18.12.2026: Anteil der Starts 09:15–09:45 New York, 0 = aus
 _FDP_GR_FELDER = {"ziel_gewinn": (1, 50000), "max_trade": (1, 50000), "kosten_eur": (0, 5000), "dd": (1, 20000), "daily_usd": (1, 20000),
                   "hedge_eur": (0, 10000), "sl": (1, 20000), "ziel_toleranz_pct": (0, 50),   # FE1b: Ziel-Toleranz in % (0 = genau das Ziel)
                   "id_deckel_usd": (1, 500000),   # ID1: Deckel je ID (Summe Plus aller Konten der Firma), nur wo der Schlüssel per SQL steht
