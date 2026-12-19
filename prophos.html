@@ -48930,7 +48930,10 @@ ${arten}
     if(!rvM) wdl.renderAt = Date.now()
     // Geplante raus (30.09.2026, Finn: „Geplante Trades komplett rausmachen. Die gehören nur unter die jeweilige ID in die
     // Trade-Planung") — Liste, ID-Chips und Auswahl sehen status planned nicht mehr; das Backend liefert sie weiter
-    const alleTrades = ((wdl.daten && wdl.daten.trades) || []).filter(t => t.status !== 'planned')
+    // Archivierte Konten raus (Finn 19.12.2026: „wenn ich acc archiviere, dann sollen die unter radar nicht mehr angezeigt werden“ — am 18.12. standen
+    // 47 erledigte Trades archivierter Konten unter Erledigt): erledigte Zeilen eines archivierten Kontos fallen weg. Laufende und noch nicht
+    // abgehakte (review) bleiben — die Position läuft noch bzw. der Trade wäre sonst nie gebucht. Nur Anzeige, wdl.daten bleibt vollständig.
+    const alleTrades = ((wdl.daten && wdl.daten.trades) || []).filter(t => t.status !== 'planned' && !(t.status === 'completed' && wdlKontoArchiviert(t)))
     try{ _wdlPaare = wdlKontoPaare(alleTrades) }catch(_){ _wdlPaare = new Map() }   // Konto-Paar Läuft ⇄ Erledigt (30.10.2026)
     // AP2b (11.11.2026): Payout-Stand der Funded-CFD-Trades in review vorladen (nur lesend), damit „Abhaken“ den Status sofort zeigt
     try{ if(typeof window._wpVorladen === 'function'){
@@ -68348,7 +68351,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2534'
+  const OS_TAB_BUILD = '2026-09-22.2535'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
