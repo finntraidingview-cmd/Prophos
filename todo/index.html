@@ -23,6 +23,7 @@
   Ausgeliefert von Cloudflare Pages unter /todo/. Kein Login (Finn): Geräte-Schlüssel aus dem persönlichen Link,
   alle Daten laufen über die Supabase Edge Function „todo" (supabase/functions/todo), Tabellen todo_* (sql/2026-11-29_todo_app.sql).
   Design: Prophos-Tokens und Handy-Maß-Satz --m-* aus prophos.html kopiert. Vorlage: demo/todo-app.html.
+  Seit 21.12.2026 drei Ansichten: To-dos · KYC (je Kunde, zum Abhaken) · Chat (einer je Raum) — sql/2026-12-21_todo_kyc_chat.sql.
 -->
 <style>
   :root{
@@ -231,6 +232,38 @@
   .mikro-btn.an{background:var(--danger);color:#fff}
   .neu-ton{display:flex;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border-radius:var(--m-r-ctl);background:var(--surface-tint)}
   .demo-fuss button{text-decoration:underline;font-size:11px;color:var(--sub-2)}
+
+  /* KYC + CHAT (Finn 21.12.2026: „Füge mal da noch KYCs ein, wo jeder einzelne Kunde ist … Mache in die To-do-App auch noch so
+     einen Chat rein, links vielleicht“): drei Ansichten To-dos · KYC · Chat über dem bisherigen Segment. Am Handy ist der Chat
+     eine eigene Ansicht, am Rechner (ab 1000 px) steht er dauerhaft links neben der Spalte. */
+  .seg.drei{grid-template-columns:1fr 1fr 1fr}
+  .zahl.neu{background:var(--violet);color:#fff}
+  .kyc-stand{font-size:13px;color:var(--sub);margin:2px 4px 0} .kyc-stand b{color:var(--ink)}
+  .kyc-kopf{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 4px 8px;font-size:16px;font-weight:700}
+  .kyc-kopf small{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--sub)}
+  .kyc-kopf small.offen{color:var(--warn-ink)}
+  .kyc-plus{height:28px;padding:0 10px;border-radius:999px;background:var(--violet-tint);color:var(--violet);font-size:12px;font-weight:700}
+  .k-meta .gut{color:var(--good);font-weight:600}
+  .kyc-mehr{font-size:12px;color:var(--sub-2);margin:0 4px 8px}
+  .rchat{display:none;flex-direction:column;min-height:0}
+  .rc-kopf{display:none;align-items:baseline;justify-content:space-between;padding:14px 2px 8px;font-size:17px;font-weight:700}
+  .rc-kopf span{font-size:12px;font-weight:600;color:var(--sub)}
+  .rc-leib{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:4px 0 10px}
+  .rc-leib .blase{white-space:pre-wrap}
+  .rchat .c-zeile{padding:10px 0}
+  body.a-chat .app{height:100dvh;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+  body.a-chat .rchat{display:flex;flex:1}
+  body.a-chat .fab{display:none}
+  @media (min-width:1000px){
+    /* Chat 360 + Abstand 24 + Spalte 460 = 844 px, als Paar in der Mitte */
+    .app{margin:0 0 0 calc(50% - 38px)}
+    .rchat{display:flex;position:fixed;left:calc(50% - 422px);top:16px;bottom:16px;width:360px;padding:0 14px;background:var(--surface);
+      border-radius:var(--m-r-card);box-shadow:var(--shadow-mob-card)}
+    .rc-kopf{display:flex}
+    .seg.drei{grid-template-columns:1fr 1fr} .seg.drei [data-ansicht="chat"]{display:none}
+    .fab{left:calc(50% + 192px)}
+    .sheet{left:calc(50% - 38px);right:auto;width:460px;margin:0}
+  }
 </style>
 </head>
 <body>
@@ -239,12 +272,43 @@
     <h1>To-dos</h1>
     <button class="wer-chip" id="wer-chip" title="Person wechseln"></button>
   </div>
-  <div class="seg" id="seg"></div>
+  <!-- Ansichten (21.12.2026): To-dos · KYC · Chat — am Rechner steht der Chat links, der Knopf „Chat“ ist dort ausgeblendet -->
+  <div class="seg drei" id="nav"></div>
   <div class="hinweis" id="push-leiste" hidden></div>
-  <main id="liste"></main>
+  <div id="v-todo">
+    <div class="seg" id="seg"></div>
+    <main id="liste"></main>
+  </div>
+  <main id="kyc" hidden></main>
+  <aside class="rchat" id="rchat">
+    <div class="rc-kopf"><b>Chat</b><span id="rc-sub"></span></div>
+    <div class="rc-leib" id="rc-leib"></div>
+    <div class="c-zeile">
+      <textarea class="feld" id="rc-eingabe" rows="1" placeholder="Nachricht …"></textarea>
+      <button class="c-senden" id="rc-senden" aria-label="Senden"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </div>
+  </aside>
 </div>
 
-<button class="fab" id="fab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Neues To-do</button>
+<button class="fab" id="fab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span id="fab-text">Neues To-do</span></button>
+
+<!-- Sheet: KYCs eintragen (21.12.2026) — eigene Verdrahtung wie jedes Sheet -->
+<div class="abdunkeln" id="kyc-bg"></div>
+<div class="sheet" id="kyc-sheet">
+  <div class="griff"></div>
+  <div class="s-kopf"><h2>KYCs eintragen</h2><button class="s-zu" id="kyc-zu">×</button></div>
+  <div class="s-leib">
+    <div class="label" style="margin-top:0">Kunde</div>
+    <input class="feld" id="kyc-kunde" list="kyc-kunden" placeholder="z. B. Chris" maxlength="60" autocomplete="off">
+    <datalist id="kyc-kunden"></datalist>
+    <div class="label">Welche KYCs stehen an</div>
+    <textarea class="feld" id="kyc-texte" rows="3" placeholder="Eine Zeile je KYC, z. B.&#10;Rise&#10;Tradeify"></textarea>
+    <div class="tipp">Jede Zeile wird ein eigenes KYC zum Abhaken. Mehrere gehen auch mit Komma.</div>
+    <div class="label">Wer macht sie</div>
+    <div class="fuer" id="kyc-fuer"></div>
+    <button class="btn haupt" id="kyc-ok" style="margin-top:16px" disabled>KYCs eintragen</button>
+  </div>
+</div>
 
 <!-- Sheet: neues To-do -->
 <div class="abdunkeln" id="neu-bg"></div>
@@ -360,7 +424,7 @@ function schluesselMerken(){
 /* ---------- Zustand: wer ich bin + letzter Stand (für sofortigen Start) im Handy, Wahrheit in Supabase ---------- */
 // Speicher je Raum getrennt: am Rechner können beide Räume im selben Browser offen sein
 const KEY = 'todo-app-v1:' + (SCHL || '').slice(0, 8);
-let S = { ich:null, tab:null, todos:[], leute:[], kurz:null };
+let S = { ich:null, tab:null, todos:[], leute:[], kurz:null, ansicht:'todo' };
 // Übernahme vom Stand vor den Räumen (ein Speicher ohne Raum-Kürzel): gehört er zu diesem Schlüssel, weiterbenutzen —
 // sonst müssten Finn und Pascal noch einmal „Wer bist du?" antippen.
 const ALT = localStorage.getItem('todo-key') === SCHL ? localStorage.getItem('todo-app-v1') : null;
@@ -385,7 +449,13 @@ function uebernehmen(todos){
 }
 
 let VAPID = null;
+// Antworten können sich überholen (21.12.2026, beim Raum-Chat gesehen: „gelesen“ war vor dem Senden losgeschickt, kam aber NACH der
+// Antwort aufs Senden zurück und brachte den Stand von davor — die eben gesendete Nachricht verschwand bis zum nächsten 15-s-Abruf).
+// Darum zählt jede Anfrage hoch, und übernommen wird nur der Stand der zuletzt GESTARTETEN: ist schon eine neuere unterwegs,
+// bringt die den frischeren Stand mit.
+let API_NR = 0;
 async function api(a, daten){
+  const nr = a === 'raum' ? 0 : ++API_NR;
   const r = await fetch(API, { method:'POST', headers:{ 'content-type':'application/json', 'x-todo-key':SCHL || '' },
     body:JSON.stringify({ a, wer:S.ich, ...daten }) });
   if (r.status === 401){ localStorage.removeItem('todo-key'); SCHL = null; zeichnen(); throw new Error('schluessel'); }
@@ -397,7 +467,7 @@ async function api(a, daten){
     if (S.ich && !LEUTE.includes(S.ich)) S.ich = null;
     speichern(); schluesselMerken(); SIG = ''; zeichnen();
   }
-  if (a !== 'raum') uebernehmen(j.todos);
+  if (a !== 'raum' && nr === API_NR) uebernehmen(j.todos);
   return j;
 }
 // Aktion mit Rückmeldung: sagt ehrlich, ob der andere eine Benachrichtigung bekommen hat
@@ -413,7 +483,7 @@ function laden(){ if (SCHL) api(S.ich ? 'liste' : 'raum').catch(() => {}); }
 // Kein Realtime-Kanal (die Supabase-Realtime-Last gehört dem Trading-Teil): solange die App offen ist alle 15 s fragen,
 // dazu sofort beim Zurückkommen und wenn der Service Worker eine Push gemeldet hat.
 setInterval(() => { if (!document.hidden) laden(); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) laden(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden){ SIG = ''; zeichnen(); laden(); } });
 
 /* ---------- Anzeige-Helfer ---------- */
 function seit(ts){
@@ -438,6 +508,20 @@ const HAKEN = '<svg viewBox="0 0 24 24" fill="none" stroke-width="3.4" stroke-li
 // TD1: Flagge im Stil der übrigen Symbole (Strich, currentColor); gefüllt, wenn an
 const FLAGGE = an => `<svg viewBox="0 0 24 24" fill="${an ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg>`;
 
+/* ---------- Ansichten To-dos · KYC · Chat (Finn 21.12.2026) ----------
+   Alles liegt weiter in S.todos: art fehlt = To-do, 'kyc' = ein KYC eines Kunden (kunde), 'chat' = der eine Chat des Raums. */
+const BREIT = matchMedia('(min-width:1000px)');
+const artVon = t => t.art || 'todo';
+const nurTodos = () => S.todos.filter(t => artVon(t) === 'todo');
+const kycs = () => S.todos.filter(t => artVon(t) === 'kyc');
+const raumChat = () => S.todos.find(t => artVon(t) === 'chat');
+// Am Rechner steht der Chat dauerhaft links → die Ansicht „Chat“ gibt es dort nicht
+const ansicht = () => { const a = S.ansicht || 'todo'; return a === 'chat' && BREIT.matches ? 'todo' : a; };
+const chatSichtbar = () => !document.hidden && (BREIT.matches || ansicht() === 'chat');
+const chatNeu = () => { const c = raumChat(); if (!c) return 0; const g = (c.seen || {})[S.ich] || 0;
+  return c.chat.filter(m => !m.system && m.von !== S.ich && m.ts > g).length; };
+BREIT.addEventListener('change', () => { SIG = ''; zeichnen(); });
+
 function zeichnen(){
   $('schluessel').classList.toggle('auf', !SCHL);
   $('wer').classList.toggle('auf', !!SCHL && !S.ich);
@@ -446,12 +530,23 @@ function zeichnen(){
     : '<p>Lädt …</p>';
   if (!SCHL || !S.ich) return;
   $('wer-chip').innerHTML = ava(S.ich) + esc(S.ich);
+  // Chat, der gerade zu sehen ist, gilt als gelesen — VOR dem Zeichnen der Reiter, sonst stünde dort noch die alte Zahl
+  const rc = raumChat();
+  if (rc && chatSichtbar() && chatNeu()){ (rc.seen = rc.seen || {})[S.ich] = Date.now(); api('gelesen', { id:'chat' }).catch(() => {}); }
+  const a = ansicht(), TD = nurTodos();
+  document.body.classList.toggle('a-chat', a === 'chat');
+  const reiter = [['todo', 'To-dos', TD.filter(t => t.fuer === S.ich && !t.erledigt_am).length, ''],
+    ['kyc', 'KYC', kycs().filter(t => !t.erledigt_am).length, ''], ['chat', 'Chat', chatNeu(), ' neu']];
+  $('nav').innerHTML = reiter.map(([k, t, n, kl]) => `<button data-ansicht="${k}" class="${a === k ? 'an' : ''}">${t}${n ? `<span class="zahl${kl}">${n}</span>` : ''}</button>`).join('');
+  $('v-todo').hidden = a !== 'todo'; $('kyc').hidden = a !== 'kyc';
+  $('fab-text').textContent = a === 'kyc' ? 'KYC eintragen' : 'Neues To-do';
+  kycZeichnen(); chatZeichnen();
   $('seg').innerHTML = LEUTE.map(w => {
-    const n = S.todos.filter(t => t.fuer === w && !t.erledigt_am).length;
-    const rot = S.todos.some(t => t.fuer === w && !t.erledigt_am && t.hoch);   // TD1: roter Punkt, wenn ein geflaggtes offen ist
+    const n = TD.filter(t => t.fuer === w && !t.erledigt_am).length;
+    const rot = TD.some(t => t.fuer === w && !t.erledigt_am && t.hoch);   // TD1: roter Punkt, wenn ein geflaggtes offen ist
     return `<button data-tab="${esc(w)}" class="${S.tab === w ? 'an' : ''}">Für ${w === S.ich ? 'mich' : esc(w)}${n ? `<span class="zahl">${n}</span>` : ''}${rot ? '<span class="rot" title="Hohe Priorität offen"></span>' : ''}</button>`;
   }).join('');
-  const meine = S.todos.filter(t => t.fuer === S.tab);
+  const meine = TD.filter(t => t.fuer === S.tab);
   // TD1: geflaggte oben, darunter wie bisher (neueste zuerst)
   const offen = meine.filter(t => !t.erledigt_am).sort((a, b) => (b.hoch ? 1 : 0) - (a.hoch ? 1 : 0) || b.erstellt - a.erstellt);
   const zu = meine.filter(t => t.erledigt_am).sort((a, b) => b.erledigt_am - a.erledigt_am).slice(0, 20);
@@ -477,6 +572,116 @@ function zeichnen(){
     (zu.length ? `<div class="gruppe"><span>Erledigt</span><span>${zu.length}</span></div>` + zu.map(karte).join('') : '');
   pushLeiste();
 }
+
+/* ---------- KYC je Kunde (Finn 21.12.2026: „Bei Chris steht das und das und das KYC an. Wenn er einen Call mit dem gemacht hat,
+   kann er die abhaken, und ich bekomme eine Rückmeldung, wann die KYCs gemacht wurden“) ----------
+   Je Kunde ein Block: offene KYCs oben (älteste zuerst), darunter die erledigten mit „✓ wer · wann“. Abhaken, Erinnern, Chat und die
+   Benachrichtigung beim Abhaken laufen über dieselben Wege wie bei einem To-do (Tipp auf die Karte = Detail). */
+function kycZeichnen(){
+  const alle = kycs(), jeKunde = new Map();
+  alle.forEach(t => { const k = t.kunde || 'Ohne Kunde'; if (!jeKunde.has(k)) jeKunde.set(k, []); jeKunde.get(k).push(t); });
+  const kunden = [...jeKunde.entries()].map(([name, l]) => ({ name,
+      offen:l.filter(t => !t.erledigt_am).sort((x, y) => x.erstellt - y.erstellt),
+      zu:l.filter(t => t.erledigt_am).sort((x, y) => y.erledigt_am - x.erledigt_am) }))
+    .sort((x, y) => (y.offen.length ? 1 : 0) - (x.offen.length ? 1 : 0) || x.name.localeCompare(y.name, 'de'));
+  const nOffen = alle.filter(t => !t.erledigt_am).length, nK = kunden.filter(k => k.offen.length).length;
+  const karte = t => {
+    const n = t.chat.filter(m => !m.system).length, neu = ungelesen(t);
+    const alt = !t.erledigt_am && Date.now() - t.erstellt > ALT_AB;
+    return `<div class="karte ${t.erledigt_am ? 'zu' : ''}" data-id="${t.id}">
+      <button class="haken ${t.erledigt_am ? 'zu' : ''}" data-haken="${t.id}" aria-label="Abhaken">${HAKEN}</button>
+      <div class="k-mitte"><div class="k-text">${esc(t.text)}</div>
+        <div class="k-meta">${t.erledigt_am
+          ? `<span class="gut">✓ ${esc(t.erledigt_von || '')} · ${uhr(t.erledigt_am)}</span>`
+          : `<span>macht ${t.fuer === S.ich ? 'ich' : esc(t.fuer)}</span><span class="${alt ? 'alt' : ''}">${alt ? 'offen seit ' + seit(t.erstellt).replace('vor ', '') : 'eingetragen ' + seit(t.erstellt)}</span>`}
+          ${neu && !t.erledigt_am ? `<span class="pille neu">${neu} neu</span>` : n ? `<span class="pille chat">${n} Nachr.</span>` : ''}
+        </div></div>
+    </div>`;
+  };
+  $('kyc').innerHTML = !alle.length
+    ? '<div class="leer">Noch keine KYCs eingetragen.<br>Unten auf „KYC eintragen“ tippen: Kunde wählen, anstehende KYCs untereinander schreiben.</div>'
+    : `<div class="kyc-stand">${nOffen ? `<b>${nOffen}</b> ${nOffen === 1 ? 'KYC' : 'KYCs'} offen bei <b>${nK}</b> ${nK === 1 ? 'Kunde' : 'Kunden'}` : 'Alle KYCs erledigt'}</div>`
+      + kunden.map(k => `<div class="kyc-kopf"><span>${esc(k.name)}</span><small class="${k.offen.length ? 'offen' : ''}">${k.offen.length ? k.offen.length + ' offen' : 'alles erledigt'}<button class="kyc-plus" data-kyc-plus="${esc(k.name)}">+ KYC</button></small></div>`
+        + k.offen.map(karte).join('') + k.zu.slice(0, 6).map(karte).join('')
+        + (k.zu.length > 6 ? `<div class="kyc-mehr">+ ${k.zu.length - 6} ältere erledigte</div>` : '')).join('');
+  $('kyc-kunden').innerHTML = [...jeKunde.keys()].sort((x, y) => x.localeCompare(y, 'de')).map(k => `<option value="${esc(k)}"></option>`).join('');
+}
+$('kyc').addEventListener('click', e => {
+  const plus = e.target.closest('[data-kyc-plus]'); if (plus) return kycAuf(plus.dataset.kycPlus);
+  const h = e.target.closest('[data-haken]'); if (h) return abhaken(h.dataset.haken);
+  const k = e.target.closest('.karte'); if (k) detailAuf(k.dataset.id);
+});
+// Sheet „KYCs eintragen“: ein Kunde, je Zeile (oder Komma) ein KYC — der Server legt je KYC einen Eintrag an und schickt EINE Benachrichtigung
+let KYCN = { fuer:null };
+const kycTexte = () => $('kyc-texte').value.split(/\n|,/).map(x => x.trim()).filter(Boolean);
+function kycAuf(kunde){
+  KYCN = { fuer:anderer(S.ich) };
+  $('kyc-kunde').value = kunde || ''; $('kyc-texte').value = ''; kycSheetZeichnen();
+  $('kyc-bg').classList.add('auf'); $('kyc-sheet').classList.add('auf');
+  setTimeout(() => (kunde ? $('kyc-texte') : $('kyc-kunde')).focus(), 350);
+}
+function kycZu(){ $('kyc-bg').classList.remove('auf'); $('kyc-sheet').classList.remove('auf'); $('kyc-kunde').blur(); $('kyc-texte').blur(); }
+function kycSheetZeichnen(){
+  $('kyc-fuer').innerHTML = LEUTE.map(w => `<button data-kyc-fuer="${esc(w)}" class="${KYCN.fuer === w ? 'an' : ''}">${ava(w, 'kl')}${w === S.ich ? 'Ich' : esc(w)}</button>`).join('');
+  const n = kycTexte().length;
+  $('kyc-ok').disabled = !$('kyc-kunde').value.trim() || !n;
+  $('kyc-ok').textContent = n > 1 ? `${n} KYCs eintragen` : 'KYC eintragen';
+}
+$('kyc-bg').addEventListener('click', kycZu);
+$('kyc-zu').addEventListener('click', kycZu);
+$('kyc-kunde').addEventListener('input', kycSheetZeichnen);
+$('kyc-texte').addEventListener('input', kycSheetZeichnen);
+$('kyc-fuer').addEventListener('click', e => { const b = e.target.closest('[data-kyc-fuer]'); if (b){ KYCN.fuer = b.dataset.kycFuer; kycSheetZeichnen(); } });
+$('kyc-ok').addEventListener('click', async () => {
+  const knopf = $('kyc-ok'), texte = kycTexte();
+  let kunde = $('kyc-kunde').value.trim();
+  // „chris“ und „Chris“ sind derselbe Kunde → vorhandene Schreibweise übernehmen, sonst entstünden zwei Blöcke
+  const da = [...new Set(kycs().map(t => t.kunde).filter(Boolean))].find(k => k.toLowerCase() === kunde.toLowerCase());
+  if (da) kunde = da;
+  knopf.disabled = true; knopf.textContent = 'Wird gespeichert …';
+  const j = await tun('neu', { art:'kyc', kunde, texte, fuer:KYCN.fuer });
+  kycSheetZeichnen();
+  if (!j) return;                      // Fehler: Sheet bleibt offen, nichts geht verloren
+  kycZu(); zeichnen();
+});
+
+/* ---------- Chat des Raums (Finn 21.12.2026: „Mache in die To-do-App auch noch so einen Chat rein … dass wir besser kommunizieren
+   können“) ---------- Ein Chat je Raum, ohne To-do dahinter. Senden = a „nachricht“ mit id „chat“ (der Server legt den Chat bei der
+   ersten Nachricht an); die andere Person bekommt „Chat von …“ als Benachrichtigung. Nur Text — Sprachnachrichten bleiben am To-do. */
+function chatZeichnen(nachUnten){
+  const c = raumChat(), l = $('rc-leib'), a = anderer(S.ich) || '';
+  $('rc-eingabe').placeholder = a ? `Nachricht an ${a} …` : 'Nachricht …';
+  $('rc-sub').textContent = a ? 'mit ' + a : '';
+  const warUnten = l.scrollHeight - l.scrollTop - l.clientHeight < 60;
+  const m = c ? c.chat.filter(x => !x.system) : [];
+  let tag = '';
+  l.innerHTML = m.length ? m.map(x => {
+    const d = new Date(x.ts), dTxt = d.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' });
+    const kopf = dTxt !== tag ? `<div class="sys">${dTxt}</div>` : ''; tag = dTxt;
+    return kopf + `<div class="blase ${x.von === S.ich ? 'ich' : ''}">${x.audio ? tonKnopf(x.audio, x.dauer) : ''}${esc(x.text || '')}<small>${d.toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' })}</small></div>`;
+  }).join('') : `<div class="sys" style="margin:auto;text-align:center;padding:0 20px">Noch keine Nachrichten.<br>Alles, was zu keinem einzelnen To-do gehört, hier schreiben.</div>`;
+  if (nachUnten === true || warUnten) l.scrollTop = l.scrollHeight;
+}
+function chatSenden(){
+  const f = $('rc-eingabe'), text = f.value.trim(); if (!text) return;
+  let c = raumChat();
+  // Sofort als Blase zeigen; der Server-Stand ersetzt sie gleich danach (vor der ersten Nachricht gibt es den Chat noch nicht)
+  if (!c){ c = { id:'chat-lokal', art:'chat', fuer:LEUTE[0], von:S.ich, text:'Chat', erstellt:Date.now(), chat:[], seen:{} }; S.todos.push(c); }
+  c.chat.push({ von:S.ich, text, ts:Date.now() }); (c.seen = c.seen || {})[S.ich] = Date.now();
+  f.value = ''; SIG = ''; chatZeichnen(true);
+  // Ohne „… wurde benachrichtigt“ nach jeder Zeile — nur melden, wenn es NICHT geklappt hat; der Text kommt dann zurück ins Feld
+  api('nachricht', { id:'chat', text }).catch(e => {
+    if (e.message === 'schluessel') return;
+    toast(navigator.onLine ? 'Nicht gesendet: ' + e.message : 'Kein Netz — nicht gesendet');
+    if (!f.value) f.value = text;
+  });
+}
+$('rc-senden').addEventListener('click', chatSenden);
+$('rc-eingabe').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); chatSenden(); } });
+$('rc-leib').addEventListener('click', e => { const tk = e.target.closest('[data-ton]'); if (tk) spielen(tk); });
+$('nav').addEventListener('click', e => { const b = e.target.closest('[data-ansicht]'); if (!b) return;
+  S.ansicht = b.dataset.ansicht; speichern(); zeichnen();
+  if (S.ansicht === 'chat'){ const l = $('rc-leib'); l.scrollTop = l.scrollHeight; } });
 
 /* ---------- Schlüssel-Schirm, Kopf, Segment, Liste ---------- */
 function schluesselAusFeld(){
@@ -546,7 +751,7 @@ function neuZeichnen(){
   else if (NEU.ton) $('neu-ton').innerHTML = tonKnopf(NEU.ton.url, NEU.ton.dauer) + '<span style="flex:1"></span><button class="btn still" data-neu-ton-weg>Entfernen</button>';
   $('neu-ok').disabled = (!$('neu-text').value.trim() && !NEU.bild && !NEU.ton) || nimmt;
 }
-$('fab').addEventListener('click', neuAuf);
+$('fab').addEventListener('click', () => ansicht() === 'kyc' ? kycAuf() : neuAuf());   // 21.12.2026: in der KYC-Ansicht trägt der Knopf KYCs ein
 $('neu-bg').addEventListener('click', neuZu);
 $('neu-zu').addEventListener('click', neuZu);
 $('neu-fuer').addEventListener('click', e => { const b = e.target.closest('[data-fuer]'); if (b){ NEU.fuer = b.dataset.fuer; neuZeichnen(); } });
@@ -598,7 +803,7 @@ function detailZu(){ if (REC.ziel === 'chat') aufnahmeStopp(true); chatTonWeg();
 function detailZeichnen(nachUnten, auchBeimBearbeiten){
   const t = S.todos.find(x => x.id === DET); if (!t) return detailZu();
   if (BEARB && BEARB.id === t.id && !auchBeimBearbeiten) return;   // Formular offen → Getipptes nicht überzeichnen
-  $('det-titel').textContent = `Für ${t.fuer === S.ich ? 'mich' : t.fuer}`;   // textContent → kein esc nötig
+  $('det-titel').textContent = t.art === 'kyc' ? `KYC · ${t.kunde || ''}` : `Für ${t.fuer === S.ich ? 'mich' : t.fuer}`;   // textContent → kein esc nötig
   const alt = !t.erledigt_am && Date.now() - t.erstellt > ALT_AB;
   const l = $('det-leib'), warUnten = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
   l.innerHTML = `

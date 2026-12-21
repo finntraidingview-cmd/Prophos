@@ -106,35 +106,43 @@ let OHNE_AUDIO = false, OHNE_AUDIO_SEIT = 0;
 // fehlt sie, läuft die Liste ohne Flag weiter (gleiches Muster wie Audio, nach 5 min neu versuchen)
 let OHNE_HOCH = false, OHNE_HOCH_SEIT = 0;
 async function liste(R: Raum) {
-  const basis = "id, fuer, von, text, bild_pfad, erstellt_at, erledigt_at, erledigt_von, erinnert_at";
+  // KYC + Raum-Chat (21.12.2026, sql/2026-12-21_todo_kyc_chat.sql — vor dem Deploy eingespielt): art = todo | kyc | chat, kunde nur bei kyc.
+  // Erledigte KYCs haben ihre eigene Abfrage: sie sind die Rückmeldung „wann wurde welches KYC gemacht“ und sollen nicht mit den
+  // letzten 30 erledigten To-dos um den Platz streiten.
+  const basis = "id, fuer, von, text, bild_pfad, erstellt_at, erledigt_at, erledigt_von, erinnert_at, art, kunde";
   const lesen = (feld: string) => Promise.all([
     sb.from("todo_eintraege").select(feld).eq("raum", R.raum).is("erledigt_at", null).order("erstellt_at", { ascending: false }),
-    sb.from("todo_eintraege").select(feld).eq("raum", R.raum).not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(30),
+    sb.from("todo_eintraege").select(feld).eq("raum", R.raum).neq("art", "kyc").not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(30),
+    sb.from("todo_eintraege").select(feld).eq("raum", R.raum).eq("art", "kyc").not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(150),
   ]);
   // nach 5 min neu versuchen — wird das SQL nach dem Deploy eingespielt, zeigt eine warme Instanz Audio sonst nie (Gegenblick TA1)
   if (OHNE_AUDIO && Date.now() - OHNE_AUDIO_SEIT > 300_000) OHNE_AUDIO = false;
   if (OHNE_HOCH && Date.now() - OHNE_HOCH_SEIT > 300_000) OHNE_HOCH = false;
   const felder = () => basis + (OHNE_HOCH ? "" : ", hoch") + (OHNE_AUDIO ? "" : ", audio_pfad, audio_dauer");
-  let [offen, zu] = await lesen(felder());
-  for (let i = 0; i < 2 && (offen.error || zu.error); i++) {
-    const m = String((offen.error || zu.error)!.message);
+  let [offen, zu, kycZu] = await lesen(felder());
+  for (let i = 0; i < 2 && (offen.error || zu.error || kycZu.error); i++) {
+    const m = String((offen.error || zu.error || kycZu.error)!.message);
     if (!OHNE_HOCH && /hoch/.test(m)) { OHNE_HOCH = true; OHNE_HOCH_SEIT = Date.now(); }
     else if (!OHNE_AUDIO && /audio_/.test(m)) { OHNE_AUDIO = true; OHNE_AUDIO_SEIT = Date.now(); }
     else break;
-    [offen, zu] = await lesen(felder());
+    [offen, zu, kycZu] = await lesen(felder());
   }
   // deno-lint-ignore no-explicit-any
-  const zeilen = [...(offen.data || []), ...(zu.data || [])] as any[];
-  const ids = zeilen.map((z) => z.id);
+  const zeilen = [...(offen.data || []), ...(zu.data || []), ...(kycZu.data || [])] as any[];
+  // Der Raum-Chat wächst ohne Ende → seine Nachrichten einzeln holen (die letzten 200), sonst schnitte die Zeilen-Obergrenze
+  // der Sammel-Abfrage irgendwann die NEUESTEN Nachrichten ab
+  const chatId: string | undefined = zeilen.find((z) => z.art === "chat")?.id;
+  const ids = zeilen.map((z) => z.id).filter((id) => id !== chatId);
   const pfade = zeilen.map((z) => z.bild_pfad).filter(Boolean) as string[];
   const nFeld = "todo_id, von, text, frage, system, erstellt_at" + (OHNE_AUDIO ? "" : ", audio_pfad, audio_dauer");
-  const [nachr, gel, urls] = await Promise.all([
+  const [nachr, gel, urls, chatN] = await Promise.all([
     ids.length ? sb.from("todo_nachrichten").select(nFeld).in("todo_id", ids).order("id") : { data: [] },
-    ids.length ? sb.from("todo_gelesen").select("todo_id, wer, gelesen_at").in("todo_id", ids) : { data: [] },
+    zeilen.length ? sb.from("todo_gelesen").select("todo_id, wer, gelesen_at").in("todo_id", zeilen.map((z) => z.id)) : { data: [] },
     pfade.length ? sb.storage.from(BUCKET).createSignedUrls(pfade, 86400) : { data: [] },
+    chatId ? sb.from("todo_nachrichten").select(nFeld).eq("todo_id", chatId).order("id", { ascending: false }).limit(200) : { data: [] },
   ]);
   // deno-lint-ignore no-explicit-any
-  const nz = (nachr.data || []) as any[];
+  const nz = [...((nachr.data || []) as any[]), ...((chatN.data || []) as any[]).reverse()];
   const tonPfade = [...zeilen.map((z) => z.audio_pfad), ...nz.map((n) => n.audio_pfad)].filter(Boolean) as string[];
   const tonUrls = tonPfade.length ? await sb.storage.from(AUDIO).createSignedUrls(tonPfade, 86400) : { data: [] };
   const url: Record<string, string> = {}, ton: Record<string, string> = {};
@@ -144,6 +152,7 @@ async function liste(R: Raum) {
   const tonFeld = (pfad: string | null, dauer: number | null) => pfad && ton[pfad] ? { audio: ton[pfad], ak: pfad, dauer: dauer || undefined } : {};
   return zeilen.map((z) => ({
     id: z.id, fuer: z.fuer, von: z.von, text: z.text, hoch: z.hoch === true || undefined,
+    art: z.art && z.art !== "todo" ? z.art : undefined, kunde: z.kunde || undefined,
     bild: z.bild_pfad ? url[z.bild_pfad] : undefined, ...tonFeld(z.audio_pfad, z.audio_dauer),
     erstellt: ms(z.erstellt_at), erledigt_am: ms(z.erledigt_at), erledigt_von: z.erledigt_von || undefined, erinnert_am: ms(z.erinnert_at),
     chat: nz.filter((n) => n.todo_id === z.id).map((n) => ({ von: n.von, text: n.text, ts: ms(n.erstellt_at), frage: n.frage || undefined, system: n.system || undefined, ...tonFeld(n.audio_pfad, n.audio_dauer) })),
@@ -170,13 +179,42 @@ Deno.serve(async (req) => {
     let p: unknown;
 
     // To-do nur aus DIESEM Raum — eine fremde id aus dem anderen Raum gibt es hier schlicht nicht
+    // Raum-Chat (Finn 21.12.2026: „Mache in die To-do-App auch noch so einen Chat rein“): genau ein Eintrag je Raum mit art = chat,
+    // angelegt bei der ersten Nachricht. Schicken zwei Handys gleichzeitig die erste, scheitert ein Einfügen am Index
+    // todo_eintraege_ein_chat — danach noch einmal lesen, dann haben beide denselben.
+    const chatEintrag = async () => {
+      const lesen = () => sb.from("todo_eintraege").select("*").eq("raum", R.raum).eq("art", "chat").maybeSingle();
+      let { data } = await lesen();
+      if (!data) {
+        await sb.from("todo_eintraege").insert({ raum: R.raum, fuer: R.leute[0], von: wer, text: "Chat", art: "chat" });
+        ({ data } = await lesen());
+      }
+      return data;
+    };
     const todo = async () => {
+      if (b.id === "chat") return ["nachricht", "gelesen"].includes(b.a) ? await chatEintrag() : null;
       const { data } = await sb.from("todo_eintraege").select("*").eq("id", b.id).eq("raum", R.raum).maybeSingle();
       return data;
     };
     const system = (text: string) => sb.from("todo_nachrichten").insert({ todo_id: b.id, von: wer, text, system: true });
 
-    if (b.a === "neu") {
+    if (b.a === "neu" && b.art === "kyc") {
+      // KYC-Liste (Finn 21.12.2026: „Bei Chris steht das und das und das KYC an“): ein Kunde, mehrere KYCs in einem Rutsch —
+      // je KYC ein Eintrag (einzeln abhakbar), aber EINE Benachrichtigung für alle zusammen.
+      const kunde = String(b.kunde || "").trim().slice(0, 60);
+      const texte = [...new Set((Array.isArray(b.texte) ? b.texte : [b.text]).map((x: unknown) => String(x || "").trim().slice(0, 200)).filter(Boolean))].slice(0, 20) as string[];
+      if (!kunde) return antwort({ fehler: "Kunde fehlt" }, 400);
+      if (!texte.length) return antwort({ fehler: "KYC fehlt" }, 400);
+      if (!R.leute.includes(b.fuer)) return antwort({ fehler: "fuer fehlt" }, 400);
+      const zeilen = texte.map((text) => ({ id: crypto.randomUUID(), raum: R.raum, fuer: b.fuer, von: wer, text, art: "kyc", kunde }));
+      const ins = await sb.from("todo_eintraege").insert(zeilen);
+      if (ins.error) return antwort({ fehler: ins.error.message }, 500);
+      await sb.from("todo_gelesen").upsert(zeilen.map((z) => ({ todo_id: z.id, wer, gelesen_at: new Date().toISOString() })));
+      const mehr = texte.length > 1;
+      p = await push(R, b.fuer !== wer ? b.fuer : anderer,
+        b.fuer !== wer ? `${mehr ? "Neue KYCs" : "Neues KYC"} von ${wer} · ${kunde}` : `${wer} hat ${mehr ? "KYCs" : "ein KYC"} eingetragen · ${kunde}`,
+        texte.join(", "), zeilen[0].id, "neu", wer);
+    } else if (b.a === "neu") {
       const getippt = String(b.text || "").trim().slice(0, 500);
       if (!R.leute.includes(b.fuer)) return antwort({ fehler: "fuer fehlt" }, 400);
       const id = crypto.randomUUID();
@@ -207,12 +245,14 @@ Deno.serve(async (req) => {
       else p = await push(R, anderer, `${hoch ? "Wichtig: " : ""}${wer} hat sich ein To-do eingetragen`, text, id, "neu", wer);
     } else if (b.a === "haken") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
+      if (t.art === "chat") return antwort({ fehler: "Der Chat lässt sich nicht abhaken" }, 400);
       if (b.zu) {
         await sb.from("todo_eintraege").update({ erledigt_at: new Date().toISOString(), erledigt_von: wer }).eq("id", t.id);
         await system("hat abgehakt");
         // 04.12.2026: vorher nur an den Ersteller und nur, wenn der nicht selbst abhakt — Finn hakt seine Aufträge an Pascal
         // selbst ab (13× bis heute) bzw. eigene To-dos, beides blieb stumm. Jetzt geht „erledigt" immer an die andere Person.
-        p = await push(R, anderer, `${wer} hat erledigt`, t.text, t.id, "erledigt", wer);
+        // KYC: die Rückmeldung nennt den Kunden („Pascal hat KYC erledigt · Chris“ / „Rise“) — Zeitpunkt = erledigt_at, steht in der App
+        p = await push(R, anderer, t.art === "kyc" ? `${wer} hat KYC erledigt · ${t.kunde || ""}` : `${wer} hat erledigt`, t.text, t.id, "erledigt", wer);
       } else {
         await sb.from("todo_eintraege").update({ erledigt_at: null, erledigt_von: null }).eq("id", t.id);
         await system("hat wieder geöffnet");
@@ -232,13 +272,15 @@ Deno.serve(async (req) => {
       await gelesen(t.id, wer);
       // 06.12.2026 (Finn: „dass man auch Benachrichtigungen bekommt, wenn man Chats schreibt“): Titel nennt jetzt das To-do (gekürzt),
       // damit man ohne Öffnen sieht, worum es geht; Text = die Nachricht. Geht an die andere Person des Raums, nie an sich selbst.
-      const zuTodo = t.text.length > 40 ? t.text.slice(0, 39) + "…" : t.text;
-      p = await push(R, anderer, `${b.frage ? "Rückfrage" : "Chat"} von ${wer} · ${zuTodo}`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
+      const bezug = t.art === "kyc" ? `KYC ${t.kunde || ""}: ${t.text}` : t.text;
+      const zuTodo = bezug.length > 40 ? bezug.slice(0, 39) + "…" : bezug;
+      // Raum-Chat: kein To-do dahinter → nur „Chat von Finn“
+      p = await push(R, anderer, t.art === "chat" ? `Chat von ${wer}` : `${b.frage ? "Rückfrage" : "Chat"} von ${wer} · ${zuTodo}`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
     } else if (b.a === "erinnern") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       await sb.from("todo_eintraege").update({ erinnert_at: new Date().toISOString() }).eq("id", t.id);
       await system("hat erinnert");
-      p = await push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}`, t.text, t.id, "erinnern", wer);   // TD1: geflaggt → „Wichtig:“
+      p = await push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}${t.art === "kyc" ? " · KYC " + (t.kunde || "") : ""}`, t.text, t.id, "erinnern", wer);   // TD1: geflaggt → „Wichtig:“
     } else if (b.a === "flag") {
       // TD1: Hohe Priorität an/aus — wie Abhaken/Erinnern darf das jede Person des Raums (Ersteller und Empfänger)
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
@@ -270,7 +312,7 @@ Deno.serve(async (req) => {
       const t = await todo(); if (t) await gelesen(t.id, wer);
     } else if (b.a === "loeschen") {
       const t = await todo();
-      if (t) {
+      if (t && t.art !== "chat") {
         if (t.bild_pfad) await sb.storage.from(BUCKET).remove([t.bild_pfad]);
         // Sprachnachrichten des To-dos und seines Chats mit weg (die Zeilen gehen per cascade, die Dateien nicht)
         const { data: tn } = OHNE_AUDIO ? { data: [] } : await sb.from("todo_nachrichten").select("audio_pfad").eq("todo_id", t.id).not("audio_pfad", "is", null);
