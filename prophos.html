@@ -56034,6 +56034,54 @@ ${arten}
     return g && g.ist != null && g.soll != null ? ` · ${g.ist}/${g.soll} Gewinntage` : ''
   }
   window._stGtStub = (id, g) => { _stGt.uid = String(currentUserId || ''); stGtMerken(id, g); _stGt.versucht.set(String(id), Date.now()) }   // Boot-Check ohne Login
+  /* BG3 „PAYOUT JETZT“ NUR MIT ERFÜLLTER CONSISTENCY (Finn 21.12.2026, Artur · Blue Guardian 100k Nano …9110): der Chip kam nur aus dem Datumsfeld
+   * „Payout anfragbar ab“ (14.12.) und zeigte „💸 Payout jetzt“, während das Firmen-Dashboard „Consistency 100 % — make 2,111.94 more profit“ sagte.
+   * Für Funded CFD, deren Datum erreicht ist (nicht On Demand — das hat seinen eigenen Weg), fragt die Liste GET /konto-ziele → abhak.cons (app.py
+   * kz_rechnen, dieselbe Rechnung wie Planer und Konto-Kachel): ok === false → statt „Payout jetzt“ steht „💸 Consistency offen · fehlen 2.111,94 $“.
+   * Keine eigene Rechnung. Je Konto höchstens alle 5 min, eines nach dem anderen (wie ST2); nicht geladen / nicht lesbar / keine Consistency → wie bisher. */
+  const _poCons = { je: new Map(), versucht: new Map(), laeuft: false, uid: '' }
+  async function poConsSicherstellen(){
+    if(!currentUserId) return
+    if(_poCons.uid !== String(currentUserId)){ _poCons.je = new Map(); _poCons.versucht = new Map(); _poCons.laeuft = false; _poCons.uid = String(currentUserId) }
+    if(_poCons.laeuft) return
+    const jetzt = Date.now()
+    const ids = (Array.isArray(accounts) ? accounts : []).filter(a => {
+      if(!a || a.type !== 'funded_cfd' || a.onDemand === true) return false
+      try{ const i = payoutAbInfo(a, _poEigen.je.get(String(a.id))); return !!i && i.stufe === 'jetzt' }catch(_){ return false }
+    }).map(a => String(a.id)).filter(id => jetzt - (_poCons.versucht.get(id) || 0) >= 300000)
+    if(!ids.length) return
+    _poCons.laeuft = true
+    ids.forEach(id => _poCons.versucht.set(id, jetzt))   // Zeitstempel schon beim Versuch: ein Fehler löst keine Ladeschleife aus renderAccounts aus
+    const uid = _poCons.uid
+    let neu = false
+    try{
+      const { data: { session } } = await supabase.auth.getSession()
+      const tok = session?.access_token; if(!tok) return
+      for(const id of ids){
+        try{
+          const r = await fetch(`${WATCHER_HOME}/konto-ziele?id=${encodeURIComponent(id)}`, { headers: { 'sb-token': tok }, cache: 'no-store' })
+          const d = await r.json().catch(() => ({}))
+          if(_poCons.uid !== uid) return   // inzwischen andere ID
+          const c = (r.ok && d && d.ok !== false && d.abhak && d.abhak.cons && typeof d.abhak.cons === 'object') ? d.abhak.cons : null
+          const offen = !!c && c.ok === false
+          const fehlt = offen && Number.isFinite(Number(c.fehlt)) && Number(c.fehlt) > 0 ? Number(c.fehlt) : null
+          const alt = _poCons.je.get(id)
+          if(offen){ if(!alt || alt.fehlt !== fehlt) neu = true; _poCons.je.set(id, { fehlt, p: Number(c.p) || null }) }
+          else if(alt){ _poCons.je.delete(id); neu = true }   // Consistency erfüllt / keine Regel mehr → wieder „Payout jetzt“
+        }catch(e){ console.warn('[payout-consistency]', (e && e.message) || e) }
+      }
+    }finally{ if(_poCons.uid === uid) _poCons.laeuft = false }
+    if(neu && typeof renderAccounts === 'function') renderAccounts()
+  }
+  // Chip „💸 Consistency offen …“ anstelle von „Payout jetzt“ — '' solange nicht geladen oder Consistency erfüllt
+  function poConsChipHtml(a){
+    poConsSicherstellen()
+    const c = _poCons.je.get(String(a.id)); if(!c) return ''
+    const de = c.fehlt != null ? c.fehlt.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''
+    const titel = `Datum „Payout anfragbar ab“ ist erreicht, aber die Consistency der Firma${c.p ? ` (≤ ${c.p} %)` : ''} ist nicht erfüllt${de ? ` — es fehlen ${de} $ Profit` : ''} (Konto-Seite → Consistency)`
+    return `<span class="acc-po acc-po-tage" title="${escapeHtml(titel)}">💸 Consistency offen${de ? ` · fehlen ${escapeHtml(de)} $` : ''}</span>`
+  }
+  window._poConsStub = (id, c) => { _poCons.uid = String(currentUserId || ''); _poCons.je.set(String(id), c); _poCons.versucht.set(String(id), Date.now()) }   // Boot-Check ohne Login
   async function accGtFeldSetzen(acc){
     const feld = document.getElementById('ac-gt-feld'); if(!feld) return
     feld.hidden = true; _accGt.id = acc && acc.id != null ? String(acc.id) : null; _accGt.d = null
@@ -56716,6 +56764,11 @@ ${arten}
         const dkPoOffen = dkAus && a.type === 'funded_cfd' && !!(_poEigen.je.get(String(a.id)) || {}).offen
         let payoutHtml = (dkAus && !dkPoOffen) ? '' : a.type === 'funded_cfd' ? (() => { try{ return payoutAbBadgeHtml(a, _poEigen.je.get(String(a.id)), true) }catch(_){ return '' } })()
           : (typeof payoutReadyBadgeHtml === 'function') ? payoutReadyBadgeHtml(a) : ''
+        // BG3 (Finn 21.12.2026): Datum erreicht, aber Consistency der Firma offen → „Consistency offen · fehlen …“ statt „Payout jetzt“ (poConsChipHtml)
+        if(a.type === 'funded_cfd' && !dkAus && a.onDemand !== true && payoutHtml.includes('acc-po-jetzt')){
+          const pc = (() => { try{ return poConsChipHtml(a) }catch(_){ return '' } })()
+          if(pc) payoutHtml = pc
+        }
         // ST2 (Master 16.11.2026, Finn „Ja, anzeigen“): Striking-Konto → „ · n/7 Gewinntage“ hinten im Payout-Chip (Stand aus /konto-ziele, stGtText);
         // ohne Payout-Chip eigener kleiner Chip. Alle anderen Konten unverändert.
         const stGt = (a.type === 'funded_cfd' && !dkAus) ? (() => { try{ return stGtText(a) }catch(_){ return '' } })() : ''
@@ -68364,7 +68417,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2536'
+  const OS_TAB_BUILD = '2026-09-22.2537'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

@@ -51031,8 +51031,9 @@ def kz_dl_kachel(dl, grund):
                      f"Daily Loss {kz_usd(dl['betrag'])} · {dl.get('quelle_text') or ''}".strip(" ·"))
 
 
-def kz_cons_kachel(grenze_pct, anteil, bester, basis, basis_text, info, aus_grund=None):
-    """REIN: Consistency-Kachel — größter Tag ÷ Basis gegen die Grenze (Balken-Skala bis 1,5 × Grenze, Strich bei der Grenze)."""
+def kz_cons_kachel(grenze_pct, anteil, bester, basis, basis_text, info, aus_grund=None, zusatz=None):
+    """REIN: Consistency-Kachel — größter Tag ÷ Basis gegen die Grenze (Balken-Skala bis 1,5 × Grenze, Strich bei der Grenze).
+    zusatz (BG3): kurzer Text hinter der Unterzeile, z. B. „fehlen 2.111,94 $“ — ohne ihn bitgleich wie bisher."""
     if grenze_pct is None:
         return kz_kachel("consistency", "Consistency", None, unter="keine Regel", info=(info + (" · " + aus_grund if aus_grund else "")).strip(" ·"))
     g = float(grenze_pct) / 100.0
@@ -51041,7 +51042,8 @@ def kz_cons_kachel(grenze_pct, anteil, bester, basis, basis_text, info, aus_grun
                          pill=[f"≤ {kz_pct(g, 0)}", "grau"])
     ok = anteil <= g + 1e-9
     skala = 1.5 * g
-    return kz_kachel("consistency", "Consistency", kz_pct(anteil), None, f"größter Tag {kz_usd(bester)} ÷ {basis_text} {kz_usd(basis)} · Grenze {kz_pct(g, 0)}",
+    return kz_kachel("consistency", "Consistency", kz_pct(anteil), None, f"größter Tag {kz_usd(bester)} ÷ {basis_text} {kz_usd(basis)} · Grenze {kz_pct(g, 0)}"
+                     + (f" · {zusatz}" if zusatz else ""),
                      min(1.0, anteil / skala) if skala else None, "gut" if ok else "rot", g / skala if skala else None,
                      ["In range", "gut"] if ok else ["Out of range", "rot"], info)
 
@@ -51303,7 +51305,23 @@ def kz_rechnen(a, ctx):
         cons_ok = True
         an = None
         tz_c, cons_netto_k = tzw, False   # OD2: Zyklus-Werte der Consistency-Anzeige (On Demand: w = Netto-Profit) — Abhak-Text und abhak.cons unten
-        if p_cons and _oda and (freg or {}).get("consistency_basis") == "netto":
+        _cons_fehlt = None   # BG3: was der Firma bis zur erfüllten Consistency fehlt ($) — nur Netto-Basis ohne On Demand (Blue Guardian Nano)
+        if p_cons and not _oda and (freg or {}).get("consistency_basis") == "netto":
+            # BG3 (Finn 21.12.2026, Artur · Blue Guardian 100k Nano …9110): die Konto-Seite rechnete die Netto-Basis nur bei On Demand (OD2) und zeigte
+            # beim Nano weiter größter Tag ÷ Summe der Gewinn-Tage = „In range“, während das Firmen-Dashboard „Consistency 100 % — make 2,111.94 more“
+            # sagte. Der Planer rechnet seit 18.12. netto (flex.consistency_basis) — hier jetzt dieselbe Rechnung wie die Firma: größter Tag ÷
+            # Netto-Profit, Anzeige bei 100 % gedeckelt (auch bei Profit ≤ 0, wie das Dashboard), fehlen = größter Tag ÷ p − Profit.
+            tzn = fcp_tw_netto(tzw, gewinn) if gewinn is not None else None
+            tz_c, cons_netto_k = tzn, True
+            an = (min(1.0, tzn["b"] / tzn["w"]) if tzn["w"] > 0 else (1.0 if tzn["b"] > 0 else None)) if tzn else None
+            cons_ok = bool(an is not None and an <= p_cons / 100.0 + 1e-9) or bool(tzn and tzn["b"] == 0 and gewinn and gewinn > 0)
+            _cons_fehlt = round(max(tzn["b"] / (p_cons / 100.0) - float(gewinn), 0.0), 2) if (tzn and tzn["b"] > 0 and not cons_ok) else None
+            kach.append(kz_cons_kachel(p_cons, an, tzn["b"] if tzn else None, tzn["w"] if tzn else None,
+                                       "Netto-Profit des Zyklus" + (" (größter Tag laut Broker)" if tzw and tzw.get("broker") else ""),
+                                       "größter Tag ÷ Netto-Profit des Zyklus (Rechnung der Firma, funded_cfd_plan_regeln flex.consistency_basis netto — wie der Funded-CFD-Planer)",
+                                       "Zyklus nicht lesbar" if tzn is None else "noch kein Profit",
+                                       zusatz=(f"fehlen {kz_usd(_cons_fehlt, 2)}" if _cons_fehlt else None)))
+        elif p_cons and _oda and (freg or {}).get("consistency_basis") == "netto":
             # OD2 (Finn 17.11.2026, Marc …7821): On Demand wie FundedNext und der Planer — größter Tag ÷ Netto-Profit des Zyklus, Required profit = größter Tag ÷ p
             tzn = fcp_tw_netto(tzw, gewinn) if gewinn is not None else None
             tz_c, cons_netto_k = tzn, True
@@ -51401,7 +51419,8 @@ def kz_rechnen(a, ctx):
             if an is not None:
                 _ct = f"Consistency {kz_pct(an)} {'≤' if cons_ok else '>'} {_liq_de(p_cons)} % (größter Tag {_liq_de(tz_c['b'])} $ / " \
                       + (f"Profit {_liq_de(tz_c['w'])} $" + (f" · On-Demand-Ziel {_liq_de(out['od_ziel']['usd'])} $" if isinstance(out.get("od_ziel"), dict) else "")
-                         if cons_netto_k else f"Gewinn-Tage {_liq_de(tz_c['w'])} $") + ")"   # OD2: On Demand gegen den Netto-Profit
+                         if cons_netto_k else f"Gewinn-Tage {_liq_de(tz_c['w'])} $") + ")" \
+                      + (f" — fehlen {kz_usd(_cons_fehlt, 2)}" if _cons_fehlt else "")   # OD2: On Demand gegen den Netto-Profit; BG3: Rest wie die Firma
                 (ab_ok if cons_ok else ab_fehlt).append(_ct)
             elif not cons_ok:
                 ab_fehlt.append("Consistency nicht prüfbar (Zyklus nicht lesbar)" if tz_c is None else
@@ -51415,7 +51434,8 @@ def kz_rechnen(a, ctx):
         out["abhak"] = {"bal": bal, "ziel_bal": zb[0] if zb else None, "rest": round(zb[0] - bal, 2) if (zb and bal) else None, "erreicht": erreicht,
                         "ok_text": " · ".join(ab_ok), "fehlt_text": " · ".join(ab_fehlt),
                         "cons": ({"p": p_cons, "b": (tz_c or {}).get("b"), "w": (tz_c or {}).get("w"), "anteil": an, "ok": cons_ok,
-                                  **({"basis": "netto", "lesbar": tz_c is not None} if cons_netto_k else {})} if p_cons else None),   # OD2: Popup-Text „Profit“
+                                  **({"basis": "netto", "lesbar": tz_c is not None} if cons_netto_k else {}),   # OD2: Popup-Text „Profit“
+                                  **({"fehlt": _cons_fehlt} if _cons_fehlt else {})} if p_cons else None),   # BG3: Payout-Chip „Consistency offen · fehlen …“
                         "gewinntage": list(gti) if (gt and gti) else None,
                         "naechster": ({"aktion": nx.get("aktion"), "tp": nx.get("tp"), "grund": nx.get("grund")} if isinstance(nx, dict) else None),
                         "bereit": bool(ok), "wartet": wartet}
