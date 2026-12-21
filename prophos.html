@@ -15707,7 +15707,7 @@
           <div class="adm-mail-kopf">
             <div class="adm-mail-chips" id="adm-mail-chips"></div>
             <span class="adm-mail-stand" id="adm-mail-stand"></span>
-            <label class="mail-muell-schalter" title="Kauf-/Zahlungsbestätigungen, Google-Kontodaten, Verifizierungs-Codes, Trustpilot und Werbung ausblenden (derselbe Schalter wie im Mail-Reiter)"><span>Müll ausblenden</span><span class="switch"><input type="checkbox" id="admMailMuellAn"><span class="switch-slider"></span></span></label>
+            <label class="mail-muell-schalter" id="admMailMuellLabel" title="Kauf-/Zahlungsbestätigungen, Google-Kontodaten, Verifizierungs-Codes, Trustpilot und Werbung ausblenden (derselbe Schalter wie im Mail-Reiter) — gilt nur je ID, unter „Alle“ steht immer jede Mail"><span>Müll ausblenden</span><span class="switch"><input type="checkbox" id="admMailMuellAn"><span class="switch-slider"></span></span></label>
             <button class="btn btn-ghost" id="adm-mail-alle-gelesen" hidden style="padding:7px 12px;font-size:12.5px">Alle als gelesen</button>
             <button class="btn btn-ghost" id="adm-mail-refresh" title="Neu laden" style="padding:8px 12px">↻</button>
           </div>
@@ -68417,7 +68417,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2537'
+  const OS_TAB_BUILD = '2026-09-22.2538'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -94728,7 +94728,11 @@ ${arten}
       return
     }
     // Müll ausblenden (29.10.2026): dieselbe Konstante wie der Mail-Reiter, hier im Browser gesiebt (die Route liefert alles)
-    const sicht = mailMuellAn() ? _admMail.mails.filter(m => !mailIstMuell(m)) : _admMail.mails
+    // „ALLE“ OHNE FILTER (21.12.2026, Finn: „Unter ‚Alle‘ werden sehr viele Mails herausgefiltert … da soll wirklich jede einzelne Mail stehen,
+    // egal von wem und welcher Art“ — Anlass: FTMO-Support-Mails bei Chris): der Müll-Filter war der einzige Filter dieser Liste (Route und
+    // Abhol-Script verwerfen nichts, die Mail-KI blendet nichts aus) und stand standardmäßig AN, auch unter „Alle“. Jetzt siebt er nur noch,
+    // wenn eine einzelne ID gewählt ist; unter „Alle“ steht jede gespeicherte Mail, der Schalter ist dort ausgeblendet (admMailKopf).
+    const sicht = _admMail.uid && mailMuellAn() ? _admMail.mails.filter(m => !mailIstMuell(m)) : _admMail.mails
     const weg = _admMail.mails.length - sicht.length
     el.innerHTML = sicht.map(m => mailZeileHtml(m, String(m.id) === String(_admMail.aktiv),
         `<span class="mz-id"><i style="background:${idFarbe(m.user_id)}"></i>${escapeHtml(name.get(String(m.user_id)) || String(m.user_id || '').slice(0, 8))}</span>`)).join('')
@@ -94741,6 +94745,7 @@ ${arten}
     if(stand) stand.textContent = `${_admMail.mails.length.toLocaleString('de-DE')} Mails${_admMail.mehr ? ' (neueste)' : ''}`
       + (_admMail.at ? ` · Stand ${new Date(_admMail.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : '')
     if(kn) kn.hidden = !(z && Number(z.ungelesen) > 0)
+    const ml = document.getElementById('admMailMuellLabel'); if(ml) ml.style.display = _admMail.uid ? '' : 'none'   // unter „Alle“ gibt es keinen Filter (21.12.2026)
   }
   async function admMailOeffnen(id){
     _admMail.aktiv = id
