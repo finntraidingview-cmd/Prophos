@@ -167,6 +167,18 @@ check(kachel(o, "daily_loss")["leer"] and "kein Daily Loss" in kachel(o, "daily_
 check(o["urteil"]["ok"] is True and o["urteil"]["text"] == "Bestanden", f"Challenge: Phase bestanden ({o['urteil']['grund']})")
 check([p["bal"] for p in o["chart"]["punkte"]] == [153358.52, 156851.3, 158999.82, 159005.44] and o["chart"]["ziel"] == 159000.0, "Challenge: Chart = Endbalances der vier Trades, Ziel-Linie 159.000")
 
+# ── 1b. Neues Konto ohne Lesung (Finn 21.12.2026, Julian Lucid …330013): keine Balance, kein Plan → Kacheln rechnen mit der Startbalance ──
+NEU = dict(TF, id="neu-ohne-lesung", tv_balance=None, tv_balance_at=None, consistency_pct=50, ziel_erreicht_at=None, ziel_usd=None, starting_balance=150000)
+o = ruf("kz_rechnen", NEU, {"bal": None, "plaene": [], "jetzt": JETZT, "ap_firmen": AP_FIRMEN, "liq_regeln": LIQ, "wd_firmen_regeln": {}, "wd_pay": []})
+kz, kc = kachel(o, "ziel"), kachel(o, "consistency")
+check(o.get("balance_angenommen") is True and o["balance"]["wert"] is None, "Neues Konto: Startbalance nur für die Kacheln angenommen, Balance oben bleibt leer")
+check(not kz.get("leer") and o["chart"]["ziel"] == 159000.0, f"Neues Konto: Ziel-Kachel steht ohne Lesung (Ziel {o['chart']['ziel']})")
+check("50" in str(kc.get("pill") or kc.get("unter") or kc), f"Neues Konto: Consistency 50 % vom Konto sichtbar ({kc.get('pill')}, {kc.get('unter')})")
+check(o["urteil"]["text"] == "Noch nicht bestanden", f"Neues Konto: Urteil „Noch nicht bestanden“ statt „Ziel unbekannt“ ({o['urteil']['text']})")
+ALT = ruf("kz_rechnen", dict(NEU, id="alt"), {"bal": None, "plaene": [pl("alt", "challenge", "tvv2", "2026-11-02T10:00:00Z", "2026-11-02T11:00:00Z", 100.0)],
+                                              "jetzt": JETZT, "ap_firmen": AP_FIRMEN, "liq_regeln": LIQ, "wd_firmen_regeln": {}, "wd_pay": []})
+check(not ALT.get("balance_angenommen"), "Konto mit Trade, aber ohne Balance: keine Annahme (die Startbalance stimmt dann nicht mehr)")
+
 # ── 2. Blue Guardian 100k Funded CFD …8631: Werte = fcp_konto_ziel_boden + fcp_gewinntage_ist ──
 # AD1c: die Gewinn-Tage-Liste läuft in kz_rechnen in eigenem try — ihre Helfer vorher laden (ein NameError dort käme nie beim Lader an)
 ruf("fcp_zyklus_grenz_tage", [{"account_id": "x", "requested_at": "2026-10-01T10:00:00Z"}], [], [], "x")

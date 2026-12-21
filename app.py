@@ -51114,6 +51114,13 @@ def kz_rechnen(a, ctx):
         out["kacheln"] = [kz_trades_kachel(phase, None)]
         return out
     ap_regel = ap_regel_finden(ctx.get("ap_firmen") or [], a.get("firm"))
+    # NEUES KONTO OHNE LESUNG (Finn 21.12.2026, Vorfall Julian Lucid 150k …330013: Pascal hatte beim Anlegen 50 % Consistency eingetragen, die Seite zeigte
+    # bis zur ersten Balance-Lesung nur „Ziel unbekannt / keine Ziel-Regel“ — „dass ich da dann direkt angezeigt kriege, wie viel Prozent Consistency der
+    # Account hat“): eine Challenge/Phase ohne Balance und ohne einen einzigen Plan steht auf ihrer Startbalance — damit rechnen die Kacheln (Ziel, Max Loss,
+    # Daily Loss, Consistency) sofort. Nur Anzeige dieser Seite: die Balance-Kachel oben bleibt leer, geplant wird weiter nur mit echter Lesung.
+    if bal is None and typ in AP_TYPEN and groesse and not plaene:
+        bal = groesse
+        out["balance_angenommen"] = True
     ts, ts_quelle = kz_tagesstart(phase, bal, ctx.get("jetzt"))
     # Liq-Regel wie der Radar (liq_regel_felder): Kontoart des Kontos (winning_days löst wie_kontotyp selbst auf), Winning Day = wd für liq_boden_kernwerte
     liq_typ = typ
