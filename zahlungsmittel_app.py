@@ -1677,6 +1677,8 @@ def registrieren(app, ns, bank_app):
         ids = {str(z["id"]) for z in rows}
         fstd = {firma_norm(r.get("firma")): str(r.get("zahlungsmittel_id")) for r in _firmen_std({ziel}) if str(r.get("zahlungsmittel_id")) in ids}
         return jsonify({"ok": True, "zahlungsmittel": [{"id": str(z["id"]), "name": z.get("name") or "", "art": art_von(z),
+                                                        # 21.12.2026: anbieter mit raus — „Payout an“ zeigt nur noch die Arten, die Finanzen → Kunden zeigt
+                                                        "anbieter": z.get("anbieter") or "",
                                                         "waehrung": z.get("waehrung"), "standard": bool(z.get("standard")),
                                                         "payout_eingang": bool(z.get("payout_eingang")),   # ZM1: Vorbelegung beim „erhalten“
                                                         # Firmenkonto (HT-Binance) — Finn 07.12.2026: „damit kann man keine acc kaufen“ → die Kauf-Felder blenden es aus

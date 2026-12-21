@@ -22467,8 +22467,12 @@
       // Kein roter Rand mehr bei „Payout an — wählen“ (Finn 14.12.2026 am Screenshot Payouts unterwegs: „mach mal, dass es hier nicht rot ist“) —
       // das leere Feld sieht aus wie jedes andere, der Text „wählen“ sagt genug.
       const rand = () => { sel.style.borderColor = '' }
-      admZmDerId(String(t.user_id || '')).then(zms => {
+      admZmDerId(String(t.user_id || '')).then(alle => {
         const ist = String(t.ziel_zahlungsmittel_id || '')
+        // 21.12.2026: nur was der Kunde unter Finanzen → Kunden hat (window._zmHatKunde). Ein schon gespeichertes Ziel außerhalb davon
+        // (z. B. Rise bei älteren Anfragen) bleibt mit seinem Namen stehen — sonst sähe es aus, als wäre nichts festgelegt.
+        const hat = typeof window._zmHatKunde === 'function' ? window._zmHatKunde : () => true
+        const zms = alle.filter(z => hat(z) || String(z.id) === ist)
         if(!zms.length){ sel.innerHTML = '<option value="">kein Zahlungsmittel</option>'; rand(); return }
         // PZ2 (08.12.2026): gespeichertes Ziel, das nicht (mehr) in der Auswahl steht (inaktiv/Firmenkonto), trotzdem zeigen statt „wählen“
         const fremd = ist && !zms.some(z => String(z.id) === ist) ? `<option value="${escapeHtml(ist)}" selected>gespeichert (nicht in der Auswahl)</option>` : ''
@@ -22924,7 +22928,9 @@
         const d = await res.json().catch(() => ({}))
         if(_admAnfrageZm.uid !== uid) return   // inzwischen anderes Konto geöffnet
         if(!res.ok || !d.ok) throw new Error(d.error || ('HTTP ' + res.status))
-        const zms = Array.isArray(d.zahlungsmittel) ? d.zahlungsmittel : []
+        // 21.12.2026 (Finn, Vorfall EzPoker): nur die Zahlungsmittel, die der Kunde unter Finanzen → Kunden hat — siehe window._zmHatKunde
+        const hat = typeof window._zmHatKunde === 'function' ? window._zmHatKunde : () => true
+        const zms = (Array.isArray(d.zahlungsmittel) ? d.zahlungsmittel : []).filter(hat)
         _admAnfrageZm.n = zms.length
         $('adm-anfrage-bei-list').innerHTML = [...new Set(zms.map(z => String(z.name || '').trim()).filter(Boolean))].map(v => `<option value="${escapeHtml(v)}"></option>`).join('')
         if(!zms.length){ sel.innerHTML = '<option value="">— diese ID hat noch kein Zahlungsmittel —</option>'; h.textContent = 'erst unter Finanzen → Einrichten anlegen'; return }
@@ -27992,6 +27998,13 @@
      * Nichts gelöscht: die Zahlungsmittel bleiben in der DB und im aufgeklappten Kunden. Rückweg: ZK_NUR = null, ZK_OHNE_BUCHEN = false. */
     const ZK_NUR = ['wallet', 'revolut'], ZK_OHNE_BUCHEN = true
     const zkSichtbar = z => !ZK_NUR || ZK_NUR.includes(zkSpalte(z))
+    /* „PAYOUT AN“ ZEIGT NUR, WAS DER KUNDE HIER HAT (Finn 21.12.2026: „Es werden immer nur bei Payout-Anfragen genau die Zahlungsmittel angezeigt, die der
+     * Kunde auch hat“ — Vorfall EzPoker: Finanzen → Kunden zeigte kein Rise, „Payout anfragen“ bot Rise trotzdem an). Ursache: am 08./09.12. wurde Rise für
+     * 18 IDs in einem Rutsch aus dem KYC-Sheet angelegt, seit 13.12. blendet diese Ansicht alles außer Meta Wallet + Revolut aus (ZK_NUR) — die Auswahl beim
+     * Anfragen las aber weiter ALLE aktiven Zeilen der ID. Jetzt gilt für beide dieselbe Regel: zkSichtbar, ohne Firmenkonto. Ändert sich ZK_NUR, folgt die
+     * Auswahl von selbst. anbieter liefert /zahlungsmittel/auswahl erst seit heute mit — fehlt er (Railway noch alt), wird die Art aus dem Namen gelesen. */
+    window._zmHatKunde = z => !z.firma_konto && zkSichtbar({ art: z.art,
+      anbieter: z.anbieter || (ZK_NUR || []).find(k => String(z.name || '').toLowerCase().includes(k)) || '' })
     function zkTabelle(){
       const startWerte = {}
       if(zkStartModus) document.querySelectorAll('#zk-tabelle .zk-start-in').forEach(i => { startWerte[i.dataset.zm] = i.value })
@@ -68351,7 +68364,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2535'
+  const OS_TAB_BUILD = '2026-09-22.2536'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
