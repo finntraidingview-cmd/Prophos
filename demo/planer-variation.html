@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Planer-Variation · Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!--
+  PLANER-VARIATION — DEMO (21.12.2026). Regel seit 25.11.2026: erst Demo, nach Finns OK in den Planer.
+  Finn 21.12.2026: „viel, viel mehr Variation … Klumpenrisiko rausnehmen“, aber das Optimum je Firma bleibt bestehen.
+
+  WAS DIE DEMO ZEIGT (nur Würfel im Browser, kein Zugriff auf Konten oder Pläne):
+   1. Range je Firma und Seite: Minimum 100 $, Maximum = oberes Ende der heutigen Planer-Spanne (Gewinn) bzw. SL/Blow (Verlust).
+   2. Kurve: je näher am Optimum, desto wahrscheinlicher. Futures-Gewinn steil (85 % der Tage in den oberen 10 %, wegen
+      Trailing Drawdown), CFD flacher. Gewinn- und Verlust-Seite werden getrennt gezogen.
+   3. Anzahl Trades unabhängig davon (1 bis 5, ein Trade am häufigsten), jeder Trade mindestens 100 $ Ziel. Erster Trade 50–80 % vom Tagesziel.
+   4. Stückzahl: 90 % über gewürfelten Punkte-Abstand, kaufmännisch gerundet (1,4 → 1 NQ, 1,5 → 2 NQ), MNQ nur unter 1 NQ.
+      Mindest-Abstand 10 Punkte.
+   4b. Freier Wurf: JEDE Variable (Tagesziel, Verlustziel, Anzahl Trades, Aufteilung, SL je Trade, Stückzahl, Login) ignoriert mit 15 %
+      ihre Regel und würfelt rein zufällig innerhalb ihrer Range. In der Tabelle violett als „frei“ markiert.
+   5. Accountziel bleibt fix: „Rest bis Ziel“ deckelt den Tag.
+   6. Login-Vorlauf: Account/Terminal ist schon vor dem Start offen, meist wenige Minuten, selten bis zu einer Stunde.
+  In echt werden Folge-Trades erst nach dem Ende des vorigen aus der echten Balance geplant — die Demo zeigt den Plan zum Tagesbeginn.
+-->
+<style>
+  :root{
+    --violet:#5447CE; --violet-tint:rgba(84,71,206,.08);
+    --ink:#101828; --sub:#667085; --sub-2:#98A2B3;
+    --line:#E5E7EB; --surface:#FFFFFF; --surface-tint:#F2F4F7; --bg:#FAFBFC;
+    --good:#12B76A; --good-ink:#15803d; --good-bg:rgba(18,183,106,.10);
+    --warn-ink:#b45309; --warn-bg:#FFFBEB;
+    --danger:#F04438; --danger-ink:#b91c1c; --danger-bg:rgba(240,68,56,.08);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --violet:#7468F0; --violet-tint:rgba(116,104,240,.16);
+      --ink:#F2F4F7; --sub:#98A2B3; --sub-2:#6F7A8C;
+      --line:#2A3242; --surface:#161B26; --surface-tint:#1F2633; --bg:#0C1018;
+      --good:#32D583; --good-ink:#6CE9A6; --good-bg:rgba(50,213,131,.12);
+      --warn-ink:#FEC84B; --warn-bg:#2A2111; --danger:#F97066; --danger-ink:#FDA29B; --danger-bg:rgba(249,112,102,.10);
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 Inter,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+  button,input,select{font:inherit;color:inherit}
+  .wrap{max-width:1180px;margin:0 auto;padding:22px 16px 60px}
+  .demo-band{font-size:11px;color:var(--warn-ink);background:var(--warn-bg);border:1px solid rgba(247,144,9,.25);border-radius:999px;padding:3px 10px;display:inline-block}
+  h1{font-size:20px;font-weight:700;margin:10px 0 2px;letter-spacing:-.01em}
+  h2{font-size:13px;font-weight:600;margin:0 0 8px}
+  .sub{color:var(--sub)}
+  .num{font-variant-numeric:tabular-nums}
+  .leiste{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:16px 0 12px}
+  .feld{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--sub)}
+  .feld select,.feld input{height:34px;border-radius:10px;border:1px solid var(--line);background:var(--surface);padding:0 10px;font-size:13px;color:var(--ink);min-width:150px}
+  .btn{height:34px;border-radius:10px;border:1px solid var(--line);background:var(--surface);padding:0 12px;cursor:pointer;font-weight:500;white-space:nowrap}
+  .btn:hover{background:var(--surface-tint)}
+  .btn.pri{background:var(--violet);border-color:var(--violet);color:#fff}
+  .raster{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px}
+  .karte{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:3px 0}
+  .kv span:first-child{color:var(--sub)}
+  .balken{display:grid;grid-template-columns:92px 1fr 86px;gap:8px;align-items:center;padding:3px 0;font-size:12px}
+  .balken .spur{height:10px;border-radius:999px;background:var(--surface-tint);overflow:hidden}
+  .balken .fuell{height:100%;border-radius:999px;background:var(--violet)}
+  .balken .fuell.rot{background:var(--danger)}
+  table{width:100%;border-collapse:collapse}
+  th{font-size:11px;font-weight:500;color:var(--sub);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  .pille{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:500;white-space:nowrap}
+  .pille.gut{background:var(--good-bg);color:var(--good-ink)}
+  .pille.rot{background:var(--danger-bg);color:var(--danger-ink)}
+  .pille.grau{background:var(--surface-tint);color:var(--sub)}
+  .pille.vio{background:var(--violet-tint);color:var(--violet)}
+  .trade{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:1px 0}
+  .scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="demo-band">Demo · nur Würfel im Browser, ändert nichts am Planer</span>
+  <h1>Planer-Variation</h1>
+  <div class="sub">Tagesziel und Verlustziel aus der Range gezogen, danach Anzahl Trades und Stückzahl gewürfelt.</div>
+
+  <div class="leiste">
+    <label class="feld">Firma
+      <select id="pvFirma"></select>
+    </label>
+    <label class="feld">Rest bis Accountziel ($, leer = weit weg)
+      <input id="pvRest" type="number" min="0" step="50" placeholder="z. B. 1800">
+    </label>
+    <button class="btn pri" id="pvWuerfeln">10 Tage würfeln</button>
+  </div>
+
+  <div class="raster">
+    <div class="karte">
+      <h2>Range dieser Firma</h2>
+      <div id="pvRange"></div>
+    </div>
+    <div class="karte">
+      <h2>Gewinn-Seite · 5.000 Würfe</h2>
+      <div id="pvVertG"></div>
+    </div>
+    <div class="karte">
+      <h2>Verlust-Seite · 5.000 Würfe</h2>
+      <div id="pvVertV"></div>
+    </div>
+  </div>
+
+  <div class="karte scroll">
+    <h2>Zehn gewürfelte Tage</h2>
+    <table>
+      <thead><tr><th>Tag</th><th>Tagesziel</th><th>Verlustziel</th><th>Login vor Start</th><th>Trades</th><th>Plan je Trade</th></tr></thead>
+      <tbody id="pvTage"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+/* ── Firmen: obere Enden aus den Live-Regeln (auto_plan_regeln, Stand 21.12.2026). Minimum überall 100 $.
+      blow = Verlust-Optimum ist der Blow (oberstes Band = ohne SL). abst = Punkte-Abstand: heutiger Wert, um die Hälfte aufgeweitet. ── */
+const PV_MIN = 100;
+const PV_FIRMEN = [
+  { id:'tradeify150', name:'Tradeify 150k · Challenge', art:'fut', gMax:3550, vMax:4500, blow:true,  maxNQ:3, abst:[30,130] },
+  { id:'topstep150',  name:'Topstep 150k · Challenge',  art:'fut', gMax:4550, vMax:4500, blow:true,  maxNQ:3, abst:[37,165] },
+  { id:'lucid150',    name:'Lucid 150k · Challenge',    art:'fut', gMax:3550, vMax:2700, blow:false, maxNQ:3, abst:[30,130] },
+  { id:'ftmofut50',   name:'FTMO Futures 50k · Challenge', art:'fut', gMax:1500, vMax:800, blow:false, maxNQ:2, abst:[37,112] },
+  { id:'fnf50',       name:'FundedNext Futures 50k · Challenge', art:'fut', gMax:980, vMax:1500, blow:true, maxNQ:1, abst:[24,71] },
+  { id:'fn100',       name:'FundedNext 100k · Phase 1', art:'cfd', gMax:7200, vMax:3150, lots:[2.1,3.2], schritt:0.1, tpHeute:6300 },
+  { id:'fp100',       name:'FundingPips 100k · Phase 1', art:'cfd', gMax:7000, vMax:2250, lots:[1,1.5], schritt:0.1, tpHeute:6000 },
+  { id:'t5100',       name:'The5ers 100k · Phase 1',    art:'cfd', gMax:6300, vMax:2160, lots:[20,30], schritt:1, tpHeute:5850 },
+  { id:'ftmo100',     name:'FTMO 100k · Phase 1',       art:'cfd', gMax:7200, vMax:2475, lots:[25,35], schritt:1, tpHeute:5850 },
+];
+
+/* ── Kurven: [von %, bis %, Gewicht]. Unterstes Band beginnt beim Minimum (100 $), nicht bei 0. ──
+      Futures-Gewinn steil (Finn 21.12.2026: „zu über 80 % in den oberen 10 % der Range“, Trailing Drawdown).
+      Futures-Verlust: 70 % oberstes Band (Finns Zahl), Rest nach unten verteilt. CFD beide Seiten flacher. */
+const PV_KURVEN = {
+  futGewinn:  [[90,100,85],[65,90,8],[40,65,4],[20,40,2],[0,20,1]],
+  futVerlust: [[90,100,70],[65,90,15],[40,65,8],[20,40,5],[0,20,2]],
+  cfd:        [[90,100,35],[65,90,30],[40,65,20],[20,40,10],[0,20,5]],
+};
+/* Anzahl Trades, unabhängig vom Tagesziel. Finn 21.12.2026: 1 bis 5, ein Trade ist das Optimum und am häufigsten, je mehr desto seltener.
+   Seine Beispielzahlen gingen über 100 % — auf 100 % gebracht, Gewichte noch zu bestätigen. */
+const PV_TRADES = [[1,60],[2,22],[3,10],[4,5],[5,3]];
+const PV_ERSTER = [50,80];                  /* Anteil des ersten Trades am Tagesziel */
+/* Freier Wurf (Finn 21.12.2026): jede einzelne Variable ignoriert mit dieser Chance ihre Regel (Kurve, Verhältnis) und würfelt
+   rein zufällig innerhalb ihrer Range — z. B. kleiner SL mit vielen Kontrakten, großer TP mit wenigen. Je Variable einzeln gezogen. */
+const PV_FREI_PCT = 15;
+const frei = () => Math.random()*100 < PV_FREI_PCT;
+const PV_ZUFALL_PCT = PV_FREI_PCT;          /* freier Wurf bei der Stückzahl */
+const PV_MIN_ABST = 10;                     /* Mindest-Abstand in Punkten */
+/* Login-Vorlauf (Finn 21.12.2026): Account/Terminal schon vor dem Trade-Start offen — je länger, desto seltener. [von min, bis min, Gewicht] */
+const PV_LOGIN = [[1,5,35],[5,10,25],[10,15,20],[15,30,15],[30,60,5]];
+
+const zw = (a,b) => a + Math.random()*(b-a);
+const auf025 = x => Math.ceil(x*4 - 1e-9)/4;
+const usd = n => Math.round(n).toLocaleString('de-DE') + ' $';
+const pkt = n => n.toLocaleString('de-DE', {minimumFractionDigits:0, maximumFractionDigits:2}) + ' Pkt';
+
+function gewichtet(liste){              /* liste: [[wert, gewicht], …] */
+  let r = Math.random()*liste.reduce((s,e) => s + e[e.length-1], 0);
+  for(const e of liste){ r -= e[e.length-1]; if(r <= 0) return e; }
+  return liste[liste.length-1];
+}
+/* Wert aus der Range ziehen. Rückgabe: { usd, band } — band 0 = oberstes Band. */
+function zieheWert(kurve, max){
+  if(frei()){                                  /* freier Wurf: gleichverteilt über die ganze Range */
+    const u = Math.min(max, Math.max(PV_MIN, Math.round(zw(PV_MIN, max)/5)*5)), p = u/max*100;
+    let bi = kurve.findIndex(b => p >= b[0]); if(bi < 0) bi = kurve.length-1;
+    return { usd: u, band: bi, frei: true };
+  }
+  const band = gewichtet(kurve), i = kurve.indexOf(band);
+  const roh = zw(band[0], band[1]) / 100 * max;
+  return { usd: Math.min(max, Math.max(PV_MIN, Math.round(roh/5)*5)), band: i, frei: false };
+}
+/* Tagesziel auf n Trades verteilen: erster 50–80 %, Rest wieder 50–80 %/Rest. Jeder Trade ≥ 100 $. */
+function teile(summe, n){
+  n = Math.max(1, Math.min(n, Math.floor(summe/PV_MIN)));
+  const teile = []; let rest = summe;
+  for(let i=0; i<n-1; i++){
+    const min = PV_MIN, max = rest - PV_MIN*(n-1-i);
+    const t = Math.min(max, Math.max(min, Math.round(rest*(frei() ? zw(10,90) : zw(PV_ERSTER[0],PV_ERSTER[1]))/100/5)*5));
+    teile.push(t); rest -= t;
+  }
+  teile.push(rest);
+  return teile;
+}
+/* Futures-Stückzahl. Regel: Abstand würfeln → Größe → kaufmännisch runden, MNQ nur unter 1 NQ. Freier Wurf (15 %): Zufalls-Stückzahl. */
+function stueckFut(f, ziel){
+  if(Math.random()*100 < PV_ZUFALL_PCT){
+    for(let v=0; v<6; v++){
+      const nq = 1 + Math.floor(Math.random()*f.maxNQ), a = ziel/(nq*20);
+      if(a >= PV_MIN_ABST) return { instr:'NQ', stk:nq, pw:20, weg:'Zufall' };
+    }
+  }
+  const a = zw(f.abst[0], f.abst[1]), groesse = ziel/(a*20);
+  if(groesse >= 1) return { instr:'NQ', stk:Math.min(f.maxNQ, Math.floor(groesse + 0.5)), pw:20, weg:'Abstand' };
+  /* unter 1 NQ → MNQ; Stückzahl so, dass der Mindest-Abstand hält */
+  let mnq = Math.max(1, Math.round(groesse*10));
+  if(mnq >= 10) return { instr:'NQ', stk:1, pw:20, weg:'Abstand' };   /* 0,95 NQ rundet auf 10 MNQ = genau 1 NQ → dann auch NQ */
+  while(mnq > 1 && ziel/(mnq*2) < PV_MIN_ABST) mnq--;
+  return { instr:'MNQ', stk:mnq, pw:2, weg:'Abstand' };
+}
+/* CFD-Lots. Ohne Punktwert in der Demo: Abstand relativ zu heute (×0,5–1,5), Lots ergeben sich; freier Wurf (15 %): Zufall in der Spanne. */
+function lotsCfd(f, ziel){
+  const rund = x => Math.max(f.schritt, Math.round(x/f.schritt)*f.schritt);
+  if(Math.random()*100 < PV_ZUFALL_PCT) return { lots: rund(zw(f.schritt, f.lots[1])), weg:'Zufall' };
+  const mitte = (f.lots[0]+f.lots[1])/2, faktor = zw(0.5, 1.5);
+  return { lots: Math.min(f.lots[1], rund(mitte * (ziel/f.tpHeute) / faktor)), weg:'Abstand ×' + faktor.toFixed(2).replace('.',',') };
+}
+
+function wuerfleTag(f, restBisZiel){
+  const kG = f.art === 'fut' ? PV_KURVEN.futGewinn : PV_KURVEN.cfd;
+  const kV = f.art === 'fut' ? PV_KURVEN.futVerlust : PV_KURVEN.cfd;
+  const g = zieheWert(kG, f.gMax), v = zieheWert(kV, f.vMax);
+  let gedeckelt = false;
+  /* Accountziel ist fix: Rest + 30 $ Puffer deckelt den Tag */
+  if(restBisZiel > 0 && g.usd > restBisZiel + 30){ g.usd = restBisZiel + 30; gedeckelt = true; }
+  const ohneSL = f.blow && v.band === 0;
+  const nFrei = frei(), n = nFrei ? 1 + Math.floor(Math.random()*5) : gewichtet(PV_TRADES)[0];
+  const ziele = teile(g.usd, n);
+  /* Das Verlustziel gilt für den GANZEN Tag: die SL aller Trades zusammen bleiben darunter (Prüfung 21.12.2026 — vorher konnte ein freier
+     SL je Trade das Tages-Verlustziel und damit die Range überschreiten). vRest = was der Tag noch kosten darf. */
+  let vRest = v.usd;
+  const slBoden = Math.max(5, Math.min(50, Math.floor(v.usd/ziele.length/5)*5));
+  const trades = ziele.map((z, i) => {
+    /* Verlustziel im Verhältnis der Trades; freier Wurf: irgendein Betrag bis zu dem, was der Tag noch kosten darf */
+    const slFrei = !ohneSL && frei();
+    let slUsd = null;
+    if(!ohneSL){
+      const frei_ = vRest - slBoden*(ziele.length-1-i);
+      slUsd = Math.min(frei_, Math.max(slBoden, Math.round((slFrei ? zw(slBoden, frei_) : v.usd * z / g.usd)/5)*5));
+      vRest -= slUsd;
+    }
+    if(f.art === 'fut'){
+      const s = stueckFut(f, z);
+      /* Mindest-Abstand gilt auch für den SL: liegt er näher als 10 Punkte, wird die Stückzahl verkleinert (notfalls auf MNQ) */
+      if(slUsd != null && slUsd/(s.stk*s.pw) < PV_MIN_ABST){
+        while(s.instr === 'NQ' && s.stk > 1 && slUsd/(s.stk*20) < PV_MIN_ABST) s.stk--;
+        if(slUsd/(s.stk*s.pw) < PV_MIN_ABST){ s.instr = 'MNQ'; s.pw = 2; s.stk = Math.max(1, Math.min(9, Math.floor(slUsd/20), Math.floor(z/20))); }
+      }
+      const tp = auf025(z/(s.stk*s.pw));
+      return { z, slUsd, text: `${s.stk} ${s.instr}`, tp: pkt(tp), sl: slUsd == null ? null : pkt(auf025(slUsd/(s.stk*s.pw))), weg: s.weg, slFrei };
+    }
+    const l = lotsCfd(f, z);
+    return { z, slUsd, text: l.lots.toLocaleString('de-DE', {maximumFractionDigits:2}) + ' Lots', tp: null, sl: null, weg: l.weg, slFrei };
+  });
+  const lFrei = frei(), lb = gewichtet(PV_LOGIN), login = Math.round(lFrei ? zw(1, 60) : zw(lb[0], lb[1]));
+  return { g, v, ohneSL, gedeckelt, trades, login, nFrei, lFrei };
+}
+
+function zeigeRange(f){
+  document.getElementById('pvRange').innerHTML =
+    `<div class="kv"><span>Gewinn</span><b class="num">${usd(PV_MIN)} bis ${usd(f.gMax)}</b></div>` +
+    `<div class="kv"><span>Verlust</span><b class="num">${usd(PV_MIN)} bis ${f.blow ? 'Blow (' + usd(f.vMax) + ')' : usd(f.vMax)}</b></div>` +
+    `<div class="kv"><span>Kurve</span><b>${f.art === 'fut' ? 'Futures · steil am Optimum' : 'CFD · flacher'}</b></div>` +
+    (f.art === 'fut'
+      ? `<div class="kv"><span>Stückzahl</span><b class="num">bis ${f.maxNQ} NQ · Abstand ${f.abst[0]}–${f.abst[1]} Pkt</b></div>`
+      : `<div class="kv"><span>Lots</span><b class="num">bis ${f.lots[1].toLocaleString('de-DE')}</b></div>`);
+}
+function zeigeVerteilung(ziel, kurve, max, rot, blow){
+  const N = 5000, zaehl = kurve.map(() => 0); let summe = 0;
+  for(let i=0; i<N; i++){ const w = zieheWert(kurve, max); zaehl[w.band]++; summe += w.usd; }
+  document.getElementById(ziel).innerHTML = kurve.map((b,i) => {
+    const von = i === kurve.length-1 ? PV_MIN : Math.round(b[0]/100*max), bis = Math.round(b[1]/100*max);
+    const p = zaehl[i]/N*100;
+    const name = blow && i === 0 ? 'ohne SL' : `${von.toLocaleString('de-DE')}–${bis.toLocaleString('de-DE')}`;
+    return `<div class="balken"><span class="num">${name}</span><div class="spur"><div class="fuell${rot ? ' rot' : ''}" style="width:${p}%"></div></div><span class="num sub">${p.toFixed(1).replace('.',',')} %</span></div>`;
+  }).join('') + `<div class="kv" style="margin-top:6px"><span>Durchschnitt</span><b class="num">${usd(summe/N)} · ${Math.round(summe/N/max*100)} % vom Optimum</b></div>`;
+}
+function zeigeTage(f){
+  const rest = parseFloat(document.getElementById('pvRest').value) || 0;
+  let html = '';
+  for(let d=1; d<=10; d++){
+    const t = wuerfleTag(f, rest);
+    const gp = Math.round(t.g.usd/f.gMax*100), vp = Math.round(t.v.usd/f.vMax*100);
+    html += `<tr><td class="num">${d}</td>` +
+      `<td><b class="num">${usd(t.g.usd)}</b> <span class="pille ${gp >= 90 ? 'gut' : 'grau'}">${gp} %</span>${t.g.frei ? ' <span class="pille vio">frei</span>' : ''}${t.gedeckelt ? ' <span class="pille vio">Accountziel</span>' : ''}</td>` +
+      `<td>${t.ohneSL ? '<span class="pille rot">ohne SL · Blow</span>' : `<b class="num">${usd(t.v.usd)}</b> <span class="pille grau">${vp} %</span>${t.v.frei ? ' <span class="pille vio">frei</span>' : ''}`}</td>` +
+      `<td class="num">${t.login} min${t.lFrei ? ' <span class="pille vio">frei</span>' : ''}</td><td class="num">${t.trades.length}${t.nFrei ? ' <span class="pille vio">frei</span>' : ''}</td><td>` +
+      t.trades.map((x,i) => `<div class="trade"><span class="sub">T${i+1}</span><b class="num">${x.text}</b>` +
+        `<span class="num">TP ${usd(x.z)}${x.tp ? ' = ' + x.tp : ''}</span>` +
+        `<span class="num sub">${x.slUsd == null ? 'ohne SL' : 'SL ' + usd(x.slUsd) + (x.sl ? ' = ' + x.sl : '') + (x.slFrei ? ' · frei' : '')}</span>` +
+        `<span class="pille ${x.weg === 'Zufall' ? 'vio' : 'grau'}">${x.weg === 'Zufall' ? 'Stückzahl frei' : x.weg}</span></div>`).join('') +
+      `</td></tr>`;
+  }
+  document.getElementById('pvTage').innerHTML = html;
+}
+function zeigeAlles(){
+  const f = PV_FIRMEN.find(x => x.id === document.getElementById('pvFirma').value);
+  zeigeRange(f);
+  zeigeVerteilung('pvVertG', f.art === 'fut' ? PV_KURVEN.futGewinn : PV_KURVEN.cfd, f.gMax, false, false);
+  zeigeVerteilung('pvVertV', f.art === 'fut' ? PV_KURVEN.futVerlust : PV_KURVEN.cfd, f.vMax, true, f.blow);
+  zeigeTage(f);
+}
+const pvSel = document.getElementById('pvFirma');
+pvSel.innerHTML = PV_FIRMEN.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
+pvSel.addEventListener('change', zeigeAlles);
+document.getElementById('pvWuerfeln').addEventListener('click', zeigeAlles);
+document.getElementById('pvRest').addEventListener('change', zeigeAlles);
+zeigeAlles();
+</script>
+</body>
+</html>
