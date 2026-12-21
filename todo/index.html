@@ -437,11 +437,15 @@ function speichern(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catc
 // Die Foto-Links sind befristet und bei jeder Antwort neu signiert. Ohne diesen Merker lüde jedes Bild alle 15 s neu (Flackern).
 // Dasselbe für Sprachnachrichten: je festem Schlüssel ak (Pfad) der erste Link
 let BILD = {}, TON = {}, BILD_SEIT = Date.now(), SIG = '';
+let WARTEND = [];
 function uebernehmen(todos){
   if (Date.now() - BILD_SEIT > 12 * STD){ BILD = {}; TON = {}; BILD_SEIT = Date.now(); SIG = ''; }
   const ton = x => { if (x.audio && x.ak) x.audio = TON[x.ak] = TON[x.ak] || x.audio; };
   todos.forEach(t => { if (t.bild) t.bild = BILD[t.id] = BILD[t.id] || t.bild; ton(t); (t.chat || []).forEach(ton); });
+  // WARTEND (21.12.2026): eben eingetragene KYCs, deren Speichern noch läuft — sie bleiben sichtbar, auch wenn dazwischen ein Abruf
+  // einen Stand ohne sie bringt. Gespeichert wird nur der Server-Stand, damit nach einem Neuladen nichts Halbes dasteht.
   S.todos = todos; speichern();
+  if (WARTEND.length) S.todos = todos.concat(WARTEND);
   // Nur neu zeichnen, wenn sich wirklich etwas geändert hat — sonst springt die Liste unter dem Finger
   const sig = JSON.stringify(todos);
   if (sig === SIG) return;
@@ -608,8 +612,10 @@ function kycZeichnen(){
 }
 $('kyc').addEventListener('click', e => {
   const plus = e.target.closest('[data-kyc-plus]'); if (plus) return kycAuf(plus.dataset.kycPlus);
+  const k = e.target.closest('.karte');
+  if (k && k.dataset.id.startsWith('lokal-')) return;   // wird gerade gespeichert — noch keine echte Nummer
   const h = e.target.closest('[data-haken]'); if (h) return abhaken(h.dataset.haken);
-  const k = e.target.closest('.karte'); if (k) detailAuf(k.dataset.id);
+  if (k) detailAuf(k.dataset.id);
 });
 // Sheet „KYCs eintragen“: ein Kunde, je Zeile (oder Komma) ein KYC — der Server legt je KYC einen Eintrag an und schickt EINE Benachrichtigung
 let KYCN = { fuer:null };
@@ -638,11 +644,20 @@ $('kyc-ok').addEventListener('click', async () => {
   // „chris“ und „Chris“ sind derselbe Kunde → vorhandene Schreibweise übernehmen, sonst entstünden zwei Blöcke
   const da = [...new Set(kycs().map(t => t.kunde).filter(Boolean))].find(k => k.toLowerCase() === kunde.toLowerCase());
   if (da) kunde = da;
-  knopf.disabled = true; knopf.textContent = 'Wird gespeichert …';
-  const j = await tun('neu', { art:'kyc', kunde, texte, fuer:KYCN.fuer });
-  kycSheetZeichnen();
-  if (!j) return;                      // Fehler: Sheet bleibt offen, nichts geht verloren
+  /* Sofort fertig (Finn 21.12.2026: „das dauert mies ewig, bis es gespeichert wird“ — der Knopf stand 3–4 s auf „Wird gespeichert …“):
+     die KYCs stehen gleich in der Liste und das Sheet geht zu, gespeichert wird im Hintergrund. Klappt es nicht, verschwinden sie
+     wieder und das Sheet kommt mit Kunde und Text zurück — nichts geht verloren. Bis der Server geantwortet hat, sind die neuen
+     Karten nur Anzeige (Abhaken/Öffnen erst danach, sie haben noch keine echte Nummer). */
+  const fuer = KYCN.fuer, jetzt = Date.now();
+  const neu = [...new Set(texte)].map((text, i) => ({ id:'lokal-' + jetzt + '-' + i, art:'kyc', kunde, text, fuer, von:S.ich, erstellt:jetzt, chat:[], seen:{} }));
+  WARTEND = WARTEND.concat(neu); S.todos = S.todos.concat(neu);
   kycZu(); zeichnen();
+  const j = await tun('neu', { art:'kyc', kunde, texte, fuer });
+  WARTEND = WARTEND.filter(t => !neu.includes(t));
+  S.todos = S.todos.filter(t => !neu.includes(t));
+  SIG = ''; zeichnen();
+  if (j) return;
+  kycAuf(kunde); KYCN.fuer = fuer; $('kyc-texte').value = texte.join('\n'); kycSheetZeichnen();
 });
 
 /* ---------- Chat des Raums (Finn 21.12.2026: „Mache in die To-do-App auch noch so einen Chat rein … dass wir besser kommunizieren

@@ -176,6 +176,9 @@ Deno.serve(async (req) => {
     const wer: string = b.wer;
     if (!R.leute.includes(wer)) return antwort({ fehler: "wer fehlt" }, 400);
     const anderer = R.leute.find((x) => x !== wer)!;
+    // Schneller speichern (Finn 21.12.2026: „das dauert mies ewig, bis es gespeichert wird“ — gemessen 3–3,8 s je Speichern):
+    // der Versand der Benachrichtigung wird nur noch GESTARTET und läuft neben dem Lesen der Liste her, statt davor fertig zu werden.
+    // Gewartet wird am Ende auf beides zusammen — die Antwort sagt weiter, ob die Benachrichtigung rausging.
     let p: unknown;
 
     // To-do nur aus DIESEM Raum — eine fremde id aus dem anderen Raum gibt es hier schlicht nicht
@@ -211,7 +214,7 @@ Deno.serve(async (req) => {
       if (ins.error) return antwort({ fehler: ins.error.message }, 500);
       await sb.from("todo_gelesen").upsert(zeilen.map((z) => ({ todo_id: z.id, wer, gelesen_at: new Date().toISOString() })));
       const mehr = texte.length > 1;
-      p = await push(R, b.fuer !== wer ? b.fuer : anderer,
+      p = push(R, b.fuer !== wer ? b.fuer : anderer,
         b.fuer !== wer ? `${mehr ? "Neue KYCs" : "Neues KYC"} von ${wer} · ${kunde}` : `${wer} hat ${mehr ? "KYCs" : "ein KYC"} eingetragen · ${kunde}`,
         texte.join(", "), zeilen[0].id, "neu", wer);
     } else if (b.a === "neu") {
@@ -241,8 +244,8 @@ Deno.serve(async (req) => {
       await gelesen(id, wer);
       // 04.12.2026 (Finn: „noch nie eine Benachrichtigung … beim Eintragen"): vorher NUR bei fuer ≠ wer — ein To-do für sich selbst
       // löste gar nichts aus. Jetzt erfährt die andere Person jedes neue To-do im Raum; für sie selbst wie bisher „Neues To-do von …“.
-      if (b.fuer !== wer) p = await push(R, b.fuer, `${hoch ? "Wichtig: " : ""}Neues To-do von ${wer}`, text, id, "neu", wer);   // ohne Text: „🎤 Sprachnachricht"
-      else p = await push(R, anderer, `${hoch ? "Wichtig: " : ""}${wer} hat sich ein To-do eingetragen`, text, id, "neu", wer);
+      if (b.fuer !== wer) p = push(R, b.fuer, `${hoch ? "Wichtig: " : ""}Neues To-do von ${wer}`, text, id, "neu", wer);   // ohne Text: „🎤 Sprachnachricht"
+      else p = push(R, anderer, `${hoch ? "Wichtig: " : ""}${wer} hat sich ein To-do eingetragen`, text, id, "neu", wer);
     } else if (b.a === "haken") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       if (t.art === "chat") return antwort({ fehler: "Der Chat lässt sich nicht abhaken" }, 400);
@@ -252,7 +255,7 @@ Deno.serve(async (req) => {
         // 04.12.2026: vorher nur an den Ersteller und nur, wenn der nicht selbst abhakt — Finn hakt seine Aufträge an Pascal
         // selbst ab (13× bis heute) bzw. eigene To-dos, beides blieb stumm. Jetzt geht „erledigt" immer an die andere Person.
         // KYC: die Rückmeldung nennt den Kunden („Pascal hat KYC erledigt · Chris“ / „Rise“) — Zeitpunkt = erledigt_at, steht in der App
-        p = await push(R, anderer, t.art === "kyc" ? `${wer} hat KYC erledigt · ${t.kunde || ""}` : `${wer} hat erledigt`, t.text, t.id, "erledigt", wer);
+        p = push(R, anderer, t.art === "kyc" ? `${wer} hat KYC erledigt · ${t.kunde || ""}` : `${wer} hat erledigt`, t.text, t.id, "erledigt", wer);
       } else {
         await sb.from("todo_eintraege").update({ erledigt_at: null, erledigt_von: null }).eq("id", t.id);
         await system("hat wieder geöffnet");
@@ -275,12 +278,12 @@ Deno.serve(async (req) => {
       const bezug = t.art === "kyc" ? `KYC ${t.kunde || ""}: ${t.text}` : t.text;
       const zuTodo = bezug.length > 40 ? bezug.slice(0, 39) + "…" : bezug;
       // Raum-Chat: kein To-do dahinter → nur „Chat von Finn“
-      p = await push(R, anderer, t.art === "chat" ? `Chat von ${wer}` : `${b.frage ? "Rückfrage" : "Chat"} von ${wer} · ${zuTodo}`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
+      p = push(R, anderer, t.art === "chat" ? `Chat von ${wer}` : `${b.frage ? "Rückfrage" : "Chat"} von ${wer} · ${zuTodo}`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
     } else if (b.a === "erinnern") {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       await sb.from("todo_eintraege").update({ erinnert_at: new Date().toISOString() }).eq("id", t.id);
       await system("hat erinnert");
-      p = await push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}${t.art === "kyc" ? " · KYC " + (t.kunde || "") : ""}`, t.text, t.id, "erinnern", wer);   // TD1: geflaggt → „Wichtig:“
+      p = push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}${t.art === "kyc" ? " · KYC " + (t.kunde || "") : ""}`, t.text, t.id, "erinnern", wer);   // TD1: geflaggt → „Wichtig:“
     } else if (b.a === "flag") {
       // TD1: Hohe Priorität an/aus — wie Abhaken/Erinnern darf das jede Person des Raums (Ersteller und Empfänger)
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
@@ -291,7 +294,7 @@ Deno.serve(async (req) => {
         await system(an ? "hat als hohe Priorität markiert" : "hat die hohe Priorität entfernt");
         // Finn 03.12.2026: „wenn ich als hohe Priorität flagge, dass er das dann auch direkt sieht" — nur beim Anschalten, nur bei
         // offenen To-dos, an die jeweils andere Person. Nachfassen danach über „🔔 Erinnern" (a = erinnern, meldet „Wichtig: Erinnerung …").
-        if (an && !t.erledigt_at) p = await push(R, anderer, `Wichtig: ${wer} hat als hohe Priorität markiert`, t.text, t.id, "flag", wer);
+        if (an && !t.erledigt_at) p = push(R, anderer, `Wichtig: ${wer} hat als hohe Priorität markiert`, t.text, t.id, "flag", wer);
       }
     } else if (b.a === "bearbeiten") {
       // Finn 06.12.2026: „mach das ich todoos auch bearbeiten kann“ — Text und Empfänger nachträglich ändern (Priorität hat ihre
@@ -306,7 +309,7 @@ Deno.serve(async (req) => {
         if (up.error) return antwort({ fehler: up.error.message }, 500);
         const was = [text !== t.text ? "Text" : "", fuer !== t.fuer ? `Empfänger (jetzt für ${fuer})` : ""].filter(Boolean).join(" und ");
         await system(`hat ${was} geändert`);
-        if (!t.erledigt_at) p = await push(R, anderer, fuer !== t.fuer && fuer === anderer ? `Neues To-do von ${wer}` : `${wer} hat ein To-do geändert`, text, t.id, "bearbeiten", wer);
+        if (!t.erledigt_at) p = push(R, anderer, fuer !== t.fuer && fuer === anderer ? `Neues To-do von ${wer}` : `${wer} hat ein To-do geändert`, text, t.id, "bearbeiten", wer);
       }
     } else if (b.a === "gelesen") {
       const t = await todo(); if (t) await gelesen(t.id, wer);
@@ -326,12 +329,13 @@ Deno.serve(async (req) => {
     } else if (b.a === "abo_weg") {
       await sb.from("todo_push_geraete").delete().eq("endpoint", b.endpoint).eq("raum", R.raum);
     } else if (b.a === "push_test") {
-      p = await push(R, wer, R.kurz || "To-dos", "Benachrichtigungen funktionieren ✓", "test", "test", wer);
+      p = push(R, wer, R.kurz || "To-dos", "Benachrichtigungen funktionieren ✓", "test", "test", wer);
     } else if (b.a !== "liste") {
       return antwort({ fehler: "unbekannt" }, 400);
     }
     // Jede Antwort bringt den frischen Stand mit — die App muss nach einer Aktion nicht extra nachladen
-    return antwort({ ...kopf, todos: await liste(R), push: p });
+    const [todos, pu] = await Promise.all([liste(R), Promise.resolve(p).catch((e) => { console.error("[todo-push]", (e as Error).message); return null; })]);
+    return antwort({ ...kopf, todos, push: pu });
   } catch (e) {
     console.error("[todo]", e);
     return antwort({ fehler: String((e as Error).message || e) }, 500);
