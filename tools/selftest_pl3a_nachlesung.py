@@ -31,7 +31,7 @@ def nachlese_s(id_, hedge, kette=False):
         return 60 + (h % 2041)
     if hedge:
         return 120 + (h % 481)
-    return 60 + (h % 7141)
+    return 120 + (h % 17881)
 
 
 ids = [f"plan-{i}-{i * 7919:x}" for i in range(3000)]
@@ -40,15 +40,15 @@ ok(min(w) >= 120 and max(w) <= 600, f"Hedge-Trade: 120–600 s (gesehen {min(w)}
 ok(len(set(w)) > 400, f"gestreut, keine feste Zeit ({len(set(w))} verschiedene Werte auf {len(ids)} Pläne)")
 ok(nachlese_s("abc", True) == nachlese_s("abc", True), "je Plan dieselbe Zeit (alle Tabs gleich, kein doppelter Login)")
 v2 = [nachlese_s(i, False) for i in ids]
-ok(min(v2) >= 60 and max(v2) <= 7200, f"Orbit V2 ohne Hedge unverändert 60–7.200 s ({min(v2)}–{max(v2)})")
+ok(min(v2) >= 120 and max(v2) <= 18000 and max(v2) > 7200, f"Orbit V2 ohne Hedge 120–18.000 s = 2–300 min (Finn 21.12.2026) ({min(v2)}–{max(v2)})")
 
 src = html
 f = src[src.index("  function tvV2HedgeTrade(p){"):src.index("  window._tvV2NachleseMs = tvV2NachleseMs")]
 ok("return (p.route === 'tvv2' && (v3 || he > 0)) || (p.route === 'tsv2' && he > 0)" in f, "Hedge-Trade = tvv2 mit Orbit V3 oder hedge_eur > 0, tsv2 mit hedge_eur > 0 (Nova); Echo zählt nicht")
 ok("p.hedgeEur != null ? p.hedgeEur : p.hedge_eur" in f and "p.orbitV3 || p.orbit_v3" in f, "camel (tradePlans) und snake (Live-Trades fremder IDs)")
 ok("if(k) return (60 + (h % 2041)) * 1000" in f and "if(tvV2HedgeTrade(pk || plan)) return (120 + (h % 481)) * 1000" in f
-   and f.index("if(k) return") < f.index("if(tvV2HedgeTrade(") and "return (60 + (h % 7141)) * 1000" in f,
-   "Reihenfolge: Topstep-Kette zuerst (1–35 min), dann Hedge 2–10 min, sonst 1–120 min")
+   and f.index("if(k) return") < f.index("if(tvV2HedgeTrade(") and "return (120 + (h % 17881)) * 1000" in f,
+   "Reihenfolge: Topstep-Kette zuerst (1–35 min), dann Hedge 2–10 min, sonst 2–300 min")
 g = src[src.index("  function tvV2EndlesungGrund(p, jetzt, force, steht){"):src.index("  function tvV2EndlesungFaellig(")]
 ok("< tvV2NachleseMs(p.id, p)) return 'Orbit/Winning Day: P&L kommt aus dem Userscript" in g and "< 10 * 60000) return 'Orbit/Winning Day" not in g,
    "Userscript-Frist = dieselbe gestreute Zeit statt fest 10 min (sonst Puls frühestens nach 10 min)")

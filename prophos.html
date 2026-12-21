@@ -39214,7 +39214,7 @@ ${arten}
     // gewürfelt, damit alle Tabs dieselbe Zeit sehen und nicht zweimal einloggen. Nur vor dem ersten Versuch.
     const vers0 = Number(fin.puls_versuche) || (fin.puls_at ? 1 : 0)
     const endeMs = Date.parse(fin.at || p.endedAt || '') || 0
-    if(!vers0 && !steht && endeMs && jetzt < endeMs + tvV2NachleseMs(p.id, p)) return `Nachlesung ab ${new Date(endeMs + tvV2NachleseMs(p.id, p)).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} (${tpKetteNr(p) ? (p.route === 'tsv2' ? 'Topstep-Kette: 1–35 min Zufall, danach automatisch abgehakt' : 'Tages-Kette: 1–35 min Zufall') : tvV2HedgeTrade(p) ? 'Trade mit Hedge: 2–10 min Zufall' : '1–120 min Zufall'})`
+    if(!vers0 && !steht && endeMs && jetzt < endeMs + tvV2NachleseMs(p.id, p)) return `Nachlesung ab ${new Date(endeMs + tvV2NachleseMs(p.id, p)).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} (${tpKetteNr(p) ? (p.route === 'tsv2' ? 'Topstep-Kette: 1–35 min Zufall, danach automatisch abgehakt' : 'Tages-Kette: 1–35 min Zufall') : tvV2HedgeTrade(p) ? 'Trade mit Hedge: 2–10 min Zufall' : '2–300 min Zufall'})`
     if(fin.puls_aufgegeben) return 'aufgegeben: ' + String(fin.puls_fehler || '')
     // Login-Bremse (30.09.2026): nach einem Login-/Verbindungsfehler 30 min Ruhe, nach zweien nur noch „Jetzt lesen" von Hand
     const lb = tvV2LoginBremse(fin, jetzt)
@@ -39260,7 +39260,7 @@ ${arten}
       if(anders) renderTradePlans()
     }catch(_){}
   }, 60000)
-  // REIN RECHNEND: Wartezeit der Nachlesung je Plan, 60–7.200 s (1–120 min, Finn 29.09.2026: „1 bis 120 Minuten nach dem Trade loggt
+  // REIN RECHNEND: Wartezeit der Nachlesung je Plan, seit 21.12.2026 120–18.000 s (2–300 min); davor 60–7.200 s (1–120 min, Finn 29.09.2026: „1 bis 120 Minuten nach dem Trade loggt
   // Puls sich ein und überprüft den Profit"; vorher 1–200, 1–150, 1–30 min), fest aus der Plan-ID (FNV-Hash) — gleich auf allen Tabs
   // HEDGE-TRADES (PL3-A, Finn 06.11.2026: „ja dann bau den scheiß" — Auswertung PL3: Orbit Prio 2 hatte bei 10 von 41 Trades erst nach > 1 h einen
   // Master-P&L, weil eine misslungene Ende-Lesung auf 1–120 min Zufall wartete): Orbit V3, Orbit Prio 2, Winning Day mit Fusion-Hedge (tvv2 + hedge_eur)
@@ -39281,7 +39281,9 @@ ${arten}
     let k = null, pk = null; try{ pk = tradePlans.find(x => String(x.id) === String(id)) || null; k = tpKetteNr(pk) }catch(_){ k = null }
     if(k) return (60 + (h % 2041)) * 1000
     if(tvV2HedgeTrade(pk || plan)) return (120 + (h % 481)) * 1000   // PL3-A: 120–600 s gestreut
-    return (60 + (h % 7141)) * 1000
+    // Finn 21.12.2026 (mehr Variation im Planer): Futures ohne Hedge liest Puls 2–300 min nach dem Ende statt 1–120 min — 120–18.000 s, weiter je Plan
+    // fest aus der ID gestreut. Kette (1–35 min) und Trades mit Hedge (2–10 min) bleiben, weil dort der Folge-Trade bzw. der Master-P&L daran hängt
+    return (120 + (h % 17881)) * 1000
   }
   window._tvV2NachleseMs = tvV2NachleseMs   // Test-Haken
   // Topstep-Kette: 1 = Trade 1, 2 = Trade 2 (vom Backend aus Trade 1 gerechnet), sonst null — Marke mt5_baseline.kette (app.py ap_planen/ap_kette_tick)
@@ -49170,7 +49172,7 @@ ${arten}
               : wt.login === 'pruefen' ? `Puls kam ${wt.loginN}× nicht durch den Login/die Verbindung${wt.loginCode ? ' (' + wt.loginCode + ')' : ''} und liest nicht mehr von selbst — Login am PC prüfen, dann „Jetzt lesen"`
               : wt.login === 'pause' ? `Login-/Verbindungsfehler${wt.loginCode ? ' (' + wt.loginCode + ')' : ''} — nächster automatischer Versuch frühestens ${zeit(wt.bis)} (kein schneller neuer Login)`
               : wdlLesungVerloren(wt, jetzt) ? `Seit ${minTxt(wdlLesungVerloren(wt, jetzt))} kein Leseversuch (${wt.letzte ? 'letzter ' + zeit(wt.letzte) : 'noch keiner'}) — der PC-Tab dieser ID (Puls) antwortet nicht. „Jetzt lesen" stößt neu an; hilft das nicht, Prophos am PC der ID öffnen`
-              : wt.versuche ? `${wt.versuche}. Leseversuch` : 'Puls liest die Balance 1–120 min nach dem Ende' })
+              : wt.versuche ? `${wt.versuche}. Leseversuch` : 'Puls liest die Balance 2–300 min nach dem Ende' })
         plZ = (wt.kette === 't2' && num(t.pl_balance) != null) ? zelle('pl', sig(t.pl_balance, '$', 0) + slaveZ(t), { tip: `Trade ${kNr} aus der Balance-Lesung — gebucht wird mit dem Tagesergebnis` })   // Ketten-Teil gelesen (WS2e: Nummer statt fest Trade 1)
           : zelle('pl', '–' + slaveZ(t), { tip: num(d.pl_usd) != null ? `Demo ${sig(d.pl_usd, '$', 0)} · exakt nach der Nachlesung` : 'exakt nach der Nachlesung' })
         zeitZ = zelle('zeit', zeit(t.ended_at || t.completed_at))
@@ -68417,7 +68419,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2538'
+  const OS_TAB_BUILD = '2026-09-22.2539'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -69699,7 +69701,7 @@ ${arten}
                               msg: String(r.msg || 'Order platziert.'), warnung: warn || null })
         if(imPopup){
           _pfSet('ob-order', warn ? 'warn' : 'ok', escapeHtml(String(r.msg || 'Order platziert.')) + (warn ? '<br>⚠ ' + escapeHtml(warn) + ' — Brackets in TopstepX prüfen.' : ''))
-          pfEnde(true, pv2 ? '✓ Order platziert — Plan läuft (ohne Hedge). Live-P&L und Ende (TP/SL) kommen aus Radar, Puls bestätigt den Profit 1–120 min nach dem Ende.'
+          pfEnde(true, pv2 ? '✓ Order platziert — Plan läuft (ohne Hedge). Live-P&L und Ende (TP/SL) kommen aus Radar, Puls bestätigt den Profit 2–300 min nach dem Ende.'
                                               : '✓ Order platziert — sobald Duplikum sie sieht, springt der Plan auf „Läuft".')
           const _fin = document.getElementById('pf-final')
           if(warn && _fin){ _fin.className = 'pf-final warn'; _fin.textContent = '✓ Order platziert, Plan läuft — ⚠ ' + warn + ' — Brackets in TopstepX prüfen.' }
