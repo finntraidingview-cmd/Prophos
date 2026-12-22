@@ -38497,6 +38497,11 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
                 # prüfen (deterministisch ±1 $, kein Zufallszug); get: ältere Selftest-Lader ziehen ap_planen ohne rv_tp_frei
                 if w and "rv_tp_frei" in globals():
                     w = rv_tp_frei(w, tps_tranche, ap_cfd_ppl(stand.get("ctx"), k["a"]))
+            if w and not grund and "pv_planer_haken" in globals():   # get: ältere Selftest-Lader ziehen ap_planen ohne die PV1-Helfer
+                # PV1 TAGESBILD (Finn 22.12.2026): Futures-Etappe je Konto × Tag neu würfeln (Tagesziel, Stückzahl NQ/MNQ, SL) — nach der Regel-Rechnung,
+                # VOR Trades pro Tag (die Tagesteilung nimmt den neuen TP als Tagesziel). Aus / gilt nicht / Fehler → w unverändert, kein rnd-Zug
+                w = pv_planer_haken(w, k, tag, reg.get("regeln"), (gruppe or {}).get("gruppe_id"),
+                                    peak=(peaks_kette or {}).get(str(k["a"].get("id"))), mll_belegt=(mlls_kette or {}).get(str(k["a"].get("id"))))
             if w and not grund and _mg3_tab and not w.get("kette") and mg3_ist_cfd(k["regel"], k["a"].get("account_type")):
                 # MG3 (23.11.2026): Lots nach der gelernten Marge je Lot deckeln — NACH Würfel/RV, VOR Trades pro Tag (Neben-Teile rechnen mit den
                 # gedeckelten Haupt-Lots). TP/SL-$ bleiben, Hedge und Punkte folgen aus master_contracts. Ohne Lernwert → unverändert
@@ -38723,6 +38728,8 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
             zeilen[-1]["mt5_baseline"] = dict(zeilen[-1]["mt5_baseline"] or {}, zschluss=w["zschluss"])
         if w.get("zs_wurf") and not w.get("kette"):   # WZ1: Wurf-Beleg ohne Kette (mit Kette steht er in kette.zs_wurf)
             zeilen[-1]["mt5_baseline"] = dict(zeilen[-1]["mt5_baseline"] or {}, zs_wurf=w["zs_wurf"])
+        if w.get("variation"):                   # PV1: Beleg des Tagesbilds am Plan (Würfe, Normal-Werte) — die Mengen-Wache lässt solche Pläne in Ruhe
+            zeilen[-1]["mt5_baseline"] = dict(zeilen[-1]["mt5_baseline"] or {}, variation=w["variation"])
         if w.get("range"):                       # RV1: Beleg (Faktoren, Normal-Werte, Punkte) am Plan; mit Kette auch dort — tt_folge_rechnen skaliert den Haupt-Teil damit
             _b = dict(zeilen[-1]["mt5_baseline"] or {}, range=w["range"])
             if isinstance(_b.get("kette"), dict) and _b["kette"]:
@@ -48078,6 +48085,210 @@ def tt_planer_haken(w, regel, phase, param, rnd, ppl=None, n_fest=None):
     return w2
 
 
+# ══ PV1 PLANER-VARIATION „TAGESBILD“ — Futures-Challenges (Finn 21./22.12.2026: „viel, viel mehr Variation … damit nicht an einem Tag sehr viel
+# geblowt oder gepasst wird“; „genau so, wie wir gestern alles besprochen haben, bitte auch für Futures“). Je Konto × Tag wird die Etappe des Planers
+# neu gewürfelt, immer INNERHALB der heutigen Planer-Werte (nie darüber):
+#   Tagesziel  100 $ … TP des Planers, Kurve zum Optimum (Futures steil: 85 % der Tage in den oberen 10 % — Trailing Drawdown)
+#   Verlust    100 $ … SL des Planers bzw. Max Loss; oberstes Band (70 %) = wie heute (voller SL bzw. ohne SL = Blow), sonst ein SL aus der Range
+#   Stückzahl  aus einem gewürfelten Punkte-Abstand: Größe = Tagesziel ÷ (Abstand × 20 $), ab 1 NQ kaufmännisch gerundet, darunter MNQ
+#   freier Wurf jede der drei Größen ignoriert mit frei_pct (15 %) ihre Regel und zieht gleichverteilt in ihrer Range
+# Nur Stufe „Etappe“ (letzter Trade, Klein-/Mini-/Gewinntag-Trade, Topstep-Kette, Apex bleiben wie sie sind — dort hängen Hedge und Ziel dran).
+# Würfe fest je Konto × Tag (fest_wurf, Salz pv1): kein rnd-Zug, ein Nachplanen am selben Tag ergibt dasselbe Tagesbild, aus = bitgleich zu vorher.
+# Mehrere Trades je Tag kommen danach aus der Tagesteilung (tt_planer_haken rechnet mit dem neuen TP als Tagesziel).
+# Einstellung: auto_plan_regeln.regeln.variation (sql/2026-12-22_planer_variation_futures.sql). Nur HT, wie die Tagesteilung.
+PV_STANDARD = {"an": False, "firmen": [], "test_ids": [], "frei_pct": 15.0, "min_usd": 100.0, "min_pkt": 10.0, "abstand_faktor": [0.5, 1.5],
+               # Bänder [von %, bis %, Gewicht] vom Maximum der Range; das unterste Band endet bei min_usd
+               "gewinn": [[90.0, 100.0, 85.0], [65.0, 90.0, 8.0], [40.0, 65.0, 4.0], [20.0, 40.0, 2.0], [0.0, 20.0, 1.0]],
+               "verlust": [[90.0, 100.0, 70.0], [65.0, 90.0, 15.0], [40.0, 65.0, 8.0], [20.0, 40.0, 5.0], [0.0, 20.0, 2.0]]}
+PV_STUFE = "Tagesbild"     # Stufen-Zusatz „· Tagesbild Ziel x % · n NQ …“ — Schlüssel-Anfang, nie umbenennen (Mengen-Wache und Anzeige erkennen ihn)
+PV_MNQ_MAX = 9             # 10 MNQ = 1 NQ
+PV_NQ_GRENZE = 0.95        # ab hier 1 NQ statt 9–10 MNQ
+
+
+def _pv_kurve(v):
+    """[[von, bis, gewicht] …] → geprüfte Kopie | None: 0 ≤ von < bis ≤ 100, Gewicht > 0, mindestens ein Band."""
+    if not isinstance(v, (list, tuple)) or not v:
+        return None
+    out = []
+    for b in v:
+        if not isinstance(b, (list, tuple)) or len(b) != 3 or any(isinstance(x, bool) or not isinstance(x, (int, float)) or x != x for x in b):
+            return None
+        lo, hi, g = float(b[0]), float(b[1]), float(b[2])
+        if not (0 <= lo < hi <= 100) or g <= 0:
+            return None
+        out.append([lo, hi, g])
+    return out
+
+
+def pv_param(regeln):
+    """REIN RECHNEND (testbar): regeln.variation → wirksame Parameter. Jedes Feld einzeln geprüft, Ungültiges fällt auf PV_STANDARD (an = False)."""
+    roh = (regeln or {}).get("variation") if isinstance(regeln, dict) else None
+    roh = roh if isinstance(roh, dict) else {}
+    out = json.loads(json.dumps(PV_STANDARD))
+    out["an"] = roh.get("an") is True
+    if isinstance(roh.get("firmen"), list):
+        out["firmen"] = [str(x) for x in roh["firmen"] if isinstance(x, str) and x]
+    if isinstance(roh.get("test_ids"), list):
+        out["test_ids"] = [str(x) for x in roh["test_ids"] if isinstance(x, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", x)]
+    for k, (lo, hi) in {"frei_pct": (0.0, 50.0), "min_usd": (1.0, 1000.0), "min_pkt": (1.0, 100.0)}.items():
+        v = roh.get(k)
+        if not isinstance(v, bool) and isinstance(v, (int, float)) and v == v and lo <= float(v) <= hi:
+            out[k] = float(v)
+    af = roh.get("abstand_faktor")
+    if isinstance(af, (list, tuple)) and len(af) == 2 and all(not isinstance(x, bool) and isinstance(x, (int, float)) and x == x for x in af) \
+            and 0.1 <= float(af[0]) <= float(af[1]) <= 5.0:
+        out["abstand_faktor"] = [float(af[0]), float(af[1])]
+    for k in ("gewinn", "verlust"):
+        kv = _pv_kurve(roh.get(k))
+        if kv:
+            out[k] = kv
+    return out
+
+
+def pv_gilt(param, fkey, gruppe_id, konto_typ, user_id=None, route=None):
+    """REIN RECHNEND (testbar): gilt das Tagesbild für dieses Konto? Schalter an, Firma in der Liste (Apex nie), nur HT (gruppe_id None), nur
+    Futures-Challenge auf Orbit (Route tvv2 — Topstep/tsv2 hat seine eigene Kette), bei Test-IDs nur diese IDs."""
+    if not (param or {}).get("an") or not fkey or str(fkey).startswith("apex") or str(fkey) not in (param.get("firmen") or ()):
+        return False
+    if gruppe_id or str(konto_typ or "") != "challenge" or str(route or "") != "tvv2":
+        return False
+    ti = param.get("test_ids") or []
+    return (user_id is not None and str(user_id) in ti) if ti else True
+
+
+def pv_wurf(teil, konto_id, tag):
+    """REIN RECHNEND (testbar): fester Wurf in [0, 1) je Teil × Konto × Tag — eigenes Salz „pv1“, unabhängig von tw1/rv1 und untereinander."""
+    return fest_wurf(f"pv1|{teil}|{konto_id}|{str(tag)[:10]}")
+
+
+def pv_kurve(kurve, u_band, u_wert, hoch, tief):
+    """REIN RECHNEND (testbar): Wert aus der Kurve → (wert, band_index). Band nach Gewicht (u_band), darin gleichverteilt (u_wert); Bänder in % von hoch,
+    nie unter tief, nie über hoch."""
+    summe, x, idx = sum(b[2] for b in kurve), float(u_band), len(kurve) - 1
+    lauf = 0.0
+    for i, b in enumerate(kurve):
+        lauf += b[2] / summe
+        if x < lauf:
+            idx = i
+            break
+    lo, hi = kurve[idx][0] / 100.0 * float(hoch), kurve[idx][1] / 100.0 * float(hoch)
+    lo = max(lo, float(tief))
+    hi = max(hi, lo)
+    return min(float(hoch), max(float(tief), lo + (hi - lo) * float(u_wert))), idx
+
+
+def pv_tagesbild(w, konto_id, tag, param, m_min, m_max):
+    """REIN RECHNEND (testbar): Plan-Werte w einer Futures-Etappe (NQ) → w2 (Kopie) mit Tagesbild, oder w unverändert. m_min/m_max = Kontrakt-Spanne
+    der Regel (ap_konto_rechnen mit u_menge 0 bzw. 1). Grenzen: TP ≤ w.tp, SL ≤ w.sl bzw. w.risiko, NQ ≤ m_max, MNQ ≤ 9, TP/SL nie enger als min_pkt."""
+    st0 = str((w or {}).get("stufe") or "")
+    if not w or not konto_id or not st0.startswith("Etappe") or w.get("symbol") or w.get("kette") or w.get("tage_mini") or w.get("variation"):
+        return w
+    try:
+        tp0, m0 = float(w["tp"]), float(w["menge"])
+    except (KeyError, TypeError, ValueError):
+        return w
+    tief, min_pkt, frei = float(param["min_usd"]), float(param["min_pkt"]), float(param["frei_pct"]) / 100.0
+    if tp0 <= tief or m0 < 1:
+        return w
+    nq, mnq = AP_PUNKTWERT_FUT["NQ"], AP_PUNKTWERT_FUT["MNQ"]
+    m_max = max(1, int(round(float(m_max or m0))))
+    m_min = max(1, min(int(round(float(m_min or m0))), m_max))
+    wf = lambda t: pv_wurf(t, konto_id, tag)   # noqa: E731
+    beleg = {"normal": {"menge": w["menge"], "tp": w["tp"], "sl": w.get("sl")}, "frei": []}
+    # 1) TAGESZIEL
+    if wf("tp_frei") < frei:
+        tp = tief + (tp0 - tief) * wf("tp")
+        beleg["frei"].append("tp")
+    else:
+        tp, beleg["tp_band"] = pv_kurve(param["gewinn"], wf("tp_band"), wf("tp"), tp0, tief)
+    tp = int(round(min(tp0, max(tief, tp))))
+    # 2) STÜCKZAHL aus dem Punkte-Abstand (frei: NQ-Zahl gleichverteilt 1 … m_max)
+    sym = "NQ"
+    if wf("m_frei") < frei:
+        n = min(m_max, 1 + int(wf("m") * m_max))
+        beleg["frei"].append("menge")
+    else:
+        fa, fb = param["abstand_faktor"]
+        # Abstand-Spanne aus den Planer-Werten, nach beiden Seiten geweitet. Firmen, deren Regel schon bei 1 NQ beginnt, weiten nach oben NICHT:
+        # sonst fiele ein voller Tag in der Hälfte der Fälle unter 1 NQ und liefe über MNQ (Selbsttest: 51 % MNQ bei FTMO Futures/Lucid 50k)
+        d_lo, d_hi = fa * tp0 / (m_max * nq), (fb if m_min > 1 else 1.0) * tp0 / (m_min * nq)
+        d = max(min_pkt, d_lo + (d_hi - d_lo) * wf("abst"))
+        groesse = tp / (d * nq)
+        beleg["abst_wurf"], beleg["groesse_nq"] = round(d, 1), round(groesse, 2)
+        if groesse >= PV_NQ_GRENZE:
+            n = min(m_max, max(1, int(groesse + 0.5)))          # kaufmännisch: 1,4 → 1, 1,5 → 2
+        else:
+            sym, n = "MNQ", min(PV_MNQ_MAX, max(1, int(groesse * 10 + 0.5)))
+    ppl = nq if sym == "NQ" else mnq
+    while n > 1 and tp / (n * ppl) < min_pkt:                  # TP nie enger als min_pkt
+        n -= 1
+    if sym == "NQ" and tp / (n * ppl) < min_pkt:               # selbst 1 NQ zu eng → MNQ
+        sym, ppl = "MNQ", mnq
+        n = min(PV_MNQ_MAX, max(1, int(tp / (min_pkt * mnq))))
+    # 3) VERLUST-SEITE: Range bis zum SL des Planers bzw. (ohne SL) bis zum Max Loss; oberstes Band ohne SL-Firma = wie heute ohne SL
+    sl0 = _wd_num(w.get("sl"))
+    v_max = sl0 if sl0 and sl0 > 0 else _wd_num(w.get("risiko"))
+    sl = int(sl0) if sl0 and sl0 > 0 else None
+    if v_max and v_max > tief:
+        if wf("sl_frei") < frei:
+            sl_neu = tief + (v_max - tief) * wf("sl")
+            beleg["frei"].append("sl")
+        else:
+            sl_neu, band = pv_kurve(param["verlust"], wf("sl_band"), wf("sl"), v_max, tief)
+            beleg["sl_band"] = band
+            if band == 0 and not sl:
+                sl_neu = None                                   # Blow-Firma im obersten Band: ohne SL wie bisher
+        if sl_neu is not None:
+            sl_neu = int(round(min(v_max, max(tief, sl_neu))))
+            sl_min = int(-((-(min_pkt * n * ppl)) // 1))        # aufrunden ohne math
+            if sl_neu < sl_min:
+                sl_neu = sl_min if sl_min <= v_max else None    # passt der Mindestabstand nicht in die Range → SL wie vom Planer
+            if sl_neu is not None:
+                sl = sl_neu
+    stufe = st0
+    hb = f", SL hinter den Boden (+{AP_SL_HINTER_BODEN} $)"
+    if hb in stufe and sl0 and sl is not None and sl < sl0 - AP_SL_HINTER_BODEN:
+        stufe = stufe.replace(hb, "")
+    tp_pkt = round(tp / (n * ppl), 2)
+    stufe += (f" · {PV_STUFE} Ziel {round(tp / tp0 * 100):d} % · {n} {sym} ({f'{tp_pkt:g}'.replace('.', ',')} Pkt) · "
+              + (f"SL {sl} $" if sl else "ohne SL") + (f" · frei: {'/'.join(beleg['frei'])}" if beleg["frei"] else ""))
+    beleg.update(tp=tp, sl=sl, menge=n, symbol=sym, tp_pkt=tp_pkt, m_min=m_min, m_max=m_max, frei_pct=param["frei_pct"])
+    w2 = dict(w, tp=tp, sl=sl, menge=n, stufe=stufe, variation=beleg,
+              puffer=round(max(AP_PUFFER_JE_KT_FUT, AP_GEBUEHR_JE_KT_FUT) * max(1.0, float(n) * ppl / nq)))
+    if sl:
+        w2["risiko"] = sl                                       # wie ap_konto_rechnen: risiko = SL, sonst bleibt der Max Loss
+    if sym != "NQ":
+        w2["symbol"] = sym                                      # ap_planen nimmt w.symbol vor dem Regel-Symbol (wie Klein-Trade/Tage-Mini)
+    return w2
+
+
+def pv_planer_haken(w, k, tag, regeln, gruppe_id, peak=None, mll_belegt=None):
+    """ap_planen: Plan-Werte w eines Kontos (k = Kandidat mit a, regel, bal) → w (unverändert) oder w mit Tagesbild. Nur wenn pv_gilt und das
+    Regel-Symbol NQ ist. Jeder Fehler → w unverändert (normaler Trade)."""
+    try:
+        a, regel = k["a"], k["regel"]
+        param = pv_param(regeln)
+        if not w or not pv_gilt(param, (regel.get("namen") or [""])[0], gruppe_id, a.get("account_type"), user_id=a.get("user_id"), route=regel.get("route")):
+            return w
+        if str(regel.get("symbol") or "NQ").upper() != "NQ":
+            return w
+        # GEGENHEDGE BLEIBT WIE ER IST (Finn 21.12.2026: „dass sich an diesen Punkten, was den Slave und Gegenhedge angeht, nichts ändert“): Firmen mit
+        # Modell Orbit Prio 2 (ein Hedge je Plan, ah_tick rechnet ihn aus TP/Kontrakten/Symbol des Plans) bekommen KEIN Tagesbild — HT heute: MyFundedFutures
+        if "ap_firma_modell" in globals() and ap_firma_modell(regel, None) != "orbit_v2":
+            return w
+        u = {"tp": 0.5, "sl": 0.5, "puffer": 0.5}
+        w0, _g0 = ap_konto_rechnen(regel, a["account_type"], k["bal"], dict(u, menge=0.0), peak=peak, tage=k.get("tage"), mll_belegt=mll_belegt,
+                                   rest_planer=bool(a.get("rest_planer_at")))
+        w1, _g1 = ap_konto_rechnen(regel, a["account_type"], k["bal"], dict(u, menge=1.0), peak=peak, tage=k.get("tage"), mll_belegt=mll_belegt,
+                                   rest_planer=bool(a.get("rest_planer_at")))
+        if not w0 or not w1:
+            return w
+        return pv_tagesbild(w, str(a.get("id") or ""), tag, param, w0.get("menge"), w1.get("menge"))
+    except Exception as e:
+        print(f"[tagesbild] ⚠️ {str(((k or {}).get('a') or {}).get('id'))[:8]}: {type(e).__name__}: {e} — normaler Trade", flush=True)
+        return w
+
+
 def tt_ein_trade_fest(w, route=None):
     """REIN (testbar; Nachzug 10.11.2026 nach Prüfer-OK, Master): ist w ein finaler oder kleiner Trade, der EIN Trade bleibt und KEINEN Zufalls-Schluss
     (zschluss) bekommt? Sonst schlösse WS2c einen Pass-Trade zufällig vor dem Ziel. Klein-/Mini-/Gewinntag-/Rest-/letzter Trade (tage_mini,
@@ -55700,6 +55911,8 @@ def ap_menge_fix(plan, regel, phase, balance):
     Skalierung und Schritt genau wie im Planer gelten."""
     if globals().get("MG3_GRUND", "Lots nach Marge gedeckelt") in str((plan or {}).get("notes") or ""):   # get: Selbsttest-Lader ziehen ap_menge_fix allein
         return None, "Lots nach Marge gedeckelt (MG3) — nie zurück auf die Regel-Spanne"
+    if f"· {globals().get('PV_STUFE', 'Tagesbild')} Ziel" in str((plan or {}).get("notes") or "") or ((plan or {}).get("mt5_baseline") or {}).get("variation"):
+        return None, "Tagesbild (PV1) — Stückzahl bewusst außerhalb der Regel-Spanne (1 NQ oder MNQ)"
     try:
         alt = float(plan.get("master_contracts"))
     except (TypeError, ValueError):
@@ -55738,7 +55951,8 @@ def ap_menge_wache(jetzt, reg):
                                      "auto_plan": "eq.true", "start_um_gestartet_at": "is.null", "started_at": "is.null",
                                      "orbit_gesendet_at": "is.null", "start_um": "gt." + faellig})
     plaene = [p for p in plaene if p.get("route") not in AP_CFD_ROUTEN and not p.get("hand_werte_at")
-              and not ((p.get("mt5_baseline") or {}).get("kette") or (p.get("mt5_baseline") or {}).get("tage_mini"))]
+              and not ((p.get("mt5_baseline") or {}).get("kette") or (p.get("mt5_baseline") or {}).get("tage_mini")
+                       or (p.get("mt5_baseline") or {}).get("variation"))]   # PV1 (22.12.2026): Tagesbild-Pläne nie auf die Regel-Spanne zurückdrehen
     if not plaene:
         return []
     kids = sorted({str(p.get("master_account_id")) for p in plaene if p.get("master_account_id")})
