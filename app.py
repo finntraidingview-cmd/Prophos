@@ -22050,6 +22050,126 @@ def admin_payout_approved():
     return jsonify({"ok": True, "pending": upd[0], "waiting_geleert": waiting_geleert})
 
 
+# ══ FTMO: NACHFOLGER NACH DEM PAYOUT (Finn 23.12.2026: „Bei FTMO kriegt man immer einen neuen Account pro Payout-Zyklus, nicht wie bei allen anderen
+# Prop-Firmen … wenn ich den Payout angefragt und approved habe, einfach den Nachfolger anlegen, 1:1 der gleiche Account bei den gleichen Kosten, nur
+# eben mit neuen Credentials“). Nur Firma „FTMO“ (CFD) — FTMO Futures behält sein Konto. Das neue Konto übernimmt Firma, Kontoart, Größe, Limits, Ziel
+# und Payout-Anteil vom alten; neu sind nur Kontonummer (= Login), Passwort und Server. Kaufpreis 0 wie bei jedem Nachfolger: die Kosten hängen über die
+# Kette (Archiv successorId) am neuen Konto, sonst stünden sie doppelt drin. Kapitel, Auto-Planer und „Payout anfragbar ab“ setzt die DB beim Einfügen
+# (set_kapitel, accounts_payout_termin_neu). Das alte Konto geht ins Archiv ('passed' + successorId, Echo-Terminal wird gelöscht); das neue richtet der
+# PC-Tab der ID selbst in Echo ein (mtcNachzueglerEinrichten, ≤ 1 min). Die Anfrage bleibt am ALTEN Konto — dort wird der Payout beim „Erhalten“ gebucht. ══
+FTMO_NF_KOPIE = ("firm", "account_type", "currency", "account_size", "starting_balance", "notes", "max_drawdown", "max_daily_drawdown",
+                 "max_loss_per_trade", "max_profit_per_trade", "max_risiko_trade", "goal_kind", "goal_target", "goal_min_profit", "goal_manual",
+                 "payout_pct", "consistency_pct", "ziel_usd", "ziel_pct_konto", "on_demand", "dll_usd")
+
+
+def ftmo_nachfolger_zeile(alt, nummer, passwort, server):
+    """REIN RECHNEND (testbar): Kontozeile des Nachfolgers aus dem alten Konto — 1:1 die Felder aus FTMO_NF_KOPIE (nur gesetzte), Name nach der
+    Namensregel mit der neuen Nummer, Kaufpreis 0, Zugangsdaten neu (Login = Kontonummer; Server/Plattform vom alten Konto, wenn keiner mitkommt)."""
+    z = {"user_id": str(alt["user_id"]), "name": ki_nachfolger_name(alt.get("name"), nummer, alt.get("account_type")), "external_id": nummer,
+         "purchase_cost": 0, "cred_login": nummer, "cred_platform": alt.get("cred_platform") or "MT5"}
+    for k in FTMO_NF_KOPIE:
+        if alt.get(k) is not None:
+            z[k] = alt[k]
+    if passwort:
+        z["cred_password"] = passwort
+    if server or alt.get("cred_server"):
+        z["cred_server"] = server or alt.get("cred_server")
+    return z
+
+
+@app.route("/admin/payout-nachfolger", methods=["POST", "OPTIONS"])
+def admin_payout_nachfolger():
+    """POST {pending_id, external_id, passwort?, server?} → {ok, account:{id,name}} | 400/403/404/409/502. Siehe Block oben. Nur für eine Anfrage, die
+    approved oder erhalten ist, deren Konto bei FTMO liegt und noch keinen Nachfolger hat. Auth wie /admin/payout-approved."""
+    if request.method == "OPTIONS":
+        return "", 200
+    uid, err = _admin_voll()
+    gruppe = None
+    if err:
+        if err[1] != 403:
+            return err
+        uid, err2 = _wd_login()
+        if err2:
+            return err2
+        if not _admin_verwalter():
+            return err
+        gruppe = getattr(g, "admin_sicht", None)
+    b = request.get_json(silent=True) or {}
+    pid = str(b.get("pending_id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", pid):
+        return jsonify({"error": "pending_id fehlt/ungültig"}), 400
+    nummer = str(b.get("external_id") or "").strip()[:40]
+    if not re.fullmatch(r"[A-Za-z0-9-]{4,40}", nummer):
+        return jsonify({"error": "Kontonummer (Login) des neuen Kontos fehlt"}), 400
+    passwort, server = str(b.get("passwort") or "").strip()[:120], str(b.get("server") or "").strip()[:80]
+    try:
+        rows = sb_select("pending_payouts", {"select": "id,user_id,account_id,status,approved_at", "id": f"eq.{pid}", "limit": "1"}) or []
+        if not rows:
+            return jsonify({"error": "Anfrage nicht gefunden"}), 404
+        p = rows[0]
+        besitzer, aid = str(p.get("user_id") or ""), str(p.get("account_id") or "")
+        if gruppe is not None and besitzer not in gruppe:
+            return jsonify({"error": "Nur Anfragen der eigenen Gruppe"}), 403
+        if not p.get("approved_at") and str(p.get("status") or "") != "received":
+            return jsonify({"error": "Anfrage ist noch nicht approved"}), 409
+        konten = sb_select("accounts", {"select": "*", "user_id": f"eq.{besitzer}"}) or []
+        alt = next((a for a in konten if str(a.get("id")) == aid), None) if aid else None
+        if not alt:
+            return jsonify({"error": "Konto der Anfrage nicht gefunden"}), 404
+        if re.sub(r"[^a-z0-9]", "", str(alt.get("firm") or "").lower()) != "ftmo":
+            return jsonify({"error": "Nachfolger nach dem Payout gibt es nur bei FTMO"}), 409
+        z = sb_select("user_settings", {"select": "value", "user_id": f"eq.{besitzer}", "key": "eq.archive", "limit": "1"}) or []
+        v = z[0].get("value") if z else None
+        v = json.loads(v) if isinstance(v, str) else v
+        eintrag = (v or {}).get(aid) if isinstance(v, dict) else None
+        if isinstance(eintrag, dict) and eintrag.get("successorId"):
+            return jsonify({"error": "Das Konto hat schon einen Nachfolger"}), 409
+        doppel = admin_konto_doppel(nummer, [a for a in konten if str(a.get("id")) != aid])
+        if doppel or admin_konto_ext_norm(nummer) == admin_konto_ext_norm(alt.get("external_id")):
+            return jsonify({"error": f"Kontonummer {nummer} gibt es schon{(': ' + str(doppel.get('name'))) if doppel else ' (das alte Konto)'} — "
+                                     "bitte die Nummer des NEUEN Kontos eintragen"}), 409
+    except Exception as e:
+        return jsonify({"error": f"nicht prüfbar ({type(e).__name__})"}), 502
+    zeile = ftmo_nachfolger_zeile(alt, nummer, passwort, server)
+    try:
+        neu = sb_insert("accounts", zeile) or {}
+    except Exception as e:
+        return jsonify({"error": f"nicht angelegt: {str(e)[:160]}"}), 502
+    nid = str(neu.get("id") or "")
+    if not nid:
+        return jsonify({"error": "Nachfolger ohne ID zurück"}), 502
+    print(f"[payout-nachfolger] {uid} legt für {besitzer[:8]} an: {zeile['name']} ({nid}) nach {aid}", flush=True)
+    iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    hinweis = []
+    try:
+        # ein offener Löschauftrag für denselben Login (alter Versuch) würde das frische Terminal später löschen — wie beim Atlas-Nachlauf zurücknehmen
+        _sb_anfrage("DELETE", f"{SUPABASE_URL}/rest/v1/echo_loesch_auftraege", params={"mt5_login": f"eq.{nummer}", "erledigt_am": "is.null"},
+                    headers=_sb_headers("return=minimal"), timeout=12)
+    except Exception as e:
+        print(f"[payout-nachfolger] ⚠️ Löschauftrag {nummer}: {type(e).__name__}", flush=True)
+    try:
+        _konto_archiv_eintragen(besitzer, aid, "passed", iso, name=alt.get("name"), nachfolger=nid)
+    except Exception as e:
+        # Konto steht, nur das Archiv fehlt — nicht zurückrollen (das neue Konto ist echt), aber laut sagen
+        print(f"[payout-nachfolger] ⚠️ Archiv {aid}: {type(e).__name__}: {e}", flush=True)
+        hinweis.append("altes Konto NICHT archiviert — bitte von Hand archivieren")
+    try:   # parents ist nur der zweite Merker (getParent fällt aufs Archiv zurück) — ein Fehler hier kostet nichts
+        z = sb_select("user_settings", {"select": "value", "user_id": f"eq.{besitzer}", "key": "eq.parents", "limit": "1"})
+        v = (z[0].get("value") if z else None)
+        v = json.loads(v) if isinstance(v, str) else v
+        par = dict(v) if isinstance(v, dict) else {}
+        par[nid] = aid
+        if z:
+            sb_update("user_settings", {"user_id": f"eq.{besitzer}", "key": "eq.parents"}, {"value": par, "updated_at": iso})
+        else:
+            sb_insert("user_settings", {"user_id": besitzer, "key": "parents", "value": par, "updated_at": iso})
+    except Exception as e:
+        print(f"[payout-nachfolger] ⚠️ parents {aid}: {type(e).__name__}", flush=True)
+    if not (zeile.get("cred_password") and zeile.get("cred_server")):
+        hinweis.append("ohne Passwort/Server — Echo wird erst eingerichtet, wenn beides am Konto steht")
+    return jsonify({"ok": True, "account": {"id": nid, "name": zeile["name"]}, "alt_id": aid, "hinweis": " · ".join(hinweis)})
+
+
 @app.route("/admin/payout-loeschen", methods=["POST", "OPTIONS"])
 def admin_payout_loeschen():
     """PL1 (Finn 06.12.2026, Admin → Payouts → „Payouts unterwegs“: „dass payouts so quasi gelöscht werden können … wenn ich auf X drücke … mit

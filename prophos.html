@@ -13702,6 +13702,49 @@
       </div>
     </div>
 
+    <!-- FTMO: Nachfolger nach dem Payout (Finn 23.12.2026: „Bei FTMO kriegt man immer einen neuen Account pro Payout-Zyklus … 1:1 der gleiche Account
+         bei den gleichen Kosten, nur eben mit neuen Credentials“). Öffnet sich nach „Approved“ bei einem FTMO-Konto und über „＋ Nachfolger“ in der
+         Zeile; angelegt wird serverseitig für die ID der Anfrage (POST /admin/payout-nachfolger). Eigene Verdrahtung (keine Sammel-Handler). -->
+    <div class="modal-bg" id="admNachfolgerModal">
+      <div class="modal" style="max-width:440px">
+        <div class="modal-head">
+          <h3>FTMO: neues Konto nach dem Payout</h3>
+          <button class="modal-x" id="admNachfolgerClose" aria-label="Schließen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <div style="background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 14px">
+            <span id="adm-nf-acc" style="display:block;font-size:12.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">–</span>
+          </div>
+          <p class="modal-sub" style="margin-top:10px">Legt dasselbe Konto noch einmal an — gleiche Firma, Kontoart, Größe, Limits und Kosten, nur mit den neuen Zugangsdaten. Das alte Konto wird archiviert und mit dem neuen verknüpft.</p>
+          <div class="field" style="margin-top:12px">
+            <label>📋 Mail reinpasten — Felder füllen sich automatisch</label>
+            <textarea class="input" id="adm-nf-blob" rows="3" placeholder="Die Mail von FTMO mit den neuen Zugangsdaten hier reinkopieren."></textarea>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+            <div class="field">
+              <label>Login / Kontonr.</label>
+              <input class="input mono" id="adm-nf-login" placeholder="z.B. 541409903" autocomplete="off">
+            </div>
+            <div class="field">
+              <label>Passwort</label>
+              <input class="input" id="adm-nf-pass" type="text" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field" style="grid-column:span 2">
+              <label>Server</label>
+              <input class="input mono" id="adm-nf-server" placeholder="z.B. FTMO-Server4" autocomplete="off">
+            </div>
+          </div>
+          <div class="modal-msg" id="admNachfolgerMsg"></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-ghost" id="admNachfolgerCancel">Später</button>
+          <button class="btn btn-primary" id="admNachfolgerSave">Nachfolger anlegen</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Payout anfragen aus Admin → Payouts (31.10.2026): derselbe Eintrag wie „Angefragt" unter Finanzen, für die ID der Zeile (POST /admin/payout-anfragen) -->
     <div class="modal-bg" id="admAnfrageModal">
       <div class="modal" style="max-width:440px">
@@ -22358,6 +22401,7 @@
       if(!t.approved_at) return `<button type="button" class="btn${xs} pp-appr"${st} title="Firma hat den Payout approved — Konto fährt wieder (Winning Days), gebucht wird erst mit „Erhalten“">Approved</button>`
       return `<span class="pp-appr-am" style="color:var(--good, #15803d);font-size:11.5px;margin-right:6px;white-space:nowrap" title="Approved — Konto ist wieder freigeschaltet, Geld noch nicht da">✓ Approved am ${escapeHtml(admPayoutApprovedTxt(t))}`
         + ` <a href="#" class="pp-appr-x" style="color:var(--sub);font-size:11px;margin-left:2px" title="Approved zurücknehmen (Konto wieder gesperrt), solange nicht erhalten und noch kein neuer Trade gestartet">zurück</a></span>`
+        + (admNfOffen(t) ? `<button type="button" class="btn btn-ghost${xs} pp-nf"${st} title="FTMO gibt nach jedem Payout ein neues Konto — dasselbe Konto mit den neuen Zugangsdaten anlegen, das alte wird archiviert">＋ Nachfolger</button> ` : '')
         + `<button type="button" class="btn${xs} pp-ok pp-erh"${st}>✓ erhalten</button>`
     }
     // o: wie admPayoutErhaltenOeffnen (Funded CFD: naechsterTage, waitingLeeren, nachher)
@@ -22365,6 +22409,7 @@
       el.querySelector('.pp-appr')?.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); admPayoutApprovedSenden(t, false, e.currentTarget, o) })
       el.querySelector('.pp-appr-x')?.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); admPayoutApprovedSenden(t, true, e.currentTarget, o) })
       el.querySelector('.pp-ok')?.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); admPayoutErhaltenOeffnen(t, o) })
+      el.querySelector('.pp-nf')?.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); admNachfolgerOeffnen(t, o) })
     }
     let _admApprLaeuft = false
     async function admPayoutApprovedSenden(t, zurueck, knopf, o){
@@ -22394,7 +22439,73 @@
       try{ admFinRender() }catch(_){}
       try{ o?.nachher?.({ approved: !zurueck }) }catch(_){}
       if(typeof atToast === 'function') atToast(zurueck ? `↩ Approved zurückgenommen — ${t.account_name || 'Konto'} wieder gesperrt` : `✓ ${t.account_name || 'Payout'} approved — Konto fährt wieder, gebucht wird beim „Erhalten“`, zurueck ? 'end' : 'start')
+      if(!zurueck && admNfOffen(t)) admNachfolgerOeffnen(t, o)   // FTMO: nach dem Approved gleich das neue Konto anbieten
     }
+    /* ── FTMO: NACHFOLGER NACH DEM PAYOUT (Finn 23.12.2026: „Bei FTMO kriegt man immer einen neuen Account pro Payout-Zyklus, nicht wie bei allen anderen
+     * Prop-Firmen … wenn ich approved habe, einfach den Nachfolger anlegen, 1:1 der gleiche Account bei den gleichen Kosten, nur mit neuen Credentials“).
+     * Nur Firma „FTMO“ (CFD), nur approved und solange das alte Konto nicht archiviert ist. Das Fenster öffnet sich direkt nach „Approved“; „Später“ lässt
+     * den Knopf „＋ Nachfolger“ in der Zeile stehen. Angelegt wird serverseitig für die ID der Anfrage (POST /admin/payout-nachfolger) — der Server kopiert
+     * das alte Konto, archiviert es mit Verknüpfung und der PC-Tab der ID richtet das neue in Echo ein. Die Anfrage bleibt am alten Konto („Erhalten“ bucht dort). ── */
+    const admNfKonto = t => (t && t.account_id) ? ((admData && admData.accounts) || []).find(r => String(r.id) === String(t.account_id)) : null
+    function admNfOffen(t){
+      if(!t || !t.id || !t.account_id || !t.approved_at) return false
+      if(String(t.account_firm || '').toLowerCase().replace(/[^a-z0-9]/g, '') !== 'ftmo') return false
+      const k = admNfKonto(t)
+      return !(k && k.archived)
+    }
+    let _admNf = null, _admNfO = {}, _admNfLaeuft = false
+    function admNachfolgerOeffnen(t, o){
+      _admNf = t; _admNfO = o || {}
+      const acc = $('adm-nf-acc')
+      acc.textContent = `${admShortName(t.person || '—')} · ${t.account_name || 'Konto'} · ${t.account_firm || 'FTMO'}`
+      acc.title = acc.textContent
+      for(const id of ['adm-nf-blob', 'adm-nf-login', 'adm-nf-pass', 'adm-nf-server']) $(id).value = ''
+      const msg = $('admNachfolgerMsg'); msg.textContent = ''; msg.className = 'modal-msg'
+      $('admNachfolgerSave').disabled = false
+      $('admNachfolgerModal').classList.add('open')
+    }
+    function admNachfolgerZu(){ _admNf = null; $('admNachfolgerModal').classList.remove('open') }
+    $('admNachfolgerClose')?.addEventListener('click', admNachfolgerZu)
+    $('admNachfolgerCancel')?.addEventListener('click', admNachfolgerZu)
+    $('admNachfolgerModal')?.addEventListener('click', e => { if(e.target === $('admNachfolgerModal')) admNachfolgerZu() })
+    // Mail reinpasten: derselbe Parser wie im Nachfolger-Assistenten (acParseCredBlob), hier nur auf die drei Felder verdrahtet
+    $('adm-nf-blob')?.addEventListener('input', () => {
+      if(typeof acParseCredBlob !== 'function') return
+      const d = acParseCredBlob($('adm-nf-blob').value) || {}
+      if(d.login) $('adm-nf-login').value = d.login
+      if(d.password) $('adm-nf-pass').value = d.password
+      if(d.server) $('adm-nf-server').value = d.server
+    })
+    $('admNachfolgerSave')?.addEventListener('click', async () => {
+      const t = _admNf, o = _admNfO, msg = $('admNachfolgerMsg'), knopf = $('admNachfolgerSave')
+      if(!t || _admNfLaeuft) return
+      const login = $('adm-nf-login').value.trim(), pass = $('adm-nf-pass').value.trim(), server = $('adm-nf-server').value.trim()
+      if(!login){ msg.textContent = 'Login / Kontonummer des neuen Kontos ist nötig.'; msg.className = 'modal-msg err'; return }
+      _admNfLaeuft = true; knopf.disabled = true
+      let d = {}
+      try{
+        const { data: { session } } = await supabase.auth.getSession()
+        const tok = session?.access_token
+        if(!tok) throw new Error('nicht angemeldet')
+        const res = await fetch(`${WATCHER_HOME}/admin/payout-nachfolger?ansicht=admin`, {
+          method: 'POST', headers: { 'sb-token': tok, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pending_id: t.id, external_id: login, passwort: pass, server }) })
+        d = await res.json().catch(() => ({}))
+        if(!res.ok) throw new Error(d.error || ('HTTP ' + res.status))
+      }catch(e){
+        // nichts angelegt — Fenster bleibt offen, Grund steht drin
+        msg.textContent = 'Nicht angelegt: ' + ((e && e.message) || e); msg.className = 'modal-msg err'
+        _admNfLaeuft = false; knopf.disabled = false
+        return
+      }
+      _admNfLaeuft = false
+      // lokalen Stand nachziehen: altes Konto archiviert → „＋ Nachfolger“ verschwindet; die Kontenliste lädt beim nächsten Admin-Abruf das neue nach
+      const k = admNfKonto(t); if(k) k.archived = true
+      admNachfolgerZu()
+      try{ admFinRender() }catch(_){}
+      try{ o?.nachher?.({ nachfolger: true }) }catch(_){}
+      if(typeof atToast === 'function') atToast(`✓ Nachfolger angelegt: ${(d.account && d.account.name) || login}${d.hinweis ? ' — ' + d.hinweis : ''}`, d.hinweis ? 'end' : 'start')
+    })
     // PL1 (Finn 06.12.2026): Payout-Anfrage löschen mit zweitem Klick — erster Klick macht aus × ein rotes „Löschen?“, zweiter löscht
     let _admPlLaeuft = false
     async function admPayoutLoeschenKlick(e, t){
@@ -68419,7 +68530,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2540'
+  const OS_TAB_BUILD = '2026-09-22.2541'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
