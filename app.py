@@ -51622,7 +51622,7 @@ def kz_rechnen(a, ctx):
         zyklus = n_pay + 1
         z_ab = fcp_zyklus_start(pend, verw, buch).get(aid)
         z_ts = fcp_zyklus_anfrage_ts(pend, verw, buch).get(aid)     # WP4: am Anfrage-Tag zählt, was nach der Anfrage endete
-        seit = fcp_gewinntage_seit(z_ab, a.get("created_at"))
+        seit = fcp_gewinntage_seit(z_ab, fcp_konto_ab(a))   # SA1: Striking zählt ab accounts.striking_ab
         # WP4 (b): der Trade in review, der gerade abgehakt wird, steckt schon in der Balance — für Consistency/Gewinne zählt er mit, wenn er vor der Balance-Lesung
         # endete und seinen P&L hat (sonst lag Gewinn ≥ Ziel neben einer Consistency ohne diesen Tag: Fall 67,7 % statt 41,5 %)
         plaene_z = kz_review_mitzaehlen(plaene, ctx.get("bal_stand"))
@@ -51756,7 +51756,7 @@ def kz_rechnen(a, ctx):
             # AD1c (Master 11.11.2026): WELCHE Tage zählten — tage = Gewinn-Tage des laufenden Zyklus, zyklen = alle Zyklen (ältester zuerst), je Tag
             # {tag, summe, plaene, n}; dieselbe Zählung wie ist/auto (fcp_gewinntage_zyklen). Nur Felder dazu: nicht rechenbar → beide None, Rest unverändert
             try:
-                _gz = fcp_gewinntage_zyklen(gt, aid, plaene, fcp_zyklus_grenz_tage(pend, verw, buch, aid), a.get("created_at"), _gk)
+                _gz = fcp_gewinntage_zyklen(gt, aid, plaene, fcp_zyklus_grenz_tage(pend, verw, buch, aid), fcp_konto_ab(a), _gk)
             except Exception as e:
                 print(f"[konto-ziele] ⚠️ Gewinn-Tage-Liste {aid[:8]}: {type(e).__name__}: {e}", flush=True)
                 _gz = None
@@ -52064,7 +52064,7 @@ def konto_ziele():
         try:
             try:   # O1: On Demand + festes Ziel (sql/2026-11-05_fcp_on_demand.sql) — fehlen die Spalten, wie bisher
                 try:   # ST1: + striking (sql/2026-11-15_addon_striking.sql) — fehlt nur sie, ohne Striking
-                    rows = sb_select("accounts", {"select": KZ_KONTO_SEL + ",on_demand,fcp_ziel,striking", "id": f"eq.{kid}"}) or []
+                    rows = sb_select("accounts", {"select": KZ_KONTO_SEL + ",on_demand,fcp_ziel,striking,striking_ab", "id": f"eq.{kid}"}) or []   # SA1
                 except requests.exceptions.HTTPError as e_st:
                     _t = str(getattr(e_st.response, "text", "") or e_st)
                     if "striking" not in _t or "on_demand" in _t or "fcp_ziel" in _t:
@@ -54900,7 +54900,7 @@ def zw_funded_cfd():
     _sel = "id,user_id,name,firm,starting_balance,created_at" + ",max_drawdown"   # BG2: max_drawdown = Kennung der Variante (fcp_regel_konto)
     try:
         try:   # ST1: + striking (Gewinntage 7 → kein Radar-Ziel, solange Tage fehlen) — fehlt nur die Spalte, wie bisher
-            konten = _sb_all("accounts", {"select": _sel + ",on_demand,fcp_ziel,striking", "account_type": "eq.funded_cfd"}) or []
+            konten = _sb_all("accounts", {"select": _sel + ",on_demand,fcp_ziel,striking,striking_ab", "account_type": "eq.funded_cfd"}) or []   # SA1
         except requests.exceptions.HTTPError as e_st:
             _t = str(getattr(e_st.response, "text", "") or e_st)
             if "striking" not in _t or "on_demand" in _t or "fcp_ziel" in _t:
@@ -54966,7 +54966,7 @@ def zw_funded_cfd():
             if aid in gt_ids:
                 # ST1: Gewinntage aus _gt_jg (Striking 7 × 0,5 %; sonst dieselben Werte wie fcp_je_groesse — gt_ids enthält nur Konten mit Gewinntagen)
                 gti = fcp_gewinntage_ist(_gt_jg(a).get("gewinntage"), aid, gt_plaene.get(aid, []),
-                                         fcp_gewinntage_seit(zyk.get(aid), a.get("created_at")), fcp_gt_korrektur(gt_korr.get(aid), n.get(aid, 0) + 1))
+                                         fcp_gewinntage_seit(zyk.get(aid), fcp_konto_ab(a)), fcp_gt_korrektur(gt_korr.get(aid), n.get(aid, 0) + 1))
                 if not gti or int(gti[0]) < int(gti[1]):
                     _zw["ziele"].pop(aid, None)
                     _zw.get("ziele_tol", {}).pop(aid, None)
@@ -62528,6 +62528,24 @@ def fcp_gewinntage_seit(zyklus_tag, konto_created_at):
     return max([d for d in (zyklus_tag, an) if d] or [None]) if (zyklus_tag or an) else None
 
 
+# STRIKING ZÄHLT AB DEM EINSCHALTEN (SA1, Finn 23.12.2026, Mike · FundingPips 50k …1968 · Funded: „Mikes Konto beginnt quasi jetzt bei 0 … weil ich das
+# davor nicht ausgewählt habe … 0 profitable Tage … die Balance ist trotzdem schon knapp ein K, aber die Werte für dieses Striking sind bei 0“). Das
+# Konto lief seit 09.12. ohne Add-on (16.12. +2.042 $, 17.12. +305 $) und kam erst am 23.12. in Striking — ohne Start je Konto zählte Prophos 2/7
+# Gewinntage und einen größten Tag von 2.042 $ in die 35 %. accounts.striking_ab (sql/2026-12-23_striking_ab.sql) = ab wann die Firma zählt: Gewinntage,
+# Consistency und Gewinne des Zyklus nehmen nur Trades ab diesem Berlin-Tag. Gilt wie der Anlegetag nur als Untergrenze — nach dem nächsten Payout
+# gewinnt der Zyklus-Beginn von selbst. Die Balance (Ziel, Boden) bleibt, wie sie ist. Leer = wie bisher (die beiden 100k-Konten unverändert).
+def fcp_konto_ab(a):
+    """REIN (testbar): Untergrenze der Zyklus-Zählung eines Kontos für fcp_gewinntage_seit — accounts.created_at, bei einem Striking-Konto mit späterem
+    striking_ab dieses. Kein Striking, Feld leer/kaputt oder früher als der Anlegetag → created_at (wie bisher)."""
+    a = a or {}
+    an = a.get("created_at")
+    ab = _ap_ts(a.get("striking_ab")) if (a.get("striking") is True and a.get("striking_ab")) else None
+    if ab is None:
+        return an
+    t_an = _ap_ts(an) if an else None
+    return a.get("striking_ab") if (t_an is None or ab > t_an) else an
+
+
 def fcp_ziel_echt(r):
     """REIN RECHNEND (testbar; WP3 Finn 10.11.2026 ~01:40): ist ein „Ziel erreicht"-Urteil des Planers (fcp_konto_rechnen aktion ziel) echt genug, um ohne
     Schalter auf Waiting for Payout umzustellen? → (True, None) | (False, grund). Gewinntage prüft fcp_konto_rechnen schon (nicht lesbar → nie ziel).
@@ -63002,7 +63020,7 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
     st_spalte = True                     # ST1 (15.11.2026): accounts.striking (sql/2026-11-15_addon_striking.sql) — fehlt sie, plant er ohne Striking wie bisher
     try:
         try:
-            konten = _sb_all("accounts", {"select": AP_KONTO_FELDER + ",waiting_payout_since,max_risiko_trade,on_demand,fcp_ziel,striking",
+            konten = _sb_all("accounts", {"select": AP_KONTO_FELDER + ",waiting_payout_since,max_risiko_trade,on_demand,fcp_ziel,striking,striking_ab",   # SA1
                                           "user_id": in_uids, "account_type": "eq.funded_cfd"}) or []
         except requests.exceptions.HTTPError as e_st:
             _t = str(getattr(e_st.response, "text", "") or e_st)
@@ -63138,8 +63156,8 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
             elif st_an:
                 _rk, _jg = (fcp_striking_anwenden(regel, _jg, _g) or (regel, _jg, None))[:2]
             _bal = acc_balance_wahl(a, echo_bal, dup_bal)[0]
-            _tz = fcp_tage_zyklus(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), a.get("created_at")), zyklus_ts.get(aid)) if payouts_ok else None
-            _tw = fcp_tw_broker(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), a.get("created_at")), None, a.get("fcp_ziel"),
+            _tz = fcp_tage_zyklus(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), fcp_konto_ab(a)), zyklus_ts.get(aid)) if payouts_ok else None
+            _tw = fcp_tw_broker(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), fcp_konto_ab(a)), None, a.get("fcp_ziel"),
                                 zyklus_ab.get(aid), zyklus_ts.get(aid)) if payouts_ok else None   # O1: Summe der Gewinn-Tage; CS1: Basis laut Broker; WP4
             _zb = fcp_bereich(_jg.get("ziel"))
             erg["konten_stand"].append(dict(zeile, groesse=_g, balance=_bal, gewinn=round(float(_bal) - float(_g), 2) if _bal is not None and _g else None,
@@ -63282,15 +63300,15 @@ def fcp_planen(trocken=True, jetzt=None, seed=None, nur_ids=None):
         mppl = ap_cfd_ppl(ctx_ppl, a)
         sppl = fusion_sppl(ppl, uid)
         # Gewinntage im Zyklus (Blue Guardian, BG1): Payouts nicht lesbar → None → Phase A (kleiner Gewinntag-Trade, nie ein Ziel-Trade auf Verdacht)
-        gti = (fcp_gewinntage_ist(jg.get("gewinntage"), aid, pl, fcp_gewinntage_seit(zyklus_ab.get(aid), a.get("created_at")),
+        gti = (fcp_gewinntage_ist(jg.get("gewinntage"), aid, pl, fcp_gewinntage_seit(zyklus_ab.get(aid), fcp_konto_ab(a)),
                                   fcp_gt_korrektur(gt_korr.get(aid), payout_n.get(aid, 0) + 1)) if payouts_ok else None) \
             if isinstance(jg.get("gewinntage"), dict) else None   # GT2: + Korrektur von Hand des laufenden Zyklus
         r = fcp_konto_rechnen(jg, float(bal), g, (payout_n.get(aid, 0) + 1) if payouts_ok else 2, fcp_eins_prozent(a), mppl, sppl, rnd, regel_k,
                               # Consistency je Zyklus (04.11.2026): nur Gewinne seit dem jüngsten Payout; Payouts nicht lesbar → None → 750 (fail-closed)
                               max_sl=fcp_max_sl(ep_max_risiko(a), st_deckel) if st_deckel else ep_max_risiko(a), param=(dict(param_u, ziel_toleranz_pct=0.0) if od_an else param_u),   # E1b; ZT1-Prüfer M1: On Demand ohne Toleranz (Payout-Mindestsumme der Firma)
-                              tage=fcp_tw_broker(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), a.get("created_at")), heute_tag, a.get("fcp_ziel"),
+                              tage=fcp_tw_broker(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), fcp_konto_ab(a)), heute_tag, a.get("fcp_ziel"),
                                                  zyklus_ab.get(aid), zyklus_ts.get(aid)) if payouts_ok else None,   # O1/E1e; CS1: Basis laut Broker (fcp_ziel.broker); WP4
-                              gewinne=fcp_gewinne(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), a.get("created_at")), zyklus_ts.get(aid)) if payouts_ok else None, gewinntage=gti,
+                              gewinne=fcp_gewinne(pl, fcp_gewinntage_seit(zyklus_ab.get(aid), fcp_konto_ab(a)), zyklus_ts.get(aid)) if payouts_ok else None, gewinntage=gti,
                               # O1: festes Ziel je Konto + Zyklus — nur mit Spalte und lesbaren Payouts (Zyklus sicher), sonst wie bisher je Lauf gewürfelt
                               ziel_fest=((a.get("fcp_ziel") if isinstance(a.get("fcp_ziel"), dict) else {}) if od_spalte and payouts_ok else None),
                               marge_lot=(lambda m_: (m_[0], m_[1], m_[1] == "eigene Vorprüfung" and mg3_probe_faellig(_mg3_tab, aid)))(

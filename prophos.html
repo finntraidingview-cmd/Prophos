@@ -47771,9 +47771,12 @@ ${arten}
       /* MS1 (Finn 08.12.2026, Simon Tradeify …2772: Radar „vermutlich liquidiert“ bei −1.487,76 $, Konto 151.369 $ über der Liq 150.100 $): „Tradeify schließt
        * offene Trades, wenn der Markt zumacht — ganz normal, nicht liquidiert. Ergebnis auslesen, mit dem neuen Stand weiter planen.“ Tradeify (kein Tageslimit)
        * + Exit klar vor der Konto-Liq + Konto nicht geblowt = Marktschluss, kein Liq-Verdacht (Abhaken ohne „geblowt“-Vorbelegung). Andere Firmen wie bisher. */
+      /* MS2 (Finn 23.12.2026, Chris FundedNext Futures 50k …8010, Plan 10be1683: „warum ist der vermutlich liquidiert? macht keinen Sinn“ — BUY 2 MNQ ohne SL,
+       * Einstieg 27.932,25, Market-Exit 27.842,25 am 22.12. um 21:10 UTC = 16:10 New York, −363,76 $, Konto 56.278 $, Liq-Linie 26.296,89 = 1.545 Punkte
+       * entfernt; am 23.12. normal weitergehandelt): FundedNext Futures schließt offene Trades zum Tagesende wie Tradeify — gleiche Ausnahme. */
       const firmaT = String((t.konto || {}).firma || t.master_firm || '')
-      if(/tradeify/i.test(firmaT) && !anHart && !(st && st.geblowt))
-        return { art: 'markt', grund: `Exit ${px} nicht am Plan-SL ${sl ?? '–'} / TP ${tp ?? '–'} — Tradeify hat zum Marktschluss geschlossen, Konto über der Liq` }
+      if(/tradeify|fundednext\s*futures/i.test(firmaT) && !anHart && !(st && st.geblowt))
+        return { art: 'markt', grund: `Exit ${px} nicht am Plan-SL ${sl ?? '–'} / TP ${tp ?? '–'} — ${/tradeify/i.test(firmaT) ? 'Tradeify' : 'FundedNext Futures'} hat zum Marktschluss geschlossen, Konto über der Liq` }
       return { art: 'liq', grund: `Exit ${px} (${ex.art || '?'}) nicht am Plan-SL ${sl ?? '–'} / TP ${tp ?? '–'}${anHart ? ', an der Konto-Liq ' + hart : ''} — von der Firma geschlossen` }
     }
     if(tagesPause && fin.grund === 'demo_liq') return { art: 'dll', grund: 'Demo + Balance am Tageslimit' }
@@ -68530,7 +68533,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2541'
+  const OS_TAB_BUILD = '2026-09-22.2542'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
