@@ -38547,6 +38547,7 @@ def ap_planen(tag=None, trocken=False, quelle="hand", nur_uid=None, seed=None, s
                         _tt_n = _tt_p.get("test_n") if (_tt_p.get("test_ids") and _tt_p.get("test_n")) else None
                         # Nachzug 10.11.2026 (Master): finaler/Klein-Trade (Tradeify final → Orbit V3/tfh, TT_EIN_TRADE_STUFE) bekommt keinen
                         # Zufalls-Schluss — am Plan VOR dem Haken gemessen (der Haken stellt „Tag 1/n …“ vor die Stufe)
+                        _tt_p = tt_param_firma(reg.get("regeln"), (k["regel"].get("namen") or [""])[0], _tt_p)   # 23.12.2026: eigene Werte je Firma (FTMO Futures)
                         _tt_fest = tt_ein_trade_fest(w, k["regel"].get("route"))
                         w = tt_planer_haken(w, k["regel"], k["a"].get("account_type"), _tt_p, rnd, ppl=ap_cfd_ppl(stand.get("ctx"), k["a"]), n_fest=_tt_n)
                         # WZ1 (10.11.2026): Wurf immer belegen, auch Nieten — in kette.zs_wurf, ohne Kette (1-Trade-Tag) in mt5_baseline.zs_wurf;
@@ -47692,6 +47693,23 @@ def tt_param(regeln):
     return out
 
 
+TT_JE_FIRMA_FELDER = ("anteile", "haupt_pct", "min_tp_usd")
+
+
+def tt_param_firma(regeln, fkey, param=None):
+    """REIN RECHNEND (testbar): Parameter der Tagesteilung für EINE Firma. regeln.tagesteilung.je_firma = {Firmen-Schlüssel: {anteile, haupt_pct,
+    min_tp_usd}} überschreibt nur diese Felder (Finn 23.12.2026: „nur bei FTMO Futures noch viel, viel mehr Variabilität … für die anderen passt es“).
+    Geprüft über tt_param wie die allgemeinen Werte — Ungültiges fällt je Feld auf den Standard, NICHT auf den allgemeinen Wert. Ohne Eintrag: param
+    (bzw. tt_param(regeln)) unverändert, also bitgleich zu vorher. Schalter, Firmen-Liste, Test-IDs und der Zufalls-Schluss bleiben allgemein."""
+    roh = (regeln or {}).get("tagesteilung") if isinstance(regeln, dict) else None
+    jf = roh.get("je_firma") if isinstance(roh, dict) else None
+    ov = jf.get(str(fkey)) if (isinstance(jf, dict) and fkey) else None
+    ov = {k: ov[k] for k in TT_JE_FIRMA_FELDER if k in ov} if isinstance(ov, dict) else None
+    if not ov:
+        return param if param is not None else tt_param(regeln)
+    return tt_param({"tagesteilung": dict(roh, **ov)})
+
+
 def tt_firmen_auswahl(firmen, param=None):
     """REIN RECHNEND: [{key, name, art: futures|topstep|cfd, an}] — alle Challenge-Firmen der Regel außer Apex (WS2b: Häkchen je Firma)."""
     out, an = [], set((param or {}).get("firmen") or ())
@@ -48106,7 +48124,7 @@ def tt_planer_haken(w, regel, phase, param, rnd, ppl=None, n_fest=None):
 # Würfe fest je Konto × Tag (fest_wurf, Salz pv1): kein rnd-Zug, ein Nachplanen am selben Tag ergibt dasselbe Tagesbild, aus = bitgleich zu vorher.
 # Mehrere Trades je Tag kommen danach aus der Tagesteilung (tt_planer_haken rechnet mit dem neuen TP als Tagesziel).
 # Einstellung: auto_plan_regeln.regeln.variation (sql/2026-12-22_planer_variation_futures.sql). Nur HT, wie die Tagesteilung.
-PV_STANDARD = {"an": False, "firmen": [], "test_ids": [], "frei_pct": 15.0, "min_usd": 100.0, "min_pkt": 10.0, "abstand_faktor": [0.5, 1.5],
+PV_STANDARD = {"an": False, "firmen": [], "test_ids": [], "mnq_weit": False, "frei_pct": 15.0, "min_usd": 100.0, "min_pkt": 10.0, "abstand_faktor": [0.5, 1.5],
                # Bänder [von %, bis %, Gewicht] vom Maximum der Range; das unterste Band endet bei min_usd
                "gewinn": [[90.0, 100.0, 85.0], [65.0, 90.0, 8.0], [40.0, 65.0, 4.0], [20.0, 40.0, 2.0], [0.0, 20.0, 1.0]],
                "verlust": [[90.0, 100.0, 70.0], [65.0, 90.0, 15.0], [40.0, 65.0, 8.0], [20.0, 40.0, 5.0], [0.0, 20.0, 2.0]]}
@@ -48136,6 +48154,7 @@ def pv_param(regeln):
     roh = roh if isinstance(roh, dict) else {}
     out = json.loads(json.dumps(PV_STANDARD))
     out["an"] = roh.get("an") is True
+    out["mnq_weit"] = roh.get("mnq_weit") is True
     if isinstance(roh.get("firmen"), list):
         out["firmen"] = [str(x) for x in roh["firmen"] if isinstance(x, str) and x]
     if isinstance(roh.get("test_ids"), list):
@@ -48153,6 +48172,22 @@ def pv_param(regeln):
         if kv:
             out[k] = kv
     return out
+
+
+PV_JE_FIRMA_FELDER = ("frei_pct", "min_usd", "min_pkt", "abstand_faktor", "gewinn", "verlust", "mnq_weit")
+
+
+def pv_param_firma(regeln, fkey, param=None):
+    """REIN RECHNEND (testbar): Tagesbild-Parameter für EINE Firma. regeln.variation.je_firma = {Firmen-Schlüssel: {gewinn, verlust, frei_pct,
+    abstand_faktor, mnq_weit, min_usd, min_pkt}} überschreibt nur diese Felder (Finn 23.12.2026: eigene, breitere Würfel nur für FTMO Futures).
+    Ohne Eintrag: param (bzw. pv_param(regeln)) unverändert = bitgleich zu vorher. Schalter, Firmen-Liste und Test-IDs bleiben allgemein."""
+    roh = (regeln or {}).get("variation") if isinstance(regeln, dict) else None
+    jf = roh.get("je_firma") if isinstance(roh, dict) else None
+    ov = jf.get(str(fkey)) if (isinstance(jf, dict) and fkey) else None
+    ov = {k: ov[k] for k in PV_JE_FIRMA_FELDER if k in ov} if isinstance(ov, dict) else None
+    if not ov:
+        return param if param is not None else pv_param(regeln)
+    return pv_param({"variation": dict(roh, **ov)})
 
 
 def pv_gilt(param, fkey, gruppe_id, konto_typ, user_id=None, route=None):
@@ -48221,7 +48256,8 @@ def pv_tagesbild(w, konto_id, tag, param, m_min, m_max):
         fa, fb = param["abstand_faktor"]
         # Abstand-Spanne aus den Planer-Werten, nach beiden Seiten geweitet. Firmen, deren Regel schon bei 1 NQ beginnt, weiten nach oben NICHT:
         # sonst fiele ein voller Tag in der Hälfte der Fälle unter 1 NQ und liefe über MNQ (Selbsttest: 51 % MNQ bei FTMO Futures/Lucid 50k)
-        d_lo, d_hi = fa * tp0 / (m_max * nq), (fb if m_min > 1 else 1.0) * tp0 / (m_min * nq)
+        # mnq_weit (23.12.2026, je Firma einstellbar — FTMO Futures): auch dort nach oben weiten = bewusst mehr MNQ-Tage
+        d_lo, d_hi = fa * tp0 / (m_max * nq), (fb if (m_min > 1 or param.get("mnq_weit")) else 1.0) * tp0 / (m_min * nq)
         d = max(min_pkt, d_lo + (d_hi - d_lo) * wf("abst"))
         groesse = tp / (d * nq)
         beleg["abst_wurf"], beleg["groesse_nq"] = round(d, 1), round(groesse, 2)
@@ -48282,6 +48318,7 @@ def pv_planer_haken(w, k, tag, regeln, gruppe_id, peak=None, mll_belegt=None):
             return w
         if str(regel.get("symbol") or "NQ").upper() != "NQ":
             return w
+        param = pv_param_firma(regeln, (regel.get("namen") or [""])[0], param)   # 23.12.2026: eigene Kurven je Firma (FTMO Futures)
         # GEGENHEDGE BLEIBT WIE ER IST (Finn 21.12.2026: „dass sich an diesen Punkten, was den Slave und Gegenhedge angeht, nichts ändert“): Firmen mit
         # Modell Orbit Prio 2 (ein Hedge je Plan, ah_tick rechnet ihn aus TP/Kontrakten/Symbol des Plans) bekommen KEIN Tagesbild — HT heute: MyFundedFutures
         if "ap_firma_modell" in globals() and ap_firma_modell(regel, None) != "orbit_v2":
@@ -48730,7 +48767,9 @@ def tt_tick(jetzt=None, rnd=None):
                         # MG3 (23.11.2026, Prüfer-Befund): der neu gerechnete Haupt-Teil bekommt denselben Lots-Deckel nach Marge wie Trade 1 (Beleg kette.mg3_max)
                         w_h = dict(w_h, menge=int(_mg3m) if float(_mg3m).is_integer() else _mg3m,
                                    stufe=f"{w_h.get('stufe') or ''} · {MG3_GRUND} (Deckel {_ap_de(_mg3m)} aus Trade 1)")
-                werte, g = tt_folge_rechnen(k, bal_tag0, bal_j, regel, param, rnd, w_h=w_h, grund_h=grund_h, kette_r=kette_r)
+                # 23.12.2026: Mindest-TP je Firma (tagesteilung.je_firma) auch für die Folge-Teile — ohne Eintrag derselbe param wie bisher
+                werte, g = tt_folge_rechnen(k, bal_tag0, bal_j, regel, tt_param_firma(regeln, ((regel or {}).get("namen") or [""])[0], param), rnd,
+                                            w_h=w_h, grund_h=grund_h, kette_r=kette_r)
                 if g:
                     ende_code, ende_text = g
             if not ende_code:
