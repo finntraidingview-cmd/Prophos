@@ -48462,6 +48462,20 @@ def tt_folge_rechnen(k, bal_tag0, bal_jetzt, regel, param, rnd, w_h=None, grund_
             return None, ("ziel" if "Ziel erreicht" in g else "verlust", g)
         tp_cap, sl_h, menge_h, sym_h = float(w_h["tp"]), w_h.get("sl"), w_h["menge"], w_h.get("symbol")
     out = {"nr": nr, "rolle": "haupt" if haupt else "neben", "plan": plan, "e_bisher": e, "rest": round(rest)}
+    # TAGESLIMIT BEI FUTURES MIT PLANER-SL (Finn 23.12.2026: FTMO Futures bekommt mehrere Trades pro Tag). ap_konto_rechnen kappt den SL nur bei
+    # CFD/Echo auf die Tagesgrenze (Orbit seit .1750 bewusst unangetastet) — ein Folge-Trade bekäme hier wieder den vollen SL 700–800 $, mit dem
+    # Verlust des Vorgängers läge der Tag über dem Daily Loss 1.000 $ = Konto weg. Deshalb: alle SL des Tages zusammen ≤ daily_usd − Puffer.
+    # Greift nur, wo der Planer einen SL setzt UND die Firma ein hartes Tageslimit hat (heute nur FTMO Futures); Lucid (ohne SL, Tagesstopp),
+    # Tradeify, FundedNext Futures und Topstep (eigene Kette) rechnen exakt wie vorher.
+    tg_rest = None
+    if route == "tvv2" and sl_h and _wd_num(regel.get("daily_usd")) and not regel.get("soft"):
+        tg_rest = int(float(regel["daily_usd"]) - max(0.0, -e) - int(globals().get("AP_TAGES_PUFFER", 100)))
+    if haupt and tg_rest is not None and tg_rest < float(sl_h):
+        _pv_h = TT_FUT_PV.get(str(sym_h or sym))
+        _min_pkt = float(param.get("neben_min_pkt") or 10.0)
+        if tg_rest <= 0 or not _pv_h or tg_rest / (float(menge_h) * _pv_h) < _min_pkt - 1e-6:
+            return None, ("verlust", f"Tageslimit: nur noch {max(0, tg_rest)} $ bis zum Daily Loss (mit Puffer) — heute kein Trade mehr")
+        sl_h = tg_rest
     if haupt:
         # risiko wie der Planer (ap_konto_rechnen: SL, sonst DD der Phase — Orbit-Haupt ohne SL); Topstep = SL2. Symbol IMMER gesetzt (Futures: Regel-
         # Symbol bzw. MNQ des Klein-Trades) — sonst erbte ein Haupt-Trade das MNQ eines Neben-Vorgängers (Gegenprüfung 09.11.2026: 3 MNQ statt 3 NQ)
@@ -48488,6 +48502,8 @@ def tt_folge_rechnen(k, bal_tag0, bal_jetzt, regel, param, rnd, w_h=None, grund_
         sl = nb["sl"]
         if sl_h:
             sl = min(sl, round(float(sl_h), 2))         # Prüfer WS3: auf Cent statt int — sonst gälte ein SL knapp unter sl_h schon als „gekürzt“
+            if tg_rest is not None:
+                sl = min(sl, tg_rest)                   # 23.12.2026: Rest bis zum Daily Loss (s. o.) — zu klein → die Prüfungen darunter beenden den Tag
         elif route != "tsv2" and _wd_num(regel.get("daily_usd")):
             sl = min(sl, int(float(regel["daily_usd"]) - max(0.0, -e) - 100))
         # Prüfer WS3 (M1): Neben-SL ist jetzt von sich aus klein (Anteil × Haupt-SL ÷ Teiler) — stoppen nur, wenn die Grenze (Haupt-SL / Tagesverlust) ihn
