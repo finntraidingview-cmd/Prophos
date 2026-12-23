@@ -28524,6 +28524,9 @@ def admin_mail():
         return jsonify({"ok": False, "msg": str(e)}), 400
     if uid and uid not in sicht:
         return jsonify({"ok": False, "msg": "ID nicht in dieser Sicht"}), 404
+    vor_id = str(request.args.get("vor_id") or "").strip()   # id der letzten gezeigten Mail (Blätter-Lücke, s. unten)
+    if vor_id and not re.fullmatch(r"\d{1,18}", vor_id):
+        return jsonify({"ok": False, "msg": "vor_id ungültig"}), 400
     try:
         schluessel = sb_select("mail_schluessel", {"select": "user_id,zuletzt_at,zuletzt_mail_at"}) or []
         verb = sorted(u for u in sicht if any(str(k.get("user_id")) == u and k.get("zuletzt_at") for k in schluessel))
@@ -28537,7 +28540,14 @@ def admin_mail():
         if ziel:
             p = {"select": ADMIN_MAIL_LISTE_FELDER, "user_id": f"in.({','.join(ziel)})", "order": "datum.desc.nullslast,id.desc",
                  "limit": str(limit + 1)}
-            if vor:
+            # BLÄTTER-LÜCKE (23.12.2026, Finn: „Lücke schließen“): „Ältere laden“ blätterte nur über datum < letzte Mail. Haben zwei Mails
+            # exakt denselben Zeitstempel und liegt die Seitengrenze dazwischen, fiel die zweite für immer heraus (Befund: 549 mehrfach
+            # belegte Zeitstempel in public.mails, gerechnet 4 von 10.512 Mails übersprungen). Jetzt schickt das Frontend zusätzlich die id
+            # der letzten Mail (vor_id) und es geht genau hinter (datum, id) weiter — dieselbe Reihenfolge wie die Sortierung. Ohne vor_id
+            # (alter Tab) bleibt es beim bisherigen Verhalten.
+            if vor and vor_id:
+                p["or"] = f'(datum.lt."{vor}",and(datum.eq."{vor}",id.lt.{vor_id}))'
+            elif vor:
                 p["datum"] = f"lt.{vor}"
             mails = sb_select("mails", p) or []
     except Exception as e:

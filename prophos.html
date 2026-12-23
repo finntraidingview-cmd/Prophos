@@ -68419,7 +68419,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2539'
+  const OS_TAB_BUILD = '2026-09-22.2540'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -94688,8 +94688,11 @@ ${arten}
     if(stand) stand.textContent = 'Lädt…'
     const q = new URLSearchParams()
     if(_admMail.uid) q.set('user_id', _admMail.uid)
-    const letzte = mehr && _admMail.mails.length ? _admMail.mails[_admMail.mails.length - 1].datum : ''
-    if(letzte) q.set('vor', letzte)
+    // Blätter-Lücke (23.12.2026): datum UND id der letzten Mail mitschicken — bei gleichem Zeitstempel an der Seitengrenze fiel sonst
+    // die zweite Mail heraus (Route blättert hinter (datum, id) weiter, s. app.py /admin/mail)
+    const lm = mehr && _admMail.mails.length ? _admMail.mails[_admMail.mails.length - 1] : null
+    const letzte = lm ? lm.datum : ''
+    if(letzte){ q.set('vor', letzte); if(lm.id != null) q.set('vor_id', String(lm.id)) }
     try{
       const d = await admMailFetch('/admin/mail' + (q.toString() ? '?' + q.toString() : ''))
       if(nr !== _admMail.nr) return
