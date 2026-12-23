@@ -14920,7 +14920,8 @@
               </div>
               <!-- Gesamtkosten (29.10.2026, Finn: „Lass das geparkte Kapital genau so. Die neue Zahl … soll daneben stehen und eigentlich nur
                    steigen" · „Konten, die schon geblowt sind, sollen auch mit ihren Gesamtkosten drin sein"): Σ max(0, Gesamtkosten) je Konto über
-                   alle Konten der Sicht inkl. archivierter/geblowter, unabhängig vom Status-Filter — admGesamtkostenKachel -->
+                   alle Konten der Sicht inkl. archivierter/geblowter, unabhängig vom Status-Filter — admGesamtkostenKachel.
+                   AW1 (Finn 23.12.2026: „Archivierte Accounts sollen zu nichts dazugezählt werden“): seitdem nur noch aktive Konten. -->
               <div class="kpi" id="adm-k-gk-kachel">
                 <div class="kpi-label">Gesamtkosten</div>
                 <div class="kpi-value" id="adm-k-gk">–</div>
@@ -21572,7 +21573,10 @@
       const el = $('adm-k-gk'), sub = $('adm-k-gk-sub'); if(!el || !admData) return
       const start = admGkStart()
       const abStart = r => !start || (r.created && new Date(r.created) >= start)
-      const alle = admFiltered(true).filter(abStart)
+      // AW1 (Finn 23.12.2026: „Archivierte Accounts sollen zu nichts dazugezählt werden … auch nicht unter Admin geparktes Kapital, auch nichts“):
+      // die Kachel zählte seit 29.10. auch geblowte/archivierte Konten — jetzt nur noch aktive. Die Kosten abgelöster Vorgänger (Phase 1 → Funded)
+      // bleiben beim aktiven Nachfolger (Kette), das ist sein Kaufpreis.
+      const alle = admFiltered(true).filter(abStart).filter(r => !r.archived)
       const nachId = new Map((admData.accounts || []).map(r => [String(r.id), r]))
       // Vorgänger nur aus Konten ab dem Start (sonst verschwände ein Ketten-Ende, dessen Nachfolger vor dem Start liegt — gibt es nicht, aber sicher)
       const vorgaenger = new Set()
@@ -21590,10 +21594,10 @@
       }
       const abTxt = start ? `ab ${start.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} · ` : ''
       el.textContent = admEur.format(summe)
-      if(sub) sub.textContent = `${abTxt}${n} Konten · davon ${nGeblowt} geblowt` + (nPlus ? ` · ${nPlus} im Plus = 0` : '')
+      if(sub) sub.textContent = `${abTxt}${n} aktive Konten` + (nPlus ? ` · ${nPlus} im Plus = 0` : '')
       const k = $('adm-k-gk-kachel')
-      if(k) k.title = 'Summe der Gesamtkosten je Konto (Kauf + Hedge − Payouts, mit abgelösten Vorgängern) über alle Konten der Sicht — auch geblowte/archivierte, '
-        + 'unabhängig von „Nur aktive". Konten im Plus zählen 0, wie Accounts → Gesamtwert. „geblowt" = archiviertes Konto ohne Nachfolger.'
+      if(k) k.title = 'Summe der Gesamtkosten je aktivem Konto (Kauf + Hedge − Payouts, mit abgelösten Vorgängern) über die Konten der Sicht — '
+        + 'archivierte/geblowte Konten zählen nicht (seit 23.12.2026). Konten im Plus zählen 0, wie Accounts → Gesamtwert.'
         + (start ? ` Gezählt ab ${start.toLocaleDateString('de-DE')} (Start der Gruppe, ADM_GK_START_JE_GRUPPE) — ältere Konten und Vorgänger zählen nicht.` : '')
     }
     function admRender(){
@@ -52942,6 +52946,7 @@ ${arten}
         body: JSON.stringify({ account_id: String(accountId) }) })
       const d = await r.json().catch(() => ({}))
       if(!r.ok || d.ok === false) throw new Error(d.msg || d.error || ('HTTP ' + r.status))
+      try{ window._mpFrisch?.() }catch(_){}   // AW1 (23.12.2026): zurückgeholtes Konto zählt sofort wieder im Tacho
     }catch(e){
       console.warn('[archiv] entarchivieren überall', (e && e.message) || e)
       if(typeof atToast === 'function') atToast('Entarchiviert — in anderen Profilen nicht entfernt: ' + ((e && e.message) || e), 'end')
@@ -57091,7 +57096,8 @@ ${arten}
     }
     // Sub-tab counts updaten
     const cntManual = document.getElementById('subtab-count-manual')
-    if(cntManual) cntManual.textContent = String(accounts.length)
+    if(cntManual) cntManual.textContent = String((typeof accountsOhneArchiv === 'function' ? accountsOhneArchiv() : accounts).length)   // AW1 (23.12.2026): ohne Archivierte
+    try{ if(typeof updateSidebarBadges === 'function') updateSidebarBadges() }catch(_){}   // AW1: Zähler in der Seitenleiste folgt dem Archivieren sofort
     if(typeof renderTopstepAccountsTab === 'function') renderTopstepAccountsTab()
     renderLiveAccounts()
     if(typeof refreshFirmDatalist === 'function') refreshFirmDatalist()
@@ -60738,10 +60744,15 @@ ${arten}
   }
 
   /* ========== OVERVIEW & SIDEBAR HELPERS ========== */
+  // AW1 (Finn 23.12.2026: „Archivierte Accounts sollen zu nichts dazugezählt werden“): Konten ohne Archiv-Eintrag (getArchive = user_settings 'archive')
+  function accountsOhneArchiv(){
+    let arch = {}; try{ arch = (typeof getArchive === 'function' ? getArchive() : {}) || {} }catch(_){}
+    return (accounts || []).filter(a => a && !arch[a.id]?.archived)
+  }
   function updateSidebarBadges(){
     const badge = document.getElementById('sb-badge-accounts')
     if(!badge) return
-    const count = accounts.length
+    const count = accountsOhneArchiv().length   // AW1 (Finn 23.12.2026): Aaron stand mit „71“ da, aktiv waren 19 — Archivierte zählen nirgends
     if(count > 0){
       badge.textContent = count
       badge.hidden = false
@@ -68533,7 +68544,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2542'
+  const OS_TAB_BUILD = '2026-09-22.2543'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -96340,7 +96351,7 @@ ${arten}
       const jetzt = new Date().toISOString()
       if(!data){
         const { error: e2 } = await supabase.from('user_settings').insert({ user_id: uid, key: 'archive', value: neu, updated_at: jetzt })
-        if(!e2) return fertig()
+        if(!e2){ try{ window._mpFrisch?.() }catch(_){} return fertig() }   // AW1 (23.12.2026): Archiv steht in der Cloud → Tachos/Kaufliste sofort ohne das Konto
         if(String(e2.code) === '23505') continue                       // gleichzeitig angelegt → neu lesen
         console.warn('[archiv] Anlegen fehlgeschlagen', e2.message); return nochmal()
       }
@@ -96348,7 +96359,7 @@ ${arten}
       q = data.updated_at ? q.eq('updated_at', data.updated_at) : q.is('updated_at', null)   // Wächter: nur, wenn seit dem Lesen keiner geschrieben hat
       const { data: upd, error: e3 } = await q.select('user_id')
       if(e3){ console.warn('[archiv] Schreiben fehlgeschlagen', e3.message); return nochmal() }
-      if(upd && upd.length) return fertig()
+      if(upd && upd.length){ try{ window._mpFrisch?.() }catch(_){} return fertig() }   // AW1 (23.12.2026): wie oben
       // 0 Zeilen: dazwischen geschrieben (Server/anderes Gerät) → neu lesen und nochmal mergen
     }
     console.warn('[archiv] Merge nach 4 Versuchen nicht geschrieben — bleibt vorgemerkt'); return nochmal()
@@ -106198,7 +106209,8 @@ ${stBlock}
       _mp.d = c.d; _mp.uid = uid; _mp.ausSpeicher = true; mpRender()
     }).catch(() => {})
     try{
-      const r = await fetch(`${WATCHER_HOME}/admin/muster-portfolio?user_id=${encodeURIComponent(uid)}`, { headers: { 'sb-token': await mpToken() }, cache: 'no-store' })
+      const frisch = !!_mp.frisch; _mp.frisch = false   // AW1: nach Archivieren/Entarchivieren am 5-min-Merker des Servers vorbei
+      const r = await fetch(`${WATCHER_HOME}/admin/muster-portfolio?user_id=${encodeURIComponent(uid)}${frisch ? '&frisch=1' : ''}`, { headers: { 'sb-token': await mpToken() }, cache: 'no-store' })
       const d = await r.json().catch(() => ({}))
       if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status))
       if(!Array.isArray(d.firmen)) throw new Error('unerwartete Antwort (firmen fehlt)')
@@ -106210,6 +106222,7 @@ ${stBlock}
     try{ await window._planerSchreiben?.() }catch(_){}   // SK1-F3: Admin-Recht für den Schalter (5 min gemerkt; ohne Antwort = kein Schalter)
     _mp.laedt = false
     mpRender()
+    if(_mp.frisch) setTimeout(mpLaden, 0)   // AW1: während des Ladens wurde archiviert → gleich noch einmal frisch
   }
   async function mpSchalten(firma, status){
     const d = _mp.d, f = d && (d.firmen || []).find(x => x.firma === firma)
@@ -106280,7 +106293,8 @@ ${stBlock}
     _mpT.laedt = true
     try{
       _mpT.q = q
-      const r = await fetch(`${WATCHER_HOME}/admin/muster-portfolio?${q}`, { headers: { 'sb-token': await mpToken() }, cache: 'no-store' })
+      const frisch = !!_mpT.frisch; _mpT.frisch = false   // AW1: wie je ID
+      const r = await fetch(`${WATCHER_HOME}/admin/muster-portfolio?${q}${frisch ? '&frisch=1' : ''}`, { headers: { 'sb-token': await mpToken() }, cache: 'no-store' })
       const d = await r.json().catch(() => ({}))
       if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status))
       if(!Array.isArray(d.firmen)) throw new Error('unerwartete Antwort (firmen fehlt)')
@@ -106378,6 +106392,16 @@ ${stBlock}
   // Filter von Hand geändert → markierter Tacho folgt (zusätzlicher Listener, der bestehende filtert weiter die Tabelle)
   document.getElementById('acc-firm-filter')?.addEventListener('change', () => { if(_mp.d) mpRender() })
   const mpSichtbar = () => !!document.querySelector('#dashboard-view .view[data-view="accounts"].active')
+  /* AW1 ARCHIVIERT = SOFORT WEG (Finn 23.12.2026: „Archivierte Accounts sollen zu nichts dazugezählt werden … oder diese Tachos noch angezeigt
+   * werden“). Anlass: Aarons FTMO-/FTMO-Futures-Konten waren um 17:54 archiviert, die Tachos zeigten weiter „Stand 17:50“ — der Server rechnet
+   * längst ohne Archivierte, merkt sich die Antwort aber 5 min, und das Archiv schreibt der Browser selbst nach user_settings. Deshalb ruft der
+   * Archiv-Upload (archivCloudMergeLauf) und das Entarchivieren das hier: Tachos je ID + Total + Kaufliste mit ?frisch=1 neu. */
+  window._mpFrisch = () => {
+    _mp.frisch = true; _mp.at = 0; _mpT.frisch = true; _mpT.at = 0
+    if(mpSichtbar()) mpLaden()
+    try{ mpTotalLaden() }catch(_){}
+    try{ window._klNeu?.() }catch(_){}
+  }
   window._mpOeffnen = () => {
     const uid = (typeof currentUserId !== 'undefined' && currentUserId) ? String(currentUserId) : ''
     if(uid !== _mp.uid || Date.now() - _mp.at >= MP_TAKT) mpLaden(); else mpRender()

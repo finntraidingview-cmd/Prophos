@@ -10869,8 +10869,33 @@ def admin_vorrat():
 # anteilig gezählte Futures-Funded) gegen die Untergrenze, gedeckelt 100 %; erwartet = abdeckung (mit dem Funnel nach der Kaufregel).
 # MP_CACHE_S je ID gemerkt — die Accounts-Seite fragt bei jedem Öffnen, die Rechnung holt alle Konten; ein Status-Klick leert den Merker.
 _mp_cache = {}
+MP_FRISCH_S = 5                       # ?frisch=1 rechnet neu, außer der Merker ist jünger als das (Doppelklicks, mehrere Tabs)
 MP_CACHE_S = 300                      # Master 16.10.2026 (Supabase-Last: jede offene Accounts-Seite ~1×/min) → 5 min; Status-Klick leert sofort
 MP_TYP_RANG = {"challenge": 0, "phase1": 1, "phase2": 2, "funded": 3, "funded_cfd": 4, "winning_days": 5}
+
+
+def _mp_cache_leeren(uid=None):
+    """AW1 (Finn 23.12.2026: „Archivierte Accounts sollen zu nichts dazugezählt werden … diese Tachos"): Aarons FTMO-/FTMO-Futures-Konten waren um
+    17:54 archiviert, der Tacho zeigte weiter den gemerkten Stand von 17:50 (Merker 5 min) — die Rechnung selbst lässt Archivierte schon weg
+    (_admin_basis archived). Deshalb: jedes Archivieren/Entarchivieren leert den Merker der ID und alle Total-Merker. uid None = alles."""
+    try:
+        if uid is None:
+            _mp_cache.clear()
+            return
+        _mp_cache.pop(str(uid), None)
+        for _k in [k for k in list(_mp_cache) if isinstance(k, tuple) and k and k[0] == "__alle__"]:
+            _mp_cache.pop(_k, None)
+    except Exception:
+        pass
+
+
+def _mp_merker_gilt(c):
+    """Merker noch brauchbar? ?frisch=1 (Frontend direkt nach Archivieren/Entarchivieren — das Archiv schreibt der Browser selbst nach
+    user_settings, der Server erfährt es sonst nicht) lässt nur einen Merker gelten, der jünger als MP_FRISCH_S ist."""
+    if not c:
+        return False
+    alter = time.time() - c[0]
+    return alter < (MP_FRISCH_S if request.args.get("frisch") == "1" else MP_CACHE_S)
 
 
 def muster_portfolio_zeilen(zellen, ziele):
@@ -10967,7 +10992,7 @@ def admin_muster_portfolio():
         return jsonify({"error": "nur IDs der eigenen Gruppe" if _admin_verwalter() else "nur eigene ID"}), 403
     darf = ziel_uid == uid or _admin_darf_uid(ziel_uid)
     c = _mp_cache.get(ziel_uid)
-    if c and time.time() - c[0] < MP_CACHE_S:
+    if _mp_merker_gilt(c):
         return jsonify(dict(c[1], darf_schalten=darf))
     try:
         ziele, _m, _e, bereit = _vorrat_tabellen()
@@ -10989,7 +11014,7 @@ def _mp_alle_antwort():
     s = _admin_sicht()
     schluessel = ("__alle__", _admin_nur_uid(), tuple(sorted(s)) if s else None, str(request.args.get("gruppe") or ""))
     c = _mp_cache.get(schluessel)
-    if c and time.time() - c[0] < MP_CACHE_S:
+    if _mp_merker_gilt(c):
         return jsonify(c[1])
     try:
         ziele, _m, _e, bereit = _vorrat_tabellen()
@@ -36601,6 +36626,7 @@ def _archiv_eintrag_entfernen(kid):
             if not row.get("user_id"):
                 break
     _ap_archiv_merk["wert"] = None     # Delta-Filter sofort neu lesen
+    _mp_cache_leeren()                 # AW1 (23.12.2026): Tachos sofort mit dem zurückgeholten Konto (Besitzer hier nicht bekannt → alle Merker)
     return profile
 
 
@@ -37378,6 +37404,7 @@ def _konto_archiv_eintragen(uid, aid, grund, jetzt_iso, name=None, nachfolger=No
                         headers=_sb_headers("resolution=merge-duplicates,return=minimal"), timeout=12).raise_for_status()
     except Exception as e:
         print(f"[archiv] ⚠️ Echo-Löschauftrag {aid}: {type(e).__name__}: {e}", flush=True)
+    _mp_cache_leeren(uid)              # AW1 (23.12.2026): Tacho der ID + Total sofort ohne das archivierte Konto
     return neu
 
 
