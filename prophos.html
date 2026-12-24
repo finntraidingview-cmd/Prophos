@@ -64387,6 +64387,14 @@ ${arten}
     // TU1 (10.11.2026): Topstep-verlinkt → letztes Segment des TopstepX-Namens als Nummer (wie mExt der Karte). Vorher '' — die Zeile nahm dann
     // die ERSTE 6-stellige Zahl des Namens („EXPRESS-V2-DLL-688698-61616610" → …8698 bei jedem Konto derselben Serie)
     const _zExt = _mTsxName ? (_mTsxName.split('-').pop() || '') : mExt
+    // LOTS-OK DIREKT IN DER ZEILE (Finn 24.12.2026, Marco Topstep …4844, Plan für den 25.12.: „Starten“ meldete „erst in „Braucht dich“ OK drücken“,
+    // er fand dort nichts — auch nach .2545 „hmmm“). Der Knopf steht jetzt in der Plan-Zeile selbst, gleich neben „Starten“: derselbe Weg wie das OK
+    // in „Braucht dich“ (POST /lots-ok, genau dieser Plan mit genau dieser Lot-Zahl), eigene Verdrahtung in bindTradePlanCardActions.
+    if(isPlanned && !p.startedAt && !p.startUmGestartetAt && !p.orbitGesendetAt && tpLotsDeckelFehlt(p)){
+      const _lb = `<button class="btn btn-ghost tc2-btn" data-plan-lotsok="${p.id}" title="Fusion öffnet ${tpFusionLots(p)} Lot, erlaubt sind ${HEDGE_LOTS_DECKEL} ohne OK. Klick gibt genau diesen Plan mit dieser Lot-Zahl frei — danach „Starten“">OK ${String(tpFusionLots(p)).replace('.', ',')} Lot</button>`
+      if(zeileAkt) zeileAkt += _lb
+      if(zeileAktK) zeileAktK += _lb
+    }
     if(planIstZeile(p)) return planZeileHtml(p, _m, { name: masterName, ext: _zExt, extTitle: mExtTitle, chips: zeileChips, akt: zeileAkt,
       ...(opt && opt.zeile ? { kompakt: true, weg: sysPunktHtml(planSysKey(p)) } : {}) })   // TU1b: Trades → Geplant einzeilig
     // TU1 HEDGE-PLAN ALS ZEILE (10.11.2026): Weg-Chip (Echo / Winning Day / Nova / Orbit …) hinter dem Konto, in der Spalte „Schritt · Hedge"
@@ -64786,6 +64794,18 @@ ${arten}
     document.querySelectorAll('[data-plan-jetzt]').forEach(btn => {
       btn.addEventListener('click', () => {
         if(typeof tpJetztStarten === 'function') tpJetztStarten(btn.dataset.planJetzt, { karte: !!btn.closest('section.view[data-view="trades"]') })
+      })
+    })
+    // LOTS-OK DIREKT IN DER ZEILE (24.12.2026): gleiche Route wie der OK-Knopf in „Braucht dich“; Plan danach frisch aus der DB, Zeile neu zeichnen
+    document.querySelectorAll('[data-plan-lotsok]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const pl = (tradePlans || []).find(x => String(x.id) === String(btn.dataset.planLotsok)); if(!pl) return
+        const lots = tpFusionLots(pl); btn.disabled = true; btn.textContent = 'speichert …'
+        try{ await apdApi('POST', '/lots-ok', { plan_id: String(pl.id), kt: pl.masterContracts, mult: pl.multiplier, lots, stop: false, sicht: 'admin' })
+          const { data } = await supabase.from('trade_plans').select('*').eq('id', pl.id).maybeSingle(); const ix = tradePlans.indexOf(pl); if(data && ix >= 0) tradePlans[ix] = rowToPlan(data)
+          if(typeof atToast === 'function') atToast(`OK gespeichert: ${pl.masterName || 'Plan'} darf mit ${lots} Lot starten.`, 'start')
+          renderTradePlans()
+        }catch(err){ btn.disabled = false; btn.textContent = 'OK ' + String(lots).replace('.', ',') + ' Lot'; if(typeof atToast === 'function') atToast('OK nicht gespeichert: ' + ((err && err.message) || err), 'end') }
       })
     })
     // Orbit-„Starten" (22.09.2026): fährt die Puls-Kette in TradingView. Doppelklick-Schutz
@@ -68544,7 +68564,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2545'
+  const OS_TAB_BUILD = '2026-09-22.2546'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
