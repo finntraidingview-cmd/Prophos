@@ -17547,7 +17547,12 @@ TSX_UEBER_PRUEF_TABU = (r"\b(get|code|claim|shop|buy|sell|upgrade|learn|join|sig
 # TS-D1b (Stopp S2): Ziel-Beweis der Loss-Limit-Meldung aus dem Text-Weg — Überlagerungs-Tabu plus Weiter-/Bestätigungs-Wörter. Eigene Liste, weil
 # Überlagerungen „Got it“ als (schwachen) Schließ-Knopf drücken dürfen (TSX_RX_UEBER_ZU_SCHWACH)
 TSX_BLOW_PRUEF_TABU = TSX_UEBER_PRUEF_TABU[:-3] + r"|continue|weiter|got\s+it|i\s+understand|understood|verstanden|activate|restart|practice)\b"
-TSX_RX_FEIERTAG_HINWEIS = re.compile(r"^\s*(?:20\d\d\s+)?thanksgiving\s*/\s*black\s*friday\s+update\s*$", re.I)   # TX4: nur der Titel, ganz
+# TX6 (Finn 24.12.2026): „2026 Christmas Trading Hours — The Christmas holiday will affect equity trading hours…“ (Knöpfe „Dismiss“ / „Dismiss All“)
+# lag seit dem 21.12. auf allen Topstep-PCs über dem Konto-Auslöser (Marco pc-t8wg97, Marc pc-7ftp5l, pc-czv8js: „Konto-Auslöser verdeckt“, kein
+# Topstep-Trade mehr). Der Titel hieß an Thanksgiving anders, darum zählt jetzt jeder Titel-ANFANG „[Jahr] <Feiertag> Trading Hours“ (augen_tsx.js
+# klebt den Text manchmal direkt an den Titel) — Neujahr & Co. laufen damit von selbst. Geschlossen wird weiter nur über ein echtes „Dismiss“.
+TSX_RX_FEIERTAG_HINWEIS = re.compile(r"^\s*(?:20\d\d\s+)?(?:thanksgiving\s*/\s*black\s*friday\s+update\s*$"
+                                     r"|[a-z][a-z'’.&/ -]{2,40}?\s+trading\s+hours)", re.I)   # TX4: Thanksgiving-Titel ganz · TX6: „… Trading Hours“
 # TX5 (10.12.2026, PC von Marc pc-7ftp5l, Konto EXPRESS-V2-DLL-697339-66140010): neuer TopstepX-Dialog „Use this account to keep practicing ·
 # Account: 150KTC-…-29083247 …“ (Knöpfe aria „Close“ / „Keep Practicing“) lag über dem Konto-Auslöser, drei Balance-Lesungen endeten „Konto-
 # Auslöser verdeckt“, bis jemand am PC klickte. Nur der Titel-ANFANG zählt (augen_tsx.js klebt „Account: …“ direkt an den Titel). Bewusst NICHT
