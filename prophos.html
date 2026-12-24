@@ -67066,8 +67066,11 @@ ${arten}
     try{
       if(vorab){
         const a = await tpWdTagesplanAustragen(planId, 'Plan von Hand gelöscht')
-        if(!a.ok) throw new Error(a.laeuft ? 'Der Winning-Day-Block dieser ID läuft gerade — nichts gelöscht. Nach dem Block erneut löschen (Admin → Winning Days zeigt den Stand).'
-                                           : 'Tagesplan nicht austragbar — nichts gelöscht. Bitte gleich noch einmal löschen.')
+        // GEPLANT IST IMMER LÖSCHBAR (Finn 24.12.2026, Marco Topstep …4844: der Block des Tages lief wegen zweier offener Apex-Trades, der nie gestartete
+        // Topstep-Plan daneben ließ sich nicht löschen — „Wenn der Trade schon läuft, ist er nicht unter Geplant … damit ich jeden einzelnen Trade da immer
+        // löschen kann“). Läuft der Block, wird der Tagesplan hier nicht angefasst (dort schreibt nur der Block selbst); der Plan wird trotzdem gelöscht,
+        // und der Block trägt das Konto bei seinem nächsten Abgleich selbst als „weg · Plan wurde gelöscht“ ein. Nur ein echter Schreibfehler bricht ab.
+        if(!a.ok && !a.laeuft) throw new Error('Tagesplan nicht austragbar — nichts gelöscht. Bitte gleich noch einmal löschen.')
       }
       const { error } = await supabase.from('trade_plans').delete().eq('id', planId)
       if(error) throw error
@@ -68564,7 +68567,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2546'
+  const OS_TAB_BUILD = '2026-09-22.2547'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
