@@ -41433,12 +41433,22 @@ def admin_auto_plan_lots_ok():
     Verwalter für seine Gruppe. Überfälliger Start rückt wie bei der Freigabe in 3–6 min nach (hedge_freigabe_start)."""
     if request.method == "OPTIONS":
         return "", 200
+    # LO1 (Finn 24.12.2026, Marco Topstep …4844: „OK nicht gespeichert: Nur „Finn + Pascal“ und „Pascal“ dürfen im Planer etwas ändern“ — „mach,
+    # dass die ID das hier auch speichern kann“): die angemeldete ID darf das Lots-OK für ihren EIGENEN Plan selbst geben. Fremde Pläne bleiben
+    # beim Planer-Riegel (Admin / Verwalter seiner Gruppe); geprüft wird der Besitzer unten am geladenen Plan.
     _gs = _planer_schreib_gate()
+    eigen = None
     if _gs is not None:
-        return _gs
-    uid, err = _admin_voll()
-    if err and (err[1] != 403 or not _admin_verwalter()):
-        return (jsonify({"ok": False, "msg": "Nur für Admins"}), 403) if err[1] == 403 else err
+        if _gs[1] != 403:
+            return _gs
+        eigen, _e2 = _wd_login()
+        if _e2 or not eigen:
+            return _gs
+        uid, err = eigen, None
+    else:
+        uid, err = _admin_voll()
+        if err and (err[1] != 403 or not _admin_verwalter()):
+            return (jsonify({"ok": False, "msg": "Nur für Admins"}), 403) if err[1] == 403 else err
     d = request.get_json(silent=True) or {}
     pid = str(d.get("plan_id") or "").strip()
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", pid):
@@ -41446,6 +41456,8 @@ def admin_auto_plan_lots_ok():
     try:
         p = (sb_select("trade_plans", {"select": "id,user_id,status,route,start_um,start_um_gestartet_at,orbit_gesendet_at,auto_plan,auto_bestaetigt_at,hedge_eur,slave_firm,master_contracts,multiplier,"
                                                  "slave_risk,master_risk,master_symbol,lots_sperre:mt5_baseline->lots_sperre,lots_ok:mt5_baseline->lots_ok,h_st:mt5_baseline->hedge->>status,h_stop:mt5_baseline->hedge->>lots_stop", "id": f"eq.{pid}"}) or [None])[0]
+        if eigen is not None and (not p or str(p.get("user_id")) != str(eigen)):   # LO1: ohne Planer-Recht nur der eigene Plan
+            return _gs
         stop = lots_stop_wert(p)   # Hedge-Kern hat gestoppt: auch ein laufender Plan bekommt sein OK, danach öffnet der Tab (hedgeLotsOkTick)
         laufend = bool(p) and (p.get("status") != "planned" or p.get("start_um_gestartet_at") or p.get("orbit_gesendet_at"))
         if not p or (laufend and stop is None):
