@@ -68544,7 +68544,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2544'
+  const OS_TAB_BUILD = '2026-09-22.2545'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -77897,6 +77897,16 @@ ${arten}
     const raus = trades.filter(t => _tpl.nurWd ? !t.wd : (!TPL_TYPEN.includes(String(t.typ || '')) || t.wd))
     for(const t of raus){ const i = trades.indexOf(t); if(i >= 0) trades.splice(i, 1) }
     const lotsRaus = raus.filter(t => t.lots > 16)   // LOTS-DECKEL (02.11.2026): Winning Days und Funded fehlen auf der Seite, ihr OK-Knopf steht trotzdem in „Braucht dich“
+    // LOTS-OK AUCH FÜR ANDERE TAGE (Finn 24.12.2026, Marco Topstep …4844: Plan von Hand auf den 25.12. gelegt, „Starten“ meldete „Fusion 24.94 Lot über dem
+    // Deckel von 16 — erst in „Braucht dich“ OK drücken“, dort stand aber nichts: die Zeilen oben kommen nur aus dem angezeigten Tag). Eigene geplante,
+    // nie gestartete Pläne über dem Deckel, die in den Zeilen des Tages fehlen, bekommen hier ihre eigene OK-Zeile — unabhängig vom Datum.
+    const lotsDa = new Set(trades.concat(raus).map(t => String((t && t.plan_id) || '')))
+    const lotsFern = (tradePlans || []).filter(q => q && q.status === 'planned' && !q.startedAt && !q.startUmGestartetAt && !q.orbitGesendetAt
+      && !lotsDa.has(String(q.id)) && tpLotsDeckelFehlt(q)).map(q => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(q.plannedFor || ''))
+        const ich = trades.concat(raus).find(t => t && t.eigen && t.user)
+        return { key: 'lotsfern:' + q.id, plan_id: String(q.id), user_id: String(currentUserId || ''), user: (ich && ich.user) || '', firma: q.masterFirm || '', konto: q.masterName || '',
+          typ: q.kontoTyp || null, ende4: tplEnde4({ konto: q.masterName }), konto_id: q.masterAccountId || null, eigen: true, tagText: m ? `${m[3]}.${m[2]}.` : 'ohne Datum',
+          lots: tpFusionLots(q), lotsKt: q.masterContracts, lotsMult: q.multiplier } })
     let L = 0, S = 0
     for(const t of trades){
       t.bis = t.status === 'beendet' ? (t.ende != null && t.ende > t.start ? t.ende : t.start + laufzeit)
@@ -77919,7 +77929,7 @@ ${arten}
     const ohneGeplante = l => !l || !Array.isArray(l.ausgelassen) || !echt.length ? l
       : { ...l, ausgelassen: l.ausgelassen.filter(x => !(x && geplantX(x) && !/geplanten\/laufenden Plan|heute schon gehandelt|noch nicht erledigt/.test(String(x.grund || '')))) }
     const rohF = roh && String(roh.tag || '') === tag ? ohneGeplante(roh) : roh
-    return { tag, heute, v, roh: rohF, lauf: lauf ? (lauf === roh ? rohF : ohneGeplante(lauf)) : lauf, delta, jetzt, laufzeit, trades, lotsRaus, lotsStops: tplLotsStops(delta), L, S }
+    return { tag, heute, v, roh: rohF, lauf: lauf ? (lauf === roh ? rohF : ohneGeplante(lauf)) : lauf, delta, jetzt, laufzeit, trades, lotsRaus, lotsFern, lotsStops: tplLotsStops(delta), L, S }
   }
 
   /* Netto-/Brutto-Einsatz als Treppe über den Tag (Minuten dt) */
@@ -79125,6 +79135,10 @@ ${arten}
     if(D.tag === D.heute) for(const t of (D.lotsStops || [])){
       add(t.user_id, t.user, { art: 'start_nein', firma: t.firma, konto: t.konto, key: t.key, neu: null, lotsOk: t.key,
         text: `Order läuft, Fusion-Hedge gestoppt — ${String(t.lots).replace('.', ',')} Lot geplant, erlaubt sind 16`, tun: 'Lots ansehen. OK drücken, dann öffnet der Hedge am PC der ID. Sonst den Master schließen, bis dahin läuft er ohne Hedge.' })
+    }
+    for(const t of (D.lotsFern || [])){   // LOTS-OK AUCH FÜR ANDERE TAGE (24.12.2026): Plan liegt nicht auf dem angezeigten Tag, der OK-Knopf steht trotzdem hier
+      add(t.user_id, t.user, { art: 'start_nein', firma: t.firma, konto: t.konto, typ: t.typ, ende4: t.ende4, key: t.key, neu: null, lotsOk: t.key,
+        text: `kann nicht starten (Plan für ${t.tagText}) — Fusion ${String(t.lots).replace('.', ',')} Lot geplant, erlaubt sind 16`, tun: 'Lots ansehen, dann einmal OK drücken. Ändert sich die Lot-Zahl danach, gilt das OK nicht mehr.' })
     }
     for(const t of (D.lotsRaus || [])){   // LOTS-DECKEL (02.11.2026): sonst hieße es „OK in Braucht dich“, und dort stünde nichts
       if(tplManRaus(man, t.user_id, t.konto_id, t.konto)) continue
@@ -80701,7 +80715,7 @@ ${arten}
     const ex = e.target.closest('[data-tpl-ext]')   // Braucht dich: ✎ External ID eintragen (08.10.2026) — eigenes Konto-Formular, wie „Bearbeiten" in Accounts
     if(ex){ const acc = (accounts || []).find(q => String(q.id) === ex.dataset.tplExt); if(acc && typeof openAccountModal === 'function') openAccountModal(null, acc); return }
     const lo = e.target.closest('[data-tpl-lotsok]')   // LOTS-DECKEL (02.11.2026): OK gibt genau diesen Plan frei, wer und wann speichert Railway
-    if(lo){ const Dl = tplDaten(), t = Dl.trades.concat(Dl.lotsRaus || [], Dl.lotsStops || []).find(x => x.key === lo.dataset.tplLotsok); if(!t) return
+    if(lo){ const Dl = tplDaten(), t = Dl.trades.concat(Dl.lotsRaus || [], Dl.lotsFern || [], Dl.lotsStops || []).find(x => x.key === lo.dataset.tplLotsok); if(!t) return
       lo.disabled = true; lo.textContent = 'speichert …'
       ;(async () => {
         try{ await apdApi('POST', '/lots-ok', { plan_id: t.plan_id, kt: t.lotsKt, mult: t.lotsMult, lots: t.lots, stop: !!t.stop, sicht: 'admin' })
