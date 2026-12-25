@@ -18644,7 +18644,10 @@ TRADEIFY_AUSGLEICH_BESTAETIGEN = False  # bis 12.11.2026 True (Finn 03.11.2026: 
 # wd_ausgleich bei Tradeify) — die Erkennung (kein SL-Würfel, Freigabe-Meldung, Rang, Chips) hängt nicht mehr am NQ-Symbol; alte Pläne ohne Marke: NQ wie bisher.
 RC3_STUFEN_STD = ({"ab": 0, "ab_inkl": True, "kt": 3, "instr": "mnq"}, {"ab": 500, "ab_inkl": True, "kt": 4, "instr": "mnq"},
                   {"ab": 1000, "ab_inkl": True, "kt": 7, "instr": "mnq"}, {"ab": 2000, "ab_inkl": False, "kt": 1, "instr": "nq"})
-RC3_MAX_MNQ_STD = {"tradeify": {25000: 20, 50000: 40, 100000: 80, 150000: 120}, "apex": {50000: 20, 100000: 30, 150000: 40}}
+RC3_MAX_MNQ_STD = {"tradeify": {25000: 20, 50000: 40, 100000: 80, 150000: 120}, "apex": {50000: 20, 100000: 30, 150000: 40},
+                   # FN1 (25.12.2026): FundedNext Futures steht nicht in firm_rules.json — 20 MNQ = die 2 NQ, die der Pump am 50k schon fährt (Julian …42808, 02.12.2026);
+                   # die Staffel braucht höchstens 1 NQ (= 10). Überschreibbar in wd_farmer_regeln.recovery_lots.fnfutures.max_mnq
+                   "fnfutures": {50000: 20, 100000: 20, 150000: 20}}
 RC3_CACHE_S = 60
 _rc3_cache = {"bis": 0.0, "wert": {}}
 
@@ -18746,7 +18749,10 @@ WD_FIRMEN_REGELN_STD = {
     # order to request a payout“, also auch im 1. Zyklus. Anlass: Finn + Pascal Lucid 150k LFF…0001, Zyklus 3 bei −1.891 $ (Verlusttag 09.11.) bei 3/5 WD.
     # Keine Kappung des Ausgleichs-TP (Consistency gilt bei LucidFlex Funded nicht, Master 10.11.2026).
     "lucid":     {"konsistenz": {"an": False, "pct": None}, "min_netto": {"an": True, "usd": 1.0, "ab_zyklus": 1}},
-    "fnfutures": {"konsistenz": {"an": False, "pct": None}, "min_netto": {"an": False, "usd": None, "ab_zyklus": 2}},  # noch nicht hinterlegt
+    # FN1 (Finn 25.12.2026: „Bei Funded Next Futures … jeder einzelne Zyklus muss in sich ein Minimumprofit von $500 machen … ganz normale Recovery Trades“) —
+    # Anlass Julian FundedNext Futures 50k …42808: Zyklus 2 bei −1.949,08 $ (Verlusttag 18.12. −3.290,64 $), gebraucht +2.449 $ bis zum Payout. Gilt in jedem
+    # Zyklus (ab 1, wie Lucid); gleicher Weg wie Tradeify/Lucid (tradeify_zyklus_konto), TP = Fehlbetrag + 500 $ + Puffer.
+    "fnfutures": {"konsistenz": {"an": False, "pct": None}, "min_netto": {"an": True, "usd": 500.0, "ab_zyklus": 1}},
     "ftmofutures": {"konsistenz": {"an": False, "pct": None}, "min_netto": {"an": False, "usd": None, "ab_zyklus": 2}},  # FT2: noch nicht hinterlegt (wie sonst)
     "topstep":   {"konsistenz": {"an": True, "pct": 40}, "min_netto": {"an": False, "usd": None, "ab_zyklus": 2}},    # firm_rules.json Topstep XFA Consistency Path: bester Tag ≤ 40 %
     "sonst":     {"konsistenz": {"an": False, "pct": None}, "min_netto": {"an": False, "usd": None, "ab_zyklus": 2}}}
@@ -18782,12 +18788,14 @@ def _wd_firmen_regeln_lesen():
 
 
 def zyklus_plus_key(konto):
-    """LZ1 (10.11.2026): Schlüssel der „Zyklus im Plus“-Regel (WD_FIRMEN_REGELN_STD / wd_firmen_regel) → 'tradeify' (Futures, nie CFD) | 'lucid' | None."""
+    """LZ1 (10.11.2026): Schlüssel der „Zyklus im Plus“-Regel (WD_FIRMEN_REGELN_STD / wd_firmen_regel) → 'tradeify' (Futures, nie CFD) | 'lucid' | 'fnfutures' (FN1 25.12.2026) | None."""
     f = str((konto or {}).get("firm") or "")
     if "tradeify" in f.lower() and not _ist_tradeify_cfd(f):
         return "tradeify"
     if "lucid" in f.lower():
         return "lucid"
+    if "fundednext" in f.lower() and "futur" in f.lower():   # FN1 (25.12.2026): FundedNext Futures (nie FundedNext CFD), Schlüssel wie fdp_wd_schluessel
+        return "fnfutures"
     return None
 
 
@@ -18848,7 +18856,7 @@ def tradeify_zyklus_konto(konto, plaene, payouts, wd_stand, wd_ziel, vorplan, li
     min_usd = float(_wd_num(mn.get("usd")) if _wd_num(mn.get("usd")) is not None else TRADEIFY_ZYKLUS_MIN_USD)
     ab = int(_wd_num(mn.get("ab_zyklus")) or 2)
     st = wd_zyklus_stand(plaene, payouts)
-    fname = "Lucid" if fk == "lucid" else "Tradeify"
+    fname = "Lucid" if fk == "lucid" else "FundedNext Futures" if fk == "fnfutures" else "Tradeify"
     out = {"art": "tradeify", "firma_key": fk, "nr": st["nr"], "start": st["start"], "user_id": (konto or {}).get("user_id"), "aktiv": False, "gesperrt": False,
            "start_bal": None, "gewinn": None, "fehl": None, "ziel": None, "satz": None, "hedge_eur": None, "verlust": 0.0, "min_usd": min_usd, "ab_zyklus": ab}
     d0 = lambda x: f"{abs(x):,.0f}".replace(",", ".")
@@ -18966,7 +18974,10 @@ def tradeify_zyklus_konto(konto, plaene, payouts, wd_stand, wd_ziel, vorplan, li
     # Recovery): der vorhandene Recoverer-Schalter je Konto accounts.wd_zyklus_regel = 'an' gibt den Ausgleich auch über dem Max DD frei — von Hand per SQL,
     # nur für dieses Konto; danach wieder null. Der Deckel oben (Puffer bis zur WD-Liq, sonst „unplausibel“) bleibt, ebenso Frische, RC5 und die Sperre.
     _rc6_hand = str((konto or {}).get("wd_zyklus_regel") or "").strip().lower() == "an"
-    gross = fehl > dd and not _rc6_hand
+    # FN1 (Finn 25.12.2026, Julian FundedNext Futures 50k …42808: Zyklus −1.949 $ bei Max DD 1.500 $, Balance 55.404 $, WD-Liq fest bei 50.100 $): beim 50k ist der
+    # Max DD (1.500 $) kleiner als ein einzelner Verlusttag — die Grenze „Fehlbetrag ≤ Max DD“ ließe dort nie einen Recovery-Trade zu. Für FundedNext Futures gilt
+    # deshalb der Deckel oben (Puffer bis zur WD-Liq) als Grenze; der SL kommt wie bei jedem Recovery-Trade aus dem Liq-Schutz (LS2). Andere Firmen unverändert.
+    gross = fehl > dd and not _rc6_hand and fk != "fnfutures"
     aktiv = gesperrt and stand >= ziel_tage - 1 and not gross and not _of   # RC5: nie aus einem unbelegten Stand
     # aufgerundet auf ganze $; E4: max(Fehlbetrag + 1 $, Mindest-Gewinn − Gewinn) — bei 1 $ genau die alte Formel, bei mehr reicht der TP bis zum Mindest-Gewinn
     tp = max(float(ziel_normal), float(-(-(max(fehl + TRADEIFY_ZYKLUS_MIN_USD, min_usd - gewinn) + puffer) // 1))) if aktiv else None
@@ -18978,8 +18989,8 @@ def tradeify_zyklus_konto(konto, plaene, payouts, wd_stand, wd_ziel, vorplan, li
     elif aktiv:
         out.update({"ziel": tp, "satz": satz_normal, "hedge_eur": round(tp * satz_normal / 1000, 2), "grund_code": "ausgleich", "bestaetigen": TRADEIFY_AUSGLEICH_BESTAETIGEN,
                     "grund": f"Zyklus {st['nr']}: −{d0(fehl)} $ — Ausgleichs-Trade TP {d0(tp)} $ (WD {stand}/{ziel_tage})"
-                             + (" · über Max DD von Hand freigegeben" if fehl > dd else "")})
-        if fehl > dd:
+                             + (" · über Max DD von Hand freigegeben" if (fehl > dd and _rc6_hand) else "")})
+        if fehl > dd and _rc6_hand:
             out["ausgleich_hand_frei"] = True   # RC6: sichtbar, dass dieser Ausgleich nur über den Schalter läuft
         # RC3 (Finn 11.11.2026): Menge nach TP — Felder wie der Apex-Recoverer, die das Frontend liest (rc3_felder). TP, Satz und hedge_eur bleiben
         # unverändert (rechnen in $). Eigenes try: ein Fehler lässt den Ausgleichs-Trade wie bisher
@@ -19009,9 +19020,9 @@ def _tradeify_zyklus_anhaengen(konten, plaene, pay, vorplan, firmen_regeln=None)
     tr = [k for k in konten or () if tradeify_zyklus_firma(k)]
     if not tr:
         return
-    mn_je = {fk: wd_firmen_regel(firmen_regeln, fk)["min_netto"] for fk in ("tradeify", "lucid")}   # LZ1: Regel je Firma
+    mn_je = {fk: wd_firmen_regel(firmen_regeln, fk)["min_netto"] for fk in ("tradeify", "lucid", "fnfutures")}   # LZ1: Regel je Firma; FN1: + FundedNext Futures
     _rc_alle = _rc3_regeln_lesen()   # RC3: Menge des Ausgleichs-Trades nach TP (eigene Spalte recovery_lots; fehlt → aus = wie heute)
-    rc_je = {fk: (_rc_alle.get(fk) if isinstance(_rc_alle.get(fk), dict) else None) for fk in ("tradeify", "lucid")}
+    rc_je = {fk: (_rc_alle.get(fk) if isinstance(_rc_alle.get(fk), dict) else None) for fk in ("tradeify", "lucid", "fnfutures")}
     ids = [str(k["id"]) for k in tr]
     auto = wd_auto_staende(ids)
     alt = {str(a["id"]): a for a in _sb_all("accounts", {"select": "id,goal_done_offset,goal_target,max_drawdown,starting_balance", "id": f"in.({','.join(ids)})"})}
@@ -19099,7 +19110,8 @@ def _wd_zyklus_anhaengen(konten):
         starts = [str(t.get("requested_at") or "")[:10] for v in pay.values() for t in v if t.get("requested_at")]
         # LZ1 (10.11.2026): Lucid gilt ab Zyklus 1 — für Konten ohne Payout-Anfrage braucht die Frische-Prüfung (Balance nach dem letzten Trade gelesen) die Pläne
         # der letzten 60 Tage; Tradeify/Apex mit Payout bleiben bei „seit der ältesten Anfrage“
-        if any("lucid" in str(k.get("firm") or "").lower() and not pay.get(str(k["id"])) for k in apex):   # wie zyklus_plus_key, ohne Abhängigkeit (Selbsttest-Ausschnitte)
+        if any(("lucid" in str(k.get("firm") or "").lower() or ("fundednext" in str(k.get("firm") or "").lower() and "futur" in str(k.get("firm") or "").lower()))   # FN1: FundedNext Futures auch ab Zyklus 1
+               and not pay.get(str(k["id"])) for k in apex):   # wie zyklus_plus_key, ohne Abhängigkeit (Selbsttest-Ausschnitte)
             starts.append((datetime.now(timezone.utc) - timedelta(days=60)).strftime("%Y-%m-%d"))
         plaene = {}
         if starts:
@@ -19210,7 +19222,7 @@ def wd_zyklus_route():
         return err
     ids = [x.strip() for x in str(request.args.get("ids") or "").split(",") if len(x.strip()) >= 10][:60]
     felder = "id,user_id,name,firm,account_type,starting_balance,wd_farm,tv_balance,tv_balance_at"
-    params = {"select": felder + ",wd_zyklus_regel", "account_type": "eq.winning_days", "or": "(firm.ilike.*apex*,firm.ilike.*tradeify*,firm.ilike.*lucid*)"}   # + Tradeify (03.11.2026), + Lucid (LZ1 10.11.2026)
+    params = {"select": felder + ",wd_zyklus_regel", "account_type": "eq.winning_days", "or": "(firm.ilike.*apex*,firm.ilike.*tradeify*,firm.ilike.*lucid*,firm.ilike.*fundednext*futur*)"}   # + Tradeify (03.11.2026), + Lucid (LZ1 10.11.2026), + FundedNext Futures (FN1 25.12.2026)
     if ids:
         params["id"] = f"in.({','.join(ids)})"
     try:
@@ -22830,7 +22842,7 @@ def admin_payout_anfragen():
     trotzdem = b.get("trotzdem") is True and _planer_admin_auth()[1] is None
     # LZ1-Nachzug (Gegenprüfung 10.11.2026): Lucid nur bei Winning Days (Finns Auftrag) — Lucid Funded bleibt ohne Sperre wie bisher; Tradeify unverändert funded + WD
     _zp = zyklus_plus_key(konto)
-    _zp_typen = ("winning_days",) if _zp == "lucid" else ("funded", "winning_days")
+    _zp_typen = ("winning_days",) if _zp in ("lucid", "fnfutures") else ("funded", "winning_days")   # FN1 (25.12.2026): FundedNext Futures wie Lucid nur bei Winning Days
     if _zp and str(konto.get("account_type") or "") in _zp_typen and not trotzdem:
         kz = {"id": aid, "user_id": besitzer, "name": konto.get("name"), "firm": konto.get("firm"), "starting_balance": konto.get("starting_balance"),
               "live_balance": _wd_num(konto.get("tv_balance")), "live_at": konto.get("tv_balance_at"), "max_drawdown": konto.get("max_drawdown"),
@@ -60939,6 +60951,11 @@ def fdp_wd_anzeige(firma, vorplan, zyklus_regel, bestaetigen=(), firmen_regeln=N
                     "info": "im Minus normale WD bis Ziel − 1, der letzte WD gleicht den Fehlbetrag aus (wie Tradeify)"})
     if "fundednext" in f and "futur" in f:
         bes.append({"name": "Regeln", "wert": "wie Tradeify", "info": "Finn 16.10.2026 — eigener Schlüssel im WD-Farmer"})
+        _mnf = wd_firmen_regel(firmen_regeln, "fnfutures")["min_netto"]   # FN1 (Finn 25.12.2026): Mindest-Gewinn je Zyklus 500 $, in jedem Zyklus
+        bes.append({"name": f"Payout ab Zyklus {_mnf['ab_zyklus']}", "wert": (f"+{_mnf['usd']:,.0f} $ im Zyklus".replace(",", ".") if _mnf["an"] else "aus"),
+                    "info": "Mindest-Gewinn je Zyklus: FundedNext Futures zahlt nur aus, wenn der Gewinn seit der letzten Anfrage (im 1. Zyklus seit Kontostart) mindestens so hoch ist (Winning Days → Einstellungen → FundedNext Futures)"})
+        bes.append({"name": "Ausgleichs-Trade", "wert": f"Fehlbetrag + Mindest-Gewinn + {TRADEIFY_ZYKLUS_PUFFER[0]}–{TRADEIFY_ZYKLUS_PUFFER[1]} $",
+                    "info": "im Minus normale WD bis Ziel − 1, der letzte WD gleicht den Fehlbetrag aus (wie Tradeify)"})
     best = any(str(k) and str(k) in f for k in (bestaetigen or ()))   # wie tpWdWartetAufBestaetigung / wd_bestaetigen_noetig: Teilstring im Firmennamen
     return {"groessen": zeilen, "ziel_std": 5, "bestaetigen": best, "besonders": bes, "fehlt": all(z["min_usd"] is None for z in zeilen)}
 
