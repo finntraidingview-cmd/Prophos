@@ -45220,7 +45220,10 @@ ${arten}
         .formatToParts(new Date(ms == null ? Date.now() : ms))
       const w = (teile.find(t => t.type === 'weekday') || {}).value
       const m = Number((teile.find(t => t.type === 'hour') || {}).value) * 60 + Number((teile.find(t => t.type === 'minute') || {}).value)
-      return w === 'Sat' || (w === 'Fri' && m >= 16 * 60 - 5) || (w === 'Sun' && m < 17 * 60)   // 5 min Puffer vor Freitagsschluss: Puls braucht bis zur Order Sekunden–Minuten
+      if(w === 'Sat' || (w === 'Fri' && m >= 16 * 60 - 5) || (w === 'Sun' && m < 17 * 60)) return true   // 5 min Puffer vor Freitagsschluss: Puls braucht bis zur Order Sekunden–Minuten
+      // CME-Feiertag zählt wie Wochenende (Finn 25.12.2026, Freitag = Weihnachten: 18 Puls-Läufe gegen den geschlossenen Markt, TopstepX lehnte 9× ab,
+      // 3× Apex „Ergebnis unklar“ — „es sollen heute keine Trades gemacht werden“). Gleiche Regel wie der DB-Riegel trade_plans_a00_feiertag.
+      return cmeFeiertagZu(ms)
     }catch(_){ return false }
   }
   window._cmeWochenende = cmeWochenende   // Test-Haken
@@ -68615,7 +68618,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2548'
+  const OS_TAB_BUILD = '2026-09-22.2549'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -74326,6 +74329,8 @@ ${arten}
         versuche: Number(s.versuche) || 1, at: s.at } }
     // WE1 (07.11.2026): Claim-Riegel trade_plans_a00_wochenende — kein Start am Markt-Wochenende, der Plan bleibt geplant
     if(s.art === 'wochenende') return { kurz: '⏳ Markt-Wochenende — kein Start', marke: '⏳ Wochenende', voll: `Wartet: ${text || WOCHENENDE_GRUND}.`, versuche: Number(s.versuche) || 1, at: s.at }
+    // CME-Feiertag (25.12.2026): Claim-Riegel trade_plans_a00_feiertag — kein Start bei geschlossenem Markt, Start liegt hinter der nächsten Öffnung
+    if(s.art === 'feiertag') return { kurz: `⏳ CME-Feiertag — kein Start${um ? ` · Start ${um}` : ''}`, marke: '⏳ Feiertag', voll: `Wartet: ${text || 'CME-Feiertag (Markt zu)'}. Startet von selbst nach der Marktöffnung.`, versuche: Number(s.versuche) || 1, at: s.at }
     // ZWEI ORBIT (03.11.2026, Z4, Lücke 3 S3): DB-Sperre am Claim (trade_plans_big_trade / prophos_big_trade_halten) — Grund je Art statt unsichtbar
     if(s.art === 'zweit' || s.art === 'firma' || s.art === 'markt'){ const zg = zweitGrund(s) || { kurz: text || 'zweiter Big Trade wartet', pille: 'zweiter wartet' }
       return { kurz: `⏳ Wartet: ${zg.kurz}${um ? ` · neuer Versuch ${um}` : ''}${Number(s.versuche) > 1 ? ` · Versuch ${Number(s.versuche)}` : ''}`, marke: `⏳ ${zg.pille}`,
