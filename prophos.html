@@ -45148,8 +45148,8 @@ ${arten}
    * 16:00–17:00 Chicago und Wochenende zählen nicht). Anzeige als eine Zeile oben im Winning-Days-Block. Eigener Timer, eigene
    * Abfragen — der Hedge-Wächter liest nichts davon. */
   // REIN RECHNEND (testbar über window._cmeMarktOffen): CME Globex offen? So 17:00 – Fr 16:00 Chicago, täglich Pause 16:00–17:00.
-  // Chicago-Zeit über Intl, also mit Sommer-/Winterzeit. Feiertage kennt die Regel nicht (dort meldet sie „offen").
-  function cmeMarktOffen(ms){
+  // Chicago-Zeit über Intl, also mit Sommer-/Winterzeit. Feiertage kennt diese rohe Regel nicht — die legt cmeMarktOffen darüber.
+  function cmeMarktOffenRoh(ms){
     try{
       const teile = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
         .formatToParts(new Date(ms == null ? Date.now() : ms))
@@ -45162,6 +45162,54 @@ ${arten}
       return !(m >= 16 * 60 && m < 17 * 60)
     }catch(_){ return true }
   }
+  /* CME-FEIERTAGE (Finn 25.12.2026, Freitag = Weihnachten: „Kurs-Feed steht" kam als Dauer-Alarm, obwohl der Markt zu war — die Regel
+   * kannte nur Wochenende und Tagespause). Art eines Chicago-Kalendertags für die Index-Futures (NQ/MNQ):
+   * 'voll'  = ganzer Tag zu, Öffnung erst 17:00 (Neujahr, Karfreitag, Weihnachten; fällt der Tag auf Sonntag, gilt der Montag, Weihnachten am Samstag = Freitag)
+   * 'halb'  = Handel bis 12:00, wieder ab 17:00 (MLK, Presidents' Day, Memorial Day, Juneteenth, 4. Juli, Labor Day, Thanksgiving)
+   * 'frueh' = Schluss 12:15, danach zu (Heiligabend, Freitag nach Thanksgiving)
+   * Gerechnet statt Jahresliste, damit nichts nachgepflegt werden muss. REIN RECHNEND (testbar über window._cmeFeiertagZu). */
+  function cmeFeiertagArt(y, mo, d){
+    const wt = (mm, dd) => new Date(Date.UTC(y, mm - 1, dd)).getUTCDay()
+    const tag = Date.UTC(y, mo - 1, d)
+    const fest = (mm, dd, samstagVor) => {   // fester Tag; Sonntag → Montag, Samstag → Freitag davor (nur wo die CME das so hält)
+      const t = wt(mm, dd)
+      if(t === 0) return Date.UTC(y, mm - 1, dd + 1) === tag
+      if(t === 6) return !!samstagVor && Date.UTC(y, mm - 1, dd - 1) === tag
+      return Date.UTC(y, mm - 1, dd) === tag
+    }
+    const nter = (mm, wtag, n) => 1 + ((wtag - wt(mm, 1) + 7) % 7) + (n - 1) * 7
+    const istNter = (mm, wtag, n) => mo === mm && d === nter(mm, wtag, n)
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30
+    const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, m2 = Math.floor((a + 11 * h + 22 * l) / 451)
+    const oMon = Math.floor((h + l - 7 * m2 + 114) / 31), oTag = ((h + l - 7 * m2 + 114) % 31) + 1   // Ostersonntag
+    if(fest(1, 1, false) || fest(12, 25, true) || Date.UTC(y, oMon - 1, oTag - 2) === tag) return 'voll'
+    const letzterMai = 31 - ((wt(5, 31) - 1 + 7) % 7)   // letzter Montag im Mai
+    if(istNter(1, 1, 3) || istNter(2, 1, 3) || (mo === 5 && d === letzterMai) || fest(6, 19, true) || fest(7, 4, true) || istNter(9, 1, 1) || istNter(11, 4, 4)) return 'halb'
+    const w = wt(mo, d)
+    if((mo === 12 && d === 24 && w >= 1 && w <= 5) || (mo === 11 && d === nter(11, 4, 4) + 1)) return 'frueh'
+    return ''
+  }
+  function cmeFeiertagZu(ms){
+    try{
+      const teile = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date(ms == null ? Date.now() : ms))
+      const z = typ => Number((teile.find(t => t.type === typ) || {}).value)
+      const y = z('year'), mo = z('month'), d = z('day'), m = z('hour') * 60 + z('minute')
+      const art = cmeFeiertagArt(y, mo, d)
+      if(art === 'voll') return m < 17 * 60
+      if(art === 'halb') return m >= 12 * 60 && m < 17 * 60
+      if(art === 'frueh') return m >= 12 * 60 + 15
+      if(m >= 17 * 60){   // Abend vor einem vollen Feiertag: die Abendsitzung fällt aus
+        const mg = new Date(Date.UTC(y, mo - 1, d + 1))
+        return cmeFeiertagArt(mg.getUTCFullYear(), mg.getUTCMonth() + 1, mg.getUTCDate()) === 'voll'
+      }
+      return false
+    }catch(_){ return false }
+  }
+  window._cmeFeiertagZu = cmeFeiertagZu
+  // Für alles rund um den Kurs-Feed (Wachhund, Chart-Kopf, Lücken): Wochenregel UND kein Feiertag. Die Start-Verschiebung der Pläne
+  // (cfdIndexOffen) bleibt bewusst auf der rohen Wochenregel — am Start-Verhalten ändert der Feiertags-Kalender nichts.
+  function cmeMarktOffen(ms){ return cmeMarktOffenRoh(ms) && !cmeFeiertagZu(ms) }
   window._cmeMarktOffen = cmeMarktOffen
   /* MARKT-WOCHENENDE (WE1, 07.11.2026 — Vorfall Sa 07:18 Dubai: finaler Tradeify Moritz …9823 startete bei geschlossenem Markt, kein Fill, Plan auf review mit 0):
    * Fr 15:55 CT (5 min Puffer vor dem Schluss 16:00) bis So 17:00 CT (Winter Sa 01:55 – Mo 03:00 Dubai). Am Wochenende startet KEIN Plan — weder zur Startzeit (suStartetNichtWeil) noch von Hand
@@ -68567,7 +68615,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2547'
+  const OS_TAB_BUILD = '2026-09-22.2548'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -74319,7 +74367,7 @@ ${arten}
    * deutsche Tagesgrenze; sonst 3 h) → nicht gestartet mit sichtbarem Grund. Futures/Orbit/Topstep/Polar unberührt. */
   const CFD_PAUSE_PUFFER_MS = 15 * 60000
   const cfdIndexRoute = p => !!p && (p.route === 'mt5' || p.route === 'mt5v2')
-  const cfdIndexOffen = ms => cmeMarktOffen(ms) && cmeMarktOffen(ms - CFD_PAUSE_PUFFER_MS)
+  const cfdIndexOffen = ms => cmeMarktOffenRoh(ms) && cmeMarktOffenRoh(ms - CFD_PAUSE_PUFFER_MS)
   // MP1 (01.12.2026): Plan, bei dem der PC-Tab einen Gegenhedge im Hedge-Terminal eröffnet — Orbit/Nova (orbit_v3) oder Puls-V2 mit Hedge-Betrag (wie vorcheckNoetig)
   // Funktionsdeklaration (gehoben): faVorStart steht weiter oben im Modul
   function mpHedgePlan(p){ return !!p && (p.route === 'tvv2' || p.route === 'tsv2') && (!!p.orbitV3 || Number(p.hedgeEur) > 0) }
