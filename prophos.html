@@ -35113,6 +35113,14 @@ ${arten}
     // PULS BLEIBT ZU HAUSE — AUCH BEIM LESEN (19.10.2026, Finn „wie du denkst"): Balance ↻, Rundgang, Nachlesung eines anderen Kontos
     // wechseln das Konto im Puls-Chrome genauso wie eine Order. Läuft auf diesem PC ein Big Trade nah am TP/an der Liq (Railway
     // /admin/puls-heim, Regel puls_heim_regel), kommt die Lesung nicht zustande — Aufrufer sehen ok:false + retry_ok und versuchen später.
+    // FEIERTAG = PULS LIEST NICHTS (Finn 25.12.2026, Weihnachten: „der puls bot soll nix machen", „so wie am wochenende er soll nicht arbeiten",
+    // „keine balance lesungen oder ähnliches"). Starts sperrt cmeWochenende schon; die PCs lasen aber weiter von sich aus — Emins pc-onkrbk
+    // ging alle ~15 min für das weggefallene Konto …7826 durch den Tradovate-Login, Aarons pc-doasoo las den offenen WD-Trade nach. Alle
+    // Puls-Lesungen (Endlesung, Balance ↻, Rundgang, Heimweg, Abgleich) laufen durch diese Funktion → hier der eine Riegel, nur an VOLLEN
+    // CME-Feiertagen (Markt den ganzen Tag zu, es kann sich am Konto nichts ändern). Antwort wie der Heim-Riegel: ok:false + retry_ok, nichts
+    // gesendet — Aufrufer versuchen es später wieder, ab der Marktöffnung liest Puls von selbst. Gleiche Regel wie der DB-Riegel
+    // order_signale_a00_feiertag_lesen (sql/2026-12-25_feiertag_keine_lesungen.sql).
+    if(cmeFeiertagVoll()) return { ok:false, code:'puls_beschaeftigt', feiertag:true, retry_ok:true, gesendet:false, msg:'CME-Feiertag (Markt zu) — Puls liest heute nichts, ab der Marktöffnung wieder' }
     const _heim = await pulsHeimFrei(konto, _api === 'tsx-lesen' ? 'tsx' : 'tv')
     if(_heim) return _heim
     let r = null
@@ -45402,6 +45410,21 @@ ${arten}
     }catch(_){ return false }
   }
   window._cmeFeiertagZu = cmeFeiertagZu
+  // VOLLER Feiertag gerade zu? (25.12.2026, für den Lese-Riegel in tvV2Lesen) — nur 'voll' (Neujahr, Karfreitag, Weihnachten) samt der
+  // ausgefallenen Abendsitzung davor; halbe/frühe Tage (Thanksgiving, Heiligabend) zählen nicht: dort wird vormittags gehandelt und ein
+  // Trade muss nachgelesen werden können. REIN RECHNEND (testbar über window._cmeFeiertagVoll); nicht rechenbar → false (dann liest Puls wie bisher).
+  function cmeFeiertagVoll(ms){
+    try{
+      if(!cmeFeiertagZu(ms)) return false
+      const teile = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms == null ? Date.now() : ms))
+      const z = typ => Number((teile.find(t => t.type === typ) || {}).value)
+      const y = z('year'), mo = z('month'), d = z('day')
+      if(cmeFeiertagArt(y, mo, d) === 'voll') return true
+      const mg = new Date(Date.UTC(y, mo - 1, d + 1))
+      return cmeFeiertagArt(mg.getUTCFullYear(), mg.getUTCMonth() + 1, mg.getUTCDate()) === 'voll'
+    }catch(_){ return false }
+  }
+  window._cmeFeiertagVoll = cmeFeiertagVoll
   // Für alles rund um den Kurs-Feed (Wachhund, Chart-Kopf, Lücken): Wochenregel UND kein Feiertag. Die Start-Verschiebung der Pläne
   // (cfdIndexOffen) bleibt bewusst auf der rohen Wochenregel — am Start-Verhalten ändert der Feiertags-Kalender nichts.
   function cmeMarktOffen(ms){ return cmeMarktOffenRoh(ms) && !cmeFeiertagZu(ms) }
@@ -68813,7 +68836,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2552'
+  const OS_TAB_BUILD = '2026-09-22.2553'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
