@@ -28228,7 +28228,7 @@
     let zkVAlle = false          // lange Liste ganz zeigen
     const zkVCache = new Map()   // Zahlungsmittel-ID → { d } | { laedt, d? } | { fehler }
     const ZKV_MAX = 60
-    const ZKV_ART = { kauf: 'Account-Kauf', payout: 'Payout', hand: 'Buchung', umbuchung: 'Transfer', transfer: 'Transfer', auszug: 'Auszug', sheet: 'Sheet', chain: 'On-chain', extern: 'Extern' }
+    const ZKV_ART = { kauf: 'Account-Kauf', payout: 'Payout', hand: 'Buchung', umbuchung: 'Transfer', transfer: 'Transfer', auszug: 'Auszug', sheet: 'Sheet', chain: 'On-chain', extern: 'Extern', stand: 'Kontostand' }
     const zkVGeld = (v, w, vorz) => { const n = Number(v) || 0, W = String(w || '').toUpperCase()
       return (n < 0 ? '−' : vorz && n > 0 ? '+' : '') + zmNf.format(Math.abs(n)) + ' ' + (({ EUR: '€', USD: '$' })[W] || W || '$') }
     function zkVIds(){
@@ -28270,9 +28270,33 @@
       const { sd } = zkStandUsd(z), l = d?.buchungen || []
       const server = l.some(b => typeof b.im_saldo === 'boolean'), alt = server ? null : zmSaldoDanach(l, z, sd)
       let lauf = sd.wert == null ? null : Number(sd.wert), n = 0
+      const rund = v => Math.round(v * 100) / 100
+      /* STAND-VERLAUF (Finn 25.12.2026: „ich … mache hier zum Beispiel die Zahl raus, und ich sehe dann unter Transaktionen: bei dem und dem Datum wurde
+       * es genauso angepasst zu dem folgenden Kontostand“ — Crosscheck nach Überweisungen, rückwirkend, bei jeder ID): jeder gesetzte Kontostand ist
+       * eine eigene Zeile „Kontostand“ — Stand vorher = gerechnet bis dahin, Stand nachher = der gesetzte Wert, Betrag = die Anpassung. Der Server
+       * liefert alle Stände (stand_verlauf, älteste zuerst) und je Buchung, zu welchem Stand sie zählt (stand_seg). */
+      const sv = server && lauf != null && Array.isArray(d?.stand_verlauf) ? d.stand_verlauf : []
+      if(sv.length){
+        const zeilen = []; let k = sv.length - 1, start = null
+        const um = t => { const dt = t ? new Date(t) : null; return dt && !isNaN(dt) ? 'gesetzt ' + dt.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '' }
+        const standRaus = () => { const st = sv[k]
+          if(k === sv.length - 1) start = lauf
+          zeilen.push({ z, vor: st.vorher, nach: Number(st.betrag), b: { id: 's:' + (st.id || k), datum: st.stichtag, zeit: st.created_at || '', typ: 'stand',
+            text: st.aus_start ? 'Startsaldo beim Anlegen' : st.vorher == null ? 'Erster Kontostand' : 'Kontostand angepasst', sub: [st.aus_start ? '' : um(st.created_at), st.notiz].filter(Boolean).join(' · '),
+            betrag: st.diff == null ? 0 : Number(st.diff), ohneBetrag: st.diff == null, waehrung: st.waehrung || sd.w } })
+          lauf = st.vorher == null ? null : Number(st.vorher); k-- }
+        for(const b of l){
+          while(k >= 0 && (b.stand_seg != null ? b.stand_seg < k : String(b.datum) < String(sv[k].stichtag))) standRaus()
+          if(b.stand_seg == null || b.stand_seg !== k || lauf == null){ zeilen.push({ b, z }); continue }
+          const nach = lauf; lauf = rund(lauf - (Number(b.betrag) || 0)); if(b.im_saldo === true) n++
+          zeilen.push({ b, z, vor: lauf, nach })
+        }
+        while(k >= 0) standRaus()
+        return { zeilen, sd, start, n, verlauf: true }
+      }
       const zeilen = l.map(b => {
         if(lauf == null || !(server ? b.im_saldo === true : alt.has(b.id))) return { b, z }
-        const nach = lauf; lauf = Math.round((lauf - (Number(b.betrag) || 0)) * 100) / 100; n++
+        const nach = lauf; lauf = rund(lauf - (Number(b.betrag) || 0)); n++
         return { b, z, vor: lauf, nach }
       })
       return { zeilen, sd, start: lauf, n }
@@ -28282,11 +28306,11 @@
       const info = x.nach == null
       return `<tr${info ? ' class="zk-vl-info" title="zählt nicht im Stand — steckt schon im Startstand bzw. im Live-Stand"' : ''}><td>${zkEsc(zmTag(b.datum))}</td>
         ${uebersicht ? `<td><span class="zk-chip"><span class="zk-ic">${zkEsc(zkIc(x.z))}</span>${zkEsc(x.z.name)}</span></td>` : ''}
-        <td><span class="zk-tag ${zkEsc(typ)}">${zkEsc(ZKV_ART[typ] || typ || '')}</span></td>
+        <td><span class="zk-tag ${zkEsc(typ === 'stand' ? 'start' : typ)}">${zkEsc(ZKV_ART[typ] || typ || '')}</span></td>
         <td class="zk-vl-txt">${zkEsc(b.text || '')}${b.sub && b.sub !== b.text ? ` <small class="zk-sub">· ${zkEsc(b.sub)}</small>` : ''}</td>
-        <td class="r zk-betr ${n > 0 ? 'p' : n < 0 ? 'm' : ''}">${zkEsc(zkVGeld(n, b.waehrung, true))}</td>
+        <td class="r zk-betr ${n > 0 ? 'p' : n < 0 ? 'm' : ''}"${typ === 'stand' && !b.ohneBetrag ? ' title="Anpassung: gesetzter Kontostand minus gerechneter Stand"' : ''}>${b.ohneBetrag ? '' : zkEsc(zkVGeld(n, b.waehrung, true))}</td>
         ${uebersicht ? `<td class="r">${x.gNach == null ? '–' : zkEsc(zkVGeld(x.gNach, 'USD'))}</td>`
-          : `<td class="r zk-sub">${info ? '–' : zkEsc(zkVGeld(x.vor, w))}</td><td class="r"><b>${info ? '–' : zkEsc(zkVGeld(x.nach, w))}</b></td>`}</tr>`
+          : `<td class="r zk-sub">${info || x.vor == null ? '–' : zkEsc(zkVGeld(x.vor, w))}</td><td class="r"><b>${info ? '–' : zkEsc(zkVGeld(x.nach, w))}</b></td>`}</tr>`
     }
     const zkVMehr = n => !zkVAlle && n > ZKV_MAX ? `<button type="button" class="zk-vl-mehr" data-zk-vl-alle>alle ${n} Buchungen zeigen</button>` : ''
     // Kleiner Verlauf (Stufenlinie, $ gesamt je Tag) — pkt aufsteigend [{ d: 'JJJJ-MM-TT', v }]
@@ -28318,9 +28342,9 @@
               ${passt ? '<span class="zk-vl-ok">✓ geht auf</span>' : `<span class="zk-vl-ab">≠ Differenz ${zkEsc(zkVGeld(lf.start - Number(st.betrag), w, true))}</span>`}</small>`
           : `<small>${zkEsc(lf.sd.text || '')}</small>`
         const zeigen = zkVAlle ? lf.zeilen : lf.zeilen.slice(0, ZKV_MAX)
-        const stz = st && (zkVAlle || lf.zeilen.length <= ZKV_MAX) ? `<tr><td>${zkEsc(zmTag(st.stichtag))}</td><td><span class="zk-tag start">${st.aus_start ? 'Startsaldo' : 'Startstand'}</span></td>
+        const stz = st && !lf.verlauf && (zkVAlle || lf.zeilen.length <= ZKV_MAX) ? `<tr><td>${zkEsc(zmTag(st.stichtag))}</td><td><span class="zk-tag start">${st.aus_start ? 'Startsaldo' : 'Startstand'}</span></td>
           <td class="zk-vl-txt"><small class="zk-sub">Stand am Ende des Stichtags — ab dann zählt jede Buchung</small></td><td></td><td></td><td class="r"><b>${zkEsc(zkVGeld(st.betrag, w))}</b></td></tr>` : ''
-        return `<div class="zk-vl-kopf"><b>${zkEsc(z.name)}</b><span>Stand jetzt</span><b>${lf.sd.wert == null ? '–' : zkEsc(zkVGeld(lf.sd.wert, w))}</b>${probe}<span class="zk-sp"></span><span>${lf.zeilen.length} ${lf.zeilen.length === 1 ? 'Buchung' : 'Buchungen'}${e.laedt ? ' · lädt …' : ''}</span></div>
+        return `<div class="zk-vl-kopf"><b>${zkEsc(z.name)}</b><span>Stand jetzt</span><b>${lf.sd.wert == null ? '–' : zkEsc(zkVGeld(lf.sd.wert, w))}</b>${probe}<span class="zk-sp"></span><span>${(e.d.buchungen || []).length} ${(e.d.buchungen || []).length === 1 ? 'Buchung' : 'Buchungen'}${e.laedt ? ' · lädt …' : ''}</span></div>
           <div class="zk-vl-karte">${zeigen.length || stz ? `<div class="zk-vl-rollen"><table class="zk-tab zk-vl"><thead><tr><th style="width:74px">Datum</th><th style="width:110px">Art</th><th>Text</th><th class="r">Betrag</th><th class="r">Stand vorher</th><th class="r">Stand nachher</th></tr></thead>
             <tbody>${zeigen.map(x => zkVZeile(x, false)).join('')}${stz}</tbody></table></div>${zkVMehr(lf.zeilen.length)}` : '<div class="zk-leer">Noch keine Buchungen.</div>'}</div>`
       }
@@ -28347,7 +28371,7 @@
       const zeigen = zkVAlle ? alle : alle.slice(0, ZKV_MAX)
       return `<div class="zk-vl-kopf"><b>Alle Zahlungsmittel</b><span>Geld jetzt</span><b>${zkEsc(zkVGeld(jetzt, 'USD'))}</b>
           <small>${zms.map(z => { const u = zkStandUsd(z).usd; return `${zkEsc(z.name)} ${u == null ? '–' : zkEsc(zkVGeld(u, 'USD'))}` }).join(' · ')}</small><span class="zk-sp"></span>
-          <span>${alle.length} ${alle.length === 1 ? 'Buchung' : 'Buchungen'}${es.some(x => x.e.laedt) ? ' · lädt …' : ''}</span></div>
+          <span>${alle.filter(x => x.b.typ !== 'stand').length} Buchungen${es.some(x => x.e.laedt) ? ' · lädt …' : ''}</span></div>
         <div class="zk-vl-karte">${zkVChart(pkt)}${zeigen.length ? `<div class="zk-vl-rollen"><table class="zk-tab zk-vl"><thead><tr><th style="width:74px">Datum</th><th style="width:130px">Zahlungsmittel</th><th style="width:110px">Art</th><th>Text</th><th class="r">Betrag</th><th class="r">Gesamt danach</th></tr></thead>
           <tbody>${zeigen.map(x => zkVZeile(x, true)).join('')}</tbody></table></div>${zkVMehr(alle.length)}` : '<div class="zk-leer">Noch keine Buchungen.</div>'}</div>`
     }
@@ -28659,7 +28683,7 @@
           if(name !== z.name) await rgApi('/admin/zahlungsmittel/eintrag?ansicht=admin', { method: 'PATCH', body: JSON.stringify({ id: z.id, name }) })
           if(stRoh) await rgApi('/admin/zahlungsmittel/stand?ansicht=admin', { method: 'POST', body: JSON.stringify(Object.assign({ zahlungsmittel_id: z.id, betrag: st, stichtag: $('zk-zf-tag').value || zkHeute() }, z.waehrung === 'EUR+USD' ? { waehrung: 'EUR' } : {})) })
           el.hidden = true; zkToast(`${name} gespeichert`)
-          await zmLaden(); if(zkAuswahl === String(z.id)) zkJournalLaden()
+          await zmLaden(); zkJournalLaden()   // 25.12.2026: neuer Stand steht sofort als Zeile im Verlauf (auch in der Übersicht, dort ist keine Kachel gewählt)
         }catch(e){ err(e.message || String(e)); $('zk-zf-ok').disabled = false }
         finally{ zkSendet = false }
       }
@@ -68789,7 +68813,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2551'
+  const OS_TAB_BUILD = '2026-09-22.2552'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

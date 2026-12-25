@@ -1395,29 +1395,55 @@ def registrieren(app, ns, bank_app):
                 liste = sorted(liste + ext, key=lambda x: (x["datum"], str(x.get("zeit") or ""), x["id"]), reverse=True)
             # Kasse-Verlauf (Finn 25.12.2026): je Zeile „steckt im Stand-Saldo“ (im_saldo) — dieselbe Rechnung wie die Kachel (stand_saldo), damit
             # „Stand vorher/nachher“ je Buchung aufgeht. Nur Konten mit einer Währung; „EUR + USD“ und Wallets rechnet die Oberfläche wie bisher.
-            saldo_ab = None
+            saldo_ab, stand_verlauf = None, []
             try:
                 if art != "wallet" and z.get("waehrung") != BEIDES:
-                    st = stand_aktiv(staende.get(zid) or [])
-                    if not st and z.get("bank_konto_id"):
+                    # STAND-VERLAUF (Finn 25.12.2026: „ich sehe dann unter Transaktionen: bei dem und dem Datum wurde es genauso angepasst zu dem
+                    # folgenden Kontostand“ — rückwirkend, bei jeder ID): ALLE gesetzten Stände, älteste zuerst. Jede Buchung gehört zum jüngsten
+                    # Stand, unter dem sie zählt (stand_seg); „vorher“ eines Stands = voriger Stand + dessen Buchungen, diff = die Anpassung.
+                    alle_st = sorted([r for r in staende.get(zid) or [] if r.get("stichtag")],
+                                     key=lambda r: (str(r["stichtag"])[:10], str(r.get("created_at") or "")))
+                    if not alle_st and z.get("bank_konto_id"):
                         kopf = K._sb("GET", "bank_konten", {"select": "id,start_saldo,waehrung,created_at", "id": f"eq.{z['bank_konto_id']}"}) or []
-                        st = start_stand(kopf[0], z.get("waehrung")) if kopf else None
-                    if st:
+                        st0 = start_stand(kopf[0], z.get("waehrung")) if kopf else None
+                        alle_st = [st0] if st0 else []
+                    if alle_st:
+                        st = alle_st[-1]
                         bst = _stichtage([str(z["bank_konto_id"])]).get(str(z["bank_konto_id"])) if z.get("bank_konto_id") else None
+                        k_ab = True if str(z.get("anbieter") or "").lower() == "revolut" else KAEUFE_AB_ALLE
+                        k_um = {str(t["id"]): t.get("created_at") for t in kaeufe}
+                        seg = {}
+                        for i, s_i in enumerate(alle_st):
+                            kopie, _ = im_saldo_markieren([dict(e) for e in liste], s_i, bst, str(s_i.get("waehrung") or z.get("waehrung") or "EUR").upper(),
+                                                          k_ab, k_um, extern_zaehlt(z))
+                            for e in kopie:
+                                if e.get("im_saldo"):
+                                    seg[e["id"]] = i
+                        letzter, summen = len(alle_st) - 1, {}
+                        for e in liste:
+                            i = seg.get(e["id"])
+                            e["stand_seg"], e["im_saldo"] = i, i == letzter
+                            if i is not None:
+                                summen[i] = summen.get(i, 0.0) + K._num(e.get("betrag"))
+                        for i, s_i in enumerate(alle_st):
+                            vor = None if i == 0 else round(K._num(alle_st[i - 1].get("betrag")) + summen.get(i - 1, 0.0), 2)
+                            stand_verlauf.append({"id": str(s_i.get("id") or ""), "stichtag": str(s_i["stichtag"])[:10], "created_at": s_i.get("created_at"),
+                                                  "betrag": round(K._num(s_i.get("betrag")), 2), "waehrung": s_i.get("waehrung"), "notiz": s_i.get("notiz"),
+                                                  "vorher": vor, "diff": None if vor is None else round(K._num(s_i.get("betrag")) - vor, 2),
+                                                  "aus_start": bool(s_i.get("aus_start"))})
                         w_st = str(st.get("waehrung") or z.get("waehrung") or "EUR").upper()
-                        _, summe = im_saldo_markieren(liste, st, bst, w_st,
-                                                      True if str(z.get("anbieter") or "").lower() == "revolut" else KAEUFE_AB_ALLE,
-                                                      {str(t["id"]): t.get("created_at") for t in kaeufe}, extern_zaehlt(z))
+                        summe = round(summen.get(letzter, 0.0), 2)
                         saldo_ab = {"stand": round(K._num(st.get("betrag")), 2), "stichtag": str(st["stichtag"])[:10], "waehrung": w_st,
                                     "summe": summe, "saldo": round(K._num(st.get("betrag")) + summe, 2), "aus_start": bool(st.get("aus_start"))}
             except Exception as e:
                 print(f"[zm] ⚠️ im_saldo: {type(e).__name__}", flush=True)
                 for x in liste:
                     x.pop("im_saldo", None)
-                saldo_ab = None
+                    x.pop("stand_seg", None)
+                saldo_ab, stand_verlauf = None, []
             return jsonify({"ok": True, "zahlungsmittel": {"id": zid, "name": z.get("name"), "waehrung": z.get("waehrung"), "art": art,
                                                            "bank_konto_id": z.get("bank_konto_id")},
-                            "buchungen": liste, "saldo_ab": saldo_ab, "staende": (staende.get(zid) or [])[:STAND_VERLAUF],
+                            "buchungen": liste, "saldo_ab": saldo_ab, "stand_verlauf": stand_verlauf, "staende": (staende.get(zid) or [])[:STAND_VERLAUF],
                             "konto_waehrung": w_konto if art != "wallet" else str(z.get("waehrung") or "USDT").upper(), "transfer_da": t_da})
         except Exception as e:
             return _fehler("buchungen", e)
