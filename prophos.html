@@ -68890,7 +68890,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2556'
+  const OS_TAB_BUILD = '2026-09-22.2557'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -85775,7 +85775,44 @@ ${arten}
    * exakt wdFarmHedge — wird bei jedem Abgleich nachgezogen (Staffel hängt an der Live-Balance), der Würfel selbst nie.
    * kd: Konto wie _wd.daten.konten (firm, tp_vorgabe, sl_vorgabe, max_risiko_trade, max_drawdown …); z: tpVorplanZeile (für die
    * Staffel) oder null. REIN RECHNEND, schreibt nur in k; true = etwas geändert (Aufrufer speichert die Zeile). */
-  function wdKontoWuerfel(k, kd, vp, z){
+  /* WV1 VARIATION IM WD-WÜRFEL (Finn 27.12.2026: „Planer verbessern, auch WD … ich will in den WD-Planer jetzt auch ein paar Variablen reinschmeißen“).
+   * Bisher: Tagesziel gleichmäßig in einem Band von 5–30 $ (Tradeify 285–300 $, Topstep 160–165 $), Stückzahl gleichmäßig in 2–3 — jeder Winning Day
+   * sah gleich aus. Jetzt je Konto × Tag (weiter EINMAL gewürfelt und an der Tageszeile gemerkt):
+   *   Tagesziel: Stufen nach Anteil. Stufe 1 = das heutige Band der Firma (Untergrenze bleibt die WD-Schwelle, NIE darunter), jede weitere Stufe liegt
+   *              zwischen dem Ende der vorigen und „bis“ × Band-Obergrenze (Standard 75 % Band · 20 % bis ×1,4 · 5 % bis ×1,8).
+   *   Stückzahl: Spanne der Firma wie bisher, dazu ein Versatz nach Anteil (Standard 70 % ±0 · 15 % +1 · 5 % +2 · 10 % −1), nie unter 1.
+   *   Deckel:    TP-Abstand höchstens pkt_max Punkte — sonst so viele Kontrakte mehr, bis er passt (ein großes Ziel mit 1 MNQ wäre sonst 250 Pkt weit).
+   * Einstellung: wd_farmer_regeln.variation (eigene Spalte wie sl_wuerfel — wdHedgeSpeichern baut vorplan neu und ließe fremde Schlüssel fallen).
+   * Spalte fehlt / null / an=false / Anteile ≠ 100 → Würfel wie bisher. Vorgabe am Konto, Recoverer und Tradeify-Ausgleich würfeln nie mit.
+   * Ein Wurf über dem Band trägt k.wuerfel.v = 1: nur damit gilt er beim nächsten Abgleich als gültig (ein liegengebliebener Recoverer-Wert außerhalb
+   * des Bands wird wie bisher neu gewürfelt). REIN RECHNEND. */
+  function wdVariationLesen(roh){
+    if(!roh || typeof roh !== 'object' || roh.an !== true) return null
+    const zahl = x => (typeof x === 'number' && isFinite(x)) ? x : NaN
+    const ziel = Array.isArray(roh.ziel) ? roh.ziel.map(e => ({ anteil: zahl(e && e.anteil), bis: zahl(e && e.bis) })) : []
+    const kt = Array.isArray(roh.kt) ? roh.kt.map(e => ({ anteil: zahl(e && e.anteil), plus: Math.round(zahl(e && e.plus)) })) : []
+    const sum = l => l.reduce((a, e) => a + e.anteil, 0)
+    if(!ziel.length || !kt.length || ziel.some(e => !(e.anteil >= 0) || !(e.bis >= 1) || e.bis > 3) || kt.some(e => !(e.anteil >= 0) || !isFinite(e.plus) || Math.abs(e.plus) > 5)) return null
+    if(Math.abs(sum(ziel) - 100) > 0.01 || Math.abs(sum(kt) - 100) > 0.01) return null
+    for(let i = 1; i < ziel.length; i++) if(ziel[i].bis < ziel[i - 1].bis) return null   // Stufen aufsteigend
+    if(ziel[0].bis !== 1) return null                                                    // Stufe 1 ist immer das Band selbst
+    const pkt = zahl(roh.pkt_max)
+    return { ziel, kt, pktMax: (pkt >= 20 && pkt <= 400) ? pkt : 110, zielMax: ziel[ziel.length - 1].bis,
+             ktMin: Math.min(0, ...kt.map(e => e.plus)), ktMax: Math.max(0, ...kt.map(e => e.plus)) }
+  }
+  const wdVariation = () => wdVariationLesen((_wd.regeln || {}).variation)
+  const wdVarStufe = (liste, rnd) => { let x = rnd() * 100; for(const e of liste){ if(x < e.anteil) return e; x -= e.anteil } return liste[liste.length - 1] }
+  // Kontrakte so anheben, dass der TP-Abstand ≤ pktMax bleibt (ppl = $ je Punkt und Kontrakt: MNQ 2, NQ 20)
+  const wdVarKtDeckel = (tp, kt, ppl, pktMax) => Math.max(kt, Math.ceil(tp / (ppl * pktMax) - 1e-9))
+  function wdVarZiel(sp, va, rnd){
+    const i = va.ziel.indexOf(wdVarStufe(va.ziel, rnd))
+    if(i <= 0) return Math.round(sp[0] + rnd() * (sp[1] - sp[0]))
+    const von = sp[1] * va.ziel[i - 1].bis, bis = sp[1] * va.ziel[i].bis
+    return Math.max(Math.round(sp[1]) + 1, Math.round(von + rnd() * (bis - von)))
+  }
+  const wdVarKt = (ka, kb, va, rnd) => Math.max(1, ka + Math.floor(rnd() * (kb - ka + 1)) + wdVarStufe(va.kt, rnd).plus)
+  window._wdVar = { lesen: wdVariationLesen, ziel: wdVarZiel, kt: wdVarKt, deckel: wdVarKtDeckel }   // Prüf-Haken (REIN RECHNEND)
+  function wdKontoWuerfel(k, kd, vp, z, vaTest){
     let ge = false
     const sp = wdTpSpanne(kd.firm, kd), [ka, kb] = wdKtSpanne(tpVorplanFirmaKey(kd.firm, kd), vp)
     const w = (k.wuerfel && Number(k.wuerfel.tp) > 0 && Number(k.wuerfel.kt) >= 1) ? { tp: Number(k.wuerfel.tp), kt: Number(k.wuerfel.kt) } : null
@@ -85783,14 +85820,25 @@ ${arten}
     // Stand noch nie geladen (Tab-Start, Railway weg): eine Recoverer-Zeile nicht überschreiben — das wäre ein falscher Würfel, und das frische updated_at
     // hielte den Rückfall-Plan zurück (Gegenprüfung 02.11.2026)
     if(!window._wdZyklus?.geladen && (k.wuerfel || {}).quelle === 'recoverer') return false
+    // WV1: Regeln noch nicht geladen → einen Variations-Wurf (v = 1, darf über dem Band liegen) nicht anfassen — ohne die Einstellung gälte er als
+    // „außerhalb der Spanne“ und würde ins Band zurückgewürfelt, der nächste Tab mit Regeln sähe dann einen anderen Trade als geplant
+    if(vaTest === undefined && !_wd.regeln && (k.wuerfel || {}).v === 1) return false
     // RECOVERER (02.11.2026): Regel-Ziel statt Würfel, Hand-Vorgabe schlägt die Regel. Endet die Regel, liegt der alte Wert außerhalb der Spanne → neu gewürfelt
     // RC3 (11.11.2026): Menge nach TP — instr 'nq' bzw. ausdrücklich 'mnq' (dann nie das Instrument des Farmers: ein alter Stand mit kt 7 ergäbe sonst 7 NQ)
     const zy = wdZyklusVon(kd.id), ktFest = wdRecovererKt(zy), instrFest = (zy && (zy.instr === 'nq' || zy.instr === 'mnq')) ? zy.instr : null
     // Tradeify-Ausgleich (03.11.2026): TP = max(Vorgabe, Ausgleich) — sonst bliebe ein Konto mit wd_tp 280 gesperrt; beim Apex-Recoverer schlägt die Vorgabe wie bisher
-    const tp = (zy && zy.art === 'tradeify') ? Math.max(Number(zy.ziel), tpVor || 0) : tpVor != null ? tpVor : zy ? Number(zy.ziel) : (w && w.tp >= sp[0] && w.tp <= sp[1]) ? w.tp : Math.round(sp[0] + Math.random() * (sp[1] - sp[0]))
-    const kt = ktFest != null ? ktFest : (w && w.kt >= ka && w.kt <= kb) ? w.kt : wdKontrakteFuer(kd.firm, vp, kd)
+    // WV1 (27.12.2026): Variation nur für den freien Würfel — nie bei Vorgabe am Konto, Recoverer, Tradeify-Ausgleich oder festem Instrument
+    const va = (tpVor == null && !zy && ktFest == null && !instrFest) ? (vaTest !== undefined ? vaTest : wdVariation()) : null
+    const pplV = vp.instr === 'nq' ? 20 : 2
+    const wVar = !!(va && w && (k.wuerfel || {}).quelle === 'wuerfel' && (k.wuerfel || {}).v === 1)   // gemerkter Variations-Wurf (darf über dem Band liegen)
+    const tpOk = !!w && ((w.tp >= sp[0] && w.tp <= sp[1]) || (wVar && w.tp > sp[1] && w.tp <= Math.round(sp[1] * va.zielMax)))
+    const tp = (zy && zy.art === 'tradeify') ? Math.max(Number(zy.ziel), tpVor || 0) : tpVor != null ? tpVor : zy ? Number(zy.ziel) : tpOk ? w.tp : va ? wdVarZiel(sp, va, Math.random) : Math.round(sp[0] + Math.random() * (sp[1] - sp[0]))
+    const ktOk = !!w && ((w.kt >= ka && w.kt <= kb) || (wVar && w.kt >= Math.max(1, ka + va.ktMin) && w.kt <= Math.max(kb + va.ktMax, wdVarKtDeckel(tp, 1, pplV, va.pktMax))))
+    // Deckel auch auf einen gemerkten Wurf: ändert sich nur das Ziel, bleibt der TP-Abstand trotzdem ≤ pkt_max
+    const kt = ktFest != null ? ktFest : va ? wdVarKtDeckel(tp, ktOk ? w.kt : wdVarKt(ka, kb, va, Math.random), pplV, va.pktMax) : ktOk ? w.kt : wdKontrakteFuer(kd.firm, vp, kd)
     const quelle = (zy && zy.art === 'tradeify') ? 'recoverer' : tpVor != null ? 'vorgabe' : zy ? 'recoverer' : 'wuerfel'
-    if(!w || w.tp !== tp || w.kt !== kt || (k.wuerfel || {}).quelle !== quelle || ((k.wuerfel || {}).instr || null) !== instrFest){ k.wuerfel = { tp, kt, quelle, at: new Date().toISOString(), ...(instrFest ? { instr: instrFest } : {}) }; ge = true }
+    const vMarke = (quelle === 'wuerfel' && va) ? 1 : null
+    if(!w || w.tp !== tp || w.kt !== kt || (k.wuerfel || {}).quelle !== quelle || ((k.wuerfel || {}).instr || null) !== instrFest){ k.wuerfel = { tp, kt, quelle, at: new Date().toISOString(), ...(instrFest ? { instr: instrFest } : {}), ...(vMarke ? { v: 1 } : {}) }; ge = true }
     let vor = null
     if(z && !z.fehler){
       const h = { master_firm: kd.firm, master_contracts: kt, master_tp: tp, master_risk: null }
