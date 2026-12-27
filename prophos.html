@@ -36161,14 +36161,14 @@ ${arten}
    * 3, 4, 5 Tage am Stück. Wenn ein Trade zu Ende ist, die Lesung gemacht wurde, soll dieser Tab innerhalb von 1 bis 60 Minuten per Zufall geschlossen
    * werden — genauso wie bei den MT5-Terminals, auch für TopstepX. Wenn ein neuer Trade gemacht wird, kann es ja weitergehen.“).
    * Leerlauf = dieselben Riegel wie der Puls-Chrome-Neustart (pcfRuhe: kein offener Plan außer Echo, kein Start in Kürze, Puls/Polar/Signal/Heimweg/
-   * Endlesung/Big Trade/Hedge-Wächter/Brücken-Riegel frei), dazu kein geplanter Start in den nächsten 20 min. Sobald der PC so ruht, wird EINMAL eine
+   * Endlesung/Big Trade/Hedge-Wächter/Brücken-Riegel frei). Sobald der PC so ruht, wird EINMAL eine
    * Wartezeit 1–60 min gewürfelt; jeder Puls-Lauf im TradingView-/TopstepX-Fenster (mtcApi tv-/tsx-, auch die Nachlesung) und jede Sperre würfelt neu.
    * Ist die Zeit um: DB-Freigabe (tvnDbFrei: Pläne, Hedges, Starts, Fremd-Positionen), Riegel noch einmal, dann POST /api/puls-tabs-zu — das Panel
    * schließt nur die TradingView- und TopstepX-Seiten im Puls-Chrome (eigene Riegel: Lock, lebender Fusion-Hedge, MT5/Polar). Danach alle 2–4 h
    * wieder (ein von Hand geöffneter Tab bleibt so nicht tagelang stehen). Zustand in localStorage, damit ein Neuladen des Tabs die Uhr nicht
    * zurückstellt. Den Tab öffnet der nächste Puls-Lauf selbst wieder. Keine Order, kein Klick. ══ */
   const PTZ_KEY = 'prophos_puls_tabs_zu', PTZ_MIN_MS = 60000, PTZ_MAX_MS = 60 * 60000, PTZ_WIEDER_MIN_MS = 2 * 3600000, PTZ_WIEDER_MAX_MS = 4 * 3600000
-  const PTZ_START_VORLAUF_MS = 20 * 60000, PTZ_TAKT_MIN_MS = 45000, PTZ_TAKT_MAX_MS = 90000
+  const PTZ_TAKT_MIN_MS = 45000, PTZ_TAKT_MAX_MS = 90000
   let _ptzLetzter = null, _ptzLaeuft = false
   const ptzWurf = (lo, hi) => lo + Math.random() * (hi - lo)
   // REIN (Test-Haken): Zustand z {seit, faellig} + Lage → { z, jetzt_zu }. grund = Sperr-Text ('' = PC ruht), aktivAt = letzter Puls-Lauf (ms)
@@ -36178,15 +36178,11 @@ ${arten}
     if(!z.faellig || (aktivAt || 0) > (z.seit || 0)) return { z: { seit: jetzt, faellig: jetzt + wurf }, jetzt_zu: false }
     return { z, jetzt_zu: jetzt >= z.faellig }
   }
-  function ptzRuhe(){
-    const g = pcfRuhe(); if(g) return g
-    try{
-      const jetzt = Date.now(), echo = p => p.route === 'mt5' || p.route === 'mt5v2'
-      if((tradePlans || []).some(p => { if(!(p && p.status === 'planned' && p.startUm) || echo(p) || p.startedAt) return false
-        const d = Date.parse(p.startUm) - jetzt; return d < PTZ_START_VORLAUF_MS && d > -15 * 60000 })) return 'Start in < 20 min'
-      return ''
-    }catch(e){ return 'Zustand nicht lesbar' }   // fail-closed
-  }
+  // GEPLANTE STARTS SPERREN NICHT (Finn 27.12.2026 abends: „nicht nur, wenn kein einziger Plan geplant ist, sondern einfach, wenn gerade kein einziger
+  // Trade läuft … startet in 15 Minuten wieder ein Trade und der Tab würde erst in 25 Minuten schließen, dann einfach den Trade starten und das Ereignis
+  // verwerfen“). Der 20-min-Vorlauf der ersten Fassung (.2554) ist raus: gewürfelt wird, sobald kein Trade läuft; ein Start davor setzt die Uhr über
+  // den offenen Plan bzw. den Puls-Lauf von selbst zurück. Es bleibt nur der 5-min-Riegel aus pcfRuhe (Tab nicht mitten in den Start hinein schließen).
+  function ptzRuhe(){ return pcfRuhe() }
   async function ptzTick(){
     if(!MT5_LOCAL || typeof window.mtcApi !== 'function' || window._tabNebenSofort || window._tvNeuLaeuft || _ptzLaeuft) return
     let z = null; try{ z = JSON.parse(localStorage.getItem(PTZ_KEY) || 'null') }catch(_){ return }
@@ -68891,7 +68887,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2554'
+  const OS_TAB_BUILD = '2026-09-22.2555'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
