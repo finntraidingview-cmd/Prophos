@@ -6237,6 +6237,75 @@ def _puls_chrome_frisch():
         TV_ORDER_LOCK.release()
 
 
+# ══ PT1 PULS-TABS ZU IM LEERLAUF (Finn 27.12.2026: „immer, immer ist irgendwo ein TradingView-Account über Tradovate eingeloggt … übers Wochenende 3, 4,
+# 5 Tage am Stück. Wenn ein Trade zu Ende ist, die Lesung gemacht wurde, soll dieser Tab innerhalb von 1 bis 60 Minuten per Zufall geschlossen werden —
+# genauso wie bei den MT5-Terminals, auch für TopstepX.“). Der Prophos-Tab dieses PCs entscheidet (ptzTick: nichts offen, nichts in Kürze, gewürfelte
+# Wartezeit um) und ruft POST /api/puls-tabs-zu: unter TV_ORDER_LOCK, nie bei offenem Trade mit Fusion-Hedge (jeder lebende scharf-Eintrag, auch
+# Topstep), nie während einer MT5-Order/Polar. Geschlossen werden NUR TradingView- und TopstepX-Seiten im Puls-Chrome (Port 9333, /json/close) — das
+# Reader-Chrome (Kurs-Feed, ohne Debug-Port) ist nicht erreichbar und bleibt. Bliebe sonst keine Seite übrig, öffnet das Panel vorher einen leeren Tab,
+# damit das Puls-Chrome selbst offen bleibt. Kein Klick, keine Maus, keine Order. Der nächste Puls-Lauf öffnet seinen Tab selbst wieder
+# (order_bot _cdp_sitzung_holen / _tsx_tab_sicher) und meldet sich an. ══
+_PULS_TAB_URL_RE = re.compile(r"^https?://([a-z0-9-]+\.)*(tradingview\.com|topstepx\.com)([/:?#]|$)", re.I)
+
+
+def puls_tabs_zu_ziele(liste):
+    """REIN RECHNEND (testbar): CDP-Seitenliste → (zu schließen, bleibt). Zu schließen = Seiten (type page) auf tradingview.com / topstepx.com."""
+    seiten = [t for t in (liste or []) if isinstance(t, dict) and t.get("type") == "page" and t.get("id")]
+    zu = [t for t in seiten if _PULS_TAB_URL_RE.match(str(t.get("url") or ""))]
+    return zu, [t for t in seiten if t not in zu]
+
+
+def _cdp_leerer_tab():
+    """Leeren Tab im Puls-Chrome öffnen (/json/new, PUT — ältere Chrome nehmen GET). → True, wenn geöffnet."""
+    import urllib.request
+    for methode in ("PUT", "GET"):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(TAB_WECK_CDP + "/json/new?about:blank", method=methode), timeout=3.0) as r:
+                if r.status == 200:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _puls_tabs_zu():
+    """POST /api/puls-tabs-zu → (http_status, dict {ok, zu, offen, msg}). Riegel wie _puls_chrome_frisch (ohne Merker)."""
+    if scharf_konto_fest() or any(scharf_lebt(x, time.time()) for x in scharf_laden()):
+        return 409, {"ok": False, "code": "kein_schliessen", "retry_ok": True, "msg": "offener Trade mit Fusion-Hedge auf diesem PC — Tabs bleiben offen"}
+    if not TV_ORDER_LOCK.acquire(blocking=False):
+        return 409, {"ok": False, "code": "puls_beschaeftigt", "retry_ok": True, "msg": "Es läuft schon ein Browser-Lauf — später erneut."}
+    try:
+        if not _browser_und_mt5_frei(tv_eigen=True):
+            return 409, {"ok": False, "code": "puls_beschaeftigt", "retry_ok": True, "msg": "MT5-Order/Polar läuft gerade — später erneut."}
+        try:
+            liste = _cdp_get("/json/list")
+        except Exception:
+            return 200, {"ok": True, "zu": 0, "offen": 0, "msg": "Puls-Chrome nicht erreichbar — kein Tab offen"}
+        zu, rest = puls_tabs_zu_ziele(liste if isinstance(liste, list) else [])
+        if not zu:
+            return 200, {"ok": True, "zu": 0, "offen": 0, "msg": "kein TradingView-/TopstepX-Tab offen"}
+        if not rest and not _cdp_leerer_tab():
+            return 200, {"ok": False, "code": "kein_ersatz_tab", "msg": "leerer Tab ließ sich nicht öffnen — nichts geschlossen (das Puls-Chrome ginge sonst ganz zu)"}
+        for t in zu:
+            try:
+                _cdp_get("/json/close/" + str(t.get("id")), timeout=3.0)
+            except Exception:
+                pass
+        time.sleep(2.0)
+        try:
+            offen = len(puls_tabs_zu_ziele(_cdp_get("/json/list"))[0])
+        except Exception:
+            offen = 0
+        res = {"ok": offen == 0, "zu": len(zu) - offen, "offen": offen,
+               "msg": f"{len(zu) - offen} Tab(s) geschlossen" + (f", {offen} ging(en) nicht zu" if offen else "")}
+        if offen:
+            res["code"] = "tab_bleibt"
+        print(f"[puls-tabs-zu] {res['msg']} · {' | '.join(str(t.get('url') or '')[:50] for t in zu)}", flush=True)
+        return 200, res
+    finally:
+        TV_ORDER_LOCK.release()
+
+
 def _cdp_get(pfad, timeout=2.0):
     import urllib.request
     with urllib.request.urlopen(TAB_WECK_CDP + pfad, timeout=timeout) as r:
@@ -9224,6 +9293,16 @@ class Handler(BaseHTTPRequestHandler):
                   f"{'ok' if res.get('ok') else res.get('code')} [{res.get('schritt')}] · {str(res.get('msg') or '')[:120]} "
                   f"{res.get('trail') or ''}", flush=True)
             return self._send(200, json.dumps(res, ensure_ascii=False))
+        if u.path == "/api/puls-tabs-zu":
+            # PT1 (27.12.2026): TradingView-/TopstepX-Tabs im Leerlauf schließen, Riegel in _puls_tabs_zu
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n:
+                    self.rfile.read(min(n, 4096))
+            except Exception:
+                pass
+            st, res = _puls_tabs_zu()
+            return self._send(st, json.dumps(res, ensure_ascii=False))
         if u.path == "/api/puls-chrome-frisch":
             # PF2 (30.11.2026): Leerlauf-Heilung, Riegel in _puls_chrome_frisch
             try:
