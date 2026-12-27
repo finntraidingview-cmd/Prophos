@@ -34082,6 +34082,73 @@ def modus_chromefrisch(cmd):
     return _puls_antwort_drucken({"ok": True, "msg": "Puls-Chrome frisch gestartet", "url": url, "trail": " > ".join(trail)})
 
 
+# ══ PT1 PULS-TABS ZU IM LEERLAUF (Finn 27.12.2026: „immer, immer ist irgendwo ein TradingView-Account über Tradovate eingeloggt … übers Wochenende 3, 4,
+# 5 Tage am Stück. Wenn gerade kein Trade läuft, soll dieser Tab per Zufall innerhalb von 1 bis 60 Minuten geschlossen werden — egal ob Topstep oder
+# TradingView, genauso wie bei den MT5-Terminals.“). Das Panel ruft diesen Modus unter TV_ORDER_LOCK, wenn der Prophos-Tab dieses PCs „kein Trade läuft,
+# Wartezeit um“ festgestellt hat (/api/puls-tabs-zu). Geschlossen werden NUR Seiten auf tradingview.com / topstepx.com im Puls-Chrome (Port 9333);
+# bliebe sonst keine Seite, kommt vorher ein leerer Tab dazu — das Puls-Chrome selbst bleibt offen. Fragt eine Seite „Seite verlassen?“, wird das
+# bestätigt (wie _cdp_tab_zu; ein stehengebliebener Dialog würde den nächsten Lauf blockieren). Keine Maus, kein Klick, keine Order. Den Tab öffnet
+# der nächste Lauf selbst wieder (_cdp_sitzung_holen / _tsx_tab_sicher). ══
+_TABSZU_URL_RX = re.compile(r"^https?://([a-z0-9-]+\.)*(tradingview\.com|topstepx\.com)([/:?#]|$)", re.I)
+
+
+def tabszu_ziele(liste):
+    """REIN RECHNEND (testbar): CDP-Seitenliste → (zu schließen, bleibt). Zu schließen = Seiten (type page) auf tradingview.com / topstepx.com."""
+    seiten = [t for t in (liste or []) if isinstance(t, dict) and t.get("type") == "page" and t.get("id")]
+    zu = [t for t in seiten if _TABSZU_URL_RX.match(str(t.get("url") or ""))]
+    return zu, [t for t in seiten if t not in zu]
+
+
+def modus_tabszu(cmd):
+    trail = []
+    if not _cdp_http("/json/version"):
+        return _puls_antwort_drucken({"ok": True, "zu": 0, "offen": 0, "msg": "Puls-Chrome läuft nicht — kein Tab offen", "trail": ""})
+    zu, rest = tabszu_ziele(_cdp_http("/json/list"))
+    if not zu:
+        return _puls_antwort_drucken({"ok": True, "zu": 0, "offen": 0, "msg": "kein TradingView-/TopstepX-Tab offen", "trail": ""})
+    if not rest:
+        neu = _cdp_http("/json/new?about:blank", methode="PUT") or _cdp_http("/json/new?about:blank")
+        if not (isinstance(neu, dict) and neu.get("id")):
+            return _puls_antwort_drucken({"ok": False, "code": "kein_ersatz_tab", "zu": 0, "offen": len(zu),
+                                          "msg": "leerer Tab ließ sich nicht öffnen — nichts geschlossen (das Puls-Chrome ginge sonst ganz zu)", "trail": ""})
+        trail.append("leerer Tab geöffnet (Puls-Chrome bleibt offen)")
+    weg_n = 0
+    for t in zu:
+        tid, ws, weg = str(t.get("id")), None, False
+        try:
+            ws = _CdpVerbindung(t.get("webSocketDebuggerUrl"), timeout=5.0)
+            ws.rufe("Page.enable", {}, timeout=3)
+        except Exception:
+            ws = None                                 # anderer DevTools-Client hängt dran / keine Adresse → ohne Dialog-Antwort schließen
+        _cdp_http(f"/json/close/{tid}")               # antwortet Text, kein JSON → None ist hier normal
+        ende = time.time() + 6.0
+        while time.time() < ende:
+            _warte(0.5, 0.2)
+            liste = _cdp_http("/json/list")
+            if isinstance(liste, list) and not any(isinstance(x, dict) and x.get("id") == tid for x in liste):
+                weg = True
+                break
+            if ws is not None:
+                try:
+                    ws.rufe("Page.handleJavaScriptDialog", {"accept": True}, timeout=2)
+                    trail.append("'Seite verlassen?' bestätigt")
+                except Exception:
+                    pass
+        if ws is not None:
+            try:
+                ws.zu()
+            except Exception:
+                pass
+        weg_n += 1 if weg else 0
+        trail.append(f"{str(t.get('url') or '')[:44]} " + ("zu" if weg else "ging nicht zu"))
+    offen = len(zu) - weg_n
+    res = {"ok": offen == 0, "zu": weg_n, "offen": offen, "msg": f"{weg_n} Tab(s) geschlossen" + (f", {offen} ging(en) nicht zu" if offen else ""),
+           "trail": " > ".join(trail)}
+    if offen:
+        res["code"] = "tab_bleibt"
+    return _puls_antwort_drucken(res)
+
+
 def loginok_lage(prozesse, pfad):
     """REIN RECHNEND (testbar): was tut die Login-Wache in dieser Runde? → 'warten' | 'suchen' | 'aus'.
     ANLASS (Master 23.10.2026, Chris FundingPips 03:33/05:09): consent.exe hielt den Kaltstart stundenlang fest; als Finn die Abfrage
@@ -34587,6 +34654,13 @@ def main():
         except Exception as e:
             print(json.dumps({"ok": False, "code": "absturz", "schritt": "absturz", "retry_ok": False,
                               "msg": f"TopstepX-Order abgebrochen: {type(e).__name__}: {e} @ {_absturz_ort(e)} — erst in TopstepX nachsehen."}))
+        return 0
+    if len(sys.argv) >= 2 and sys.argv[1] == "tabszu":
+        # PT1 (27.12.2026): TradingView-/TopstepX-Tabs im Leerlauf schließen (Panel /api/puls-tabs-zu) — keine Order
+        try:
+            modus_tabszu({})
+        except Exception as e:
+            print(json.dumps({"ok": False, "code": "absturz", "msg": f"Tabs schließen abgebrochen: {type(e).__name__}: {e}"}))
         return 0
     if len(sys.argv) >= 2 and sys.argv[1] == "chromefrisch":
         # PF2 (30.11.2026): Leerlauf-Heilung über das Panel (/api/puls-chrome-frisch) — keine Order

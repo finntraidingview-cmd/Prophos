@@ -36193,7 +36193,10 @@ ${arten}
     if(!s.jetzt_zu){ _ptzLetzter = { at: new Date().toISOString(), ok: false, code: 'wartet', msg: g || `zu um ${new Date(s.z.faellig).toLocaleTimeString('de-DE')}` }; return }
     _ptzLaeuft = true
     try{
-      const g2 = await tvnDbFrei(false); if(g2){ _ptzLetzter = { at: new Date().toISOString(), ok: false, code: 'wartet', msg: 'DB: ' + g2 }; return }
+      // PC OHNE MT5-ZEILE (Gegenprüfung 27.12.2026: pc-3vf51s und pc-y8eu5r haben keinen mt5_live-Eintrag — Railway kennt den PC dann nicht und antwortet
+      // „nicht frei" OHNE Grund, die Tabs gingen dort nie zu). Genau diese Antwort sperrt hier nicht: es gelten der Riegel dieses Tabs (pcfRuhe über die
+      // Pläne der ID) und die des Panels (Lock, lebender Fusion-Hedge, Eingabe am PC). Jeder genannte Grund und jeder Fehler sperren weiter.
+      const g2 = await tvnDbFrei(false); if(g2 && g2 !== 'nicht frei'){ _ptzLetzter = { at: new Date().toISOString(), ok: false, code: 'wartet', msg: 'DB: ' + g2 }; return }
       if(ptzRuhe() || (Number(window._ptzAktivAt) || 0) > (s.z.seit || 0)) return   // nach dem Warten auf Railway erneut (Start/Lesung könnte inzwischen da sein)
       let r = null
       try{ r = await window.mtcApi('puls-tabs-zu', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', timeoutMs: 20000 }) }
@@ -68887,7 +68890,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2555'
+  const OS_TAB_BUILD = '2026-09-22.2556'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
