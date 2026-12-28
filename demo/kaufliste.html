@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kaufliste · Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!--
+  KAUFLISTE — DEMO (28.12.2026). Regel seit 25.11.2026: erst Demo, nach Finns OK nach prophos.html.
+  Finn 28.12.2026: „Ich möchte für Pascal einfach so eine Kaufliste machen, wo ich immer eintrage, welche IDs er kaufen soll … immer eine ID
+  anklicken und dann ganz kurz schreiben, was die ID an Accounts kriegen soll.“
+  Zwei Sichten: „Je ID“ (Finn trägt ein) und „Alle offenen“ (Pascal arbeitet ab und hakt ab). Nur eine Liste — keine Prüfung, kein Vorschlag.
+
+  DATEN: nur erfundene IDs. Gespeichert nur im Browser (localStorage), „Testdaten zurück“ = Anfangsstand.
+-->
+<style>
+  :root{
+    --violet:#5447CE; --violet-tint:rgba(84,71,206,.08);
+    --ink:#101828; --sub:#667085; --sub-2:#98A2B3;
+    --line:#E5E7EB; --surface:#FFFFFF; --surface-tint:#F2F4F7; --bg:#FAFBFC;
+    --good:#12B76A; --good-ink:#15803d; --good-bg:rgba(18,183,106,.10);
+    --warn:#F79009; --warn-ink:#b45309; --warn-bg:#FFFBEB;
+    --danger-ink:#b91c1c;
+    --m-gap:12px; --m-gut:16px; --m-r-card:16px; --m-r-ctl:12px; --m-row:44px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --violet:#7468F0; --violet-tint:rgba(116,104,240,.16);
+      --ink:#F2F4F7; --sub:#98A2B3; --sub-2:#6F7A8C;
+      --line:#2A3242; --surface:#161B26; --surface-tint:#1F2633; --bg:#0C1018;
+      --good:#32D583; --good-ink:#6CE9A6; --good-bg:rgba(50,213,131,.12);
+      --warn:#FDB022; --warn-ink:#FEC84B; --warn-bg:#2A2111; --danger-ink:#FDA29B;
+    }
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 Inter,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+  button,input,select{font:inherit;color:inherit}
+  .wrap{max-width:1080px;margin:0 auto;padding:22px var(--m-gut) 60px}
+  .demo-band{font-size:11px;color:var(--warn-ink);background:var(--warn-bg);border:1px solid rgba(247,144,9,.25);border-radius:999px;padding:3px 10px;display:inline-block}
+  h1{font-size:20px;font-weight:700;margin:10px 0 2px;letter-spacing:-.01em}
+  .sub{color:var(--sub)}
+  .num{font-variant-numeric:tabular-nums}
+  .kopf{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .seg{display:inline-flex;background:var(--surface-tint);border-radius:var(--m-r-ctl);padding:3px}
+  .seg button{border:0;background:transparent;padding:7px 14px;border-radius:9px;cursor:pointer;color:var(--sub);font-weight:500}
+  .seg button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.08)}
+  .zahl{background:var(--violet-tint);color:var(--violet);border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;margin-left:6px}
+
+  .raster{display:grid;grid-template-columns:260px 1fr;gap:var(--m-gap);align-items:start}
+  .karte{background:var(--surface);border:1px solid var(--line);border-radius:var(--m-r-card)}
+  .karte h2{font-size:12px;font-weight:600;color:var(--sub);margin:0;padding:12px 14px 8px;text-transform:uppercase;letter-spacing:.04em}
+
+  /* ID-Liste */
+  .suche{margin:0 10px 8px;width:calc(100% - 20px);border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 10px}
+  .ids{list-style:none;margin:0;padding:0 6px 8px;max-height:560px;overflow:auto}
+  .ids li button{width:100%;display:flex;align-items:center;gap:8px;border:0;background:transparent;border-radius:10px;padding:9px 10px;cursor:pointer;text-align:left}
+  .ids li button:hover{background:var(--surface-tint)}
+  .ids li button.on{background:var(--violet-tint);color:var(--violet);font-weight:600}
+  .punkt{width:8px;height:8px;border-radius:50%;background:var(--line);flex:none}
+  .punkt.offen{background:var(--violet)}
+  .ids .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ids .n{font-size:11px;color:var(--sub)}
+
+  /* Eingabe */
+  .neu{display:grid;grid-template-columns:1.3fr 1fr 92px 2fr auto;gap:8px;padding:0 14px 14px}
+  .neu select,.neu input{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:9px 10px;min-width:0;width:100%}
+  .neu input:focus,.neu select:focus,.suche:focus{outline:2px solid var(--violet);outline-offset:-1px}
+  .btn{border:0;background:var(--violet);color:#fff;border-radius:10px;padding:9px 14px;font-weight:600;cursor:pointer;white-space:nowrap}
+  .btn.leise{background:transparent;color:var(--sub);border:1px solid var(--line);font-weight:500}
+  .schnell{display:flex;gap:6px;flex-wrap:wrap;padding:0 14px 12px}
+  .chip{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--sub)}
+  .chip:hover{border-color:var(--violet);color:var(--violet)}
+
+  /* Zeilen */
+  .zeilen{list-style:none;margin:0;padding:0}
+  .zeile{display:grid;grid-template-columns:28px 1fr auto auto;gap:10px;align-items:center;min-height:var(--m-row);padding:6px 14px;border-top:1px solid var(--line)}
+  .zeile input[type=checkbox]{width:18px;height:18px;accent-color:var(--good);cursor:pointer}
+  .zeile .was{min-width:0}
+  .zeile .was b{font-weight:600}
+  .zeile .notiz{color:var(--sub);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .zeile .wann{font-size:11px;color:var(--sub-2);white-space:nowrap}
+  .zeile .weg{border:0;background:transparent;color:var(--sub-2);cursor:pointer;font-size:16px;line-height:1;padding:4px 6px;border-radius:8px}
+  .zeile .weg:hover{color:var(--danger-ink);background:var(--surface-tint)}
+  .zeile.fertig .was b,.zeile.fertig .notiz{text-decoration:line-through;color:var(--sub-2)}
+  .idtag{display:inline-block;background:var(--surface-tint);border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;margin-right:6px}
+  .leer{padding:22px 14px;color:var(--sub);border-top:1px solid var(--line)}
+  .abschnitt{font-size:11px;font-weight:600;color:var(--sub);text-transform:uppercase;letter-spacing:.04em;padding:12px 14px 6px;border-top:1px solid var(--line)}
+  .fuss{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:var(--sub);font-size:12px}
+  /* To-do-Vollbild: links Chat des angeklickten To-dos, Mitte Liste, rechts Details */
+  .drei{display:grid;grid-template-columns:minmax(260px,1fr) minmax(280px,1.1fr) minmax(240px,.9fr);gap:var(--m-gap);align-items:start}
+  .drei .karte{min-height:420px;display:flex;flex-direction:column}
+  .td{display:flex;gap:10px;align-items:flex-start;width:100%;border:0;background:transparent;text-align:left;padding:11px 14px;border-top:1px solid var(--line);cursor:pointer}
+  .td:hover{background:var(--surface-tint)} .td.on{background:var(--violet-tint)}
+  .td .t{flex:1;min-width:0} .td .t small{display:block;color:var(--sub);font-size:11px;margin-top:2px}
+  .pille{font-size:11px;border-radius:999px;padding:1px 8px;background:var(--surface-tint);color:var(--sub);white-space:nowrap}
+  .pille.wichtig{background:var(--violet);color:#fff}
+  .verlauf{flex:1;display:flex;flex-direction:column;gap:6px;padding:4px 14px 10px;overflow:auto;max-height:420px}
+  .blase{max-width:82%;padding:7px 10px;border-radius:12px;background:var(--surface-tint)}
+  .blase.ich{align-self:flex-end;background:var(--violet);color:#fff}
+  .blase small{display:block;font-size:10px;opacity:.7;margin-top:2px}
+  .sys{align-self:center;font-size:11px;color:var(--sub-2)}
+  .schreib{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
+  .schreib input{flex:1;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:9px 10px;min-width:0}
+  .detail{padding:2px 14px 14px}
+  .detail .gross{font-size:18px;font-weight:700;line-height:1.3;margin:2px 0 12px}
+  .detail dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 14px}
+  .detail dt{color:var(--sub)} .detail dd{margin:0;font-weight:500}
+  .detail .reihe{display:flex;gap:8px;flex-wrap:wrap}
+  .platz{flex:1;display:flex;align-items:center;justify-content:center;color:var(--sub);padding:20px;text-align:center}
+  @media (max-width:900px){ .drei{grid-template-columns:1fr} .drei .karte{min-height:0} }
+  @media (max-width:760px){
+    .raster{grid-template-columns:1fr}
+    .ids{max-height:190px}
+    .neu{grid-template-columns:1fr 1fr}
+    .neu .notizfeld{grid-column:1 / -1}
+    .zeile .wann{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="demo-band">Demo · erfundene IDs · speichert nur in diesem Browser</span>
+  <div class="kopf">
+    <div>
+      <h1>Kaufliste</h1>
+      <div class="sub">ID anklicken, kurz eintragen, was gekauft werden soll. Pascal hakt ab.</div>
+    </div>
+    <div class="seg" role="tablist">
+      <button id="sicht-id" class="on" role="tab">Je ID</button>
+      <button id="sicht-alle" role="tab">Alle offenen<span class="zahl num" id="zahl-offen">0</span></button>
+      <button id="sicht-todo" role="tab">To-dos im Vollbild</button>
+    </div>
+  </div>
+
+  <div class="raster" id="ansicht-id">
+    <div class="karte">
+      <h2>IDs</h2>
+      <input class="suche" id="suche" placeholder="ID suchen" autocomplete="off">
+      <ul class="ids" id="ids"></ul>
+    </div>
+    <div class="karte">
+      <h2 id="titel-id">Kaufliste</h2>
+      <div class="neu">
+        <select id="f-firma" aria-label="Firma"></select>
+        <select id="f-groesse" aria-label="Kontogröße"></select>
+        <input id="f-anzahl" class="num" type="number" min="1" max="20" value="1" aria-label="Anzahl">
+        <input id="f-notiz" class="notizfeld" placeholder="Notiz (optional), z. B. „mit Rabattcode“" maxlength="120" autocomplete="off">
+        <button class="btn" id="f-dazu">Dazu</button>
+      </div>
+      <div class="schnell" id="schnell"></div>
+      <ul class="zeilen" id="zeilen-id"></ul>
+    </div>
+  </div>
+
+  <div class="karte" id="ansicht-alle" hidden>
+    <h2>Alle offenen Käufe</h2>
+    <ul class="zeilen" id="zeilen-alle"></ul>
+  </div>
+
+  <div class="drei" id="ansicht-todo" hidden>
+    <div class="karte"><h2 id="chat-titel">Chat</h2><div class="verlauf" id="chat"></div>
+      <div class="schreib"><input id="chat-text" placeholder="Nachricht" maxlength="300" autocomplete="off"><button class="btn" id="chat-ok">Senden</button></div></div>
+    <div class="karte"><h2>To-dos</h2><div id="todos"></div></div>
+    <div class="karte"><h2>Details</h2><div id="detail" style="flex:1;display:flex;flex-direction:column"></div></div>
+  </div>
+
+  <div class="fuss">
+    <span id="stand"></span>
+    <button class="btn leise" id="zurueck">Testdaten zurück</button>
+  </div>
+</div>
+
+<script>
+// ── Stammdaten der Demo (in Prophos: IDs aus der Datenbank, Firmen und Größen aus dem Firmen-Katalog) ──
+const IDS = ['Anna', 'Ben', 'Clara', 'David', 'Elif', 'Felix', 'Greta', 'Hakan', 'Ida', 'Jonas']
+const FIRMEN = {
+  'Tradeify': ['50k', '100k', '150k'], 'Lucid': ['50k', '150k'], 'Topstep': ['50k', '100k', '150k'], 'Apex': ['100k', '150k'],
+  'FTMO Futures': ['50k'], 'FundedNext Futures': ['50k'], 'MFF': ['50k'], 'FTMO': ['100k', '200k'], 'FundedNext': ['100k', '200k'],
+  'FundingPips': ['100k'], 'The5ers': ['100k', '200k'], 'Blue Guardian': ['100k']
+}
+const SCHNELL = [['Tradeify', '150k', 2], ['Lucid', '50k', 2], ['FTMO Futures', '50k', 1], ['FTMO', '100k', 1], ['Apex', '100k', 1]]
+const KEY = 'demo_kaufliste_v1'
+const START = () => {
+  const t = Date.now(), h = 3600e3
+  return [
+    { id: 1, wer: 'Anna', firma: 'Tradeify', groesse: '150k', anzahl: 2, notiz: '', at: t - 5 * h, fertigAt: null },
+    { id: 2, wer: 'Anna', firma: 'FTMO', groesse: '100k', anzahl: 1, notiz: 'Phase 1', at: t - 5 * h, fertigAt: null },
+    { id: 3, wer: 'Clara', firma: 'Lucid', groesse: '50k', anzahl: 3, notiz: '', at: t - 26 * h, fertigAt: null },
+    { id: 4, wer: 'David', firma: 'Apex', groesse: '100k', anzahl: 1, notiz: 'erst nach KYC', at: t - 30 * h, fertigAt: null },
+    { id: 5, wer: 'Ben', firma: 'Topstep', groesse: '150k', anzahl: 1, notiz: '', at: t - 50 * h, fertigAt: t - 20 * h }
+  ]
+}
+let liste, aktiv = IDS[0], sicht = 'id'
+try { liste = JSON.parse(localStorage.getItem(KEY)) } catch (_) { liste = null }
+if (!Array.isArray(liste)) liste = START()
+const speichern = () => { try { localStorage.setItem(KEY, JSON.stringify(liste)) } catch (_) {} }
+const $ = id => document.getElementById(id)
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
+const offenVon = wer => liste.filter(z => z.wer === wer && !z.fertigAt)
+const wann = ts => {
+  const m = Math.round((Date.now() - ts) / 60000)
+  return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.round(m / 60)} h` : `vor ${Math.round(m / 1440)} Tg.`
+}
+
+function zeileBauen(z, mitId) {
+  const li = el('li', 'zeile' + (z.fertigAt ? ' fertig' : ''))
+  const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!z.fertigAt; cb.setAttribute('aria-label', 'gekauft')
+  cb.addEventListener('change', () => { z.fertigAt = cb.checked ? Date.now() : null; speichern(); zeichnen() })
+  const was = el('div', 'was')
+  const kopf = el('div')
+  if (mitId) kopf.append(el('span', 'idtag', z.wer))
+  kopf.append(el('b', null, `${z.anzahl} × ${z.firma} ${z.groesse}`))
+  was.append(kopf)
+  if (z.notiz) was.append(el('div', 'notiz', z.notiz))
+  const w = el('span', 'wann', z.fertigAt ? 'gekauft ' + wann(z.fertigAt) : 'eingetragen ' + wann(z.at))
+  const weg = el('button', 'weg', '×'); weg.title = 'Zeile löschen'
+  weg.addEventListener('click', () => { liste = liste.filter(x => x.id !== z.id); speichern(); zeichnen() })
+  li.append(cb, was, w, weg)
+  return li
+}
+
+function zeichnen() {
+  // ID-Liste: IDs mit offenen Käufen zuerst
+  const q = $('suche').value.trim().toLowerCase()
+  const ul = $('ids'); ul.replaceChildren()
+  IDS.filter(n => !q || n.toLowerCase().includes(q))
+    .sort((a, b) => (offenVon(b).length > 0) - (offenVon(a).length > 0) || a.localeCompare(b))
+    .forEach(n => {
+      const offen = offenVon(n), stueck = offen.reduce((s, z) => s + z.anzahl, 0)
+      const b = el('button', n === aktiv ? 'on' : '')
+      b.append(el('span', 'punkt' + (offen.length ? ' offen' : '')), el('span', 'name', n), el('span', 'n num', offen.length ? `${stueck} offen` : ''))
+      b.addEventListener('click', () => { aktiv = n; zeichnen(); $('f-notiz').focus() })
+      const li = el('li'); li.append(b); ul.append(li)
+    })
+  // Liste der gewählten ID
+  $('titel-id').textContent = 'Kaufliste · ' + aktiv
+  const zi = $('zeilen-id'); zi.replaceChildren()
+  const offen = offenVon(aktiv).sort((a, b) => b.at - a.at)
+  const fertig = liste.filter(z => z.wer === aktiv && z.fertigAt).sort((a, b) => b.fertigAt - a.fertigAt)
+  if (!offen.length) zi.append(el('li', 'leer', 'Nichts offen für ' + aktiv + '. Oben eintragen, was gekauft werden soll.'))
+  offen.forEach(z => zi.append(zeileBauen(z, false)))
+  if (fertig.length) { zi.append(el('li', 'abschnitt', 'Gekauft')); fertig.forEach(z => zi.append(zeileBauen(z, false))) }
+  // Alle offenen, älteste zuerst
+  const alle = liste.filter(z => !z.fertigAt).sort((a, b) => a.at - b.at)
+  const za = $('zeilen-alle'); za.replaceChildren()
+  if (!alle.length) za.append(el('li', 'leer', 'Alles gekauft. Keine offenen Zeilen.'))
+  alle.forEach(z => za.append(zeileBauen(z, true)))
+  const stueckAlle = alle.reduce((s, z) => s + z.anzahl, 0)
+  $('zahl-offen').textContent = stueckAlle
+  $('stand').textContent = `${stueckAlle} Konten offen bei ${new Set(alle.map(z => z.wer)).size} IDs`
+  $('ansicht-id').hidden = sicht !== 'id'; $('ansicht-alle').hidden = sicht !== 'alle'; $('ansicht-todo').hidden = sicht !== 'todo'
+  $('sicht-id').classList.toggle('on', sicht === 'id'); $('sicht-alle').classList.toggle('on', sicht === 'alle'); $('sicht-todo').classList.toggle('on', sicht === 'todo')
+  todoZeichnen()
+}
+
+// ── To-dos im Vollbild (Finn 28.12.2026: „je nach To-do, was ich anklicke, rechts … Details und links der Chat vom jeweiligen To-do“) ──
+// Nichts angeklickt: links der Raum-Chat wie heute. To-do angeklickt: links sein Chat, rechts seine Details. Nur Demo-Daten.
+const ICH = 'Finn', T0 = Date.now()
+const TODOS = [
+  { id: 't1', text: 'KYC für Clara bei The5ers hochladen', fuer: 'Pascal', von: 'Finn', at: T0 - 50 * 3600e3, hoch: true, chat: [
+    { von: 'Pascal', text: 'Welches Dokument fehlt noch?', ts: T0 - 20 * 3600e3 }, { von: 'Finn', text: 'Adressnachweis, nicht älter als 3 Monate.', ts: T0 - 19 * 3600e3 }] },
+  { id: 't2', text: 'Neuen Tradeify 150k für Anna kaufen', fuer: 'Pascal', von: 'Finn', at: T0 - 5 * 3600e3, chat: [] },
+  { id: 't3', text: '2FA-Code für FTMO schicken', fuer: 'Finn', von: 'Pascal', at: T0 - 40 * 60e3, chat: [{ von: 'Pascal', text: 'Brauche ihn bis 15 Uhr.', ts: T0 - 30 * 60e3 }] },
+  { id: 't4', text: 'Payout von David im Planer zurückstellen', fuer: 'Finn', von: 'Pascal', at: T0 - 26 * 3600e3, erledigt: T0 - 2 * 3600e3, chat: [{ system: true, text: 'Finn hat abgehakt', ts: T0 - 2 * 3600e3 }] }
+]
+const RAUM = [{ von: 'Pascal', text: 'Bin ab 14 Uhr an den Käufen.', ts: T0 - 3 * 3600e3 }, { von: 'Finn', text: 'Top, Liste steht in der Kaufliste.', ts: T0 - 2.9 * 3600e3 }]
+let gewaehlt = null
+function todoZeichnen() {
+  const t = TODOS.find(x => x.id === gewaehlt) || null
+  const tl = $('todos'); tl.replaceChildren()
+  TODOS.slice().sort((a, b) => (!!a.erledigt - !!b.erledigt) || b.at - a.at).forEach(x => {
+    const b = el('button', 'td' + (x.id === gewaehlt ? ' on' : ''))
+    const mitte = el('span', 't', x.text); if (x.erledigt) mitte.style.textDecoration = 'line-through'
+    mitte.append(el('small', null, `für ${x.fuer} · ${wann(x.at)}`))
+    const n = x.chat.filter(m => !m.system).length
+    b.append(el('span', 'punkt' + (x.erledigt ? '' : ' offen')), mitte)
+    if (x.hoch) b.append(el('span', 'pille wichtig', 'hoch'))
+    if (n) b.append(el('span', 'pille', n + ' Nachr.'))
+    b.addEventListener('click', () => { gewaehlt = x.id === gewaehlt ? null : x.id; todoZeichnen() })
+    tl.append(b)
+  })
+  // links: Chat des To-dos, sonst der Raum-Chat
+  $('chat-titel').textContent = t ? 'Chat zum To-do' : 'Chat · Raum'
+  const c = $('chat'); c.replaceChildren()
+  const verlauf = t ? t.chat : RAUM
+  if (!verlauf.length) c.append(el('div', 'sys', 'Noch keine Nachricht zu diesem To-do.'))
+  verlauf.forEach(m => {
+    if (m.system) return c.append(el('div', 'sys', m.text + ' · ' + wann(m.ts)))
+    const b = el('div', 'blase' + (m.von === ICH ? ' ich' : ''), m.text); b.append(el('small', null, m.von + ' · ' + wann(m.ts))); c.append(b)
+  })
+  c.scrollTop = c.scrollHeight
+  // rechts: Details
+  const d = $('detail'); d.replaceChildren()
+  if (!t) return d.append(el('div', 'platz', 'To-do anklicken: hier stehen seine Details, links sein Chat.'))
+  const box = el('div', 'detail'); box.append(el('div', 'gross', t.text))
+  const dl = el('dl')
+  ;[['Für', t.fuer], ['Von', t.von], ['Angelegt', wann(t.at)], ['Priorität', t.hoch ? 'hoch' : 'normal'], ['Stand', t.erledigt ? 'erledigt ' + wann(t.erledigt) : 'offen'],
+    ['Nachrichten', String(t.chat.filter(m => !m.system).length)]].forEach(([k, v]) => { dl.append(el('dt', null, k), el('dd', null, v)) })
+  const reihe = el('div', 'reihe')
+  const ab = el('button', 'btn', t.erledigt ? 'Wieder öffnen' : 'Abhaken')
+  ab.addEventListener('click', () => { t.erledigt = t.erledigt ? null : Date.now(); t.chat.push({ system: true, text: ICH + (t.erledigt ? ' hat abgehakt' : ' hat wieder geöffnet'), ts: Date.now() }); todoZeichnen() })
+  const zu = el('button', 'btn leise', 'Schließen'); zu.addEventListener('click', () => { gewaehlt = null; todoZeichnen() })
+  reihe.append(ab, zu); box.append(dl, reihe); d.append(box)
+}
+function chatSenden() {
+  const text = $('chat-text').value.trim(); if (!text) return
+  const t = TODOS.find(x => x.id === gewaehlt)
+  ;(t ? t.chat : RAUM).push({ von: ICH, text, ts: Date.now() }); $('chat-text').value = ''; todoZeichnen()
+}
+
+function groessenFuellen() {
+  const g = $('f-groesse'); g.replaceChildren()
+  ;(FIRMEN[$('f-firma').value] || []).forEach(x => { const o = el('option', null, x); o.value = x; g.append(o) })
+}
+function dazu(firma, groesse, anzahl, notiz) {
+  const n = Math.max(1, Math.min(20, Math.round(Number(anzahl) || 1)))
+  liste.push({ id: Math.max(0, ...liste.map(z => z.id)) + 1, wer: aktiv, firma, groesse, anzahl: n, notiz: String(notiz || '').trim().slice(0, 120), at: Date.now(), fertigAt: null })
+  speichern(); zeichnen()
+}
+
+Object.keys(FIRMEN).forEach(f => { const o = el('option', null, f); o.value = f; $('f-firma').append(o) })
+groessenFuellen()
+SCHNELL.forEach(([f, g, n]) => { const c = el('button', 'chip', `+ ${n} × ${f} ${g}`); c.addEventListener('click', () => dazu(f, g, n, '')); $('schnell').append(c) })
+$('f-firma').addEventListener('change', groessenFuellen)
+$('f-dazu').addEventListener('click', () => { dazu($('f-firma').value, $('f-groesse').value, $('f-anzahl').value, $('f-notiz').value); $('f-notiz').value = ''; $('f-anzahl').value = 1 })
+$('f-notiz').addEventListener('keydown', e => { if (e.key === 'Enter') $('f-dazu').click() })
+$('suche').addEventListener('input', zeichnen)
+$('sicht-id').addEventListener('click', () => { sicht = 'id'; zeichnen() })
+$('sicht-alle').addEventListener('click', () => { sicht = 'alle'; zeichnen() })
+$('sicht-todo').addEventListener('click', () => { sicht = 'todo'; zeichnen() })
+$('chat-ok').addEventListener('click', chatSenden)
+$('chat-text').addEventListener('keydown', e => { if (e.key === 'Enter') chatSenden() })
+$('zurueck').addEventListener('click', () => { liste = START(); speichern(); zeichnen() })
+zeichnen()
+</script>
+</body>
+</html>

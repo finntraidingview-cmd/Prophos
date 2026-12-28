@@ -112,8 +112,8 @@ async function liste(R: Raum) {
   const basis = "id, fuer, von, text, bild_pfad, erstellt_at, erledigt_at, erledigt_von, erinnert_at, art, kunde";
   const lesen = (feld: string) => Promise.all([
     sb.from("todo_eintraege").select(feld).eq("raum", R.raum).is("erledigt_at", null).order("erstellt_at", { ascending: false }),
-    sb.from("todo_eintraege").select(feld).eq("raum", R.raum).neq("art", "kyc").not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(30),
-    sb.from("todo_eintraege").select(feld).eq("raum", R.raum).eq("art", "kyc").not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(150),
+    sb.from("todo_eintraege").select(feld).eq("raum", R.raum).not("art", "in", "(kyc,kauf)").not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(30),
+    sb.from("todo_eintraege").select(feld).eq("raum", R.raum).in("art", ["kyc", "kauf"]).not("erledigt_at", "is", null).order("erledigt_at", { ascending: false }).limit(300),
   ]);
   // nach 5 min neu versuchen — wird das SQL nach dem Deploy eingespielt, zeigt eine warme Instanz Audio sonst nie (Gegenblick TA1)
   if (OHNE_AUDIO && Date.now() - OHNE_AUDIO_SEIT > 300_000) OHNE_AUDIO = false;
@@ -201,21 +201,26 @@ Deno.serve(async (req) => {
     };
     const system = (text: string) => sb.from("todo_nachrichten").insert({ todo_id: b.id, von: wer, text, system: true });
 
-    if (b.a === "neu" && b.art === "kyc") {
+    if (b.a === "neu" && (b.art === "kyc" || b.art === "kauf")) {
+      // KAUFLISTE (Finn 28.12.2026: „eine Kaufliste für Pascal … immer eine ID anklicken und kurz schreiben, was die ID an Accounts kriegen
+      // soll“, sql/2026-12-28_todo_kaufliste.sql): art = kauf läuft genau wie ein KYC — kunde = die ID, je Zeile ein Kauf zum Abhaken,
+      // EINE Benachrichtigung für alle zusammen. Nur die Wörter in den Meldungen sind andere.
+      const kauf = b.art === "kauf";
       // KYC-Liste (Finn 21.12.2026: „Bei Chris steht das und das und das KYC an“): ein Kunde, mehrere KYCs in einem Rutsch —
       // je KYC ein Eintrag (einzeln abhakbar), aber EINE Benachrichtigung für alle zusammen.
       const kunde = String(b.kunde || "").trim().slice(0, 60);
       const texte = [...new Set((Array.isArray(b.texte) ? b.texte : [b.text]).map((x: unknown) => String(x || "").trim().slice(0, 200)).filter(Boolean))].slice(0, 20) as string[];
-      if (!kunde) return antwort({ fehler: "Kunde fehlt" }, 400);
-      if (!texte.length) return antwort({ fehler: "KYC fehlt" }, 400);
+      if (!kunde) return antwort({ fehler: kauf ? "ID fehlt" : "Kunde fehlt" }, 400);
+      if (!texte.length) return antwort({ fehler: kauf ? "Kauf fehlt" : "KYC fehlt" }, 400);
       if (!R.leute.includes(b.fuer)) return antwort({ fehler: "fuer fehlt" }, 400);
-      const zeilen = texte.map((text) => ({ id: crypto.randomUUID(), raum: R.raum, fuer: b.fuer, von: wer, text, art: "kyc", kunde }));
+      const zeilen = texte.map((text) => ({ id: crypto.randomUUID(), raum: R.raum, fuer: b.fuer, von: wer, text, art: kauf ? "kauf" : "kyc", kunde }));
       const ins = await sb.from("todo_eintraege").insert(zeilen);
       if (ins.error) return antwort({ fehler: ins.error.message }, 500);
       await sb.from("todo_gelesen").upsert(zeilen.map((z) => ({ todo_id: z.id, wer, gelesen_at: new Date().toISOString() })));
       const mehr = texte.length > 1;
       p = push(R, b.fuer !== wer ? b.fuer : anderer,
-        b.fuer !== wer ? `${mehr ? "Neue KYCs" : "Neues KYC"} von ${wer} · ${kunde}` : `${wer} hat ${mehr ? "KYCs" : "ein KYC"} eingetragen · ${kunde}`,
+        kauf ? (b.fuer !== wer ? `Kaufliste von ${wer} · ${kunde}` : `${wer} hat Käufe eingetragen · ${kunde}`)
+          : b.fuer !== wer ? `${mehr ? "Neue KYCs" : "Neues KYC"} von ${wer} · ${kunde}` : `${wer} hat ${mehr ? "KYCs" : "ein KYC"} eingetragen · ${kunde}`,
         texte.join(", "), zeilen[0].id, "neu", wer);
     } else if (b.a === "neu") {
       const getippt = String(b.text || "").trim().slice(0, 500);
@@ -255,7 +260,7 @@ Deno.serve(async (req) => {
         // 04.12.2026: vorher nur an den Ersteller und nur, wenn der nicht selbst abhakt — Finn hakt seine Aufträge an Pascal
         // selbst ab (13× bis heute) bzw. eigene To-dos, beides blieb stumm. Jetzt geht „erledigt" immer an die andere Person.
         // KYC: die Rückmeldung nennt den Kunden („Pascal hat KYC erledigt · Chris“ / „Rise“) — Zeitpunkt = erledigt_at, steht in der App
-        p = push(R, anderer, t.art === "kyc" ? `${wer} hat KYC erledigt · ${t.kunde || ""}` : `${wer} hat erledigt`, t.text, t.id, "erledigt", wer);
+        p = push(R, anderer, t.art === "kyc" ? `${wer} hat KYC erledigt · ${t.kunde || ""}` : t.art === "kauf" ? `${wer} hat gekauft · ${t.kunde || ""}` : `${wer} hat erledigt`, t.text, t.id, "erledigt", wer);
       } else {
         await sb.from("todo_eintraege").update({ erledigt_at: null, erledigt_von: null }).eq("id", t.id);
         await system("hat wieder geöffnet");
@@ -275,7 +280,7 @@ Deno.serve(async (req) => {
       await gelesen(t.id, wer);
       // 06.12.2026 (Finn: „dass man auch Benachrichtigungen bekommt, wenn man Chats schreibt“): Titel nennt jetzt das To-do (gekürzt),
       // damit man ohne Öffnen sieht, worum es geht; Text = die Nachricht. Geht an die andere Person des Raums, nie an sich selbst.
-      const bezug = t.art === "kyc" ? `KYC ${t.kunde || ""}: ${t.text}` : t.text;
+      const bezug = t.art === "kyc" ? `KYC ${t.kunde || ""}: ${t.text}` : t.art === "kauf" ? `Kauf ${t.kunde || ""}: ${t.text}` : t.text;
       const zuTodo = bezug.length > 40 ? bezug.slice(0, 39) + "…" : bezug;
       // Raum-Chat: kein To-do dahinter → nur „Chat von Finn“
       p = push(R, anderer, t.art === "chat" ? `Chat von ${wer}` : `${b.frage ? "Rückfrage" : "Chat"} von ${wer} · ${zuTodo}`, text || "🎤 Sprachnachricht", t.id, "nachricht", wer);
@@ -283,7 +288,7 @@ Deno.serve(async (req) => {
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
       await sb.from("todo_eintraege").update({ erinnert_at: new Date().toISOString() }).eq("id", t.id);
       await system("hat erinnert");
-      p = push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}${t.art === "kyc" ? " · KYC " + (t.kunde || "") : ""}`, t.text, t.id, "erinnern", wer);   // TD1: geflaggt → „Wichtig:“
+      p = push(R, t.fuer, `${t.hoch === true ? "Wichtig: " : ""}Erinnerung von ${wer}${t.art === "kyc" ? " · KYC " + (t.kunde || "") : t.art === "kauf" ? " · Kauf " + (t.kunde || "") : ""}`, t.text, t.id, "erinnern", wer);   // TD1: geflaggt → „Wichtig:“
     } else if (b.a === "flag") {
       // TD1: Hohe Priorität an/aus — wie Abhaken/Erinnern darf das jede Person des Raums (Ersteller und Empfänger)
       const t = await todo(); if (!t) return antwort({ fehler: "weg" }, 404);
