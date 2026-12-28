@@ -68890,7 +68890,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2558'
+  const OS_TAB_BUILD = '2026-09-22.2559'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -107084,7 +107084,11 @@ ${stBlock}
       const summe = l => klEur(l.reduce((a, x) => a + klPreis(x.z), 0))
       const oben = zeilen.filter(x => !x.z._gruppe)   // KP6b: Kopf-Summe = Hermann Technologies (bzw. Sicht), Gruppen-Abschnitte zählen extra
       // KL7: Admin-Karte zeigt nur die Gruppen (Emin) — Kopf zählt deren Zeilen, Hermann Technologies bleibt unter Accounts je ID
-      if(cfg.alle){ const gz = zeilen.filter(x => x.z._gruppe); sub.textContent = gz.length ? `${gz.length} zu kaufen · ${summe(gz)} · ${new Set(gz.map(x => x.z.user_id)).size} IDs` : (I.fehler ? '' : 'nichts zu kaufen') } else
+      // KL8 (Finn 28.12.2026, Screenshot Emins Login: „Keine Gruppe mit Verwalter sichtbar", obwohl KL7 die Liste gerade für Emin wollte): beim
+      // Verwalter/eigenen Code liefert der Server NUR seine Gruppe — als Hauptzeilen ohne _gruppe (_admVerwalterGruppen gibt ihm [] zurück, sonst
+      // stünde sie doppelt da). KL7 blendete genau diese Hauptzeilen aus. Eingeschränkte Sicht → die Hauptzeilen SIND die Liste aller IDs.
+      const nurGr = !!cfg.alle && typeof window._admNurGruppe === 'function' && !!window._admNurGruppe()
+      if(cfg.alle){ const gz = nurGr ? oben : zeilen.filter(x => x.z._gruppe); sub.textContent = gz.length ? `${gz.length} zu kaufen · ${summe(gz)} · ${new Set(gz.map(x => x.z.user_id)).size} IDs` : (I.fehler ? '' : 'nichts zu kaufen') } else
       sub.textContent = (oben.length ? `${oben.length} zu kaufen · ${summe(oben)}${cfg.alle ? ` · ${new Set(oben.map(x => x.z.user_id)).size} IDs` : ''}` : zeilen.length ? 'Hermann Technologies: nichts zu kaufen' : (I.fehler ? '' : 'nichts zu kaufen'))
         + (I.ausSpeicher ? ` · Stand ${new Date(I.ausSpeicher).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : '')   // KP4: gemerkter Stand, frisch lädt
       const box = (attr, wert, gew, z, label) => {
@@ -107148,7 +107152,8 @@ ${stBlock}
         // KP6b: Abschnitt je Unternehmen — Hermann Technologies (bzw. die Sicht des Logins) zuerst, dann je Gruppe mit Verwalter; eigene Summe, nie gemischt
         const abschn = (I.d && I.d.gruppen_abschnitte) || []
         // KL7 (Finn 17.12.2026): Hermann Technologies hier ausgelassen — nur die Gruppen-Abschnitte (Emin)
-        if(!abschn.length) h += '<div style="color:var(--sub);font-size:13px;padding:8px 2px">Keine Gruppe mit Verwalter sichtbar.</div>'
+        if(nurGr) h += idsHtml(oben, true)   // KL8: eingeschränkte Sicht — alle IDs der eigenen Gruppe, je ID auf-/zuklappbar
+        else if(!abschn.length) h += '<div style="color:var(--sub);font-size:13px;padding:8px 2px">Keine Gruppe mit Verwalter sichtbar.</div>'
         let erst = true
         for(const g of abschn){
           const gz = zeilen.filter(x => x.z._gruppe === g.id)
