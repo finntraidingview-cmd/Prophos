@@ -68890,7 +68890,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2557'
+  const OS_TAB_BUILD = '2026-09-22.2558'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -85797,7 +85797,10 @@ ${arten}
     for(let i = 1; i < ziel.length; i++) if(ziel[i].bis < ziel[i - 1].bis) return null   // Stufen aufsteigend
     if(ziel[0].bis !== 1) return null                                                    // Stufe 1 ist immer das Band selbst
     const pkt = zahl(roh.pkt_max)
-    return { ziel, kt, pktMax: (pkt >= 20 && pkt <= 400) ? pkt : 110, zielMax: ziel[ziel.length - 1].bis,
+    // FREIER WURF (Finn 28.12.2026: „die ganzen Variablen“ auch im WD-Planer, wie bei den Challenges): mit frei_pct ignoriert Tagesziel bzw. Stückzahl
+    // die Stufen und zieht gleichverteilt über die ganze Range (Band-Unterkante … Obergrenze × letzte Stufe; Spanne samt Versatz). Fehlt/0 → wie bisher
+    const fr = zahl(roh.frei_pct)
+    return { ziel, kt, frei: (fr > 0 && fr <= 50) ? fr / 100 : 0, pktMax: (pkt >= 20 && pkt <= 400) ? pkt : 110, zielMax: ziel[ziel.length - 1].bis,
              ktMin: Math.min(0, ...kt.map(e => e.plus)), ktMax: Math.max(0, ...kt.map(e => e.plus)) }
   }
   const wdVariation = () => wdVariationLesen((_wd.regeln || {}).variation)
@@ -85805,12 +85808,16 @@ ${arten}
   // Kontrakte so anheben, dass der TP-Abstand ≤ pktMax bleibt (ppl = $ je Punkt und Kontrakt: MNQ 2, NQ 20)
   const wdVarKtDeckel = (tp, kt, ppl, pktMax) => Math.max(kt, Math.ceil(tp / (ppl * pktMax) - 1e-9))
   function wdVarZiel(sp, va, rnd){
+    if(va.frei > 0 && rnd() < va.frei) return Math.round(sp[0] + rnd() * (sp[1] * va.zielMax - sp[0]))   // freier Wurf: nie unter der WD-Schwelle
     const i = va.ziel.indexOf(wdVarStufe(va.ziel, rnd))
     if(i <= 0) return Math.round(sp[0] + rnd() * (sp[1] - sp[0]))
     const von = sp[1] * va.ziel[i - 1].bis, bis = sp[1] * va.ziel[i].bis
     return Math.max(Math.round(sp[1]) + 1, Math.round(von + rnd() * (bis - von)))
   }
-  const wdVarKt = (ka, kb, va, rnd) => Math.max(1, ka + Math.floor(rnd() * (kb - ka + 1)) + wdVarStufe(va.kt, rnd).plus)
+  const wdVarKt = (ka, kb, va, rnd) => {
+    if(va.frei > 0 && rnd() < va.frei){ const lo = Math.max(1, ka + va.ktMin), hi = Math.max(lo, kb + va.ktMax); return lo + Math.floor(rnd() * (hi - lo + 1)) }   // freier Wurf
+    return Math.max(1, ka + Math.floor(rnd() * (kb - ka + 1)) + wdVarStufe(va.kt, rnd).plus)
+  }
   window._wdVar = { lesen: wdVariationLesen, ziel: wdVarZiel, kt: wdVarKt, deckel: wdVarKtDeckel }   // Prüf-Haken (REIN RECHNEND)
   function wdKontoWuerfel(k, kd, vp, z, vaTest){
     let ge = false
