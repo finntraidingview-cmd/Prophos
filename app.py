@@ -11843,13 +11843,20 @@ def vorrat2_zelle(ziel, stufen, konten, status, param=None, faktoren=None, seed=
                 fa["groesstes"] = max(fa["groesstes"], wert * z["chance"])
         else:
             funnel_n += 1
-            rb = start if uns else bal
-            e = vorrat_chance_kette(stufen_k, typ, rb, gr, start, faktoren, p, k.get("max_dd"), peak=None if uns else k.get("peak"))
+            # KZ1 (Finn 28.12.2026, Patrick: Apex/Tradeify/Topstep frei, aber kein Kaufzettel — „da muss man eh nachkaufen, ganz egal, wo die
+            # Balance-Lesung ist"): ein Konto unterwegs OHNE Lesung rechnet wie eines mit alter Lesung mit dem Startwert, statt die Zelle zu sperren
+            ohne = bal is None and gr is not None
+            rb = start if (uns or ohne) else bal
+            e = vorrat_chance_kette(stufen_k, typ, rb, gr, start, faktoren, p, k.get("max_dd"),
+                                    peak=None if (uns or ohne) else k.get("peak"))
             if e["daten_fehlen"]:
                 df = True
                 z["daten_fehlen"] = True
                 z["hinweis"] = e["hinweis"]
             else:
+                if ohne:
+                    df = False
+                    z["daten_fehlen"], z["unsicher"] = False, True
                 if stueck:
                     wert = 1.0
                 elif art == "plus_ueber_start":
@@ -11858,7 +11865,7 @@ def vorrat2_zelle(ziel, stufen, konten, status, param=None, faktoren=None, seed=
                     wert = gr or 0.0
                 hinweise += [h for h in e.get("vorlaeufig") or [] if h not in hinweise]
                 z.update(chance=e["chance"], chance_stufe=e["chance_stufe"], wert=wert,
-                         hinweis=("Startwert (Lesung alt) · " if uns else "") + "; ".join(x["hinweis"] for x in e["kette"] if x["hinweis"]))
+                         hinweis=("Startwert (keine Lesung) · " if ohne else "Startwert (Lesung alt) · " if uns else "") + "; ".join(x["hinweis"] for x in e["kette"] if x["hinweis"]))
                 # Variante c (Finn über den Master 06.10.2026): ein Futures-Funded vor dem Big Trade ist schon fast Vorrat — es zählt
                 # mit Wert × Chance bis Winning Days zum gesicherten Bestand statt als Zufallszug im Funnel (bleibt „unterwegs")
                 # nur bei 'erwartung' — die Zufallsrechnung ('sicherheit') braucht das Funded als echten Zug (Apex: 1 Funded + 2 Evals
@@ -11888,8 +11895,11 @@ def vorrat2_zelle(ziel, stufen, konten, status, param=None, faktoren=None, seed=
                     faecher[i]["nom"] += wert
                     faecher[i]["lebend"].append((e["chance"], wert, eins_vor))     # für 'mitte' (auch anteilig gezählte Funded)
                     stufen_n[typ] = stufen_n.get(typ, 0) + 1
-        df_any |= bool(z["daten_fehlen"])
-        uns_any |= bool(z["unsicher"])
+        # KZ1: nur ein BESTANDS-Konto ohne Lesung sperrt noch (sein Beitrag zum Ziel ist unbekannt); Konten unterwegs und alte Lesungen
+        # sperren die Zelle nicht mehr — vorher reichte EIN Konto mit 4 Handelstage alter Lesung, und die ganze Firma hatte keinen Kaufzettel
+        # (Lauf 28.12.2026: 57 freie Zellen, 149 Konten, davon 63 frisch gelesene mitgesperrt)
+        df_any |= bool(z["daten_fehlen"]) and im_bestand
+        uns_any |= bool(z["unsicher"]) or bool(z["daten_fehlen"])
         aus.append(z)
 
     # Kauf-Einheit: Chance und Wert eines frisch gekauften Kontos
@@ -11915,7 +11925,10 @@ def vorrat2_zelle(ziel, stufen, konten, status, param=None, faktoren=None, seed=
         w = 1.0 if stueck else (e["wert_usd"] or 0.0) if art == "plus_ueber_start" else g_neu
         fa["neu"] = (e["chance"], w)
         fa["kauf_groesse"] = g_neu
-    sperre = "daten_fehlen" if (df_any or neu_df) else ("unsicher" if uns_any else None)
+    sperre = "daten_fehlen" if (df_any or neu_df) else None   # KZ1: „unsicher" sperrt nicht mehr, steht nur noch als Hinweis da
+    if uns_any and not sperre:
+        n_alt = sum(1 for z in aus if z["unsicher"] or z["daten_fehlen"])
+        hinweise.append(f"{n_alt} {'Konto' if n_alt == 1 else 'Konten'} ohne aktuelle Lesung — mit Startwert bzw. letztem Stand gerechnet")
 
     n_max_kauf = int(p["n_max_kauf"])
     ok, joint = vorrat_mc(faecher, n_max_kauf, int(p["mc_ziehungen"]), int(p["mc_seed"]) + seed, bool(p["tranche_gemeinsam"]))

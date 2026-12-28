@@ -211,10 +211,16 @@ def main():
         zelle(ZIEL_FN, FN, idf, "pausiert")), (0, None, "pausiert"))
     ohne = idf[:1] + [{"account_id": "k9", "typ": "phase1", "groesse": 100000, "balance": None}]
     q = zelle(ZIEL_FN, FN, ohne, "frei")
-    pruef("Konto ohne Lesung → Daten fehlen sperrt", (q["sperre"], q["nachkauf"]["n_roh"], q["lage"]), ("daten_fehlen", None, None))
+    # KZ1 (Finn 28.12.2026): ein Konto UNTERWEGS ohne Lesung sperrt die Zelle nicht mehr — es rechnet mit dem Startwert
+    pruef("Konto unterwegs ohne Lesung → keine Sperre, Kaufzahl da", (q["sperre"], q["nachkauf"]["n_roh"] is not None), (None, True))
+    pruef("… rechnet mit Startwert (P1 frisch 33 %), als unsicher markiert", (round(q["konten"][1]["chance"], 4), q["konten"][1]["unsicher"],
+          q["konten"][1]["daten_fehlen"]), (round((10 / 18) * (10 / 15), 4), True, False))
+    qb = zelle(ZIEL_FN, FN, idf[:1] + [{"account_id": "f9", "typ": "funded_cfd", "groesse": 100000, "balance": None}], "frei")
+    pruef("BESTANDS-Konto ohne Lesung → Daten fehlen sperrt weiter", (qb["sperre"], qb["nachkauf"]["n_roh"]), ("daten_fehlen", None))
     alt = idf[:1] + [dict(idf[2], alter_tage=3)]
     q = zelle(ZIEL_FN, FN, alt, "frei")
-    pruef("Lesung 3 Handelstage alt → unsicher sperrt", (q["sperre"], q["nachkauf"]["n_roh"]), ("unsicher", None))
+    pruef("Lesung 3 Handelstage alt → keine Sperre mehr, Hinweis statt dessen (KZ1)", (q["sperre"], q["nachkauf"]["n_roh"] is not None,
+          any("ohne aktuelle Lesung" in h for h in q.get("hinweise") or [])), (None, True, True))
     pruef("… Konto rechnet mit Startwert (P1 frisch 33 %)", round(q["konten"][1]["chance"], 4), round((10 / 18) * (10 / 15), 4))
     gedeckt = [{"account_id": f"f{i}", "typ": "funded_cfd", "groesse": 100000, "balance": 101000, "alter_tage": 0} for i in range(3)]
     q = zelle(ZIEL_FN, FN, gedeckt, "frei")
