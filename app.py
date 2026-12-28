@@ -48280,13 +48280,19 @@ def tt_planer_haken(w, regel, phase, param, rnd, ppl=None, n_fest=None):
         return w                                    # Topstep ohne Kettenregel: nie anfassen
     if k0 and (k0.get("reparatur") or k0.get("ein_trade")):
         return w                                    # Reparatur-Tag bleibt ein Trade (alter Weg)
-    if w.get("symbol") or (route != "tsv2" and tt_ein_trade_fest(w, route)):
-        return w
     art = tt_teil_art(route)
     sym = str(regel.get("symbol") or "NQ")
+    # MNQ-TAGE WERDEN GETEILT (Finn 28.12.2026: „auch MNQ-Tage dürfen geteilt werden, das hat nix damit zu tun“). Bis dahin blieb jeder Plan mit eigenem
+    # Symbol ein Trade — bei FTMO Futures (Regel 1 NQ, mnq_weit) waren das 58 % der Tage, am 28.12. bekam keiner der 9 Pläne eine Teilung, obwohl
+    # 15/40/28/17 eingestellt war. Nur das MNQ aus dem Tagesbild (w.variation) zählt; Klein-Trade/Tage-Mini mit eigenem Symbol bleiben ein Trade.
+    # Gerechnet wird in NQ-Einheiten (5 MNQ = 0,5 NQ): tt_teil gibt Neben-Teile unter 1 NQ ohnehin als MNQ aus.
+    mikro = bool(art == "fut" and isinstance(w.get("variation"), dict) and w.get("symbol") and w.get("symbol") == TT_MIKRO.get(sym))
+    if (w.get("symbol") and not mikro) or (route != "tsv2" and tt_ein_trade_fest(w, route)):
+        return w
     pv = float(ppl) if art == "cfd" and ppl else TT_FUT_PV.get(sym) if art != "cfd" else None
     if not pv:
         return w
+    hm = float(w["menge"]) / 10.0 if mikro else w["menge"]
     ziel = float(k0["tagesziel"]) if k0 else float(w["tp"])
     plan = tt_wuerfeln(param, rnd, n_fest)
     if plan["n"] > 1:
@@ -48296,7 +48302,12 @@ def tt_planer_haken(w, regel, phase, param, rnd, ppl=None, n_fest=None):
     w2 = dict(w)
     haupt = plan["haupt_an"] == 1
     a1 = plan["anteile"][0]
-    k = dict(k0 or {}, nr=1, von=plan["n"], rolle="haupt" if haupt else "neben", plan=plan, tagesziel=round(ziel), haupt_menge=w["menge"])
+    if mikro and haupt and ziel * a1 / (float(w["menge"]) * pv / 10.0) < float(param.get("neben_min_pkt") or 0) - 1e-6:
+        return w                                    # Haupt-Anteil läge mit den MNQ des Tagesbilds unter dem Mindest-Abstand → ein Trade wie bisher
+    k = dict(k0 or {}, nr=1, von=plan["n"], rolle="haupt" if haupt else "neben", plan=plan, tagesziel=round(ziel), haupt_menge=hm)
+    if mikro:
+        # Beleg für spätere Haupt-Teile (tt_tick → tt_tagesbild_haupt): sonst rechnete ap_konto_rechnen den Haupt wieder mit 1 NQ und vollem SL
+        k["tagesbild"] = {"menge": w["menge"], "symbol": w["symbol"], "sl": w.get("sl")}
     if w.get("mg3_max") is not None:
         k["mg3_max"] = w["mg3_max"]          # MG3 (23.11.2026): Lots-Deckel nach Marge reist mit — ein späterer Haupt-Teil wird neu gerechnet (tt_folge)
     schritt = ((regel.get("phasen") or {}).get(str(phase)) or {}).get("menge_schritt")
@@ -48312,7 +48323,7 @@ def tt_planer_haken(w, regel, phase, param, rnd, ppl=None, n_fest=None):
         ah = plan["anteile"][plan["haupt_an"] - 1]
         # WS3c/WS3d: Teiler-Würfel an der Stelle des früheren Punkte-Würfels, dann SL-Würfel, dann (neu, dritter Zug) Lots-Würfel — an Mehr-Trade-Tagen
         # verschieben sich damit die späteren Züge; 1-Trade-Tage ziehen hier nie (bitgleich). TP höchstens der Ein-Trade-TP (Rest bis Konto-Ziel, Prüfer WS3)
-        nb = tt_teil(a1, ah, art, pv, w["menge"], tt_tp_pkt_haupt(ziel, ah, w["menge"], pv), tt_sl_pkt(w.get("sl"), w["menge"], art, pv, sym),
+        nb = tt_teil(a1, ah, art, pv, hm, tt_tp_pkt_haupt(ziel, ah, hm, pv), tt_sl_pkt(w.get("sl"), w["menge"], art, pv, w["symbol"] if mikro else sym),
                      param, rnd.random(), rnd.random(), schritt=schritt, symbol=sym, u_l=rnd.random(),     # WS3d: Lots-Würfel als dritter Zug
                      tp_max_usd=(float(w["tp"]) if _wd_num(w.get("tp")) else None))
         if not nb or nb.get("zu_eng"):
@@ -48324,6 +48335,8 @@ def tt_planer_haken(w, regel, phase, param, rnd, ppl=None, n_fest=None):
         w2["risiko"] = w2["sl"]
         if nb.get("symbol") and nb["symbol"] != sym:
             w2["symbol"] = nb["symbol"]
+        elif mikro:
+            w2.pop("symbol", None)                  # Neben-Teil in ganzen NQ (kommt unter 1 NQ Haupt nicht vor) → Regel-Symbol, nie das MNQ des Haupts
         k.update(tp_pkt=nb["tp_pkt"], sl_pkt=nb["sl_pkt"], lots_roh=nb["lots_roh"], lots_bezug=param.get("lots_bezug"), tp_teiler=nb["teiler"],
                  lots_streu=nb["lots_streu"], lots_gedeckelt=nb["gedeckelt"])
         txt = f"Neben {round(a1 * 100)} % · {nb['menge']:g} Lot{' (Mindest-Lot)' if nb['aufgerundet'] else ''} · {nb['tp_pkt']:g} Pkt"
@@ -48554,6 +48567,26 @@ def pv_planer_haken(w, k, tag, regeln, gruppe_id, peak=None, mll_belegt=None):
     except Exception as e:
         print(f"[tagesbild] ⚠️ {str(((k or {}).get('a') or {}).get('id'))[:8]}: {type(e).__name__}: {e} — normaler Trade", flush=True)
         return w
+
+
+def tt_tagesbild_haupt(w_h, tb):
+    """REIN RECHNEND (testbar; Finn 28.12.2026, MNQ-Tage werden geteilt): Haupt-Werte w_h (ap_konto_rechnen bei der jetzigen Balance) eines späteren
+    Teils → Kopie mit Stückzahl und Symbol aus dem Tagesbild von Trade 1 (kette.tagesbild {menge, symbol, sl}). SL = der kleinere aus Tagesbild und
+    Planer; ohne Planer-SL (Firmen ohne SL) bleibt es ohne SL. TP-Deckel (w_h.tp) bleibt. Kein/kaputter Beleg → w_h unverändert."""
+    try:
+        if not isinstance(w_h, dict) or not isinstance(tb, dict) or tb.get("symbol") not in TT_MIKRO.values():
+            return w_h
+        m = int(float(tb["menge"]))
+        if m < 1 or m > 9:
+            return w_h
+        out = dict(w_h, menge=m, symbol=str(tb["symbol"]))
+        sl_h, sl_t = _wd_num(w_h.get("sl")), _wd_num(tb.get("sl"))
+        if sl_h and sl_h > 0 and sl_t and 0 < sl_t < sl_h:
+            out["sl"] = int(sl_t) if float(sl_t).is_integer() else sl_t
+            out["risiko"] = out["sl"]
+        return out
+    except (KeyError, TypeError, ValueError):
+        return w_h
 
 
 def tt_ein_trade_fest(w, route=None):
@@ -48987,6 +49020,9 @@ def tt_tick(jetzt=None, rnd=None):
                         # MG3 (23.11.2026, Prüfer-Befund): der neu gerechnete Haupt-Teil bekommt denselben Lots-Deckel nach Marge wie Trade 1 (Beleg kette.mg3_max)
                         w_h = dict(w_h, menge=int(_mg3m) if float(_mg3m).is_integer() else _mg3m,
                                    stufe=f"{w_h.get('stufe') or ''} · {MG3_GRUND} (Deckel {_ap_de(_mg3m)} aus Trade 1)")
+                    if w_h and not grund_h and isinstance(k.get("tagesbild"), dict):
+                        # 28.12.2026: MNQ-Tag aus dem Tagesbild → ein späterer Haupt-Teil läuft mit denselben MNQ und dem SL des Tagesbilds, nicht mit 1 NQ
+                        w_h = tt_tagesbild_haupt(w_h, k["tagesbild"])
                 # 23.12.2026: Mindest-TP je Firma (tagesteilung.je_firma) auch für die Folge-Teile — ohne Eintrag derselbe param wie bisher
                 werte, g = tt_folge_rechnen(k, bal_tag0, bal_j, regel, tt_param_firma(regeln, ((regel or {}).get("namen") or [""])[0], param), rnd,
                                             w_h=w_h, grund_h=grund_h, kette_r=kette_r)
@@ -49095,7 +49131,7 @@ def _tt_startplatz(p, k, reg, aparam, zeiten_r, firmen, route, stand_je, jetzt, 
 def _tt_zeile(p, k, werte, start, richtung, tag_id, echt, bal_tag0, param, rnd, jetzt):
     """Insert-Zeile des nächsten Teils (wie Topstep-Trade 2): Route, Konto, Symbol, Bestätigung von Trade 1; kette mit nr/von/rolle/plan/tag_id/vor."""
     k2 = {x: k.get(x) for x in ("tagesziel", "haupt_menge", "ppl", "menge_schritt", "tag_typ", "mll", "daily_usd", "dll_puffer", "angefressen",
-                                "abstand_mll", "tag", "range") if k.get(x) is not None}   # range: RV1-Faktoren des Tages (Folge-Haupt)
+                                "abstand_mll", "tag", "range", "tagesbild") if k.get(x) is not None}   # range: RV1-Faktoren des Tages (Folge-Haupt); tagesbild: MNQ-Tag (28.12.2026)
     if k.get("mg3_max") is not None:
         k2["mg3_max"] = k["mg3_max"]          # MG3 (23.11.2026): Lots-Deckel nach Marge geht an den nächsten Teil weiter
     k2.update(nr=werte["nr"], von=werte["plan"]["n"], rolle=werte["rolle"], plan=werte["plan"], tag_id=tag_id, vor=str(p["id"]),

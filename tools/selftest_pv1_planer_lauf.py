@@ -137,27 +137,63 @@ if "tt_planer_haken" not in ns:
     try:
         lade("TT_FIRMEN_STANDARD = (", "# ══ PV1 PLANER-VARIATION")
         lade("\ndef tt_ein_trade_fest(")
+        lade("\ndef tt_tagesbild_haupt(")
     except Exception as e:   # noqa: BLE001
         print("   Tagesteilung nicht ladbar:", type(e).__name__, e)
 if "tt_planer_haken" in ns and "tt_param" in ns:
     tt_p = ns["tt_param"]({"tagesteilung": {"an": True, "anteile": [60, 22, 10, 8]}})
-    f = {"ueber": 0, "fehler": 0, "mnq_geteilt": 0}
-    geteilt = 0
-    for i in range(3000):
-        bal = 150000 + rnd.random() * 4000
-        w, _ = konto_rechnen(firma("tradeify"), "challenge", bal, {x: rnd.random() for x in ("tp", "sl", "menge", "puffer")})
-        w2 = haken(w, {"a": dict(a0, id=f"tt-{i}"), "regel": firma("tradeify"), "bal": bal}, "2026-12-23", REGELN, None)
-        try:
-            w3 = ns["tt_planer_haken"](w2, firma("tradeify"), "challenge", tt_p, rnd)
-        except Exception as e:   # noqa: BLE001
-            f["fehler"] += 1
-            print("   Tagesteilung-Fehler:", type(e).__name__, e)
-            continue
-        k = w3.get("kette") if isinstance(w3.get("kette"), dict) else None
-        geteilt += bool(k)
-        f["ueber"] += w3["tp"] > w2["tp"] or bool(k and k.get("tagesziel", 0) > w2["tp"])
-        f["mnq_geteilt"] += bool(k and w2.get("symbol"))
-    ok(not any(f.values()) and geteilt > 300, f"Trades pro Tag nach dem Tagesbild: {geteilt} von 3000 geteilt, Tagesziel nie über dem Tagesbild, MNQ-Tage bleiben ein Trade {'' if not any(f.values()) else f}")
+    f = {"ueber": 0, "fehler": 0, "mnq_falsch": 0}
+    geteilt = mnq_tage = mnq_geteilt = 0
+    vert = {}
+    # 28.12.2026 (Finn: „auch MNQ-Tage dürfen geteilt werden“): Tradeify (selten MNQ) und FTMO Futures (Regel 1 NQ, mnq_weit, 15/40/28/17 — viele MNQ-Tage)
+    laeufe = [("tradeify", firma("tradeify"), 150000, 4000, tt_p, REGELN)]
+    try:
+        _ff = firma("ftmofutures")
+        _rf = json.loads(json.dumps(REGELN))
+        _rf.setdefault("variation", {}).setdefault("je_firma", {})["ftmofutures"] = {"mnq_weit": True, "frei_pct": 25, "abstand_faktor": [0.5, 1.6]}
+        laeufe.append(("ftmofutures", _ff, 50000, 1500, dict(tt_p, anteile=[15.0, 40.0, 28.0, 17.0], haupt_pct=[50.0, 90.0], min_tp_usd=200.0), _rf))
+    except Exception as e:   # noqa: BLE001
+        print("   FTMO Futures nicht in den Test-Regeln:", type(e).__name__, e)
+    for fname, freg, bal0, bspan, ttp, regeln_l in laeufe:
+        for i in range(3000):
+            bal = bal0 + rnd.random() * bspan
+            w, _ = konto_rechnen(freg, "challenge", bal, {x: rnd.random() for x in ("tp", "sl", "menge", "puffer")})
+            if not w:
+                continue
+            w2 = haken(w, {"a": dict(a0, id=f"tt-{fname}-{i}"), "regel": freg, "bal": bal}, "2026-12-23", regeln_l, None)
+            try:
+                w3 = ns["tt_planer_haken"](w2, freg, "challenge", ttp, rnd)
+            except Exception as e:   # noqa: BLE001
+                f["fehler"] += 1
+                print("   Tagesteilung-Fehler:", type(e).__name__, e)
+                continue
+            k = w3.get("kette") if isinstance(w3.get("kette"), dict) else None
+            geteilt += bool(k)
+            vert.setdefault(fname, {}).setdefault(int(k["von"]) if k else 1, [0])[0] += 1
+            f["ueber"] += w3["tp"] > w2["tp"] or bool(k and k.get("tagesziel", 0) > w2["tp"])
+            if w2.get("symbol") == "MNQ":
+                mnq_tage += 1
+                if k:
+                    mnq_geteilt += 1
+                    tb = k.get("tagesbild") or {}
+                    # geteilter MNQ-Tag: bleibt MNQ, nie mehr Kontrakte als das Tagesbild, Haupt-Menge in NQ-Einheiten, Beleg für spätere Haupt-Teile
+                    f["mnq_falsch"] += bool(w3.get("symbol") != "MNQ" or float(w3["menge"]) > float(w2["menge"]) + 1e-9
+                                        or abs(float(k["haupt_menge"]) - float(w2["menge"]) / 10.0) > 1e-9
+                                        or tb.get("menge") != w2["menge"] or tb.get("symbol") != "MNQ"
+                                        or (w3.get("sl") and w2.get("sl") and float(w3["sl"]) > float(w2["sl"]) + 0.01))
+    ok(not any(f.values()) and geteilt > 300, f"Trades pro Tag nach dem Tagesbild: {geteilt} geteilt, Tagesziel nie über dem Tagesbild {'' if not any(f.values()) else f}")
+    for _fn, _v in vert.items():
+        _s = sum(x[0] for x in _v.values())
+        print(f"   {_fn}: Trades pro Tag " + " · ".join(f"{n}: {round(_v[n][0] * 100 / _s)} %" for n in sorted(_v)))
+    ok(mnq_tage > 100 and mnq_geteilt > mnq_tage * 0.3, f"MNQ-Tage werden geteilt: {mnq_geteilt} von {mnq_tage}")
+    if "tt_tagesbild_haupt" in ns:
+        th = ns["tt_tagesbild_haupt"]
+        wh = {"menge": 1, "tp": 1490, "sl": 760, "risiko": 760}
+        x = th(wh, {"menge": 5, "symbol": "MNQ", "sl": 412})
+        ok(x["menge"] == 5 and x["symbol"] == "MNQ" and x["sl"] == 412 and x["risiko"] == 412 and x["tp"] == 1490, "späterer Haupt-Teil: MNQ + SL aus dem Tagesbild, TP-Deckel bleibt")
+        ok(th(wh, {"menge": 5, "symbol": "MNQ", "sl": 900})["sl"] == 760, "SL nie über dem Planer-SL")
+        ok(th({"menge": 2, "tp": 3000, "sl": None, "risiko": 4500}, {"menge": 7, "symbol": "MNQ", "sl": 600}).get("sl") is None, "Firma ohne SL: bleibt ohne SL")
+        ok(th(wh, {"menge": 12, "symbol": "MNQ"}) is wh and th(wh, {"menge": 2, "symbol": "NQ"}) is wh and th(wh, None) is wh, "kaputter Beleg: unverändert")
 else:
     print("– Trades pro Tag: Helfer nicht im Lader, übersprungen")
 
