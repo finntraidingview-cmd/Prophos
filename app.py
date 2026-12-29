@@ -27329,12 +27329,34 @@ def puls_heim_big_trades(plaene, pc, ausser=None):
 PULS_HEIM_WD_USD = 100.0
 
 
-def puls_heim_wd_trades(plaene, pc, ausser=None):
+# ALT-WD SPERRT NICHT MEHR (29.12.2026, Finn nach Carsten pc-8uf5j1): drei Winning Days vom 25.12. (Feiertag, TP als Tagesorder verfallen)
+# standen 4 Tage auf „Läuft“. Der Riegel rechnet nur aus Kurs und TP-Level, nicht aus der echten Position — der Kurs pendelte um die alten
+# TP-Level, „0 $ vor dem TP“ sperrte 157 Starts in 24 h UND genau die Endlesung, die „keine Position mehr“ festgestellt hätte. Ein Winning Day
+# ist ein Tages-Trade (TP = Tagesorder): läuft er länger als PULS_HEIM_WD_ALT_S, schützt der Riegel ihn nicht mehr, Lesungen und Starts gehen durch.
+PULS_HEIM_WD_ALT_S = 24 * 3600
+
+
+def puls_heim_wd_alt(plan, jetzt=None):
+    """REIN RECHNEND (testbar): Winning Day läuft länger als PULS_HEIM_WD_ALT_S (started_at)? Ohne lesbares started_at → False (wie bisher)."""
+    try:
+        # Sekundenbruchteile weg: Supabase liefert sie in beliebiger Länge („…33.69+00:00“), fromisoformat vor Python 3.11 kennt nur 3 oder 6 Stellen
+        t = datetime.fromisoformat(re.sub(r"\.\d+", "", str((plan or {}).get("started_at") or "").replace("Z", "+00:00")))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return ((jetzt or datetime.now(timezone.utc)) - t).total_seconds() > PULS_HEIM_WD_ALT_S
+    except Exception:
+        return False
+
+
+def puls_heim_wd_trades(plaene, pc, ausser=None, jetzt=None):
     """REIN RECHNEND (testbar): laufende Winning Days DIESES PCs — open, tvv2/tsv2, winning_day bzw. konto_typ winning_days, Hedge auf
-    diesem PC (mt5_baseline.hedge.pc), nicht der Plan selbst. Apex mit Hedge nicht mehr hier (puls_heim_apex_trades, 02.11.2026)."""
+    diesem PC (mt5_baseline.hedge.pc), nicht der Plan selbst. Apex mit Hedge nicht mehr hier (puls_heim_apex_trades, 02.11.2026).
+    Seit 29.12.2026 ohne Winning Days, die länger als 24 h laufen (puls_heim_wd_alt)."""
     out = []
     for p in plaene or ():
         if str(p.get("id")) == str(ausser or ""):
+            continue
+        if puls_heim_wd_alt(p, jetzt):
             continue
         if str(p.get("status") or "") != "open" or str(p.get("route") or "") not in ("tvv2", "tsv2"):
             continue

@@ -10,9 +10,9 @@ from datetime import datetime, timezone, timedelta
 HIER = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(os.path.dirname(HIER), "app.py")
 FUNKTIONEN = ("_wd_num", "_ap_norm", "_ap_de", "plan_ist_apex_hedge", "puls_heim_schwellen", "puls_heim_nah", "puls_heim_kurs_frisch", "puls_heim_big_trades",
-              "puls_heim_wd_trades", "puls_heim_wd_schwellen", "puls_heim_apex_trades", "puls_heim_apex_schwellen", "puls_heim_fenster", "puls_heim_im_fenster", "puls_heim_ist_big",
+              "puls_heim_wd_alt", "puls_heim_wd_trades", "puls_heim_wd_schwellen", "puls_heim_apex_trades", "puls_heim_apex_schwellen", "puls_heim_fenster", "puls_heim_im_fenster", "puls_heim_ist_big",
               "puls_heim_zweit_regel", "puls_heim_zweit_urteil", "puls_heim_markt_oeffnung")
-KONSTANTEN = ("PULS_HEIM_KURS_MAX_ALTER_S", "PULS_HEIM_CODE_NAH", "PULS_HEIM_CODE_UNKLAR", "PULS_HEIM_WD_USD", "PULS_HEIM_CODE_ZWEIT",
+KONSTANTEN = ("PULS_HEIM_WD_ALT_S", "PULS_HEIM_KURS_MAX_ALTER_S", "PULS_HEIM_CODE_NAH", "PULS_HEIM_CODE_UNKLAR", "PULS_HEIM_WD_USD", "PULS_HEIM_CODE_ZWEIT",
               "PULS_HEIM_ZWEIT_USD", "PULS_HEIM_ECHO_ROUTEN", "PULS_HEIM_CODE_FIRMA", "PULS_HEIM_CODE_MARKT", "PULS_HEIM_MARKT_NY")
 
 
@@ -130,6 +130,14 @@ def main():
     pl2 = pl + [{"id": "i", "status": "open", "route": "tvv2", "konto_typ": "winning_days", "mt5_baseline": {"hedge": {"pc": "pc-1"}}},
                 {"id": "j", "status": "open", "route": "tvv2", "winning_day": True, "mt5_baseline": {"hedge": {"pc": "pc-2"}}}]
     ok(sorted(p["id"] for p in wdt(pl2, "pc-1")) == ["c", "i"], f"WDs pc-1: {[p['id'] for p in wdt(pl2, 'pc-1')]}")
+    # Alt-WD (29.12.2026, Carsten pc-8uf5j1): Winning Day > 24 h offen sperrt nicht mehr; ohne/kaputtes started_at wie bisher
+    jz = datetime(2026, 12, 29, 2, 30, tzinfo=timezone.utc)
+    pl3 = [{"id": "alt", "status": "open", "route": "tvv2", "winning_day": True, "started_at": "2026-12-25T02:10:33.69+00:00", "mt5_baseline": {"hedge": {"pc": "pc-1"}}},
+           {"id": "neu", "status": "open", "route": "tvv2", "winning_day": True, "started_at": "2026-12-28T20:00:00.000Z", "mt5_baseline": {"hedge": {"pc": "pc-1"}}},
+           {"id": "ohne", "status": "open", "route": "tvv2", "winning_day": True, "mt5_baseline": {"hedge": {"pc": "pc-1"}}},
+           {"id": "kaputt", "status": "open", "route": "tvv2", "winning_day": True, "started_at": "gestern", "mt5_baseline": {"hedge": {"pc": "pc-1"}}}]
+    ok(sorted(p["id"] for p in wdt(pl3, "pc-1", jetzt=jz)) == ["kaputt", "neu", "ohne"], f"Alt-WD: {[p['id'] for p in wdt(pl3, 'pc-1', jetzt=jz)]}")
+    ok(ns["puls_heim_wd_alt"](pl3[0], jz) is True and ns["puls_heim_wd_alt"](pl3[1], jz) is False, "puls_heim_wd_alt Grenze")
     ok([p["id"] for p in wdt(pl2, "pc-1", ausser="c")] == ["i"], "WD ausser")
     ok(sorted(p["id"] for p in big(pl2, "pc-1")) == ["a", "b", "h"], "WDs bleiben aus der Big-Trade-Liste")
     ok(wds({"aktiv": True}) == (100.0, 100.0), "WD-Standard 100/100")

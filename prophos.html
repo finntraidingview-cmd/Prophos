@@ -35211,6 +35211,7 @@ ${arten}
   let _bthTsxTimer = null
   let _bthTsxReparatur = false   // Auge-Reparatur angefordert (29.10.2026): bleibt, wenn ein „Order"/„Lesung"-Heimweg den TopstepX-Timer ersetzt
   const bthFenster = route => route === 'tsv2' ? 'tsx' : 'tv'
+  const BTH_WD_ALT_MS = 24 * 3600000   // Winning Day älter als das: kein Heimkonto mehr (29.12.2026, s. bigTradePlan unten)
   function bigTradePlan(fenster){
     // HEIMKONTO MIT RANGFOLGE (14.10.2026 abends, Finn: „läuft ein Weg mit Hedge bei Orbit oder ein Winning Day, platziert Puls die Order
     // und geht danach IMMER zurück zu dem Konto, wo der Trade läuft — laufen Orbit-Big-Trade und Winning Day zugleich, immer zurück zum
@@ -35249,7 +35250,10 @@ ${arten}
         { wort: () => 'Big Trade', wache: fenster === 'tv', abstand: p => wdHeimAbstand(p, true), wechsel: BTH_WECHSEL_PKT, halten: BTH_HALTE_MS, einheit: 'Pkt' })
       if(stand.id + '|' + stand.at !== vor){ bthBigMerken(); bthPrioMerken(fenster, vorId, big, bigs) }
     }else big = juengster(bigs)
-    return big || wdHeimWahl(offen.filter(istApex), juengster) || wdHeimWahl(offen.filter(istWd), juengster)
+    // ALT-WD IST KEIN HEIMKONTO MEHR (29.12.2026, Finn nach Carsten pc-8uf5j1, s. HEIMWEG-DECKEL): ein Winning Day ist ein Tages-Trade (TP =
+    // Tagesorder). Läuft er länger als BTH_WD_ALT_MS, zieht Puls seinetwegen nicht mehr um — dieselbe Grenze wie der Riegel (app.py puls_heim_wd_alt).
+    const wdFrisch = p => { const t = Date.parse(p.startedAt || ''); return !(t > 0) || Date.now() - t <= BTH_WD_ALT_MS }
+    return big || wdHeimWahl(offen.filter(istApex), juengster) || wdHeimWahl(offen.filter(p => istWd(p) && wdFrisch(p)), juengster)
   }
   // $-Rest eines Winning Days bis TP oder Liq (der kleinere), aus dem Live-Kurs der Plan-Wurzel → Zahl oder null (kein Kurs/Level)
   // (seit 03.11.2026 auch für Big Trades: hedge.sl_level_nq ist dort ebenso die engste Liq-Grenze, s. hedgeLiqFelder)
@@ -35449,6 +35453,72 @@ ${arten}
         body: JSON.stringify(Object.assign({ plan_id: bt.id, ok, grund, dauer_ms: dauerMs, lesung_ms: lesungMs, msg: msg || '', pc: hedgePcId() || '' }, wache ? { wache } : {}, prio ? { prio } : {})) })
     }catch(e){ console.warn('[big-trade] Heimweg melden', (e && e.message) || e) }
   }
+  /* HEIMWEG-DECKEL (29.12.2026, Finn nach Carsten pc-8uf5j1: „Wenn irgendwas maximal zwei-, dreimal nicht klappt: Stopp, warten, fertig —
+   * wir können uns nicht dauernd neu einloggen, das macht den ganzen PC kaputt"). Drei Winning Days vom 25.12. (Feiertag, TP-Tagesorder
+   * verfallen) standen 4 Tage auf „Läuft", Tradeify …2663 und Apex …0001 auf zwei Tradovate-Logins: ihr $-Rest bis TP kreuzte sich bei
+   * ~28.209, 4 NQ-Punkte Bewegung kippten das Heimkonto (Hysterese 30 $ / 60 s) — jeder Kipp ein Logout + Login, stundenlang.
+   * Jetzt zählt jeder Heimweg, der einen Tradovate-Login brauchte ([Login] in der Spur) oder gescheitert ist: nach BTH_DECKEL_N davon in
+   * BTH_DECKEL_FENSTER_MS je Fenster bleibt Puls 25–40 min (gestreut, Jitter-Regel) stehen, wo er ist — kein Heimweg, keine Wiederholung.
+   * Nicht gezählt und nie gesperrt: der Heimweg nach einer Order (Prio 1, Finn 03.11.2026) und Kontowechsel im selben Login (ein Klick).
+   * Zähler im sessionStorage (überlebt das Neuladen nach einem Bump wie BTH_BIG_WAHL_SS). */
+  const BTH_DECKEL_N = 3, BTH_DECKEL_FENSTER_MS = 30 * 60000, BTH_DECKEL_PAUSE_MIN_MS = 25 * 60000, BTH_DECKEL_PAUSE_MAX_MS = 40 * 60000
+  const BTH_DECKEL_SS = 'prophos_bth_deckel'
+  let _bthDeckel = null   // Fenster ('tv' | 'tsx') → { t: [ms …] gezählte Heimwege, bis: ms Ende der Pause }
+  function bthDeckelStand(fenster, o){
+    if(!_bthDeckel){
+      _bthDeckel = {}
+      try{ const alt = JSON.parse(((o && o.ss) || sessionStorage).getItem(BTH_DECKEL_SS) || '{}'); if(alt && typeof alt === 'object') _bthDeckel = alt }catch(_){}
+    }
+    const f = fenster || 'tv'
+    if(!_bthDeckel[f] || typeof _bthDeckel[f] !== 'object') _bthDeckel[f] = { t: [], bis: 0 }
+    if(!Array.isArray(_bthDeckel[f].t)) _bthDeckel[f].t = []
+    return _bthDeckel[f]
+  }
+  // → 0 = frei, sonst ms bis zum Ende der Pause
+  function bthDeckelZu(fenster, o){
+    const s = bthDeckelStand(fenster, o), jetzt = ((o && o.jetzt) || Date.now)()
+    return Number(s.bis) > jetzt ? Number(s.bis) - jetzt : 0
+  }
+  // einen Heimweg mit Login bzw. einen gescheiterten zählen → true, wenn damit die Pause beginnt
+  function bthDeckelZaehlen(fenster, name, o){
+    const s = bthDeckelStand(fenster, o), jetzt = ((o && o.jetzt) || Date.now)()
+    s.t = s.t.filter(x => jetzt - x < BTH_DECKEL_FENSTER_MS); s.t.push(jetzt)
+    let zu = false
+    if(s.t.length >= BTH_DECKEL_N){
+      s.bis = jetzt + BTH_DECKEL_PAUSE_MIN_MS + Math.round(((o && o.zufall) || Math.random)() * (BTH_DECKEL_PAUSE_MAX_MS - BTH_DECKEL_PAUSE_MIN_MS)); s.t = []; zu = true
+      const min = Math.round((s.bis - jetzt) / 60000)
+      console.warn(`[big-trade] Heimweg-Deckel: ${BTH_DECKEL_N} Heimwege mit Login/Fehlschlag in ${BTH_DECKEL_FENSTER_MS / 60000} min („${name || '—'}") — Puls bleibt ${min} min stehen, kein weiterer Kontowechsel`)
+      if(typeof atToast === 'function'){ try{ atToast(`Puls hat ${BTH_DECKEL_N}× in ${BTH_DECKEL_FENSTER_MS / 60000} min das Konto per Login gewechselt bzw. nicht erreicht („${name || '—'}") — Stopp, ${min} min Pause, kein weiterer Login.`, 'end') }catch(_){} }
+    }
+    try{ ((o && o.ss) || sessionStorage).setItem(BTH_DECKEL_SS, JSON.stringify(_bthDeckel || {})) }catch(_){}
+    return zu
+  }
+  window._bthDeckel = { zu: bthDeckelZu, zaehlen: bthDeckelZaehlen, stand: bthDeckelStand, leeren: () => { _bthDeckel = {}; try{ sessionStorage.removeItem(BTH_DECKEL_SS) }catch(_){} } }   // Test-Haken
+  /* HEIMWEG SIEHT „KEINE POSITION" → TRADE BEENDEN (29.12.2026, Finn nach Carsten pc-8uf5j1: „Er ist jedes Mal drin und guckt sich die Balance an …
+   * wenn der Trade nicht mehr offen ist, kann er wieder rausgehen"). Der Heimweg ist selbst eine Lesung (tv-lesen: Konto + Positionen), wertete
+   * aber nur „bin wieder im Konto" aus. Bei den drei Alt-WDs war der Fusion-Hedge am Feiertag abgelehnt („Market closed") — ohne Hedge beendet
+   * der Reader-Weg den Plan nie, und die Endlesung der anderen Konten sperrte der Riegel. Jetzt: zeigt die frische Heimweg-Lesung keine Position
+   * mit der Wurzel des Plans, stößt sie die normale Endlesung dieses Plans an (tvV2EndlesungVersuch: zwei Messungen, P&L aus der Balance wie
+   * immer; fürs Heimkonto ist sie nie gesperrt) — höchstens einmal je Plan in BTH_ENDE_ABSTAND_MS, gestreut. Nur TradingView. */
+  const BTH_ENDE_ABSTAND_MS = 10 * 60000
+  const _bthEndeAt = {}
+  function bthOhnePosition(bt, r, o){
+    try{
+      if(!bt || bt.status !== 'open' || !r || !Array.isArray(r.positionen)) return false
+      if(typeof r.alter_s === 'number' && r.alter_s >= 30) return false   // nur eine frische Lesung zählt (Doktrin wie der Rundgang)
+      const w = tvSymbolWurzel(bt.masterSymbol || '')
+      if(r.positionen.some(x => !w || tvSymbolWurzel((x && x.symbol) || '') === w)) return false
+      const pid = String(bt.id), jetzt = ((o && o.jetzt) || Date.now)()
+      if(jetzt - (_bthEndeAt[pid] || 0) < BTH_ENDE_ABSTAND_MS) return false
+      _bthEndeAt[pid] = jetzt
+      console.info(`[big-trade] Heimweg: keine ${w || ''}-Position mehr auf „${bt.masterName || pid}" — Endlesung angestoßen`)
+      const lesen = (o && o.lesen) || (typeof tvV2EndlesungVersuch === 'function' ? tvV2EndlesungVersuch : null)
+      if(!lesen) return false
+      setTimeout(() => { try{ Promise.resolve(lesen(pid, { force: true })).catch(() => {}) }catch(_){} }, (o && o.sofort) ? 0 : 3000 + Math.round(Math.random() * 4000))
+      return true
+    }catch(_){ return false }
+  }
+  window._bthOhnePosition = bthOhnePosition   // Test-Haken
   async function bigTradeHeim(grund, fenster){
     const tsx = fenster === 'tsx'
     if(tsx) _bthTsxTimer = null; else _bthTimer = null
@@ -35459,6 +35529,14 @@ ${arten}
     // 22.10.2026 (Finn: „sobald die Order bestätigt ist, direkt zurück — nicht 1–2 Minuten“): belegt → alle 2–4 s (gestreut) statt fest 10 s nachsehen
     // 03.11.2026: der Heimweg direkt nach dem Order-Beweis (bigTradeHeimNachOrder) wartet nicht auf das Ende derselben Order — Puls ist dort fertig
     const nachOrder = _bthNachOrder && !_bthNachOrder.fertig && !_bthNachOrder.finallyDa && _bthNachOrder.fenster === (fenster || 'tv') && Date.now() - _bthNachOrder.at < BTH_NACH_ORDER_MS ? _bthNachOrder : null
+    // HEIMWEG-DECKEL (29.12.2026, s. o.): in der Pause kein Heimweg und keine Wiederholung — nur der Weg nach einer Order läuft immer.
+    // Die Heim-Wache fragt erst nach der Pause wieder (_hwNaechsterHeimweg), sonst liefe sie alle paar Sekunden hier hinein.
+    const orderWeg = !!nachOrder || /^Order /.test(String(grund || ''))
+    const deckelRest = orderWeg ? 0 : bthDeckelZu(fenster || 'tv')
+    if(deckelRest){
+      if(!tsx){ _bthAnstoss = null; _hwNaechsterHeimweg = Math.max(_hwNaechsterHeimweg, Date.now() + deckelRest) }
+      return
+    }
     if((_tpOrbitLaeuft && !nachOrder) || (typeof tvV2Poll !== 'undefined' && tvV2Poll.busy)){ spaeterNochmal(); return }
     const konto = tvV2Konto(bt)
     if(nachOrder) nachOrder.begonnen = true
@@ -35485,6 +35563,10 @@ ${arten}
         _hwOkVoll = !!(r.konto_aktiv && String(r.konto_aktiv).includes(konto))   // volle ID bewiesen → Anker fürs Reader-Ende (28.10.2026)
         if(_hwWiederTimer){ clearTimeout(_hwWiederTimer); _hwWiederTimer = null }   // anderer Weg war schneller → keine überflüssige Wiederholung
       }else if(!spaeter) _hwFehlN++
+      // Heimweg-Deckel (29.12.2026): gezählt wird ein Heimweg mit Tradovate-Login oder ein echter Fehlschlag, nie der Weg nach einer Order
+      const mitLogin = /\[Login\]/.test(String((r && (r.trail || r.lesen_trail)) || ''))
+      const deckelZu = !orderWeg && (mitLogin || (!ok && !spaeter)) && bthDeckelZaehlen(fenster || 'tv', bt.masterName || konto)
+      if(ok && !tsx) bthOhnePosition(bt, r)   // keine Position mehr im Heimkonto → Endlesung, der Trade endet und der Riegel fällt (29.12.2026)
       // Auge-Reparatur = EIN Lauf (Gegenprüfung 29.10.2026: sonst alle 8–15 s ein voller Neulade-/Tab-Lauf bei Dauer-Blind); nur „belegt"
       // wird verschoben. Der nächste echte Versuch kommt über hedgeTsxSchnellTick → tsxReloginAnstossen (Abstand TSX_RELOGIN_ABSTAND_MS).
       const wieder = !ok && !/Reader blind/.test(String(grund || '')) && (!augeRep || spaeter) && heimWiederholen(grund, spaeter, fenster)   // 22.10.2026: gescheitert → gestreut neu versuchen statt auf die nächste Puls-Aktion zu warten; Blind-Heimweg nie (28.10.2026)
@@ -68890,7 +68972,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2559'
+  const OS_TAB_BUILD = '2026-09-22.2560'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
