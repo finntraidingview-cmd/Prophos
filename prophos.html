@@ -16039,7 +16039,7 @@
                     <th>Angefragt</th>
                     <th>Account</th>
                     <th>Status</th><!-- PU4 (Finn 18.11.2026): „Liegt bei“ → „Status“, Notiz steht klein darunter (eigene Spalte entfällt) -->
-                    <th>Notiz</th><!-- PU5 (Finn 04.12.2026): eigene Spalte mit immer sichtbarem Feld wie in der Kasse (KS2) — dieselbe Konto-Notiz -->
+                    <th>Notiz</th><!-- PU5 (Finn 04.12.2026): eigene Spalte mit immer sichtbarem Feld wie in der Kasse (KS2); KN3 (29.12.2026): Notiz je Payout-Anfrage -->
                     <th class="adm-num">Betrag</th>
                     <th></th>
                   </tr></thead>
@@ -22710,44 +22710,53 @@
       }
     }
     const ADM_PEND_NOTIZ_MAX = 200
-    let _admPendNotizEdit = null   // { id, text }
+    /* KN3 NOTIZ JE PAYOUT (Finn 29.12.2026, Screenshot .2561: „wenn ich Payout anfrage und der Account wieder unter Payouts angezeigt wird, steht immer noch
+     * die Notiz vom 1. Payout da … die Payout-Notizen sollen bezogen auf den jeweiligen Payout sein, nicht auf den Acc“): das Notiz-Feld in „Payouts
+     * unterwegs“ gehört der ANFRAGE (pending_payouts.admin_notiz, PATCH /admin/payout-notiz) — vorher zeigte es seit PU5 die Konto-Notiz, die damit auch an
+     * der neuen Kasse-Zeile desselben Kontos stand (Apex …6974710000001). Beim Anfragen zieht die Kasse-Notiz per DB-Trigger hierher um
+     * (sql/2026-12-29_kn3_payout_notiz_je_payout.sql), das Kasse-Feld ist danach leer. Bedienung wie KS2: immer sichtbares Feld, Enter/Verlassen
+     * speichert, Esc setzt zurück, leeren = löschen, kein Neuaufbau beim Speichern. Ersetzt den „+ Notiz“-Link aus PU3. */
+    let _admPendNotizEdit = null   // { id: pending_id, text }
     function admPendNotizZelle(td, t){
-      if(!td || !t) return
-      td.textContent = ''
-      if(t.id){
-        const txt = String(t.admin_notiz || '')
-        const box = document.createElement('div')
-        box.style.cssText = 'margin-top:3px;max-width:240px'
-        if(_admPendNotizEdit && _admPendNotizEdit.id === String(t.id)){
-          const i = document.createElement('input')
-          i.type = 'text'; i.className = 'wdl-bst-notiz-feld'; i.maxLength = ADM_PEND_NOTIZ_MAX; i.placeholder = 'Notiz'
-          i.value = _admPendNotizEdit.text; i.setAttribute('aria-label', 'Notiz zur Payout-Anfrage')
-          i.addEventListener('input', () => { if(_admPendNotizEdit && _admPendNotizEdit.id === String(t.id)) _admPendNotizEdit.text = i.value })
-          i.addEventListener('keydown', e => {
-            if(e.key === 'Enter'){ e.preventDefault(); i.dataset.abbruch = '1'; admPendNotizSpeichern(t, i.value) }   // direkt, nicht über blur() (ohne Fokus kein blur-Event)
-            else if(e.key === 'Escape'){ e.preventDefault(); i.dataset.abbruch = '1'; _admPendNotizEdit = null; try{ admFinRender() }catch(_){} }
-          })
-          i.addEventListener('blur', () => { if(i.dataset.abbruch !== '1') admPendNotizSpeichern(t, i.value) })
-          box.appendChild(i)
-          setTimeout(() => { if(i.isConnected){ i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length) }catch(_){} } }, 0)
-        }else{
-          const bt = document.createElement('button')
-          bt.type = 'button'; bt.className = 'wdl-bst-notiz' + (txt ? '' : ' ist-leer')
-          bt.textContent = txt || '+ Notiz'; bt.title = txt ? 'Notiz bearbeiten (leeren = löschen)' : 'Eigene Notiz zu dieser Payout-Anfrage'
-          bt.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); _admPendNotizEdit = { id: String(t.id), text: txt }; try{ admFinRender() }catch(_){} })
-          box.appendChild(bt)
-        }
-        td.appendChild(box)
+      if(!td || !t || !t.id) return
+      const id = String(t.id), txt = String(t.admin_notiz || '')
+      const aktiv = !!(_admPendNotizEdit && _admPendNotizEdit.id === id)
+      const i = document.createElement('input')
+      i.type = 'text'; i.className = 'adm-kn-feld'; i.maxLength = ADM_PEND_NOTIZ_MAX; i.placeholder = 'Notiz …'; i.dataset.pid = id
+      i.value = aktiv ? _admPendNotizEdit.text : txt
+      i.title = txt || 'Notiz zu diesem Payout — Enter oder Feld verlassen speichert, leeren = löschen'
+      i.setAttribute('aria-label', 'Notiz zur Payout-Anfrage')
+      i.addEventListener('focus', () => { delete i.dataset.fertig; if(!_admPendNotizEdit || _admPendNotizEdit.id !== id) _admPendNotizEdit = { id, text: i.value } })
+      i.addEventListener('input', () => { _admPendNotizEdit = { id, text: i.value } })
+      i.addEventListener('keydown', e => {
+        if(e.key === 'Enter'){ e.preventDefault(); i.dataset.fertig = '1'; const w = i.value; i.blur(); admPendNotizSpeichern(t, w) }
+        else if(e.key === 'Escape'){ e.preventDefault(); i.dataset.fertig = '1'; if(_admPendNotizEdit && _admPendNotizEdit.id === id) _admPendNotizEdit = null; i.value = String(t.admin_notiz || ''); i.blur() }
+      })
+      i.addEventListener('blur', () => {
+        if(i.dataset.fertig === '1') return
+        // Neuaufbau nimmt das Feld aus dem DOM (kann blur auslösen) → nicht speichern; Fenster ohne Fokus → weiter tippen (wie admKasseNotizZelle)
+        setTimeout(() => { if(i.isConnected && document.activeElement !== i) admPendNotizSpeichern(t, i.value) }, 0)
+      })
+      i.addEventListener('click', e => e.stopPropagation())
+      td.appendChild(i)
+      if(aktiv) setTimeout(() => { if(i.isConnected && document.activeElement !== i){ i.focus(); try{ i.setSelectionRange(i.value.length, i.value.length) }catch(_){} } }, 0)
+    }
+    // Felder dieser Anfrage auf den Stand setzen — nie ein Feld, in dem gerade getippt wird
+    function admPendNotizFelder(id, wert){
+      if(_admPendNotizEdit && _admPendNotizEdit.id === id) return
+      for(const i of document.querySelectorAll('#adm-f-pend-rows .adm-kn-feld')){
+        if(i.dataset.pid !== id || document.activeElement === i) continue
+        i.value = wert; i.title = wert || 'Notiz zu diesem Payout — Enter oder Feld verlassen speichert, leeren = löschen'
       }
     }
     async function admPendNotizSpeichern(t, wert){
-      if(!t || !t.id || !_admPendNotizEdit || _admPendNotizEdit.id !== String(t.id)) return
-      _admPendNotizEdit = null
-      const neu = String(wert || '').replace(/\s+/g, ' ').trim().slice(0, ADM_PEND_NOTIZ_MAX).trim()
+      const id = String((t && t.id) || '')
+      if(!id) return
+      if(_admPendNotizEdit && _admPendNotizEdit.id === id) _admPendNotizEdit = null
+      const neu = String(wert || '').replace(/\s+/g, ' ').trim().slice(0, ADM_PEND_NOTIZ_MAX).trim()   // wie payout_notiz_sauber im Backend
       const alt = String(t.admin_notiz || '')
-      if(neu === alt){ try{ admFinRender() }catch(_){} return }
-      t.admin_notiz = neu   // gleich anzeigen; bei Fehler zurück
-      try{ admFinRender() }catch(_){}
+      if(neu === alt){ admPendNotizFelder(id, alt); return }
+      t.admin_notiz = neu; admPendNotizFelder(id, neu)   // gleich anzeigen; bei Fehler zurück
       try{
         const { data: { session } } = await supabase.auth.getSession()
         const tok = session?.access_token
@@ -22757,13 +22766,13 @@
           body: JSON.stringify({ pending_id: t.id, notiz: neu }) })
         const d = await res.json().catch(() => ({}))
         if(!res.ok) throw new Error(d.error || ('HTTP ' + res.status))
-        t.admin_notiz = String(d.admin_notiz || '')
+        t.admin_notiz = String(d.admin_notiz || ''); admPendNotizFelder(id, t.admin_notiz)
         if(typeof atToast === 'function') atToast(neu ? '✓ Notiz gespeichert' : '✓ Notiz gelöscht', 'start')
+        admPendZielFrisch()   // gemerkten Stand (IndexedDB) + Server-Kurzcache erneuern
       }catch(e){
-        t.admin_notiz = alt
+        t.admin_notiz = alt; admPendNotizFelder(id, alt)
         if(typeof atToast === 'function') atToast(`Notiz nicht gespeichert: ${(e && e.message) || e}`, 'end')
       }
-      try{ admFinRender() }catch(_){}
     }
     /* KN1 PAYOUT-NOTIZ JE KONTO IN DER KASSE (Finn 19.11.2026, Admin → Payouts · alle IDs, #kasse, Tabelle PERSON · ACCOUNT · … · ANFRAGBAR: „füg das ich hier
      * auch Payouts Notizen machen kann hinzu“): dieselbe Bedienung wie PU3 oben („+ Notiz“, Klick → Feld, Enter/Blur speichert, Esc bricht ab, leeren = löschen,
@@ -22805,7 +22814,6 @@
     }
     function admKasseNotizSetzen(id, wert){
       for(const x of ((admData && admData.payout_ready) || [])) if(String(x.account_id) === id) x.payout_notiz = wert
-      for(const x of ((admData && admData.pending_payouts) || [])) if(String(x.account_id) === id) x.payout_notiz = wert   // PU5: dieselbe Notiz in „Payouts unterwegs“
     }
     async function admKasseNotizSpeichern(r, wert){
       const id = String((r && r.account_id) || '')
@@ -22838,7 +22846,7 @@
     // KS2: Notiz-Felder eines Kontos in der Kasse auf den Stand setzen — nie ein Feld, in dem gerade getippt wird (Fokus bzw. Merker auf diesem Konto)
     function admKasseNotizFelder(id, wert){
       if(_admKasseNotizEdit && _admKasseNotizEdit.id === id) return
-      for(const i of document.querySelectorAll('#adm-f-cal-rows .adm-kn-feld, #adm-f-pend-rows .adm-kn-feld')){   // PU5: auch „Payouts unterwegs“
+      for(const i of document.querySelectorAll('#adm-f-cal-rows .adm-kn-feld')){   // KN3: „Payouts unterwegs“ hat eigene Felder je Anfrage (admPendNotizFelder)
         if(i.dataset.kid !== id || document.activeElement === i) continue
         i.value = wert; i.title = wert || 'Payout-Notiz zu diesem Konto — Enter oder Feld verlassen speichert, leeren = löschen'
       }
@@ -23696,8 +23704,8 @@
               `<td style="color:var(--sub);font-size:12.5px">${d ? d.toLocaleDateString('de-DE', { day:'2-digit', month:'short' }) : '—'}` +
               (daysStr ? ` <span style="color:${days >= 14 ? 'var(--danger)' : 'var(--sub)'};font-size:11px">· ${daysStr}</span>` : '') + '</td>' +
               '<td><span class="pp-acc" style="font-size:12.5px"></span></td>' +
-              '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-ziel"></div><div class="pp-note-box"></div></td>' +   // PZ1: „Payout an“ unter dem Status   // PU4: Status-Chip + Datum (PU5: „+ Notiz“ darunter nur noch, wenn eine Anfrage-Notiz existiert)
-              '<td class="pp-kn-td"></td>' +   // PU5: Konto-Notiz (accounts.payout_notiz), dasselbe Feld wie in der Kasse
+              '<td class="pp-status-td"><div class="pp-bei"></div><div class="pp-ziel"></div></td>' +   // PZ1: „Payout an“ unter dem Status   // PU4: Status-Chip + Datum
+              '<td class="pp-kn-td"></td>' +   // KN3: Notiz dieser Anfrage (pending_payouts.admin_notiz), Feld wie in der Kasse
               '<td class="adm-num pp-betrag" style="font-weight:600;color:var(--warn-ink, #b45309)"></td>' +   // PB1: Betrag bearbeitbar (admBetragZelle)
               `<td style="text-align:right;white-space:nowrap">${admPayoutSchrittHtml(t)}${t.id ? '<button type="button" class="btn btn-ghost btn-xs pp-loeschen" title="Anfrage löschen (nicht approved / zurückgenommen) — bucht nichts, zweiter Klick bestätigt" style="margin-left:6px;padding:3px 8px;color:var(--sub)">×</button>' : ''}</td>`
             // PA1 (Finn 12.11.2026): erst [Approved] (Konto fährt wieder, keine Buchung), dann „Approved am …“ + [✓ erhalten] (bucht wie bisher, Modal);
@@ -23712,13 +23720,8 @@
             // PU4: automatischer Text (notes, „Aus Admin angefragt · vorher: …“) nicht mehr sichtbar — nur im Tooltip des Status, unter dem Mail-Text
             const beiEl = tr.querySelector('.pp-bei')
             if(beiEl) beiEl.title = [String(t.liegt_bei || '').trim(), String(t.notes || '').trim()].filter(Boolean).join('\n')
-            /* PU5 (Finn 04.12.2026, Screenshot „Payouts unterwegs“: „füg hier auch Notizen hinzu“): wie KS2 in der Kasse — der blasse Link „+ Notiz“ unter dem
-             * Status wurde nie benutzt (04.12. per SQL: keine einzige admin_notiz an offenen Anfragen), dafür stand an Apex …0004 die Kasse-Notiz „Warten auf
-             * support“, die hier unsichtbar war. Jetzt eigene Spalte „Notiz“ mit immer sichtbarem Feld = DIESELBE Konto-Notiz wie in der Kasse
-             * (accounts.payout_notiz, PATCH /admin/kasse-notiz, admKasseNotizZelle) — eine Notiz je Konto, wandert mit von „anfragbar“ zu „unterwegs“.
-             * Die alte Anfrage-Notiz (PU3, pending_payouts.admin_notiz) bleibt nur sichtbar/bearbeitbar, wo es schon eine gibt — kein zweites „+ Notiz“. */
-            if(String(t.admin_notiz || '') || (_admPendNotizEdit && _admPendNotizEdit.id === String(t.id))) admPendNotizZelle(tr.querySelector('.pp-note-box'), t)
-            if(t.account_id) admKasseNotizZelle(tr.querySelector('.pp-kn-td'), t)
+            // KN3 (29.12.2026): Notiz-Feld gehört der Anfrage (admin_notiz), nicht mehr dem Konto — siehe admPendNotizZelle
+            admPendNotizZelle(tr.querySelector('.pp-kn-td'), t)
             if(t.id) admPendZielZelle(tr.querySelector('.pp-ziel'), t)   // PZ1
             admBetragZelle(tr.querySelector('.pp-betrag'), t, 'pend')   // PB1
             tb.appendChild(tr)
@@ -68972,7 +68975,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2561'
+  const OS_TAB_BUILD = '2026-09-22.2562'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){

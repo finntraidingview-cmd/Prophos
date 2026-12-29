@@ -9588,10 +9588,10 @@ def admin_build_overview(kapitel_id=None):
 
     payout_ready = []
     kasse_notiz = _kasse_notizen_lesen()   # KN1 (19.11.2026): Hand-Notiz je Konto in der Kasse (accounts.payout_notiz)
-    # PU5 (Finn 04.12.2026, „Payouts unterwegs“: „füg hier auch Notizen hinzu“): dieselbe Konto-Notiz auch an jeder offenen Anfrage — sonst
-    # verschwindet sie aus dem Blick, sobald das Konto von der Kasse zu „unterwegs“ wandert (Befund: Apex …0004 „Warten auf support“ nur in der Kasse)
+    # KN3 (29.12.2026): offene Anfragen tragen ihre eigene Notiz (pending_payouts.admin_notiz) — die Konto-Notiz gehört dem nächsten Payout und wird
+    # nicht mehr an „Payouts unterwegs“ gehängt (PU5, 04.12.). Feld bleibt leer im Response, damit ältere Tabs nichts Falsches zeigen.
     for _pr in pending_rows:
-        _pr["payout_notiz"] = kasse_notiz.get(_pr.get("account_id") or "", "")
+        _pr["payout_notiz"] = ""
     # WINNING DAYS AUTOMATISCH (03.11.2026): Stand aus den Trades (wd_auto_staende), sonst goal_done_offset wie bisher
     try:
         wd_auto = wd_auto_staende([a["id"] for a in accounts if (a.get("account_type") or "") == "winning_days" or str(a.get("waiting_payout_since") or "").strip()])
@@ -22689,52 +22689,24 @@ def admin_payout_betrag():
 
 def _kasse_notizen_lesen():
     """KN1 (19.11.2026): accounts.payout_notiz (sql/2026-11-19_kasse_payout_notiz.sql) → {konto_id: text}. Nur Konten MIT Notiz (not.is.null).
-    Ein Lesefehler (Spalte fehlt, Netz) kostet nur die Notizen, nie die Kasse — Muster wie _review_notizen_lesen."""
+    Ein Lesefehler (Spalte fehlt, Netz) kostet nur die Notizen, nie die Kasse — Muster wie _review_notizen_lesen.
+    KN3 (29.12.2026): kein Zyklus-Filter mehr — das Konto-Feld gehört immer dem NÄCHSTEN, noch nicht angefragten Payout (siehe unten)."""
     try:
-        try:
-            rows = _sb_all("accounts", {"select": "id,payout_notiz,payout_notiz_zyklus", "payout_notiz": "not.is.null"}) or []
-            je_zyklus = True
-        except Exception as e:
-            if not sb_spalte_fehlt(e, "payout_notiz_zyklus"):
-                raise
-            rows = _sb_all("accounts", {"select": "id,payout_notiz", "payout_notiz": "not.is.null"}) or []   # KN2-SQL noch nicht eingespielt → wie vor KN2 je Konto
-            je_zyklus = False
+        rows = _sb_all("accounts", {"select": "id,payout_notiz", "payout_notiz": "not.is.null"}) or []
     except Exception as e:
         if not sb_spalte_fehlt(e, "payout_notiz"):
             print(f"[kasse-notiz] ⚠️ Lesen: {type(e).__name__}: {e}", flush=True)
         return {}
-    rows = [r for r in rows if r.get("id") and str(r.get("payout_notiz") or "").strip()]
-    if je_zyklus and rows:
-        # KN2: nur die Notiz des LAUFENDEN Zyklus zeigen. Zähler nicht lesbar → alle zeigen (lieber eine alte Notiz als keine)
-        try:
-            nr = _kasse_zyklus_nr([str(r["id"]) for r in rows])
-            rows = [r for r in rows if kasse_notiz_gilt(r.get("payout_notiz_zyklus"), nr.get(str(r["id"]), 0))]
-        except Exception as e:
-            print(f"[kasse-notiz] ⚠️ Zyklus-Zähler: {type(e).__name__}: {e} — Notizen ohne Zyklus-Filter", flush=True)
-    return {str(r["id"]): str(r["payout_notiz"]) for r in rows}
+    return {str(r["id"]): str(r["payout_notiz"]) for r in rows if r.get("id") and str(r.get("payout_notiz") or "").strip()}
 
 
-# KN2 NOTIZ JE PAYOUT-ZYKLUS (Finn 25.12.2026, Admin → Payouts: „Jeder einzelne Period soll immer nur die Notiz von dem jeweiligen Period haben. Ich glaube, es
-# ist aktuell gerade so pro Account“ — Befund: Notizen wie „kam an“ / „auf Rise“ standen noch an Konten, deren Payout längst erhalten war). Die Notiz bleibt in
-# accounts.payout_notiz, dazu merkt accounts.payout_notiz_zyklus (sql/2026-12-25_kn2_payout_notiz_je_zyklus.sql), in welchem Zyklus sie geschrieben wurde:
-# Zyklus = Zahl der ERHALTENEN Payouts des Kontos (pending_payouts.status received). Solange die Anfrage offen ist, ist es derselbe Zyklus — die Notiz wandert
-# wie bisher von „anfragbar“ zu „unterwegs“ (PU5). Sobald der Payout als erhalten gebucht ist, zählt der nächste Zyklus und das Feld ist wieder leer.
-# Die alte Notiz wird nicht gelöscht, nur nicht mehr gezeigt; die nächste Eingabe überschreibt sie.
-def kasse_notiz_gilt(zyklus_notiz, zyklus_jetzt):
-    """REIN (testbar, KN2): gehört die Notiz zum laufenden Zyklus? Ohne gemerkten Zyklus (null, Altbestand vor dem SQL) → ja."""
-    z = _wd_num(zyklus_notiz)
-    return z is None or int(z) == int(zyklus_jetzt or 0)
-
-
-def _kasse_zyklus_nr(ids):
-    """KN2: {konto_id: Zahl der erhaltenen Payouts} für die Konten (fehlt ein Konto = 0). Wirft bei Lesefehler — der Aufrufer entscheidet."""
-    out = {}
-    ids = [str(i) for i in ids or () if i]
-    for i in range(0, len(ids), 60):
-        for t in _sb_all("pending_payouts", {"select": "account_id", "status": "eq.received", "account_id": f"in.({','.join(ids[i:i + 60])})"}) or []:
-            k = str(t.get("account_id") or "")
-            out[k] = out.get(k, 0) + 1
-    return out
+# KN3 NOTIZ JE PAYOUT (Finn 29.12.2026, Admin → Payouts: „wenn ich Payout anfrage und der Account wieder unter Payouts angezeigt wird, steht immer noch die
+# Notiz vom 1. Payout da … die Payout-Notizen sollen bezogen auf den jeweiligen Payout sein, nicht auf den Acc“). KN2 (25.12.) blendete die Konto-Notiz erst
+# aus, wenn der Payout ERHALTEN war — ein WD-Konto sammelt aber schon wieder, während die alte Anfrage noch offen ist (Apex …6974710000001: Anfrage 18.12.
+# offen, wieder 4/5 in der Kasse, alte Notiz stand an der neuen Zeile; 9 Konten am 29.12.). Jetzt zieht die Notiz beim ANFRAGEN um: der DB-Trigger
+# pending_payouts_notiz_mitnehmen (sql/2026-12-29_kn3_payout_notiz_je_payout.sql) schreibt accounts.payout_notiz in pending_payouts.admin_notiz der neuen
+# Anfrage und leert das Konto-Feld — auf beiden Anlege-Wegen (/admin/payout-anfragen und Finanzen im Browser). „Payouts unterwegs“ zeigt und speichert
+# deshalb admin_notiz (PATCH /admin/payout-notiz), die Kasse accounts.payout_notiz. payout_notiz_zyklus (KN2) wird nicht mehr gelesen oder geschrieben.
 
 
 @app.route("/admin/kasse-notiz", methods=["PATCH", "OPTIONS"])
@@ -22774,19 +22746,8 @@ def admin_kasse_notiz():
     k = rows[0]
     if gruppe is not None and str(k.get("user_id") or "") not in gruppe:
         return jsonify({"error": "Nur Konten der eigenen Gruppe"}), 403
-    # KN2 (25.12.2026): die Notiz gehört dem laufenden Payout-Zyklus (Zahl der erhaltenen Payouts jetzt). Zähler nicht lesbar → nichts speichern: eine Notiz
-    # mit falschem Zyklus verschwände sofort oder bliebe über den Payout hinaus stehen
     try:
-        zyk = _kasse_zyklus_nr([aid]).get(aid, 0) if notiz else None
-    except Exception as e:
-        return jsonify({"error": f"Payout-Zyklus nicht lesbar ({type(e).__name__}) — nicht gespeichert"}), 502
-    try:
-        try:
-            upd = sb_update("accounts", {"id": f"eq.{aid}"}, {"payout_notiz": notiz, "payout_notiz_zyklus": zyk})
-        except Exception as e:
-            if not sb_spalte_fehlt(e, "payout_notiz_zyklus"):
-                raise
-            upd = sb_update("accounts", {"id": f"eq.{aid}"}, {"payout_notiz": notiz})   # KN2-SQL noch nicht eingespielt → wie vor KN2
+        upd = sb_update("accounts", {"id": f"eq.{aid}"}, {"payout_notiz": notiz})
     except Exception as e:
         print(f"[kasse-notiz] ⚠️ {aid}: {type(e).__name__}: {e}", flush=True)
         return jsonify({"error": f"nicht gespeichert ({type(e).__name__})"}), 502
