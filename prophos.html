@@ -68972,7 +68972,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2560'
+  const OS_TAB_BUILD = '2026-09-22.2561'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -106805,6 +106805,9 @@ ${stBlock}
     }catch(e){ _mpT.fehler = 'Muster-Portfolio (Total) nicht geladen: ' + (e.message || e) }
     _mpT.at = Date.now(); _mpT.laedt = false
     mpTotalRender()
+    // AW2 (Finn 29.12.2026, zwei Konten 3 s nacheinander archiviert): während des Ladens wurde nochmal archiviert → gleich noch einmal frisch
+    // (wie mpLaden je ID; vorher blieb das Total bis zum nächsten 5-min-Takt auf dem Stand vor der zweiten Archivierung)
+    if(_mpT.frisch){ _mpT.at = 0; setTimeout(() => mpTotalLaden(erzwingen), 0) }
   }
   function mpTotalListe(f){
     const zz = (f.je_id || []).map(x => {

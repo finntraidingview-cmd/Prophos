@@ -10869,7 +10869,7 @@ def admin_vorrat():
 # anteilig gezählte Futures-Funded) gegen die Untergrenze, gedeckelt 100 %; erwartet = abdeckung (mit dem Funnel nach der Kaufregel).
 # MP_CACHE_S je ID gemerkt — die Accounts-Seite fragt bei jedem Öffnen, die Rechnung holt alle Konten; ein Status-Klick leert den Merker.
 _mp_cache = {}
-MP_FRISCH_S = 5                       # ?frisch=1 rechnet neu, außer der Merker ist jünger als das (Doppelklicks, mehrere Tabs)
+MP_FRISCH_S = 0                       # AW2 (29.12.2026): ?frisch=1 rechnet immer neu (vorher 5 s Schonfrist → alter Stand nach zwei Archivierungen kurz nacheinander)
 MP_CACHE_S = 300                      # Master 16.10.2026 (Supabase-Last: jede offene Accounts-Seite ~1×/min) → 5 min; Status-Klick leert sofort
 MP_TYP_RANG = {"challenge": 0, "phase1": 1, "phase2": 2, "funded": 3, "funded_cfd": 4, "winning_days": 5}
 
@@ -10894,8 +10894,21 @@ def _mp_merker_gilt(c):
     user_settings, der Server erfährt es sonst nicht) lässt nur einen Merker gelten, der jünger als MP_FRISCH_S ist."""
     if not c:
         return False
-    alter = time.time() - c[0]
-    return alter < (MP_FRISCH_S if request.args.get("frisch") == "1" else MP_CACHE_S)
+    # AW2 (Finn 29.12.2026, EzPoker Tradeify „+12,3k / 20k WD“, obwohl kein aktives Konto mehr da war): zwei Konten wurden 3 s nacheinander
+    # archiviert (07:14:32 + 07:14:35 UTC). Der Lauf nach dem ersten las das Archiv noch ohne das zweite, der zweite ?frisch=1-Abruf traf auf
+    # diesen Merker (jünger als MP_FRISCH_S) und bekam den alten Stand — der blieb dann 5 min stehen. Deshalb: frisch=1 rechnet IMMER neu.
+    if request.args.get("frisch") == "1":
+        return False
+    return time.time() - c[0] < MP_CACHE_S
+
+
+def _mp_merker_setzen(schluessel, start, antwort):
+    """AW2 (29.12.2026): Merker (fertig_um, antwort, start) ablegen — aber nur, wenn kein Lauf drinsteht, der SPÄTER gestartet ist (zwei Abrufe
+    gleichzeitig: der ältere Lauf hat das Archiv früher gelesen und darf den neueren Stand nicht wieder zudecken)."""
+    alt = _mp_cache.get(schluessel)
+    if alt and len(alt) > 2 and alt[2] > start:
+        return
+    _mp_cache[schluessel] = (time.time(), antwort, start)
 
 
 def muster_portfolio_zeilen(zellen, ziele):
@@ -10994,6 +11007,7 @@ def admin_muster_portfolio():
     c = _mp_cache.get(ziel_uid)
     if _mp_merker_gilt(c):
         return jsonify(dict(c[1], darf_schalten=darf))
+    start = time.time()                # AW2: Start des Laufs — ein früher gestarteter Lauf überschreibt nie den Merker eines später gestarteten
     try:
         ziele, _m, _e, bereit = _vorrat_tabellen()
         if not bereit:
@@ -11001,7 +11015,7 @@ def admin_muster_portfolio():
         erg = vorrat2_rechnen_lauf("hand", nur_uid=ziel_uid)
         antwort = {"user_id": ziel_uid, "gerechnet_um": erg.get("gerechnet_um"),
                    "firmen": muster_portfolio_zeilen(erg.get("zellen") or [], ziele)}
-        _mp_cache[ziel_uid] = (time.time(), antwort)
+        _mp_merker_setzen(ziel_uid, start, antwort)
         return jsonify(dict(antwort, darf_schalten=darf))
     except Exception as e:
         print(f"[muster] ⚠️ GET {ziel_uid[:8]}: {type(e).__name__}: {e}", flush=True)
@@ -11016,6 +11030,7 @@ def _mp_alle_antwort():
     c = _mp_cache.get(schluessel)
     if _mp_merker_gilt(c):
         return jsonify(c[1])
+    start = time.time()                # AW2: wie je ID
     try:
         ziele, _m, _e, bereit = _vorrat_tabellen()
         if not bereit:
@@ -11028,7 +11043,7 @@ def _mp_alle_antwort():
         namen, _aus = _ap_namen()
         antwort = {"alle": True, "gerechnet_um": erg.get("gerechnet_um"), "ids_n": len(zeilen), "firmen": muster_portfolio_summe(zeilen, namen),
                    "darf_schalten": False}
-        _mp_cache[schluessel] = (time.time(), antwort)
+        _mp_merker_setzen(schluessel, start, antwort)
         return jsonify(antwort)
     except Exception as e:
         print(f"[muster] ⚠️ GET alle: {type(e).__name__}: {e}", flush=True)

@@ -216,8 +216,10 @@ def registrieren(app, ns):
             admin = True
         schl = ("alle" if admin else uid, A["_admin_nur_uid"](), tuple(sorted(A["_admin_sicht"]() or ())))
         c = _cache.get(schl)
-        # frisch=1 (nach Erledigt/Anlegen) umgeht den Merker höchstens alle 5 s — jede Antwort baut die ganze Admin-Basis (Review: Last)
-        if c and (time.time() - c[0] < 5 or (time.time() - c[0] < CACHE_S and request.args.get("frisch") != "1")):
+        # frisch=1 (nach Erledigt/Anlegen/Archivieren) rechnet immer neu. AW2 (Finn 29.12.2026): die frühere 5-s-Schonfrist gab nach zwei
+        # Archivierungen 3 s nacheinander den Stand vor der zweiten zurück (EzPoker Tradeify) — ohne frisch bleibt sie (Last: ganze Admin-Basis)
+        frisch = request.args.get("frisch") == "1"
+        if c and not frisch and time.time() - c[0] < CACHE_S:
             return jsonify(_mit_spaeter(c[1], uid, admin))
         try:
             antwort_v = A["_vorrat_antwort"](A["admin_build_vorrat"]())
