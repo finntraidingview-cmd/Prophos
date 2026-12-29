@@ -49895,6 +49895,24 @@ def _ap_nachholen_kern(pid, alle, uid, jetzt=None, gruppe=None):
 AN_TAKT_S, AN_MAX, AN_ABSTAND_MIN, AN_JE_TAKT, AN_UEBERFAELLIG_MIN, AN_FEHLER_ALT_MIN = 120, 5, 30, 3, 12, 25
 AN_NIE_RX = re.compile(r"No active accounts|nicht mehr vorhanden|nicht mehr in der TradingView-Kontoliste|Ziel erreicht|archiviert|Payout|"
                        r"trade_allowed = False|Handel am Konto gesperrt|geblowt|deaktiviert", re.I)
+# HÖCHSTENS 3 START-VERSUCHE JE PLAN (Finn 29.12.2026: „PC-Tab und Railway zusammen höchstens 3 Start-Versuche je Plan, danach bleibt er liegen“ —
+# Anlass: Chris 21× FTMO-Login in 24 h, Hans/Ahmad „Order-Knopf verdeckt“, Amir TopstepX-Login, je Plan bis zu 8 Starts = 1 + SF_MAX am PC-Tab + AN_MAX
+# hier, jeder mit vollem Login). Ein echter Start-Versuch = ein Lauf am PC, der rot endete. start_fehler.versuche zählt jedes Neu-Einplanen (PC-Tab und
+# Railway); davon ab gehen Windows-Abfragen (uac_n) und Neu-Einplanungen, vor denen gar kein Lauf stattfand (auto_nachholen.leer_n, „nie geclaimt“).
+# Sperren VOR dem Klick ohne Login (AN_OHNE_START, wie SF_OHNE_DECKEL im Tab) sind kein Start-Versuch — dort gilt weiter nur AN_MAX.
+AN_START_MAX = 3
+AN_OHNE_START = ("big_trade_nah", "big_trade_unklar", "auge_blind", "auge_fehlt", "tab_nicht_erreichbar")
+
+
+def an_starts(base):
+    """REIN (testbar): echte Start-Versuche eines Plans mit rotem start_fehler — 1 (der letzte) + Neu-Einplanungen nach einem echten Fehlstart."""
+    base = base if isinstance(base, dict) else {}
+    sf = base.get("start_fehler") if isinstance(base.get("start_fehler"), dict) else {}
+    an = base.get("auto_nachholen") if isinstance(base.get("auto_nachholen"), dict) else {}
+    zahl = lambda v: int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+    return 1 + max(0, zahl(sf.get("versuche")) - zahl(sf.get("uac_n")) - zahl(an.get("leer_n")))
+
+
 _an = {"at": 0.0, "fehler": "", "letzte": []}
 
 
@@ -49934,6 +49952,8 @@ def an_kandidat(p, jetzt):
     fa = _ap_iso(sf.get("at")) or _ap_iso(p.get("start_um_gestartet_at"))
     if fa and (jetzt - fa).total_seconds() < AN_FEHLER_ALT_MIN * 60:
         return False, "Fehlstart noch frisch (PC-Tab versucht selbst)"
+    if str(sf.get("schritt") or "") not in AN_OHNE_START and an_starts(base) >= AN_START_MAX:
+        return False, f"schon {AN_START_MAX} Start-Versuche"
     return True, "Fehlstart, nichts gesendet: " + str(sf.get("schritt") or sf.get("code") or "?")
 
 
@@ -49965,6 +49985,8 @@ def an_tick(jetzt=None, force=False):
             continue
         if code == 200 and d.get("ok"):
             an.update(n=int(an.get("n") or 0) + 1, at=jetzt.isoformat(), grund=grund[:160], start=d.get("start"))
+            if grund.startswith("zur Startzeit nicht gestartet"):   # kein Lauf vor diesem Nachholen → zählt nicht als Start-Versuch (an_starts)
+                an["leer_n"] = int(an.get("leer_n") or 0) + 1
             erg["nachgeholt"] += 1
             try:                                   # alter Verbrauchs-Claim (verpasst/aufgegeben) darf den neuen Start nicht als „nur abschließen“ markieren
                 sb_update("trade_plans", {"id": f"eq.{pid}", "status": "eq.planned", "start_um_gestartet_at": "is.null"}, {"start_claim_art": None})

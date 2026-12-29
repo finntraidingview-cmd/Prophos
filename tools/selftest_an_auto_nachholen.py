@@ -37,5 +37,15 @@ pr("schon 5× nachgeholt", {"start_um": iso(30), "mt5_baseline": {"auto_nachhole
 pr("letztes Nachholen vor 10 min", {"start_um": iso(30), "mt5_baseline": {"auto_nachholen": {"n": 1, "at": iso(10)}}}, False)
 pr("letztes Nachholen vor 45 min", {"start_um": iso(30), "mt5_baseline": {"auto_nachholen": {"n": 1, "at": iso(45)}}}, True)
 pr("Tagesfenster zu", {"start_um": iso(30), "mt5_baseline": {"auto_nachholen": {"ende": True}}}, False)
+# HÖCHSTENS 3 START-VERSUCHE (29.12.2026): PC-Tab und Railway zusammen
+cl = {"start_um": iso(120), "start_um_gestartet_at": iso(59)}
+pr("1. Start rot (versuche 0)", dict(cl, mt5_baseline=rot()), True)
+pr("2. Start rot (versuche 1)", dict(cl, mt5_baseline=rot(versuche=1)), True)
+pr("3. Start rot (versuche 2) → liegen lassen", dict(cl, mt5_baseline=rot(versuche=2)), False)
+pr("versuche 2, davon 1 Windows-Abfrage", dict(cl, mt5_baseline=rot(versuche=2, uac_n=1)), True)
+pr("versuche 3, davon 2 ohne Lauf nachgeholt", dict(cl, mt5_baseline=dict(rot(versuche=3), auto_nachholen={"n": 2, "leer_n": 2, "at": iso(90)})), True)
+pr("versuche 4, davon 2 ohne Lauf → 3 Starts", dict(cl, mt5_baseline=dict(rot(versuche=4), auto_nachholen={"n": 2, "leer_n": 2, "at": iso(90)})), False)
+pr("Sperre vor dem Klick zählt nicht (big_trade_nah, versuche 4)", dict(cl, mt5_baseline=rot(versuche=4, schritt="big_trade_nah", msg="Puls bleibt im Konto, nichts gesendet")), True)
+pr("nie geclaimt bleibt bei AN_MAX (versuche 3)", {"start_um": iso(30), "mt5_baseline": {"start_fehler": {"versuche": 3}}}, True)
 print("ALLES OK" if not fehl else f"{fehl} FEHLER")
 sys.exit(1 if fehl else 0)
