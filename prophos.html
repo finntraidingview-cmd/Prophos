@@ -68975,7 +68975,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2562'
+  const OS_TAB_BUILD = '2026-09-22.2563'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
@@ -85951,7 +85951,11 @@ ${arten}
     return ge
   }
   // Konto aus dem Profil (accounts[]) in die Form von _wd.daten.konten — für den Würfel am PC-Tab (wdAbgleich)
-  const wdKdAusAcc = acc => ({ id: acc.id, firm: acc.firm, tp_vorgabe: Number(acc.wdTp) > 0 ? Number(acc.wdTp) : null, sl_vorgabe: Number(acc.wdSl) > 0 ? Number(acc.wdSl) : null,
+  // GRÖSSE MITGEBEN (Finn 29.12.2026, Carsten Apex 100k …0001 mit 654 $ Ziel): bis .2562 fehlten hier Name, Startbalance und echtgeld — der
+  // PC-Tab-Würfel fand damit nie die Größen-Schlüssel (tpVorplanFirmaKey: „unbekannt = 150k“) und würfelte Apex 100k aus dem Apex-Band,
+  // Lucid 50k aus Lucid, FundedNext Futures 50k aus FundedNext Futures, Tradeify Live aus Tradeify. Der Mac (wdKontoDaten, mit Name) würfelte
+  // ins richtige Band, der PC-Tab (30-s-Takt) wieder heraus — gemessen 10.–28.12.: 86 Würfe dieser Größen, 0 im eigenen Band.
+  const wdKdAusAcc = acc => ({ id: acc.id, name: acc.name, starting_balance: acc.startingBalance, echtgeld: acc.echtgeld === true, firm: acc.firm, tp_vorgabe: Number(acc.wdTp) > 0 ? Number(acc.wdTp) : null, sl_vorgabe: Number(acc.wdSl) > 0 ? Number(acc.wdSl) : null,
                                max_risiko_trade: acc.maxRisikoTrade, max_drawdown: acc.maxDrawdown, max_daily_drawdown: acc.maxDailyDrawdown, max_loss_per_trade: acc.maxLossPerTrade })
   window._wdKontoWuerfel = wdKontoWuerfel   // Prüf-Haken (REIN RECHNEND)
   /* Farmer ohne Duplikum (26.09.2026, Finn: „die Winning Days werden gewürfelt wie im Admin-Terminal … und unter Winning Days mit der
