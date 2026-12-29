@@ -18441,6 +18441,36 @@ def wd_plan_pnl(p):
     return _wd_num(p.get("master_pl")) if _wd_num(p.get("master_pl")) is not None else (ende if p.get("route") != "tsv2" else None)
 
 
+# ZG1 ZYKLUS-GRENZE AM ANFRAGE-TAG (Finn 30.12.2026, Admin → Payouts: Chris FundedNext Futures 50k …58010 stand mit 5/5 als „anfragbar“ da, FundedNext zeigte
+# „Cycle Profit −236,46 $“ von 500 $). Befund: Payout-Anfrage am 18.12. um 04:15 UTC eingetragen, der Verlust-Trade (−1.245,26 $) startete am selben Tag um
+# 10:26 UTC — FundedNext hatte den Payout da schon abgebucht (balance_start 57.622,84 = Vortag − 1.500), der Trade gehört also zum NEUEN Zyklus. Prophos zählte
+# jeden Trade am Anfrage-Tag zum alten Zyklus („requested_at hat keine Uhrzeit“) → Zyklus +1.008,80 $ statt −236,46 $, nie gesperrt, kein Ausgleichs-Trade.
+# Jetzt: wurde die Anfrage am Anfrage-Tag selbst eingetragen (created_at, deutscher Tag = requested_at), zählt ein Trade dieses Tages zum neuen Zyklus, wenn er
+# NACH dem Eintragen gestartet ist. Nachgetragene Anfragen (created_at an einem anderen Tag) und Zeilen ohne created_at: wie bisher der ganze Tag alt.
+def wd_zyklus_start_ts(payouts, start):
+    """REIN RECHNEND (testbar, ZG1): Zeitstempel (s) der jüngsten Anfrage des Start-Tags, wenn sie an diesem Tag eingetragen wurde — sonst None."""
+    if not start:
+        return None
+    ts = [_wd_iso_ts(t.get("created_at")) for t in (payouts or ()) if str(t.get("requested_at") or "")[:10] == start and t.get("created_at")
+          and str(t.get("status") or "pending") in ("pending", "received") and _wd_berlin_tag(t.get("created_at")) == start]
+    ts = [x for x in ts if x is not None]
+    return max(ts) if ts else None
+
+
+def wd_im_zyklus(p, start, start_ts=None):
+    """REIN RECHNEND (testbar, ZG1): gehört der Plan zum Zyklus nach der Anfrage vom Tag `start`? Start-Tag (Berlin) nach dem Anfrage-Tag — oder am
+    Anfrage-Tag nach dem Eintragen der Anfrage gestartet (start_ts aus wd_zyklus_start_ts)."""
+    tag = _wd_berlin_tag(p.get("started_at") or p.get("ended_at") or p.get("completed_at"))
+    if not tag or not start:
+        return False
+    if tag > str(start):
+        return True
+    if tag == str(start) and start_ts is not None:
+        t0 = _wd_iso_ts(p.get("started_at"))
+        return t0 is not None and t0 > start_ts
+    return False
+
+
 def wd_zyklus_stand(plaene, payouts):
     """REIN RECHNEND (testbar): Zyklus eines Kontos. payouts = pending_payouts-Zeilen des Kontos (status pending/received, requested_at
     date), plaene = beendete trade_plans des Kontos (status completed/review). Zyklus-Nr = Anfragen + 1; Start = jüngstes requested_at;
@@ -18451,13 +18481,14 @@ def wd_zyklus_stand(plaene, payouts):
                  and str(t.get("status") or "pending") in ("pending", "received"))
     nr = len(anf) + 1
     start = anf[-1] if anf else None
+    start_ts = wd_zyklus_start_ts(payouts, start)   # ZG1: Trade am Anfrage-Tag NACH dem Eintragen der Anfrage = neuer Zyklus
     je_tag = {}
     if start:
         for p in plaene or ():
             if str(p.get("status") or "") not in ("completed", "review"):
                 continue
             tag = _wd_berlin_tag(p.get("started_at") or p.get("ended_at") or p.get("completed_at"))
-            if not tag or tag <= start:
+            if not wd_im_zyklus(p, start, start_ts):
                 continue
             pnl = wd_plan_pnl(p)
             if pnl is None:
@@ -18469,7 +18500,7 @@ def wd_zyklus_stand(plaene, payouts):
     bester = max(werte) if werte else None
     schlechtester = min(werte) if werte else None
     verlust = round(-schlechtester, 2) if (schlechtester is not None and schlechtester < 0) else 0.0
-    return {"nr": nr, "start": start, "tage": tage, "profit": profit, "bester": bester, "schlechtester": schlechtester, "verlust": verlust}
+    return {"nr": nr, "start": start, "start_ts": start_ts, "tage": tage, "profit": profit, "bester": bester, "schlechtester": schlechtester, "verlust": verlust}
 
 
 def _wd_staffel_eur(plus, staffel):
@@ -18569,7 +18600,7 @@ def wd_zyklus_konto(konto, regel, vorplan, plaene, payouts, rc_regel=None):
     erfuellt = bool(st["tage"]) and st["profit"] > 0 and st["profit"] >= 2 * bester
     d0 = lambda x: f"{x:,.0f}".replace(",", ".").replace("-", "−")
     farm = bool((konto or {}).get("wd_farm"))
-    _of = wd_zyklus_offen(plaene, st["start"])   # RC5: Trade offen bzw. ohne P&L → Stand nicht belegt, kein Recoverer-Ziel
+    _of = wd_zyklus_offen(plaene, st["start"], st.get("start_ts"))   # RC5: Trade offen bzw. ohne P&L → Stand nicht belegt, kein Recoverer-Ziel
     # EINE festgestellte Ursache je Zustand (Finn /Goal 09.10.2026)
     if r is None:
         aktiv, code, grund = False, "keine_regel", "Recoverer nicht eingerichtet (zyklus_regel fehlt) → sql/2026-11-02_recoverer.sql einspielen"
@@ -18643,6 +18674,9 @@ def _wd_zyklus_regelzeile():
 # ohne zweiten Weg; art 'tradeify' unterscheidet. Apex bleibt unverändert.
 TRADEIFY_ZYKLUS_MIN_USD = 1.0
 TRADEIFY_ZYKLUS_PUFFER = (30, 60)
+# FP1 (Finn 30.12.2026, FundedNext Futures: „Mach so, dass man immer auf 550 bis auf 600+ kommt“): Mindest-Gewinn 500 $ + Puffer 50–100 $ je Trade gewürfelt
+# → der Zyklus landet nach dem Ausgleichs-Trade bei 550–600 $. Tradeify/Lucid bleiben bei 30–60 $.
+ZYKLUS_PUFFER_JE_FIRMA = {"fnfutures": (50, 100)}
 AG2_GEGENPROBE_USD = 50.0   # AG2 (24.11.2026): höchste Abweichung Balance-Differenz ↔ Trade-Summe im Zyklus, darüber kein Ausgleichs-Trade (Master)
 # BESTÄTIGEN (Stopp S9 zu 7388c5f4, 03.11.2026): ob der Ausgleichs-Trade wie der Apex-Recoverer einzeln bestätigt werden muss, fragt der Eingang bei Finn. Vorbereitet als
 # Feld zyklus.bestaetigen; scharf (Pflicht im Farmer) erst nach Finns Antwort — bis dahin False
@@ -18833,7 +18867,7 @@ def tradeify_zyklus_firma(konto):
     return zyklus_plus_key(konto) is not None
 
 
-def wd_zyklus_offen(plaene, start):
+def wd_zyklus_offen(plaene, start, start_ts=None):
     """REIN RECHNEND (testbar, RC5 12.11.2026): Grund, warum der Zyklus-Stand eines Kontos gerade NICHT belegt ist, oder None.
     Anlass Mike Tradeify 150k …3058: der Ausgleichs-Trade fc2c545c (+1.105,86 $) endete 11.11. 21:45:07 UTC, der Tab würfelte 13 s später den nächsten Ausgleich mit
     einem Stand, in dem dieser Trade fehlte (offen bzw. ohne P&L zählte er weder im Gewinn noch in der Frische-Prüfung) → TP 2.904 $ statt ≈ 1.738 + Puffer.
@@ -18846,15 +18880,14 @@ def wd_zyklus_offen(plaene, start):
         # nur „review“ (wartet auf die Nachlesung) — ein completed ohne P&L (Altlast) sperrte sonst dauerhaft (Prüfer S3, z. B. Lucid Zyklus 1 mit 60-Tage-Fenster)
         if str(p.get("status") or "") != "review":
             continue
-        tag = _wd_berlin_tag(p.get("started_at") or p.get("ended_at") or p.get("completed_at"))
-        if start and (not tag or tag <= start):
+        if start and not wd_im_zyklus(p, start, start_ts):   # ZG1
             continue
         if wd_plan_pnl(p) is None:
             return "Trade ohne P&L im Zyklus — Zyklus-Stand erst nach der Nachlesung"
     return None
 
 
-def tradeify_zyklus_start_bal(plaene, start):
+def tradeify_zyklus_start_bal(plaene, start, start_ts=None):
     """REIN RECHNEND: tv.balance_start des ersten Trades mit Start-Tag (Berlin) NACH dem Anfrage-Tag — wie wd_zyklus_stand den Zyklus abgrenzt. None = noch kein Trade."""
     if not start:
         return None
@@ -18862,8 +18895,7 @@ def tradeify_zyklus_start_bal(plaene, start):
     # späteren Trade und ließe den P&L davor weg — ein verlorener Trade gäbe fälschlich frei)
     best = None
     for p in plaene or ():
-        tag = _wd_berlin_tag(p.get("started_at") or p.get("ended_at") or p.get("completed_at"))
-        if not tag or tag <= start:
+        if not wd_im_zyklus(p, start, start_ts):   # ZG1
             continue
         if best is None or str(p.get("started_at") or p.get("ended_at") or "") < str(best.get("started_at") or best.get("ended_at") or ""):
             best = p
@@ -18898,7 +18930,7 @@ def tradeify_zyklus_konto(konto, plaene, payouts, wd_stand, wd_ziel, vorplan, li
         # Prüfer (MUSS a): ohne Payout-Anfrage (Zyklus 1, z. B. Lucid ab Zyklus 1) zählt wd_zyklus_stand keine Tage, profit wäre fest 0 → falsche Sperre;
         # (SOLLTE) fehlt einem Trade im Zyklus noch der P&L, fiele er still aus der Summe — in beiden Fällen kein Urteil (wie vor PO2b)
         im_zyklus = [x for x in (plaene or ()) if str(x.get("status") or "") in ("completed", "review")
-                     and (_wd_berlin_tag(x.get("started_at") or x.get("ended_at") or x.get("completed_at")) or "") > str(st.get("start") or "9")]
+                     and wd_im_zyklus(x, st.get("start"), st.get("start_ts"))]   # ZG1
         if pt is None or not st.get("start") or any(wd_plan_pnl(x) is None for x in im_zyklus):
             return dict(out, grund_code="unbekannt", grund=grund)
         pt = round(float(pt), 2)
@@ -18912,8 +18944,8 @@ def tradeify_zyklus_konto(konto, plaene, payouts, wd_stand, wd_ziel, vorplan, li
                                                        else f"Zyklus {st['nr']} (die Regel gilt ab Zyklus {ab})"))
     # RC5: läuft am Konto ein Trade oder wartet ein Trade im Zyklus noch auf die Nachlesung, ist der Fehlbetrag nicht belegt → kein Ausgleich (aktiv False unten; der
     # Tab plant einen normalen WD, den der Recoverer-Nachzug hochzieht, sobald der Stand frisch ist). Die Payout-Sperre rechnet weiter aus der Balance (Prüfer S2).
-    _of = wd_zyklus_offen(plaene, st["start"])
-    sb = tradeify_zyklus_start_bal(plaene, st["start"])
+    _of = wd_zyklus_offen(plaene, st["start"], st.get("start_ts"))
+    sb = tradeify_zyklus_start_bal(plaene, st["start"], st.get("start_ts"))
     if st["nr"] == 1 and st["start"] is None:
         # LZ1 (10.11.2026): 1. Zyklus (Regel ab Zyklus 1, Lucid) — es gibt noch keine Payout-Anfrage; der Zyklus beginnt mit dem Konto: Start-Balance, sonst Kontogröße
         _g1 = _wd_konto_groesse(konto) or _wd_num((konto or {}).get("starting_balance"))   # Gegenprüfung: Größe wie überall zuerst aus dem Namen
@@ -18956,7 +18988,7 @@ def tradeify_zyklus_konto(konto, plaene, payouts, wd_stand, wd_ziel, vorplan, li
     # Läuft ein Trade oder wartet einer auf die Nachlesung (RC5, _of), bleibt alles wie vorher: kein Ausgleich, Grund „Ausgleich wartet“ (Prüfer AG2).
     if st["start"] and not _of:
         _ag2_im = [x for x in (plaene or ()) if str(x.get("status") or "") in ("completed", "review")
-                   and (_wd_berlin_tag(x.get("started_at") or x.get("ended_at") or x.get("completed_at")) or "") > str(st["start"])]
+                   and wd_im_zyklus(x, st["start"], st.get("start_ts"))]   # ZG1
         if any(wd_plan_pnl(x) is None for x in _ag2_im):
             # nur noch „completed“ ohne P&L (Altlast; review ohne P&L fängt RC5 oben): ohne Gegenprobe kein automatischer TP ohne SL → ⚪ (_ag2_melden), von Hand
             return dict(out, grund_code="unbekannt", gesperrt=gewinn < min_usd, gewinn=gewinn, gewinn_quelle="balance", fehl=round(max(0.0, -gewinn), 2),
@@ -18994,7 +19026,7 @@ def tradeify_zyklus_konto(konto, plaene, payouts, wd_stand, wd_ziel, vorplan, li
     # Puffer je Trade gewürfelt (Jitter), aber stabil für denselben Trade: Saat = Konto + CME-Handelstag (höchstens 1 Trade je Tag) — sonst zöge jeder Abruf einen
     # anderen TP und der Tab würde den geplanten Trade ständig nachziehen
     import random as _rnd
-    puffer = float(_rnd.Random(f"tradeify-ausgleich|{(konto or {}).get('id')}|{_cme_handelstag(None)}").randint(*TRADEIFY_ZYKLUS_PUFFER))   # Saat unverändert (Tradeify bitgleich)
+    puffer = float(_rnd.Random(f"tradeify-ausgleich|{(konto or {}).get('id')}|{_cme_handelstag(None)}").randint(*ZYKLUS_PUFFER_JE_FIRMA.get(fk, TRADEIFY_ZYKLUS_PUFFER)))   # Saat unverändert (Tradeify bitgleich); FP1: FundedNext Futures 50–100 $
     stand, ziel_tage = int(_wd_num(wd_stand) or 0), int(_wd_num(wd_ziel) or 5)
     # Prüfer (MUSS b): der Ausgleichs-Trade (TP ohne SL) nur bei einem Fehlbetrag bis zum Max DD — der größere WD-Puffer (PO2b) gilt nur für die Sperre;
     # darüber (z. B. −5.416 $ bei 4.500 $ DD, oder ein zu hoher Zyklus-Start) gesperrt, Ausgleich von Hand
@@ -19126,7 +19158,7 @@ def _wd_zyklus_anhaengen(konten):
         ids = [str(k["id"]) for k in apex]
         pay = {}
         verknuepft = set()
-        for t in _sb_all("pending_payouts", {"select": "account_id,requested_at,status,received_tx_id", "account_id": f"in.({','.join(ids)})",
+        for t in _sb_all("pending_payouts", {"select": "account_id,requested_at,status,received_tx_id,created_at", "account_id": f"in.({','.join(ids)})",   # ZG1: + created_at
                                              "status": "in.(pending,received)"}):
             pay.setdefault(str(t.get("account_id")), []).append(t)
             if t.get("received_tx_id"):
@@ -61072,7 +61104,7 @@ def fdp_wd_anzeige(firma, vorplan, zyklus_regel, bestaetigen=(), firmen_regeln=N
         _mnf = wd_firmen_regel(firmen_regeln, "fnfutures")["min_netto"]   # FN1 (Finn 25.12.2026): Mindest-Gewinn je Zyklus 500 $, in jedem Zyklus
         bes.append({"name": f"Payout ab Zyklus {_mnf['ab_zyklus']}", "wert": (f"+{_mnf['usd']:,.0f} $ im Zyklus".replace(",", ".") if _mnf["an"] else "aus"),
                     "info": "Mindest-Gewinn je Zyklus: FundedNext Futures zahlt nur aus, wenn der Gewinn seit der letzten Anfrage (im 1. Zyklus seit Kontostart) mindestens so hoch ist (Winning Days → Einstellungen → FundedNext Futures)"})
-        bes.append({"name": "Ausgleichs-Trade", "wert": f"Fehlbetrag + Mindest-Gewinn + {TRADEIFY_ZYKLUS_PUFFER[0]}–{TRADEIFY_ZYKLUS_PUFFER[1]} $",
+        bes.append({"name": "Ausgleichs-Trade", "wert": f"Fehlbetrag + Mindest-Gewinn + {ZYKLUS_PUFFER_JE_FIRMA['fnfutures'][0]}–{ZYKLUS_PUFFER_JE_FIRMA['fnfutures'][1]} $",
                     "info": "im Minus normale WD bis Ziel − 1, der letzte WD gleicht den Fehlbetrag aus (wie Tradeify)"})
     best = any(str(k) and str(k) in f for k in (bestaetigen or ()))   # wie tpWdWartetAufBestaetigung / wd_bestaetigen_noetig: Teilstring im Firmennamen
     return {"groessen": zeilen, "ziel_std": 5, "bestaetigen": best, "besonders": bes, "fehlt": all(z["min_usd"] is None for z in zeilen)}
