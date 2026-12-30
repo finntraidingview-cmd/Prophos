@@ -46258,10 +46258,13 @@ ${arten}
     if(btn) btn.disabled = false
     // Sofort-Rückmeldung (02.10.2026, Finn: „hängt 3–4 s, bis unten rechts Erledigt kommt") — die Antwort ersetzt sie mit dem Buchungs-Ergebnis
     if(!ab2 && !stillAbhak && typeof atToast === 'function') atToast('✓ Erledigt · wird gebucht …', 'ok')   // mit Strahl sagt dessen Fußzeile „wird gebucht …“; Challenge still (AB2c)
+    // Konto weg + Bestanden-Chip (30.12.2026, Marc Topstep …9602): Ziel-Markierung gleich mit — nur der gesendete Wert, Anzeige/Strahl bleiben bei kontoStatus
+    let statusSenden = kontoStatus
+    try{ if(!polar) statusSenden = abhakStatusSenden(((wdl.daten && wdl.daten.trades) || []).find(x => wdlTid(x) === String(pid)), kontoStatus, abArt, mpl) }catch(_){ statusSenden = kontoStatus }
     try{
       const tok = await _pushTok(); if(!tok) throw new Error('nicht angemeldet')
       const r = await fetch(`${WATCHER_HOME}/admin/wd-plaene${sicht ? '?ansicht=admin' : ''}`, { method: 'PATCH', headers: { 'sb-token': tok, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ aktion: 'erledigt', plan_id: pid, master_pl: mpl, slave_pl: spl, konto_status: kontoStatus, ...(wdHand ? { wd_zaehlen: true } : {}), ...(einKlick ? { nur_review: true } : {}),
+        body: JSON.stringify({ aktion: 'erledigt', plan_id: pid, master_pl: mpl, slave_pl: spl, konto_status: statusSenden, ...(wdHand ? { wd_zaehlen: true } : {}), ...(einKlick ? { nur_review: true } : {}),
                                // Hand-Betrag (08.10.2026): ohne Vorbelegung oder davon abweichend → pl_quelle 'hand' am Plan
                                ...((plHand) ? { pl_quelle: 'hand' } : plQuelleVor ? { pl_quelle: plQuelleVor } : {}) }) })
       const d = await r.json().catch(() => ({}))
@@ -46854,6 +46857,27 @@ ${arten}
    * wandern"). NUR ANZEIGE: ändert keinen Status, keine Buchung, keine Gruppe — die Gruppe bestimmt weiter wdlRender. Aufgerufen je
    * Abhak-Weg mit eigener Zeile (tradeCompleteSave, mklWdErledigtSpeichern), kein Sammel-Handler. Höchstens ~1,4 s, kein Klick, blockiert
    * nichts (pointer-events:none); prefers-reduced-motion → ohne Bewegung (CSS + hier). */
+  /* KONTO WEG + BESTANDEN-CHIP + „NICHTS ÄNDERN" → ZIEL-MARKIERUNG GLEICH MIT (Finn 30.12.2026, Marc Topstep 150k …9602, Plan 7165d701: „Trade abgehakt
+   * von einem Konto, was gepasst wurde … sehe ich nicht mehr unter Radar"). Ursache: abgehakt mit konto_status 'none' → lokale Bestanden-Zeile (bstLokal,
+   * höchstens 10 min), die echte Markierung sollte die Ziel-Wache setzen. Die rechnet aber mit der letzten Balance-Lesung — TopstepX/Tradeify nehmen
+   * bestandene Konten aus der Liste (8× konto_nicht_erreicht), tv_balance blieb auf dem Stand VOR dem Trade (154.472 statt 159.031), die Ziel-Wache sah
+   * das Ziel nie und das Konto stand nach 10 min in keiner Gruppe. Jetzt: Zeile trägt den Bestanden-Chip (abArt 'bestanden'), die Endlesung fand das
+   * Konto nicht (gleiche Belege wie wdlTpUndWeg, nie eine gelesene Balance) und Start-Balance + eingetragener Master-P&L ≥ Ziel → das Abhaken schickt
+   * 'passed' statt 'none': der Server setzt ziel_erreicht_at wie beim Abhaken „Phase bestanden" (wd_erl_review_upd, nur wenn leer; die Ziel-Wache lässt
+   * eine Markierung stehen, die jünger ist als die Lesung). Ist die Balance lesbar, bleibt alles wie bisher bei der Ziel-Wache. REIN RECHNEND
+   * -> 'passed' | gewaehlt */
+  function abhakStatusSenden(t, gewaehlt, abArt, mpl){
+    if(gewaehlt !== 'none' || abArt !== 'bestanden' || !t || t.blown === true) return gewaehlt
+    const n = v => (v == null || v === '' || !isFinite(Number(v))) ? null : Number(v)
+    const f = (t.endlesung && typeof t.endlesung === 'object') ? t.endlesung : {}
+    if(f.konto_geblowt || n(f.balance_end) != null || n(f.today_pnl) != null) return gewaehlt   // Balance gelesen → Ziel-Wache entscheidet
+    const weg = f.konto_weg === true || f.konto_weg_vermutet === true
+      || (/^konto_(nicht_erreicht|weg)\b/.test(String(f.puls_fehler || '')) && (Number(f.puls_versuche) || 0) >= TV_LIQ_WEG_MIN)
+    const bs = n(t.balance_start), ziel = n(t.ziel_usd), pl = n(mpl)
+    if(!weg || bs == null || ziel == null || pl == null) return gewaehlt
+    return bs + pl >= ziel ? 'passed' : gewaehlt
+  }
+  window._abhakStatusSenden = abhakStatusSenden   // Test-Haken
   function abhakArt(pid, gewaehlt){
     if(gewaehlt === 'blown') return 'geblowt'
     if(gewaehlt === 'passed') return 'bestanden'
@@ -68981,7 +69005,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2565'
+  const OS_TAB_BUILD = '2026-09-22.2566'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
