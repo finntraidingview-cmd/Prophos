@@ -49945,8 +49945,14 @@ def an_kandidat(p, jetzt):
     an = base.get("auto_nachholen") if isinstance(base.get("auto_nachholen"), dict) else {}
     if an.get("ende"):
         return False, "Tagesfenster zu"
-    if int(an.get("n") or 0) >= AN_MAX:
-        return False, f"schon {AN_MAX}× nachgeholt"
+    # VERPASST OHNE LAUF ZÄHLT NICHT GEGEN DEN DECKEL (Finn 30.12.2026: „wenn Pläne verpasst sind … dass sie nachgeholt werden, einfach am selben Tag
+    # verschoben … einfach warten und später wieder versuchen“). Anlass: Patricks PC (pc-3vf51s) war seit 29.12. 19:36 Dubai aus — Apex …0002 und Topstep
+    # …6007 wurden 5× neu eingeplant (jedes Mal „zur Startzeit nicht gestartet“, leer_n 5), dann war AN_MAX voll und sie standen ab 07:15 bzw. 10:46 Dubai
+    # den Rest des Tages auf „verpasst“; am selben Tag genauso FTMO Futures …2885/…2347 und Blue Guardian …0741 (5 Pläne, 2 IDs). Ein Nachholen, vor dem
+    # gar kein Lauf stattfand (leer_n), ist kein Versuch: kein Login, kein Klick. Solche Pläne bekommen weiter alle AN_ABSTAND_MIN eine neue Uhrzeit, bis
+    # das Tagesfenster zu ist (Marke ende). Der Deckel gilt nur noch für Nachholen nach einem echten Fehlstart; AN_START_MAX (3 Starts) bleibt.
+    if int(an.get("n") or 0) - int(an.get("leer_n") or 0) >= AN_MAX:
+        return False, f"schon {AN_MAX}× nach Fehlstart nachgeholt"
     letzt = _ap_iso(an.get("at"))
     if letzt and (jetzt - letzt).total_seconds() < AN_ABSTAND_MIN * 60:
         return False, "Abstand zum letzten Nachholen"
