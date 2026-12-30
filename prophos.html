@@ -21394,7 +21394,12 @@
       rows.sort((a, b) => ((b.wert.anteil ?? -1) - (a.wert.anteil ?? -1)) || String(a.person || '').localeCompare(String(b.person || ''), 'de'))
       const sGewinn = new Map(), sPot = new Map(), perPerson = new Map(), perName = new Map()   // je user_id (29.10.2026: gleiche Namen nicht zusammenlegen)
       const ohne = wd.filter(r => r.wert.profit == null).length   // ohne Balance/Größe — nicht als „im Plus" belegbar
+      // AX1 (Finn 30.12.2026, am Bildschirmfoto dieser Kachel: „bei dieser Gesamtsumme Apex nicht dazuzählen, weil wir Apex ja nie anders
+      // rauskriegen“): Apex-Konten bleiben als Zeile in der Liste, zählen aber weder in „Potenziell“ noch in „Gewinn“ noch in die Chips je ID.
+      const istApex = r => /apex/i.test(String(r.firm_raw || r.firm || ''))
+      const nApex = rows.filter(istApex).length
       for(const r of rows){
+        if(istApex(r)) continue
         const c = r.wert
         add(sGewinn, c.ccy, c.profit); add(sPot, c.ccy, c.anteil)
         const pk = String(r.user_id || r.person || '—')
@@ -21405,7 +21410,7 @@
         d.innerHTML = '<div class="tnum" style="font-size:17px;font-weight:800"></div><div style="font-size:11px;color:var(--sub)"></div>'
         d.children[0].style.color = farbe
         d.children[0].textContent = admGeldMap(m)
-        d.children[1].textContent = lbl + (lbl === 'Potenziell' ? ` · ${rows.length} von ${wd.length} WD im Plus${ohne ? ` · ${ohne} ohne Balance` : ''}` : '')
+        d.children[1].textContent = lbl + (lbl === 'Potenziell' ? ` · ${rows.length} von ${wd.length} WD im Plus${ohne ? ` · ${ohne} ohne Balance` : ''}${nApex ? ` · ohne Apex (${nApex})` : ''}` : '')
         sums.appendChild(d)
       }
       for(const [pk, m] of [...perPerson.entries()].sort((a, b) => String(perName.get(a[0])).localeCompare(String(perName.get(b[0])), 'de'))){
@@ -21445,6 +21450,7 @@
         po.children[0].textContent = admGeld(c.anteil, c.ccy)
         po.children[0].style.color = 'var(--good)'
         po.children[1].textContent = '+' + admGeld(c.profit, c.ccy) + ' × ' + String(c.pct).replace('.', ',') + ' %'
+        if(istApex(r)){ po.children[0].style.color = 'var(--sub)'; po.children[1].textContent += ' · zählt nicht in die Summe' }   // AX1
         // Zeile klickbar → genau dieses Konto unter „Alle Accounts" (29.10.2026); Text markieren springt nicht weg
         if(r.user_id){ tr.style.cursor = 'pointer'; tr.title = 'Klick zeigt dieses Konto unter „Alle Accounts"'; tr.addEventListener('click', () => { if(String(getSelection?.() || '')) return; admZuKonten('person', r.user_id, 'winning_days', { suche: r.ext || r.name || '' }) }) }
         tb.appendChild(tr)
@@ -23966,11 +23972,6 @@
           }
         }
         const addErh = (m, r) => { if(r.calc.anf.erhalten != null) m.set(r.calc.ccy, (m.get(r.calc.ccy) || 0) + r.calc.anf.erhalten) }
-        // AX1 (Finn 30.12.2026: „bei dieser Gesamtsumme Apex nicht dazuzählen, weil wir Apex ja nie anders rauskriegen“): Apex-Winning-Days
-        // stehen weiter als Zeile mit ihrem Betrag in der Liste, zählen aber in keine Summe (Anfragbar, Fällig jetzt, Winning Days, Gruppenkopf).
-        const istApexWd = r => istWd(r) && /apex/i.test(String(r.account_firm || ''))
-        const addSum = (m, r) => { if(!istApexWd(r)) addErh(m, r) }
-        const nApexWd = cal.filter(r => istApexWd(r) && !istLive(r)).length
 
         // Kopf (29.10.2026, Finn: „ein paar zu viele Spalten … nur Balance bleibt, und Erhalten wird zu Anfragbar"): EINE Zahl je Konto —
         // Anfragbar = min(Gewinn × Anteil, Deckel) × Profit-Share (bisher „Erhalten"). Alle Summen hier (groß, fällig jetzt, nächste
@@ -23978,15 +23979,15 @@
         const sJetzt = new Map(), s7 = new Map(), sAll = new Map()
         let ueberfaellig = 0, ohneRegel = 0
         for(const r of cal){
-          addSum(sAll, r)
-          if(r.calc.faellig) addSum(sJetzt, r)
+          addErh(sAll, r)
+          if(r.calc.faellig) addErh(sJetzt, r)
           if(r.calc.tag && r.calc.tage > 0 && r.calc.tage <= 7) addErh(s7, r)
           if(r.calc.tag && r.calc.tage < 0) ueberfaellig++
           if(!r.calc.anf.regel) ohneRegel++
         }
         const sWd = new Map(), sCfd = new Map()
         const sLive = new Map()
-        for(const r of cal) addSum(istLive(r) ? sLive : istWd(r) ? sWd : sCfd, r)   // KL1: Live zählt nicht in „Winning Days“
+        for(const r of cal) addErh(istLive(r) ? sLive : istWd(r) ? sWd : sCfd, r)   // KL1: Live zählt nicht in „Winning Days“
         const nRec = new Set(cal.filter(r => admRecInfo(r.account_id)).map(r => String(r.account_id))).size   // RC2: Konten im Recoverer-/Recovery-Zustand
         for(const [lbl, m, farbe, gross] of [['Anfragbar', sAll, 'var(--good)', true], ['Fällig jetzt', sJetzt, 'var(--ink)'], ['Nächste 7 Tage', s7, 'var(--ink)'], ['Winning Days', sWd, 'var(--ink)'], ...(sLive.size ? [['Live', sLive, 'var(--ink)']] : []), ['CFD', sCfd, 'var(--ink)']]){
           const d = document.createElement('div')
@@ -23995,7 +23996,6 @@
           d.children[0].textContent = geldMap(m)
           d.children[1].textContent = lbl + (lbl === 'Fällig jetzt' && ueberfaellig ? ` · ${ueberfaellig} überfällig` : '')
             + (lbl === 'Anfragbar' && ohneRegel ? ` · ${ohneRegel} ohne Regel` : '')
-            + (lbl === 'Winning Days' && nApexWd ? ' · ohne Apex' : '')   // AX1
           sums.appendChild(d)
         }
         if(nRec){
@@ -24103,15 +24103,14 @@
         const kopfZeile = (titel, sub, list, farbe, key) => {
           const tr = document.createElement('tr')
           tr.dataset.calTag = key
-          const m = new Map(); list.forEach(r => addSum(m, r))   // Anfragbar je Gruppe (29.10.2026: die eine Zahl der Kachel) · AX1: ohne Apex
+          const m = new Map(); list.forEach(r => addErh(m, r))   // Anfragbar je Gruppe (29.10.2026: die eine Zahl der Kachel)
           // Spalte „Größe" entfiel 28.10.2026 (Finn: „Topstep-Funded startet immer bei 0 — das Feld Größe ist unnötig … es geht um die Balance") → colspan 5
           // KS2 (20.11.2026): + „Heute getradet“ + „Notiz“ → colspan 7
           tr.innerHTML = '<td colspan="7" style="padding-top:12px;background:var(--bg2)"><span style="font-weight:700;font-size:13px"></span> <span style="color:var(--sub);font-size:11.5px;margin-left:6px"></span></td>'
             + '<td class="adm-num tnum" style="background:var(--bg2);font-weight:700;padding-top:12px;color:var(--good)"></td>'
           tr.children[0].children[0].textContent = titel
           tr.children[0].children[0].style.color = farbe
-          const nApx = list.filter(istApexWd).length   // AX1
-          tr.children[0].children[1].textContent = `${sub} · ${list.length} Account${list.length === 1 ? '' : 's'}` + (nApx ? ` · Summe ohne Apex (${nApx})` : '')
+          tr.children[0].children[1].textContent = `${sub} · ${list.length} Account${list.length === 1 ? '' : 's'}`
           tr.children[1].textContent = geldMap(m)
           return tr
         }
@@ -68982,7 +68981,7 @@ ${arten}
   // .168 gar nicht gab). Ein Stempel, der zu ALT meldet, ist schlimmer als
   // keiner: die Ferndiagnose hätte als Nächstes „PC-Tab ist veraltet"
   // geschlossen und am falschen Ende gesucht.
-  const OS_TAB_BUILD = '2026-09-22.2564'
+  const OS_TAB_BUILD = '2026-09-22.2565'
   let _tpRemoteSig = null   // Sender: { id, timer, t0 }
 
   function tpOrderRemoteBox(html, art){
