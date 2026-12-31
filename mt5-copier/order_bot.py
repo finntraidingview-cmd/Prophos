@@ -32000,6 +32000,30 @@ def cdp_tradovate_tabs(liste, ohne=()):
             and CDP_RX_TRADOVATE_SEITE.match(str(t.get("url") or ""))]
 
 
+# TT1 (31.12.2026, Finn zum Foto pc-c19p2l mit ~27 Tradovate-Tabs: „es sollen nicht immer 10.000 Tabs offen sein"): nach einem
+# GESCHEITERTEN Login bleibt der Tradovate-Anmelde-Tab absichtlich „für die Hand" offen — weggeräumt hat ihn danach niemand, und jeder
+# weitere Fehl-Login legte einen dazu (pc-c19p2l: 52 Fehl-Logins in 10 Tagen, in keinem Lauf „Tradovate-Tab geschlossen"). Jetzt schließt
+# Puls die alten Tradovate-Tabs EINMAL vor dem nächsten Connect (nur Adressen auf tradovate.com, nie TradingView/TopstepX/Prophos) — der
+# letzte Fehl-Tab bleibt also bis zum nächsten Login-Versuch zum Ansehen stehen, mehr als einer sammelt sich nicht mehr. Wie TX2 nur, wenn
+# DIESER Lauf die Puls-Chrome-Sperre hält.
+TRADOVATE_TABS_ZU_MAX = 60
+
+
+def _cdp_tradovate_tabs_zu(trail):
+    """TT1: alte Tradovate-Tabs im Puls-Chrome schließen (Regeln oben). -> Anzahl, wirft nie."""
+    try:
+        if _handlauf_pid() != os.getpid():
+            return 0
+        ids = [str(t.get("id")) for t in cdp_tradovate_tabs(_cdp_http("/json/list", timeout=1.5) or []) if t.get("id")][:TRADOVATE_TABS_ZU_MAX]
+        n = sum(1 for i in ids if _cdp_tab_schliessen(i))
+        if ids:
+            trail.append(f"[Login] Puls-Chrome: {n} von {len(ids)} alten Tradovate-Tabs geschlossen")
+        return n
+    except Exception as e_:
+        trail.append(f"[Login] alte Tradovate-Tabs nicht aufgeräumt ({type(e_).__name__})")
+        return 0
+
+
 def _cdp_tab_neu(url, trail):
     """Neuer Tab im Puls-Chrome (DevTools /json/new: ein Tab im bestehenden Fenster, nie ein neues Fenster). -> Target | None"""
     import urllib.parse
@@ -32981,6 +33005,7 @@ def _cdp_tradovate_verbinden(sitz, cmd, opts, trail, beleg=None, merk=None):
     # in", der zweite Connect 1 s später „The login operation has been canceled" — und das NÄCHSTE Signal 25 s danach verband sich mit
     # demselben Username ohne Fehler (11.10. 23:44 UTC). Der Fehler ist vorübergehend (Abmelden kurz davor), nicht der Username. Darum
     # ein dritter Versuch nach längerer Pause; Riegel (Demo, Beleg fürs Abmelden, Hover-Beweis, Werte nie lesen) unverändert.
+    _cdp_tradovate_tabs_zu(trail)                         # TT1: alte Anmelde-Tabs gescheiterter Läufe weg, bevor Connect einen neuen öffnet
     for versuch in (1, 2, 3):
         code, text, vorher = _cdp_dialog_verbinden(s, bool(cmd.get("sitzung_merken")), trail, puls_umgebung(cmd))   # TR1c: Live-Add-on → Live
         if code:
