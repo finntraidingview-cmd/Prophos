@@ -33227,6 +33227,79 @@ def _cdp_konto_mit_login_frisch(sitz, ext, opts, cmd, trail, res):
     return erg2
 
 
+# LD1 — LOGIN-DECKEL (31.12.2026, Finn zum Foto pc-c19p2l: „Ich möchte einfach nicht, dass immer so richtig viele Login-Versuche sind …
+# fertig", Regel vom 29.12.: „klappt etwas zwei-, dreimal nicht: Stopp, warten"). Bisher zählte jeder Plan und jede Balance-Lesung für
+# sich — ein kaputter Tradovate-Login wurde von jedem Auftrag neu probiert (pc-c19p2l: 52 Fehl-Logins mit EINEM Login an 4 Tagen, bis 19
+# am Tag). Jetzt je Tradovate-Login auf diesem PC: nach LOGIN_DECKEL_N Fehl-Logins in Folge macht Puls LOGIN_DECKEL_PAUSE_S Pause
+# (gestreut, Jitter-Regel) und fasst in der Zeit weder Connect noch Anmeldeseite an — der Auftrag endet sofort mit
+# 'konto_nicht_erreicht'. Nach der Pause EIN neuer Versuch; scheitert er, gleich wieder Pause. Ein geglückter Login setzt alles zurück.
+# Keine Tages-Logik, keine Sperre je Konto. Gezählt wird nur ein GESCHEITERTER Login („nicht geschafft"), nicht 'konto_weg' nach geglücktem
+# Login und nicht 'login_unlesbar' (da lief kein Login); zwei Fehlschläge binnen LOGIN_DECKEL_GLEICH_S sind derselbe Auftrag (frischer Tab) und zählen einmal.
+LOGIN_DECKEL_N = 3
+LOGIN_DECKEL_PAUSE_S = (4 * 3600, 6 * 3600)
+LOGIN_DECKEL_GLEICH_S = 180
+LOGIN_DECKEL_DATEI = "login_deckel.json"
+
+
+def login_deckel_rest(eintrag, jetzt):
+    """REIN RECHNEND (testbar, LD1): Sekunden, die die Login-Pause noch läuft (0 = frei)."""
+    try:
+        return max(0.0, float((eintrag or {}).get("bis") or 0.0) - float(jetzt))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def login_deckel_neu(eintrag, ok, jetzt, pause_s):
+    """REIN RECHNEND (testbar, LD1): neuer Merker nach einem Login-Ergebnis. ok=True → None (Merker weg). -> dict | None"""
+    if ok:
+        return None
+    e = dict(eintrag) if isinstance(eintrag, dict) else {}
+    try:
+        n, letzter = int(e.get("n") or 0), float(e.get("letzter") or 0.0)
+    except (TypeError, ValueError):
+        n, letzter = 0, 0.0
+    if n and jetzt - letzter < LOGIN_DECKEL_GLEICH_S:
+        return e                                              # derselbe Auftrag (zweiter Durchlauf mit frischem Tab)
+    n += 1
+    e.update(n=n, letzter=float(jetzt))
+    if n >= LOGIN_DECKEL_N:
+        e["bis"] = float(jetzt) + float(pause_s)
+    return e
+
+
+def _login_deckel_merken(benutzer, ok, trail):
+    """LD1: Login-Ergebnis für diesen Tradovate-Login merken. Wirft nie."""
+    try:
+        k = str(benutzer or "").strip().lower()
+        if not k:
+            return
+        d = _augen_json_lesen(LOGIN_DECKEL_DATEI)
+        d = d if isinstance(d, dict) else {}
+        alt = d.get(k)
+        neu = login_deckel_neu(alt, ok, time.time(), random.uniform(*LOGIN_DECKEL_PAUSE_S))
+        if neu is None:
+            if k not in d:
+                return
+            d.pop(k, None)
+        else:
+            d[k] = neu
+            if neu.get("bis") and neu.get("bis") != (alt or {}).get("bis"):
+                trail.append(f"[Login] Deckel: {neu.get('n')} Fehl-Logins in Folge mit '{benutzer}' — Pause "
+                             f"{login_deckel_rest(neu, time.time()) / 60:.0f} min, bis dahin kein Login-Versuch")
+        _augen_json_schreiben(LOGIN_DECKEL_DATEI, d)
+    except Exception as e_:
+        trail.append(f"[Login] Deckel nicht gemerkt ({type(e_).__name__})")
+
+
+def _login_deckel_pause(benutzer):
+    """LD1: läuft für diesen Tradovate-Login gerade die Pause? -> (Rest-Sekunden, Fehl-Logins). Wirft nie (Fehler = frei)."""
+    try:
+        e = (_augen_json_lesen(LOGIN_DECKEL_DATEI) or {}).get(str(benutzer or "").strip().lower())
+        return login_deckel_rest(e, time.time()), int((e or {}).get("n") or 0)
+    except Exception:
+        return 0.0, 0
+
+
 def _cdp_konto_mit_login(sitz, ext, opts, cmd, trail, res, frisch=False):
     """Konto sicherstellen wie _cdp_konto_sichern — steht es nicht im Puls-Chrome (kein Broker / anderer Tradovate-Login), verbindet
     Puls selbst (Block-Kopf). sitz = [Sitzung] (der Login tauscht den Tab). -> (ok, code, msg, stand, extra) wie _cdp_konto_sichern.
@@ -33249,6 +33322,11 @@ def _cdp_konto_mit_login(sitz, ext, opts, cmd, trail, res, frisch=False):
     if not benutzer:
         return False, "konto_nicht_erreicht", (msg + " Puls kann nicht selbst verbinden: für die Firma ist kein Tradovate-Username hinterlegt "
                              "(Einstellungen > Prop Firms > Firma bearbeiten > 'Tradovate-Username für TradingView')."), st, extra
+    rest_s, fehl_n = _login_deckel_pause(benutzer)            # LD1: nach 3 Fehl-Logins in Folge Pause — nichts anfassen
+    if rest_s > 0:
+        trail.append(f"[Login] Deckel: '{benutzer}' ist {fehl_n}× in Folge gescheitert — Pause noch {rest_s / 60:.0f} min, kein Login-Versuch")
+        return False, "konto_nicht_erreicht", (f"Tradovate-Login '{benutzer}' ist {fehl_n}× in Folge gescheitert — Puls versucht ihn erst in "
+                                               f"{rest_s / 60:.0f} min wieder (Login-Pause). Login im Puls-Chrome prüfen."), st, {"login_code": "login_pause"}
     t0 = time.time()
     res["login"] = {"username": benutzer, "anlass": code, "durchgaenge": 0}
     wege, merk = [], {}
@@ -33263,6 +33341,7 @@ def _cdp_konto_mit_login(sitz, ext, opts, cmd, trail, res, frisch=False):
             return False, "konto_nicht_erreicht", f"Konto {ext}: {m2}", st, {"login_code": c2}
         if c2:
             res["login"].update(ok=False, code=c2)
+            _login_deckel_merken(benutzer, False, trail)      # LD1: gescheiterter Login zählt für den Deckel
             _cdp_login_sichern(res, trail)
             return False, "konto_nicht_erreicht", f"Tradovate-Login '{benutzer}' nicht geschafft ({c2}): {m2}", {}, {"login_code": c2}
         wege.append(wie)
@@ -33312,6 +33391,8 @@ def _cdp_konto_mit_login(sitz, ext, opts, cmd, trail, res, frisch=False):
         if code == "konto_weg":
             return ok, code, msg, st, extra
     res["login"].update(ok=bool(ok), code="" if ok else code)
+    if ok:
+        _login_deckel_merken(benutzer, True, trail)           # LD1: Konto steht nach dem Login → Zähler zurück
     noetig = not ok and cdp_login_noetig(code, extra)
     if not ok and code == "kein_broker":
         code = "konto_nicht_erreicht"          # nach dem Login-Weg gilt der Vertrag des Docstrings (Panel 409 „Konto ?")
