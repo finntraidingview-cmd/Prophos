@@ -623,11 +623,13 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     }
     Notification.requestPermission().then(function(p){
       if(p!=='granted'){ toast('Notifications are blocked','Allow them for this site in your browser settings.'); return; }
+      // Das erste Abo kann bis ~30 s dauern (Push-Dienst registriert das Gerät) – solange Rückmeldung zeigen
+      var kn=$('glocke'); kn.disabled=true; kn.textContent='Turning on … ⏳';
       var abo = swReg && swReg.pushManager
         ? swReg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64(VAPID)}).then(speicherePush).then(function(){ pushAn=true; })
         : Promise.reject();
       return abo.catch(function(){ pushAn=false; }).then(function(){
-        zeigeGlocke();
+        kn.disabled=false; zeigeGlocke();
         toast('Notifications are on 🔔', pushAn ? 'You get them even when the app is closed.' : 'You get them while the app is open in the background.');
       });
     });
