@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#161040">
+<link rel="manifest" href="/sleep.webmanifest">
+<link rel="apple-touch-icon" href="/sleep-icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sleep">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Ready for Sleep</title>
 <meta name="claude:search" content="A playful bedtime countdown for Boboo and Bobii. A timer counts down to a fixed bedtime, the same for everyone who opens it, while a little koala and a little turtle get sleepier, and at the end it says Ready for Sleep. Night sky with twinkling stars, shooting stars, a moon and lots of animation. Also called a sleep timer or good-night countdown.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%23161040%22/%3E%3Cdefs%3E%3Cmask id=%22sichel%22%3E%3Crect width=%2264%22 height=%2264%22 fill=%22%23fff%22/%3E%3Ccircle cx=%2241%22 cy=%2224%22 r=%2217%22 fill=%22%23000%22/%3E%3C/mask%3E%3C/defs%3E%3Ccircle cx=%2231%22 cy=%2231%22 r=%2221%22 fill=%22%23ffe9a8%22 mask=%22url%28%23sichel%29%22/%3E%3Cpath d=%22M50 10l1.6 4.4L56 16l-4.4 1.6L50 22l-1.6-4.4L44 16l4.4-1.6z%22 fill=%22%23fff%22/%3E%3Ccircle cx=%2217.5%22 cy=%2240%22 r=%223.6%22 fill=%22%23b4bdd2%22/%3E%3Ccircle cx=%2230.5%22 cy=%2240%22 r=%223.6%22 fill=%22%23b4bdd2%22/%3E%3Ccircle cx=%2224%22 cy=%2246%22 r=%227.5%22 fill=%22%23b4bdd2%22/%3E%3Cellipse cx=%2224%22 cy=%2247%22 rx=%221.7%22 ry=%222.3%22 fill=%22%232b2440%22/%3E%3Ccircle cx=%2221%22 cy=%2244.5%22 r=%221%22 fill=%22%232b2440%22/%3E%3Ccircle cx=%2227%22 cy=%2244.5%22 r=%221%22 fill=%22%232b2440%22/%3E%3Cpath d=%22M35 52a8.5 8.5 0 0 1 17 0z%22 fill=%22%235fbf6c%22/%3E%3Ccircle cx=%2253.5%22 cy=%2249.5%22 r=%223.2%22 fill=%22%239be08a%22/%3E%3Ccircle cx=%2254.5%22 cy=%2249%22 r=%22.8%22 fill=%22%232b2440%22/%3E%3Crect x=%2237%22 y=%2251.5%22 width=%224%22 height=%223%22 rx=%221.5%22 fill=%22%239be08a%22/%3E%3Crect x=%2246%22 y=%2251.5%22 width=%224%22 height=%223%22 rx=%221.5%22 fill=%22%239be08a%22/%3E%3C/svg%3E">
@@ -171,6 +178,26 @@ button:focus-visible{outline:3px solid var(--mond);outline-offset:2px}
 .figur.krone-an .krone{display:block}
 @keyframes kronewippt{50%{transform:translateY(-4px) rotate(8deg)}}
 .serie{margin:0;font-size:.82rem;color:var(--mond);min-height:1.3em}
+/* Level, Abzeichen, Hinweis-Blase, fliegende Herzen (App-Ausbau 01.01.2027) */
+.level{width:min(100%,300px);display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:var(--leise)}
+.level b{font-family:var(--font-display);font-weight:600;color:var(--text);font-size:.9rem}
+.balken{height:8px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}
+.balken i{display:block;height:100%;width:0;border-radius:99px;transition:width .8s;
+  background:linear-gradient(90deg,var(--boboo),var(--mond),var(--bobii))}
+.abzeichen{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:340px}
+.abz{font-size:.72rem;padding:4px 9px;border-radius:99px;border:1px dashed rgba(255,255,255,.22);color:var(--leise);opacity:.55}
+.abz.an{opacity:1;color:var(--text);border:1px solid rgba(255,233,168,.6);background:rgba(255,233,168,.14);animation:rein .5s ease-out}
+.tipp{margin:0;font-size:.75rem;color:var(--leise);max-width:34ch}
+.tipp[hidden]{display:none}
+#toast{position:fixed;left:50%;top:14px;transform:translate(-50%,-140%);z-index:9;max-width:min(92vw,360px);
+  background:#2b2166;border:1px solid rgba(255,233,168,.6);color:var(--text);border-radius:16px;padding:10px 14px;
+  font-size:.88rem;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.45);transition:transform .45s cubic-bezier(.2,1.3,.4,1)}
+#toast.da{transform:translate(-50%,0)}
+#toast b{display:block;font-family:var(--font-display);font-weight:600}
+.herzflug{position:fixed;bottom:18%;z-index:8;pointer-events:none;font-size:1.6rem;animation:herzflug 2.4s ease-out forwards}
+@keyframes herzflug{0%{opacity:0;transform:translateY(0) scale(.5)}15%{opacity:1}
+  100%{opacity:0;transform:translateY(-55vh) scale(1.6) rotate(20deg)}}
+button[hidden]{display:none}
 button.haupt{background:rgba(255,233,168,.2);border-color:rgba(255,233,168,.55)}
 body.fertig h1{animation:schimmer 2s linear infinite,wackel 1s ease-in-out infinite}
 @keyframes wackel{50%{transform:scale(1.06) rotate(-1.5deg)}}
@@ -224,6 +251,13 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
 
   <p class="serie" id="serie"></p>
 
+  <div class="level" aria-live="off">
+    <b id="levelname">Level 1</b>
+    <div class="balken"><i id="levelbalken"></i></div>
+    <span id="levelrest"></span>
+  </div>
+  <div class="abzeichen" id="abzeichen" aria-label="Badges"></div>
+
   <p class="spruch" id="spruch">Boboo claims to be not tired at all.</p>
 
   <label class="ich">I am
@@ -235,6 +269,12 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     <button id="setzen" type="button">Set bedtime</button>
     <button id="plus5" type="button">Just 5 more minutes …</button>
   </div>
+  <div class="knoepfe">
+    <button id="kuss" type="button">Send a good-night kiss 💋</button>
+    <button id="glocke" type="button">Turn on notifications 🔔</button>
+    <button id="installieren" type="button" hidden>Install app 📲</button>
+  </div>
+  <p class="tipp" id="tipp" hidden></p>
 
   <form id="bettform" hidden autocomplete="off">
     <label for="bettzeit">Bedtime today</label>
@@ -251,6 +291,7 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     </form>
   </section>
 </main>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
 (function(){
@@ -313,7 +354,7 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
   }, 7000);
 
   // ---- Timer ----
-  var letzte='', warFertig=false, muede=0;
+  var letzte='', warFertig=false, muede=0, e15=null, warOffen=false;
   function takt(){
     var jetzt=Date.now();
     // Eine Bettzeit, die länger als 6 h vorbei ist, gilt als „gestern“ → neue setzen
@@ -334,8 +375,13 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
       var f=$(n.toLowerCase());
       f.style.setProperty('--auf', status[n].s==='asleep' ? '.1' : Math.max(.25, 1-p*.75).toFixed(2));
     });
+    if(aktiv && offen>0){
+      warOffen=true;
+      if(offen<=15*60000 && e15!==ende){ e15=ende; if(offen>14.5*60000) melde('15 minutes until bedtime 🌙','Start getting cozy, you two.'); }
+    }
     var fertig = aktiv && offen<=0;
     if(fertig && !warFertig){
+      if(warOffen) melde('Bedtime! 🌙','Ready for Sleep. Off to bed, you two.');
       document.body.classList.add('fertig');
       titel.textContent='Ready for Sleep';
       sag('Good night, Boboo. Good night, Bobii. Lights out.');
@@ -365,8 +411,10 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
   // zur selben Nacht, es gilt das zuletzt gesetzte Ende). Pünktlich = „asleep“ gemeldet zwischen
   // 3 h vor und 15 min nach der Bettzeit. Stern je pünktlicher Nacht, Serie = Nächte in Folge,
   // in denen beide pünktlich waren, Krone = wer in der letzten Nacht zuerst geschlafen hat.
+  var LEVEL=[[0,'Night owls 🦉'],[2,'Nap rookies 🐣'],[6,'Cozy duo 🧸'],[14,'Dream team 🌙'],[30,'Sleep champions 🏆'],[60,'Legends of the blanket 👑']];
+  var abzSig='';
   function spiel(rows){
-    var PUENKTLICH=15*60000, VOR=3*3600000, naechte=[], schlaf={Boboo:[],Bobii:[]};
+    var PUENKTLICH=15*60000, VOR=3*3600000, naechte=[], schlaf={Boboo:[],Bobii:[]}, kuesse=0;
     rows.slice().reverse().forEach(function(z){                 // alt → neu
       var teile=String(z.text).split('|');
       if(z.name==='#bedtime'){
@@ -377,29 +425,92 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
       if(z.name==='#status' && schlaf[teile[0]] && teile[1]==='asleep'){
         var t=Date.parse(z.created_at); if(!isNaN(t)) schlaf[teile[0]].push(t);
       }
+      if(z.name==='#kiss') kuesse++;
     });
     function wann(n,e,bis){ var r=null; schlaf[n].forEach(function(t){ if(t>=e-VOR && t<=e+bis && (r===null||t<r)) r=t; }); return r; }
-    var sterne={Boboo:0,Bobii:0}, serie=0, jetzt=Date.now();
-    naechte.forEach(function(e){
-      var a=wann('Boboo',e,PUENKTLICH)!==null, b=wann('Bobii',e,PUENKTLICH)!==null;
+    var sterne={Boboo:0,Bobii:0}, kronen={Boboo:0,Bobii:0}, serie=0, beste=0, gemeinsam=0, frueh=false, jetzt=Date.now(), kr=null;
+    naechte.forEach(function(e,i){
+      var ta=wann('Boboo',e,PUENKTLICH), tb=wann('Bobii',e,PUENKTLICH), a=ta!==null, b=tb!==null;
       if(a) sterne.Boboo++; if(b) sterne.Bobii++;
-      if(a&&b) serie++; else if(jetzt>e+PUENKTLICH) serie=0;    // laufende Nacht bricht die Serie noch nicht
+      if((a&&ta<=e-30*60000)||(b&&tb<=e-30*60000)) frueh=true;
+      if(a&&b){ serie++; gemeinsam++; } else if(jetzt>e+PUENKTLICH) serie=0;   // laufende Nacht bricht die Serie noch nicht
+      if(serie>beste) beste=serie;
+      var la=wann('Boboo',e,6*3600000), lb=wann('Bobii',e,6*3600000), erster=null;
+      if(la!==null||lb!==null) erster = lb===null||(la!==null&&la<=lb) ? 'Boboo' : 'Bobii';
+      if(erster) kronen[erster]++;
+      if(i===naechte.length-1) kr=erster;
     });
-    NAMEN.forEach(function(n){ $('sterne-'+n).textContent='⭐ '+sterne[n]; });
-    var kr=null;
-    if(naechte.length){
-      var e=naechte[naechte.length-1], ta=wann('Boboo',e,6*3600000), tb=wann('Bobii',e,6*3600000);
-      if(ta!==null||tb!==null) kr = tb===null||(ta!==null&&ta<=tb) ? 'Boboo' : 'Bobii';
-    }
-    NAMEN.forEach(function(n){ $(n.toLowerCase()).classList.toggle('krone-an', kr===n); });
+    NAMEN.forEach(function(n){
+      $('sterne-'+n).textContent='⭐ '+sterne[n]+(kronen[n]?'  👑 '+kronen[n]:'');
+      $(n.toLowerCase()).classList.toggle('krone-an', kr===n);
+    });
     $('serie').textContent = serie>1 ? '🔥 '+serie+' nights in a row on time, together'
                            : serie===1 ? '🔥 1 night on time together. Keep it going!'
                            : 'Both asleep on time = one night for your streak 🔥';
+    // Level: Sterne von beiden zusammen
+    var summe=sterne.Boboo+sterne.Bobii, li=0;
+    LEVEL.forEach(function(L,j){ if(summe>=L[0]) li=j; });
+    var nx=LEVEL[li+1];
+    $('levelname').textContent='Level '+(li+1)+' · '+LEVEL[li][1];
+    $('levelbalken').style.width = (nx ? Math.round((summe-LEVEL[li][0])/(nx[0]-LEVEL[li][0])*100) : 100)+'%';
+    $('levelrest').textContent = nx ? (nx[0]-summe)+' more ⭐ together until “'+nx[1]+'”' : 'Max level. You two are unstoppable.';
+    // Abzeichen
+    var ab=[['🌟 First night',gemeinsam>=1,'Both asleep on time in the same night'],
+            ['🔥 3 in a row',beste>=3,'Three nights in a row on time, together'],
+            ['💫 7 in a row',beste>=7,'Seven nights in a row on time, together'],
+            ['🐦 Early bird',frueh,'Asleep at least 30 minutes before bedtime'],
+            ['👑 3 crowns',kronen.Boboo>=3||kronen.Bobii>=3,'Fell asleep first three times'],
+            ['💋 First kiss',kuesse>=1,'Sent a good-night kiss']];
+    var sig=ab.map(function(x){return x[1]?1:0}).join('');
+    if(sig!==abzSig){
+      abzSig=sig; var box=$('abzeichen'); box.textContent='';
+      ab.forEach(function(x){ var el=document.createElement('span'); el.className='abz'+(x[1]?' an':''); el.textContent=x[0]; el.title=x[2]; box.appendChild(el); });
+    }
+  }
+
+  // ---- Hinweis-Blase + Benachrichtigung ----
+  // melde(): Blase immer; System-Benachrichtigung von der Seite aus nur, wenn die App im
+  // Hintergrund ist UND kein echtes Push läuft (sonst käme jede Meldung doppelt).
+  var swReg=null, pushAn=false, toastT=null;
+  function toast(titel,text){
+    var el=$('toast'); el.textContent='';
+    var b=document.createElement('b'); b.textContent=titel; el.appendChild(b);
+    if(text) el.appendChild(document.createTextNode(text));
+    el.classList.add('da'); clearTimeout(toastT); toastT=setTimeout(function(){ el.classList.remove('da'); }, 4500);
+  }
+  function systemNotiz(titel,text){
+    if(!('Notification' in window) || Notification.permission!=='granted' || pushAn || !document.hidden) return;
+    try{
+      if(swReg && swReg.showNotification) swReg.showNotification(titel,{body:text||'',icon:'/sleep-icon-192.png',tag:'sleep'});
+      else new Notification(titel,{body:text||'',icon:'/sleep-icon-192.png'});
+    }catch(e){}
+  }
+  function melde(titel,text){ toast(titel,text); systemNotiz(titel,text); }
+  function herzen(){
+    if(ruhig) return;
+    var zeichen=['💋','💛','💗','💕'];
+    for(var i=0;i<14;i++) (function(i){ setTimeout(function(){
+      var h=document.createElement('span'); h.className='herzflug'; h.textContent=zeichen[i%4];
+      h.style.left=(20+Math.random()*60)+'%'; document.body.appendChild(h);
+      setTimeout(function(){ h.remove(); }, 2500);
+    }, i*90); })(i);
+  }
+  var bisZ=null;                                   // höchste schon gesehene Zeilen-ID (Zustand)
+  function ereignis(z){
+    var teile=String(z.text).split('|'), ich=nameEl.value;
+    if(z.name==='#status' && NAMEN.indexOf(teile[0])>=0 && teile[0]!==ich){
+      if(teile[1]==='asleep') melde(teile[0]+' fell asleep 💤','Sweet dreams. Tiptoe now.');
+      else melde(teile[0]+' is awake ☀️','Go say hi!');
+    }
+    if(z.name==='#bedtime' && teile[2] && teile[2]!==ich){
+      var e=Date.parse(teile[0]); if(!isNaN(e)) melde('Bedtime is '+hhmm(e)+' 🌙', teile[2]+' set it for both of you.');
+    }
+    if(z.name==='#kiss' && teile[0]!==ich){ herzen(); melde(teile[0]+' sent you a kiss 💋','Send one back?'); }
   }
 
   // ---- Geteilten Zustand laden (Bettzeit + Status) ----
   function ladeZustand(){
-    return hole('?select=id,name,text,created_at&name=in.(%23bedtime,%23status)&order=id.desc&limit=400')
+    return hole('?select=id,name,text,created_at&name=in.(%23bedtime,%23status,%23kiss)&order=id.desc&limit=1000')
       .then(function(rows){
         var bett=false, gesehen={};
         rows.forEach(function(z){
@@ -413,11 +524,14 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
             status[teile[0]]={s:teile[1]==='asleep'?'asleep':'awake', t:Date.parse(z.created_at)||null};
           }
         });
+        var maxId = rows.length ? rows[0].id : 0;
+        if(bisZ===null) bisZ=maxId;                       // erster Ladevorgang: nichts melden
+        else { rows.slice().reverse().forEach(function(z){ if(z.id>bisZ) ereignis(z); }); if(maxId>bisZ) bisZ=maxId; }
         geladen=true; zeigeStatus(); spiel(rows); takt();
       })
       .catch(function(){ if(!geladen){ unter.textContent='offline'; } });
   }
-  ladeZustand(); setInterval(ladeZustand,4000);
+  ladeZustand(); setInterval(ladeZustand,5000);
 
   // ---- Ich schlafe / ich bin wach ----
   $('schlafknopf').addEventListener('click',function(){
@@ -444,7 +558,7 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     var d=new Date(); d.setHours(Number(hm[0]),Number(hm[1]),0,0);
     if(d.getTime()<=Date.now()) d.setDate(d.getDate()+1);      // Uhrzeit schon vorbei → morgen
     var jetzt=new Date();
-    sende('#bedtime', d.toISOString()+'|'+jetzt.toISOString()).then(function(){
+    sende('#bedtime', d.toISOString()+'|'+jetzt.toISOString()+'|'+nameEl.value).then(function(){
       ende=d.getTime(); start=jetzt.getTime(); geladen=true; bettform.hidden=true; takt();
       sag('Bedtime is '+hhmm(ende)+'. For both of you.'); schnuppe();
     }).catch(function(){ sag('Could not save. Try again in a moment.'); });
@@ -455,11 +569,69 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     if(ende===null || Date.now()-ende > 6*3600*1000){ sag('Set a bedtime first.'); return; }
     var neu=Math.max(ende,Date.now())+5*60000, st=start||Date.now(), kn=this;
     kn.disabled=true;
-    sende('#bedtime', new Date(neu).toISOString()+'|'+new Date(st).toISOString()).then(function(){
+    sende('#bedtime', new Date(neu).toISOString()+'|'+new Date(st).toISOString()+'|'+nameEl.value).then(function(){
       ende=neu; takt(); sag('Fine. 5 more minutes. For both of you.'); schnuppe();
     }).catch(function(){ sag('Could not save. Try again in a moment.'); })
       .then(function(){ kn.disabled=false; });
   });
+
+  // ---- Gute-Nacht-Kuss ----
+  $('kuss').addEventListener('click',function(){
+    var ich=nameEl.value, du = ich==='Boboo' ? 'Bobii' : 'Boboo', kn=this;
+    kn.disabled=true;
+    sende('#kiss', ich).then(function(){ herzen(); sag('Kiss sent to '+du+' 💋'); ladeZustand(); })
+      .catch(function(){ sag('Could not send. Try again in a moment.'); })
+      .then(function(){ setTimeout(function(){ kn.disabled=false; }, 3000); });   // kleine Pause gegen Dauerfeuer
+  });
+
+  // ---- Benachrichtigungen: Service Worker (nur Scope /sleep) + Web-Push ----
+  // Echtes Push (auch bei geschlossener App) braucht das Abo in Supabase (rpc sleep_push_save).
+  // Klappt das Speichern nicht, bleibt es bei Meldungen, solange die App offen/im Hintergrund ist.
+  var VAPID='BI2WUX2_ejfCLmI8SWhlhHxteanGAG9OffdxIhM9EgcGhff4rKdhkpXiBnauKKJHksaWI02Cn9ONsUYwUH9VSeQ';
+  var RPC='https://gxhkannmzpyuepxlepta.supabase.co/rest/v1/rpc/sleep_push_save';
+  function b64(t){ t=(t+'==='.slice((t.length+3)%4)).replace(/-/g,'+').replace(/_/g,'/'); var r=atob(t), u=new Uint8Array(r.length); for(var i=0;i<r.length;i++) u[i]=r.charCodeAt(i); return u; }
+  function speicherePush(sub){
+    return fetch(RPC,{method:'POST',headers:{apikey:K,'Content-Type':'application/json'},
+      body:JSON.stringify({p_name:nameEl.value,p_sub:sub.toJSON()})}).then(function(a){ if(!a.ok) throw 0; });
+  }
+  function zeigeGlocke(){
+    var an = ('Notification' in window) && Notification.permission==='granted';
+    $('glocke').textContent = an ? 'Notifications on 🔔' : 'Turn on notifications 🔔';
+  }
+  function pruefePush(){
+    if(!swReg || !swReg.pushManager || !('Notification' in window) || Notification.permission!=='granted'){ zeigeGlocke(); return; }
+    swReg.pushManager.getSubscription().then(function(sub){
+      if(!sub) return;
+      return speicherePush(sub).then(function(){ pushAn=true; }).catch(function(){ pushAn=false; });
+    }).catch(function(){}).then(zeigeGlocke);
+  }
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.register('/sleep-sw.js',{scope:'/sleep'}).then(function(reg){ swReg=reg; pruefePush(); }).catch(function(){});
+  }
+  zeigeGlocke();
+  nameEl.addEventListener('change',pruefePush);               // Abo gehört zum gewählten Namen
+  $('glocke').addEventListener('click',function(){
+    if(!('Notification' in window)){
+      toast('Almost there','On iPhone: tap Share → “Add to Home Screen”, open the app from there, then tap the bell again.'); return;
+    }
+    Notification.requestPermission().then(function(p){
+      if(p!=='granted'){ toast('Notifications are blocked','Allow them for this site in your browser settings.'); return; }
+      var abo = swReg && swReg.pushManager
+        ? swReg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64(VAPID)}).then(speicherePush).then(function(){ pushAn=true; })
+        : Promise.reject();
+      return abo.catch(function(){ pushAn=false; }).then(function(){
+        zeigeGlocke();
+        toast('Notifications are on 🔔', pushAn ? 'You get them even when the app is closed.' : 'You get them while the app is open in the background.');
+      });
+    });
+  });
+
+  // ---- Als App installieren ----
+  var installEv=null, ios=/iphone|ipad|ipod/i.test(navigator.userAgent),
+      alsApp=matchMedia('(display-mode: standalone)').matches || navigator.standalone===true;
+  addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); installEv=e; $('installieren').hidden=false; });
+  $('installieren').addEventListener('click',function(){ if(installEv){ installEv.prompt(); installEv=null; this.hidden=true; } });
+  if(ios && !alsApp){ $('tipp').hidden=false; $('tipp').textContent='iPhone: tap Share → “Add to Home Screen” to get the app with notifications.'; }
 
   // ---- Zzz: Schlafende schnarchen, sonst je müder desto öfter ----
   function zzz(){
@@ -483,7 +655,9 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     function hinweis(t){ liste.textContent=''; var li=document.createElement('li'); li.className='leer'; li.textContent=t; liste.appendChild(li); }
     function zeige(rows){
       var neu = rows.length ? rows[rows.length-1].id : 0;
-      if(neu===letzteId) return; letzteId=neu;
+      if(neu===letzteId) return;
+      if(letzteId>=0 && document.hidden) rows.forEach(function(m){ if(m.id>letzteId && m.name!==nameEl.value) melde(String(m.name)+' wrote 💬', String(m.text).slice(0,80)); });
+      letzteId=neu;
       if(!rows.length){ hinweis('No messages yet. Say good night first.'); return; }
       liste.textContent='';
       rows.forEach(function(m){
