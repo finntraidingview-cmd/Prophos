@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ready for Sleep</title>
+<meta name="claude:search" content="A playful bedtime countdown for Boboo and Bobii. A timer counts down to a fixed bedtime, the same for everyone who opens it, while a little koala and a little turtle get sleepier, and at the end it says Ready for Sleep. Night sky with twinkling stars, shooting stars, a moon and lots of animation. Also called a sleep timer or good-night countdown.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* Plan: eine Nachtwelt (bewusst nur ein Theme). Himmel als Canvas hinten,
+   in der Mitte der Ring mit der Zeit, darunter Boboo und Bobii, unten zwei Knöpfe. */
+:root{
+  color-scheme: dark;
+  --nacht-oben:#0b1030;
+  --nacht-unten:#2a1a55;
+  --mond:#ffe9a8;
+  --text:#f3efff;
+  --leise:#b9b0e0;
+  --boboo:#b4bdd2;
+  --bobii:#9be08a;
+  --font-display:"Baloo 2","Trebuchet MS",system-ui,sans-serif;
+  --font-body:"Nunito",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:linear-gradient(180deg,var(--nacht-oben),var(--nacht-unten));
+  color:var(--text);font-family:var(--font-body);
+  overflow-x:hidden;overflow-y:auto;position:relative;
+}
+canvas#himmel{position:fixed;inset:0;width:100%;height:100%;display:block}
+.mond{
+  position:absolute;width:48px;height:48px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#fffbe6,var(--mond) 60%,#e8c877);
+  box-shadow:0 0 40px 10px rgba(255,233,168,.35);
+  left:8%;top:60%;transform:translate(-50%,-50%);
+  animation:mondpuls 4s ease-in-out infinite;
+}
+.mond::after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;
+  background:rgba(200,160,80,.35);left:28px;top:12px;box-shadow:-16px 14px 0 -3px rgba(200,160,80,.3)}
+@keyframes mondpuls{50%{box-shadow:0 0 60px 18px rgba(255,233,168,.5)}}
+
+main{
+  position:relative;z-index:2;min-height:100%;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:10px;padding:16px;text-align:center;
+}
+.eyebrow{font-size:.8rem;color:var(--leise);letter-spacing:.04em;margin:0}
+h1{
+  font-family:var(--font-display);font-weight:800;margin:0;
+  font-size:clamp(1.4rem,4.5vw,2rem);line-height:1.1;text-wrap:balance;
+  background:linear-gradient(90deg,var(--boboo),var(--mond),var(--bobii),var(--boboo));
+  background-size:300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+  animation:schimmer 6s linear infinite;
+}
+@keyframes schimmer{to{background-position:300% 0}}
+
+.ring{position:relative;width:min(44vw,170px);aspect-ratio:1}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible;filter:drop-shadow(0 0 6px rgba(255,200,220,.55))}
+.ring circle{fill:none;stroke-width:7}
+.ring .spur{stroke:rgba(255,255,255,.12)}
+.ring .rest{stroke:url(#verlauf);stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.zeit{
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+}
+.zeit b{
+  font-family:var(--font-display);font-weight:800;font-variant-numeric:tabular-nums;
+  font-size:clamp(1.5rem,6.5vw,2rem);line-height:1;
+}
+.zeit b.tick{animation:tick .35s ease-out}
+@keyframes tick{0%{transform:scale(1.08)}100%{transform:scale(1)}}
+.zeit span{color:var(--leise);font-size:.75rem;margin-top:2px}
+
+.buehne{display:flex;gap:26px;align-items:flex-end;justify-content:center;height:124px}
+.figur{position:relative;width:86px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.koerper{
+  width:78px;height:70px;border-radius:50% 50% 46% 46%;position:relative;
+  animation:huepf 2.2s ease-in-out infinite;
+}
+.boboo .koerper{background:var(--boboo)}
+.bobii .koerper{background:var(--bobii);animation-delay:-1.1s}
+.koerper::before,.koerper::after{ /* Ohren */
+  content:"";position:absolute;top:-8px;width:22px;height:22px;border-radius:50%;background:inherit}
+.koerper::before{left:6px}.koerper::after{right:6px}
+.auge{position:absolute;top:26px;width:10px;height:10px;border-radius:50%;background:#1a1440;
+  transform:scaleY(var(--auf,1));transition:transform .8s}
+.auge.l{left:22px}.auge.r{right:22px}
+.mund{position:absolute;left:50%;top:44px;width:12px;height:6px;margin-left:-6px;
+  border-radius:0 0 12px 12px;background:#1a1440;animation:gaehn 9s ease-in-out infinite}
+.bobii .mund{animation-delay:-4s}
+@keyframes gaehn{0%,82%,100%{height:6px;border-radius:0 0 12px 12px}88%,94%{height:16px;border-radius:50%}}
+@keyframes huepf{50%{transform:translateY(-9px) rotate(-3deg)}}
+/* Koala: große Plüschohren mit rosa Innenohr, dicke Nase */
+.boboo .koerper::before,.boboo .koerper::after{top:-12px;width:30px;height:30px;
+  background:radial-gradient(circle,#ffc9dd 0 34%,var(--boboo) 37%)}
+.boboo .koerper::before{left:-10px}.boboo .koerper::after{right:-10px}
+.boboo .auge{top:22px}
+.nase{position:absolute;left:50%;top:28px;width:16px;height:20px;margin-left:-8px;border-radius:50%;background:#2b2440}
+.boboo .mund{top:52px;width:10px;height:4px;margin-left:-5px}
+/* Schildkröte: Panzer hinten, Kopf schaut vorne raus, Füßchen am Panzer */
+.panzer{position:relative;width:84px;height:56px;border-radius:50% 50% 14px 14px / 92% 92% 14px 14px;
+  background:
+    radial-gradient(circle at 50% 42%,#3f9a52 0 17%,transparent 18%),
+    radial-gradient(circle at 22% 64%,#3f9a52 0 12%,transparent 13%),
+    radial-gradient(circle at 78% 64%,#3f9a52 0 12%,transparent 13%),
+    radial-gradient(circle at 30% 26%,#3f9a52 0 9%,transparent 10%),
+    radial-gradient(circle at 70% 26%,#3f9a52 0 9%,transparent 10%),
+    #5fbf6c;
+  box-shadow:inset 0 -5px 0 #3f9a52;
+  animation:huepf 2.2s ease-in-out infinite;animation-delay:-1.1s}
+.panzer::before,.panzer::after{content:"";position:absolute;bottom:-6px;width:18px;height:12px;
+  border-radius:0 0 9px 9px;background:var(--bobii)}
+.panzer::before{left:2px}.panzer::after{right:2px}
+.bobii .koerper{width:48px;height:42px;margin-top:-34px;z-index:1;border-radius:50%}
+.bobii .koerper::before,.bobii .koerper::after{display:none}
+.bobii .auge{top:15px;width:8px;height:8px}
+.bobii .auge.l{left:11px}.bobii .auge.r{right:11px}
+.bobii .mund{top:27px;width:10px;height:5px;margin-left:-5px}
+.name{font-family:var(--font-display);font-weight:600;font-size:1rem}
+.herz{font-size:1.4rem;align-self:center;animation:herz 1.2s ease-in-out infinite;margin-bottom:34px}
+@keyframes herz{50%{transform:scale(1.35)}}
+.z{position:absolute;top:-6px;right:-4px;font-family:var(--font-display);font-weight:800;
+  color:var(--mond);opacity:0;pointer-events:none;animation:zzz 2.6s ease-out forwards}
+@keyframes zzz{0%{opacity:0;transform:translate(0,0) scale(.6)}20%{opacity:1}
+  100%{opacity:0;transform:translate(26px,-70px) scale(1.5) rotate(18deg)}}
+
+.spruch{min-height:2.8em;max-width:30ch;margin:0;color:var(--text);font-size:.9rem;text-wrap:balance;
+  transition:opacity .4s}
+.knoepfe{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+button{
+  font:700 .8rem var(--font-body);color:var(--text);cursor:pointer;
+  background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);
+  padding:7px 13px;border-radius:999px;transition:transform .15s,background .15s;
+}
+button:hover{background:rgba(255,255,255,.2);transform:translateY(-2px)}
+button:active{transform:scale(.95)}
+button:focus-visible{outline:3px solid var(--mond);outline-offset:2px}
+
+/* Chat: kleine Box unter dem Timer, Nachrichten liegen in Supabase (sleep_chat) */
+.chat{width:min(100%,320px);background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);
+  border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:8px;text-align:left}
+.chat ul{list-style:none;margin:0;padding:0;height:110px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;font-size:.85rem}
+.chat li{overflow-wrap:anywhere;animation:rein .3s ease-out}
+.chat li b{font-family:var(--font-display);font-weight:600;margin-right:5px}
+.chat li b{color:var(--mond)}.chat li b.boboo{color:var(--boboo)}.chat li b.bobii{color:var(--bobii)}
+.chat li.leer{color:var(--leise)}
+@keyframes rein{from{opacity:0;transform:translateY(6px)}}
+.chat form{display:flex;gap:6px}
+.chat select,.chat input{font:400 .85rem var(--font-body);color:var(--text);background:rgba(0,0,0,.25);
+  border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:6px 10px;min-width:0}
+.chat input{flex:1}
+.chat select:focus-visible,.chat input:focus-visible{outline:2px solid var(--mond);outline-offset:1px}
+body.fertig h1{animation:schimmer 2s linear infinite,wackel 1s ease-in-out infinite}
+@keyframes wackel{50%{transform:scale(1.06) rotate(-1.5deg)}}
+body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infinite}
+@keyframes schlaf{50%{transform:scale(1.05,.95) translateY(3px)}}
+
+@media (max-height:640px){.buehne{height:100px}.eyebrow{display:none}main{gap:8px}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<canvas id="himmel" aria-hidden="true"></canvas>
+<div class="mond" id="mond" aria-hidden="true"></div>
+
+<main>
+  <p class="eyebrow">Bedtime countdown for Boboo &amp; Bobii</p>
+  <h1 id="titel">Getting ready for sleep</h1>
+
+  <div class="ring" role="timer" aria-live="off">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <defs><linearGradient id="verlauf" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#ff9ec4"/><stop offset=".5" stop-color="#ffe9a8"/><stop offset="1" stop-color="#8fd3ff"/>
+      </linearGradient></defs>
+      <circle class="spur" cx="60" cy="60" r="52"/>
+      <circle class="rest" id="rest" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="0"/>
+    </svg>
+    <div class="zeit"><b id="uhr">1:30:00</b><span id="unter">until bedtime</span></div>
+  </div>
+
+  <div class="buehne" aria-hidden="true">
+    <div class="figur boboo" id="boboo">
+      <div class="koerper"><i class="auge l"></i><i class="auge r"></i><i class="nase"></i><i class="mund"></i></div>
+      <div class="name">Boboo</div>
+    </div>
+    <div class="herz">💛</div>
+    <div class="figur bobii" id="bobii">
+      <div class="panzer"></div>
+      <div class="koerper"><i class="auge l"></i><i class="auge r"></i><i class="mund"></i></div>
+      <div class="name">Bobii</div>
+    </div>
+  </div>
+
+  <p class="spruch" id="spruch">Boboo claims to be not tired at all.</p>
+
+  <div class="knoepfe">
+    <button id="plus5" type="button">Just 5 more minutes …</button>
+  </div>
+
+  <section class="chat" aria-label="Chat">
+    <ul id="chatliste" aria-live="polite"><li class="leer">Loading chat …</li></ul>
+    <form id="chatform" autocomplete="off">
+      <select id="chatname" aria-label="Who are you"><option>Boboo</option><option>Bobii</option></select>
+      <input id="chattext" type="text" maxlength="200" placeholder="Say something sleepy …" aria-label="Message">
+      <button id="chatsend" type="submit">Send</button>
+    </form>
+  </section>
+</main>
+
+<script>
+(function(){
+  var DAUER = 90*60*1000;           // 1,5 Stunden
+  var ruhig = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function(id){return document.getElementById(id)};
+  var uhr=$('uhr'), rest=$('rest'), titel=$('titel'), unter=$('unter'), spruch=$('spruch'), mond=$('mond');
+  var UMFANG = 2*Math.PI*52;
+  // Feste Bettzeit (UTC) – dadurch läuft der Timer auf jedem Gerät gleich
+  var ende = Date.UTC(2027,0,1,17,7,0), gesamt = DAUER;
+
+  var SPRUECHE = [
+    'Boboo claims to be not tired at all.',
+    'Bobii is already yawning in secret.',
+    'One more episode? Boboo says yes. Bobii says: timer.',
+    'Putting the phone down counts as a workout.',
+    'Bobii is pre-warming the blanket.',
+    'Boboo is looking for one last snack. As always.',
+    'First one asleep wins.',
+    'Brush your teeth, you two.',
+    'The blanket will be shared fairly. Allegedly.',
+    'Cuddle time is coming.'
+  ];
+  var sI = 0;
+  setInterval(function(){
+    if(document.body.classList.contains('fertig')) return;
+    spruch.style.opacity = 0;
+    setTimeout(function(){ sI=(sI+1)%SPRUECHE.length; spruch.textContent=SPRUECHE[sI]; spruch.style.opacity=1; }, 400);
+  }, 7000);
+
+  function fmt(ms){
+    var s=Math.ceil(ms/1000), h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60;
+    return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0');
+  }
+
+  var letzte='', warFertig=false;
+  function takt(){
+    var offen = Math.max(0, ende-Date.now());
+    var p = 1 - Math.min(1, offen/gesamt);           // 0 = Start, 1 = Bett
+    var t = fmt(offen);
+    if(t!==letzte){
+      letzte=t; uhr.textContent=t;
+      if(!ruhig){ uhr.classList.remove('tick'); void uhr.offsetWidth; uhr.classList.add('tick'); }
+    }
+    rest.setAttribute('stroke-dashoffset', (UMFANG*p).toFixed(2));
+    // Mond wandert im Bogen über den Himmel
+    mond.style.left = (8 + 84*p)+'%';
+    mond.style.top  = (60 - 46*Math.sin(Math.PI*p))+'%';
+    // Augen fallen langsam zu
+    var auf = Math.max(.12, 1 - p*.88);
+    document.documentElement.style.setProperty('--auf', auf.toFixed(2));
+
+    var fertig = offen<=0;
+    if(fertig && !warFertig){
+      document.body.classList.add('fertig');
+      titel.textContent='Ready for Sleep';
+      unter.textContent='Off to bed!';
+      spruch.textContent='Good night, Boboo. Good night, Bobii. Lights out.';
+      spruch.style.opacity=1;
+      feuerwerk();
+    }
+    if(!fertig && warFertig){
+      document.body.classList.remove('fertig');
+      titel.textContent='Getting ready for sleep';
+      unter.textContent='until bedtime';
+    }
+    warFertig=fertig; muede=p;
+  }
+  var muede=0;
+  setInterval(takt,250); takt();
+
+  var nein=['Nice try. Bedtime stays bedtime.','Still no. Boboo, stop pressing.','Bobii saw that.','The timer cannot be bribed.'], nI=0;
+  $('plus5').addEventListener('click',function(){
+    spruch.textContent=nein[nI++%nein.length]; spruch.style.opacity=1;
+    schnuppe();
+  });
+
+  // Zzz steigen auf, je müder desto öfter
+  function zzz(){
+    if(!ruhig){
+      var f = Math.random()<.5 ? $('boboo') : $('bobii');
+      var z = document.createElement('span');
+      z.className='z'; z.textContent = Math.random()<.5?'z':'Z';
+      z.style.fontSize=(14+Math.random()*14)+'px';
+      f.appendChild(z);
+      setTimeout(function(){z.remove()},2700);
+    }
+    setTimeout(zzz, 2600 - 2100*muede + Math.random()*600);
+  }
+  zzz();
+
+  // ---- Chat: liest/schreibt public.sleep_chat über Supabase-REST (anon, nur lesen + anhängen) ----
+  (function(){
+    var URL_='https://gxhkannmzpyuepxlepta.supabase.co/rest/v1/sleep_chat';
+    var K='sb_publishable__LWDlDHJbNIr6X7kRwfqqg_tZcjwaDS';
+    var liste=$('chatliste'), form=$('chatform'), nameEl=$('chatname'), textEl=$('chattext'), letzteId=-1;
+    try{ var n=localStorage.getItem('rfs-name'); if(n==='Boboo'||n==='Bobii') nameEl.value=n; }catch(e){}
+    nameEl.addEventListener('change',function(){ try{localStorage.setItem('rfs-name',nameEl.value)}catch(e){} });
+    function hinweis(t){ liste.textContent=''; var li=document.createElement('li'); li.className='leer'; li.textContent=t; liste.appendChild(li); }
+    function zeige(rows){
+      var neu = rows.length ? rows[rows.length-1].id : 0;
+      if(neu===letzteId) return; letzteId=neu;
+      if(!rows.length){ hinweis('No messages yet. Say good night first.'); return; }
+      liste.textContent='';
+      rows.forEach(function(m){
+        var li=document.createElement('li'), b=document.createElement('b');
+        b.textContent=String(m.name); b.className = m.name==='Boboo'?'boboo':(m.name==='Bobii'?'bobii':'');
+        li.appendChild(b); li.appendChild(document.createTextNode(String(m.text)));
+        liste.appendChild(li);
+      });
+      liste.scrollTop=liste.scrollHeight;
+    }
+    function lade(){
+      return fetch(URL_+'?select=id,name,text&order=id.desc&limit=30',{headers:{apikey:K}})
+        .then(function(a){ if(!a.ok) throw 0; return a.json(); })
+        .then(function(rows){ zeige(rows.reverse()); })
+        .catch(function(){ if(letzteId<0) hinweis('Chat is not available right now.'); });
+    }
+    form.addEventListener('submit',function(e){
+      e.preventDefault();
+      var t=textEl.value.trim(); if(!t) return;
+      $('chatsend').disabled=true;
+      fetch(URL_,{method:'POST',headers:{apikey:K,'Content-Type':'application/json',Prefer:'return=minimal'},
+        body:JSON.stringify({name:nameEl.value,text:t.slice(0,200)})})
+        .then(function(a){ if(!a.ok) throw 0; textEl.value=''; return lade(); })
+        .catch(function(){ hinweis('Could not send. Try again in a moment.'); letzteId=-1; })
+        .then(function(){ $('chatsend').disabled=false; textEl.focus(); });
+    });
+    lade(); setInterval(lade,4000);
+  })();
+
+  // ---- Himmel: Sterne, Sternschnuppen, Funken ----
+  var c=$('himmel'), g=c.getContext('2d'), W=0,H=0, sterne=[], schnuppen=[], funken=[];
+  function groesse(){
+    var d=Math.min(2,window.devicePixelRatio||1);
+    W=c.clientWidth; H=c.clientHeight; c.width=W*d; c.height=H*d; g.setTransform(d,0,0,d,0,0);
+    sterne=[]; var n=Math.round(W*H/5500);
+    for(var i=0;i<n;i++) sterne.push({x:Math.random()*W,y:Math.random()*H,r:.4+Math.random()*1.6,
+      p:Math.random()*6.28,v:.6+Math.random()*2,f:Math.random()<.15?'#ffd6ea':(Math.random()<.2?'#bfe6ff':'#ffffff')});
+  }
+  addEventListener('resize',groesse); groesse();
+
+  function schnuppe(){
+    schnuppen.push({x:Math.random()*W*.7,y:Math.random()*H*.35,vx:5+Math.random()*4,vy:2+Math.random()*2,l:1});
+  }
+  function feuerwerk(){
+    for(var k=0;k<6;k++) setTimeout(function(){
+      var x=W*(.15+Math.random()*.7), y=H*(.15+Math.random()*.45);
+      var farben=['#ff9ec4','#ffe9a8','#8fd3ff','#ffffff'];
+      for(var i=0;i<46;i++){ var a=Math.random()*6.28, s=1+Math.random()*4.5;
+        funken.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:1,f:farben[i%4]}); }
+    }, k*450);
+  }
+
+  function male(ts){
+    g.clearRect(0,0,W,H);
+    var t=ts/1000;
+    for(var i=0;i<sterne.length;i++){ var s=sterne[i];
+      var a = ruhig ? .8 : .35+.65*Math.abs(Math.sin(s.p+t*s.v));
+      g.globalAlpha=a; g.fillStyle=s.f; g.beginPath(); g.arc(s.x,s.y,s.r,0,6.28); g.fill();
+      if(s.r>1.6 && !ruhig){ g.globalAlpha=a*.5; g.fillRect(s.x-5,s.y-.5,10,1); g.fillRect(s.x-.5,s.y-5,1,10); }
+    }
+    for(var j=schnuppen.length-1;j>=0;j--){ var m=schnuppen[j];
+      var gr=g.createLinearGradient(m.x,m.y,m.x-m.vx*14,m.y-m.vy*14);
+      gr.addColorStop(0,'rgba(255,255,255,'+m.l+')'); gr.addColorStop(1,'rgba(255,255,255,0)');
+      g.globalAlpha=1; g.strokeStyle=gr; g.lineWidth=2; g.beginPath();
+      g.moveTo(m.x,m.y); g.lineTo(m.x-m.vx*14,m.y-m.vy*14); g.stroke();
+      m.x+=m.vx; m.y+=m.vy; m.l-=.012;
+      if(m.l<=0||m.x>W+80||m.y>H+80) schnuppen.splice(j,1);
+    }
+    for(var k=funken.length-1;k>=0;k--){ var f=funken[k];
+      g.globalAlpha=Math.max(0,f.l); g.fillStyle=f.f; g.beginPath(); g.arc(f.x,f.y,2,0,6.28); g.fill();
+      f.x+=f.vx; f.y+=f.vy; f.vy+=.05; f.vx*=.985; f.l-=.012;
+      if(f.l<=0) funken.splice(k,1);
+    }
+    g.globalAlpha=1;
+    if(!ruhig && Math.random()<.006) schnuppe();
+    if(!ruhig && document.body.classList.contains('fertig') && Math.random()<.02) feuerwerk();
+    requestAnimationFrame(male);
+  }
+  requestAnimationFrame(male);
+})();
+</script>
+</body>
+</html>
