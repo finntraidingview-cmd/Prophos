@@ -311,8 +311,13 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
   function hole(q){ return fetch(URL_+q,{headers:{apikey:K}}).then(function(a){ if(!a.ok) throw 0; return a.json(); }); }
   function sende(name,text){
     return fetch(URL_,{method:'POST',headers:{apikey:K,'Content-Type':'application/json',Prefer:'return=minimal'},
-      body:JSON.stringify({name:name,text:text})}).then(function(a){ if(!a.ok) throw 0; });
+      body:JSON.stringify({name:name,text:text})}).then(function(a){ if(!a.ok) throw 0; stupse(); });
   }
+  // Absender anstupsen: die Edge Function „sleep-push“ schaut selbst ins Log, was neu ist,
+  // und schickt Push an den anderen. Sie nimmt keine Inhalte von hier entgegen – ein Aufruf
+  // ohne neue Zeile bewirkt nichts. Fehler sind egal (dann gibt es nur die Blase in der App).
+  var FN='https://gxhkannmzpyuepxlepta.supabase.co/functions/v1/sleep-push';
+  function stupse(){ try{ fetch(FN,{method:'POST',keepalive:true}).catch(function(){}); }catch(e){} }
 
   var ende=null, start=null, geladen=false;          // Bettzeit in ms, null = keine gesetzt
   var status={Boboo:{s:'awake',t:null},Bobii:{s:'awake',t:null}};
@@ -377,10 +382,11 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     });
     if(aktiv && offen>0){
       warOffen=true;
-      if(offen<=15*60000 && e15!==ende){ e15=ende; if(offen>14.5*60000) melde('15 minutes until bedtime 🌙','Start getting cozy, you two.'); }
+      if(offen<=15*60000 && e15!==ende){ e15=ende; stupse(); if(offen>14.5*60000) melde('15 minutes until bedtime 🌙','Start getting cozy, you two.'); }
     }
     var fertig = aktiv && offen<=0;
     if(fertig && !warFertig){
+      stupse();
       if(warOffen) melde('Bedtime! 🌙','Ready for Sleep. Off to bed, you two.');
       document.body.classList.add('fertig');
       titel.textContent='Ready for Sleep';
@@ -592,8 +598,9 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
   function b64(t){ t=(t+'==='.slice((t.length+3)%4)).replace(/-/g,'+').replace(/_/g,'/'); var r=atob(t), u=new Uint8Array(r.length); for(var i=0;i<r.length;i++) u[i]=r.charCodeAt(i); return u; }
   function speicherePush(sub){
     return fetch(RPC,{method:'POST',headers:{apikey:K,'Content-Type':'application/json'},
-      body:JSON.stringify({p_name:nameEl.value,p_sub:sub.toJSON()})}).then(function(a){ if(!a.ok) throw 0; });
+      body:JSON.stringify({p_name:nameEl.value,p_sub:sub.toJSON(),p_tz:zeitzone()})}).then(function(a){ if(!a.ok) throw 0; });
   }
+  function zeitzone(){ try{ return Intl.DateTimeFormat().resolvedOptions().timeZone||null; }catch(e){ return null; } }
   function zeigeGlocke(){
     var an = ('Notification' in window) && Notification.permission==='granted';
     $('glocke').textContent = an ? 'Notifications on 🔔' : 'Turn on notifications 🔔';
