@@ -72,7 +72,7 @@ h1{
 @keyframes tick{0%{transform:scale(1.08)}100%{transform:scale(1)}}
 .zeit span{color:var(--leise);font-size:.75rem;margin-top:2px}
 
-.buehne{display:flex;gap:26px;align-items:flex-end;justify-content:center;height:124px}
+.buehne{display:flex;gap:26px;align-items:flex-end;justify-content:center;min-height:142px}
 .figur{position:relative;width:86px;display:flex;flex-direction:column;align-items:center;gap:4px}
 .koerper{
   width:78px;height:70px;border-radius:50% 50% 46% 46%;position:relative;
@@ -151,12 +151,29 @@ button:focus-visible{outline:3px solid var(--mond);outline-offset:2px}
   border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:6px 10px;min-width:0}
 .chat input{flex:1}
 .chat select:focus-visible,.chat input:focus-visible{outline:2px solid var(--mond);outline-offset:1px}
+/* Status je Figur + Bettzeit-Formular (Finn 01.01.2027: Bettzeit täglich selbst setzen, jeder meldet sich selbst schlafend/wach) */
+.status{font-size:.72rem;color:var(--leise);white-space:nowrap;min-height:1.2em}
+.figur.schlaeft .status{color:var(--mond)}
+.figur.schlaeft .koerper,.figur.schlaeft .panzer{animation:schlaf 3.5s ease-in-out infinite}
+.figur.schlaeft .mund{animation:none;height:4px}
+.ich{display:flex;align-items:center;gap:6px;font-size:.8rem;color:var(--leise)}
+.ich select,#bettform input{font:400 .85rem var(--font-body);color:var(--text);background:rgba(0,0,0,.25);
+  border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:6px 10px}
+#bettform{display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;font-size:.8rem;color:var(--leise)}
+#bettform[hidden]{display:none}
+/* Spiel: Stern je pünktlicher Nacht, Krone für den, der zuerst schläft, gemeinsame Serie */
+.sterne{font-size:.72rem;color:var(--mond);min-height:1.2em;font-variant-numeric:tabular-nums}
+.krone{position:absolute;top:-30px;left:50%;margin-left:-11px;font-size:1.3rem;display:none;animation:kronewippt 2s ease-in-out infinite}
+.figur.krone-an .krone{display:block}
+@keyframes kronewippt{50%{transform:translateY(-4px) rotate(8deg)}}
+.serie{margin:0;font-size:.82rem;color:var(--mond);min-height:1.3em}
+button.haupt{background:rgba(255,233,168,.2);border-color:rgba(255,233,168,.55)}
 body.fertig h1{animation:schimmer 2s linear infinite,wackel 1s ease-in-out infinite}
 @keyframes wackel{50%{transform:scale(1.06) rotate(-1.5deg)}}
 body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infinite}
 @keyframes schlaf{50%{transform:scale(1.05,.95) translateY(3px)}}
 
-@media (max-height:640px){.buehne{height:100px}.eyebrow{display:none}main{gap:8px}}
+@media (max-height:640px){.eyebrow{display:none}main{gap:8px}}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
@@ -178,32 +195,52 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
       <circle class="spur" cx="60" cy="60" r="52"/>
       <circle class="rest" id="rest" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="0"/>
     </svg>
-    <div class="zeit"><b id="uhr">1:30:00</b><span id="unter">until bedtime</span></div>
+    <div class="zeit"><b id="uhr">–:––</b><span id="unter">loading …</span></div>
   </div>
 
-  <div class="buehne" aria-hidden="true">
+  <div class="buehne">
     <div class="figur boboo" id="boboo">
       <div class="koerper"><i class="auge l"></i><i class="auge r"></i><i class="nase"></i><i class="mund"></i></div>
       <div class="name">Boboo</div>
+      <div class="status" id="st-Boboo">awake ☀️</div>
+      <div class="sterne" id="sterne-Boboo">⭐ 0</div>
+      <span class="krone" aria-label="fell asleep first">👑</span>
     </div>
     <div class="herz">💛</div>
     <div class="figur bobii" id="bobii">
       <div class="panzer"></div>
       <div class="koerper"><i class="auge l"></i><i class="auge r"></i><i class="mund"></i></div>
       <div class="name">Bobii</div>
+      <div class="status" id="st-Bobii">awake ☀️</div>
+      <div class="sterne" id="sterne-Bobii">⭐ 0</div>
+      <span class="krone" aria-label="fell asleep first">👑</span>
     </div>
   </div>
 
+  <p class="serie" id="serie"></p>
+
   <p class="spruch" id="spruch">Boboo claims to be not tired at all.</p>
 
+  <label class="ich">I am
+    <select id="chatname" aria-label="Who are you"><option>Boboo</option><option>Bobii</option></select>
+  </label>
+
   <div class="knoepfe">
+    <button id="schlafknopf" class="haupt" type="button">I'm going to sleep 💤</button>
+    <button id="setzen" type="button">Set bedtime</button>
     <button id="plus5" type="button">Just 5 more minutes …</button>
   </div>
+
+  <form id="bettform" hidden autocomplete="off">
+    <label for="bettzeit">Bedtime today</label>
+    <input id="bettzeit" type="time" value="23:30" required>
+    <button type="submit">Save</button>
+    <button id="bettweg" type="button">Cancel</button>
+  </form>
 
   <section class="chat" aria-label="Chat">
     <ul id="chatliste" aria-live="polite"><li class="leer">Loading chat …</li></ul>
     <form id="chatform" autocomplete="off">
-      <select id="chatname" aria-label="Who are you"><option>Boboo</option><option>Bobii</option></select>
       <input id="chattext" type="text" maxlength="200" placeholder="Say something sleepy …" aria-label="Message">
       <button id="chatsend" type="submit">Send</button>
     </form>
@@ -212,14 +249,39 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
 
 <script>
 (function(){
-  var DAUER = 90*60*1000;           // 1,5 Stunden
   var ruhig = matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $ = function(id){return document.getElementById(id)};
   var uhr=$('uhr'), rest=$('rest'), titel=$('titel'), unter=$('unter'), spruch=$('spruch'), mond=$('mond');
   var UMFANG = 2*Math.PI*52;
-  // Feste Bettzeit (UTC) – dadurch läuft der Timer auf jedem Gerät gleich
-  var ende = Date.UTC(2027,0,1,17,7,0), gesamt = DAUER;
+  var NAMEN = ['Boboo','Bobii'];
 
+  // Alles Geteilte liegt in public.sleep_chat (anon darf dort nur lesen + anhängen).
+  // Bettzeit und Schlaf-Status sind deshalb Zeilen mit „#“-Namen im selben Log:
+  //   #bedtime  text = "ENDE-ISO|START-ISO"   → die neueste Zeile gilt
+  //   #status   text = "Boboo|asleep"         → je Person gilt die neueste
+  // So braucht es keine zweite Tabelle mit Update-Rechten (Finn 01.01.2027).
+  var URL_='https://gxhkannmzpyuepxlepta.supabase.co/rest/v1/sleep_chat';
+  var K='sb_publishable__LWDlDHJbNIr6X7kRwfqqg_tZcjwaDS';
+  function hole(q){ return fetch(URL_+q,{headers:{apikey:K}}).then(function(a){ if(!a.ok) throw 0; return a.json(); }); }
+  function sende(name,text){
+    return fetch(URL_,{method:'POST',headers:{apikey:K,'Content-Type':'application/json',Prefer:'return=minimal'},
+      body:JSON.stringify({name:name,text:text})}).then(function(a){ if(!a.ok) throw 0; });
+  }
+
+  var ende=null, start=null, geladen=false;          // Bettzeit in ms, null = keine gesetzt
+  var status={Boboo:{s:'awake',t:null},Bobii:{s:'awake',t:null}};
+  var nameEl=$('chatname');
+  try{ var gem=localStorage.getItem('rfs-name'); if(NAMEN.indexOf(gem)>=0) nameEl.value=gem; }catch(e){}
+  nameEl.addEventListener('change',function(){ try{localStorage.setItem('rfs-name',nameEl.value)}catch(e){} zeigeStatus(); });
+
+  function hhmm(ms){ return new Date(ms).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); }
+  function fmt(ms){
+    var s=Math.ceil(ms/1000), h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60;
+    return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0');
+  }
+  function sag(t){ spruch.textContent=t; spruch.style.opacity=1; }
+
+  // ---- Sprüche ----
   var SPRUECHE = [
     'Boboo claims to be not tired at all.',
     'Bobii is already yawning in secret.',
@@ -233,80 +295,186 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
     'Cuddle time is coming.'
   ];
   var sI = 0;
+  function naechsterSpruch(){
+    var a=status.Boboo.s==='asleep', b=status.Bobii.s==='asleep';
+    if(a&&b) return 'Shh … both asleep. Sweet dreams.';
+    if((a||b) && Math.random()<.6) return a ? 'Boboo is asleep. Tiptoe, Bobii.' : 'Bobii is asleep. Tiptoe, Boboo.';
+    sI=(sI+1)%SPRUECHE.length; return SPRUECHE[sI];
+  }
   setInterval(function(){
     if(document.body.classList.contains('fertig')) return;
     spruch.style.opacity = 0;
-    setTimeout(function(){ sI=(sI+1)%SPRUECHE.length; spruch.textContent=SPRUECHE[sI]; spruch.style.opacity=1; }, 400);
+    setTimeout(function(){ sag(naechsterSpruch()); }, 400);
   }, 7000);
 
-  function fmt(ms){
-    var s=Math.ceil(ms/1000), h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=s%60;
-    return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0');
-  }
-
-  var letzte='', warFertig=false;
+  // ---- Timer ----
+  var letzte='', warFertig=false, muede=0;
   function takt(){
-    var offen = Math.max(0, ende-Date.now());
-    var p = 1 - Math.min(1, offen/gesamt);           // 0 = Start, 1 = Bett
-    var t = fmt(offen);
+    var jetzt=Date.now();
+    // Eine Bettzeit, die länger als 6 h vorbei ist, gilt als „gestern“ → neue setzen
+    var aktiv = ende!==null && jetzt-ende < 6*3600*1000;
+    var offen = aktiv ? Math.max(0, ende-jetzt) : 0;
+    var gesamt = aktiv ? Math.max(60000, ende-(start||ende-90*60000)) : 1;
+    var p = aktiv ? 1 - Math.min(1, offen/gesamt) : 0;
+    var t = aktiv ? fmt(offen) : '–:––';
     if(t!==letzte){
       letzte=t; uhr.textContent=t;
-      if(!ruhig){ uhr.classList.remove('tick'); void uhr.offsetWidth; uhr.classList.add('tick'); }
+      if(!ruhig && aktiv){ uhr.classList.remove('tick'); void uhr.offsetWidth; uhr.classList.add('tick'); }
     }
-    rest.setAttribute('stroke-dashoffset', (UMFANG*p).toFixed(2));
-    // Mond wandert im Bogen über den Himmel
+    rest.setAttribute('stroke-dashoffset', (aktiv ? UMFANG*p : UMFANG).toFixed(2));
     mond.style.left = (8 + 84*p)+'%';
     mond.style.top  = (60 - 46*Math.sin(Math.PI*p))+'%';
-    // Augen fallen langsam zu
-    var auf = Math.max(.12, 1 - p*.88);
-    document.documentElement.style.setProperty('--auf', auf.toFixed(2));
-
-    var fertig = offen<=0;
+    // Augen: wer schläft, hat sie zu; sonst fallen sie mit der Zeit langsam zu
+    NAMEN.forEach(function(n){
+      var f=$(n.toLowerCase());
+      f.style.setProperty('--auf', status[n].s==='asleep' ? '.1' : Math.max(.25, 1-p*.75).toFixed(2));
+    });
+    var fertig = aktiv && offen<=0;
     if(fertig && !warFertig){
       document.body.classList.add('fertig');
       titel.textContent='Ready for Sleep';
-      unter.textContent='Off to bed!';
-      spruch.textContent='Good night, Boboo. Good night, Bobii. Lights out.';
-      spruch.style.opacity=1;
+      sag('Good night, Boboo. Good night, Bobii. Lights out.');
       feuerwerk();
     }
     if(!fertig && warFertig){
       document.body.classList.remove('fertig');
       titel.textContent='Getting ready for sleep';
-      unter.textContent='until bedtime';
     }
+    unter.textContent = !geladen ? 'loading …' : fertig ? 'Off to bed!' : aktiv ? 'until bedtime ('+hhmm(ende)+')' : 'no bedtime set yet';
     warFertig=fertig; muede=p;
   }
-  var muede=0;
   setInterval(takt,250); takt();
 
-  var nein=['Nice try. Bedtime stays bedtime.','Still no. Boboo, stop pressing.','Bobii saw that.','The timer cannot be bribed.'], nI=0;
-  $('plus5').addEventListener('click',function(){
-    spruch.textContent=nein[nI++%nein.length]; spruch.style.opacity=1;
-    schnuppe();
+  // ---- Status anzeigen ----
+  function zeigeStatus(){
+    NAMEN.forEach(function(n){
+      var schlaeft=status[n].s==='asleep';
+      $(n.toLowerCase()).classList.toggle('schlaeft',schlaeft);
+      $('st-'+n).textContent = schlaeft ? 'asleep 💤'+(status[n].t?' since '+hhmm(status[n].t):'') : 'awake ☀️';
+    });
+    $('schlafknopf').textContent = status[nameEl.value].s==='asleep' ? "I'm awake again ☀️" : "I'm going to sleep 💤";
+  }
+
+  // ---- Spiel (alles aus dem Log gerechnet, nichts extra gespeichert) ----
+  // Nacht = Bettzeit-Zeilen, deren Ende höchstens 6 h auseinander liegt (die „+5 Minuten“ zählen
+  // zur selben Nacht, es gilt das zuletzt gesetzte Ende). Pünktlich = „asleep“ gemeldet zwischen
+  // 3 h vor und 15 min nach der Bettzeit. Stern je pünktlicher Nacht, Serie = Nächte in Folge,
+  // in denen beide pünktlich waren, Krone = wer in der letzten Nacht zuerst geschlafen hat.
+  function spiel(rows){
+    var PUENKTLICH=15*60000, VOR=3*3600000, naechte=[], schlaf={Boboo:[],Bobii:[]};
+    rows.slice().reverse().forEach(function(z){                 // alt → neu
+      var teile=String(z.text).split('|');
+      if(z.name==='#bedtime'){
+        var e=Date.parse(teile[0]); if(isNaN(e)) return;
+        var l=naechte[naechte.length-1];
+        if(l && Math.abs(e-l)<6*3600000) naechte[naechte.length-1]=e; else naechte.push(e);
+      }
+      if(z.name==='#status' && schlaf[teile[0]] && teile[1]==='asleep'){
+        var t=Date.parse(z.created_at); if(!isNaN(t)) schlaf[teile[0]].push(t);
+      }
+    });
+    function wann(n,e,bis){ var r=null; schlaf[n].forEach(function(t){ if(t>=e-VOR && t<=e+bis && (r===null||t<r)) r=t; }); return r; }
+    var sterne={Boboo:0,Bobii:0}, serie=0, jetzt=Date.now();
+    naechte.forEach(function(e){
+      var a=wann('Boboo',e,PUENKTLICH)!==null, b=wann('Bobii',e,PUENKTLICH)!==null;
+      if(a) sterne.Boboo++; if(b) sterne.Bobii++;
+      if(a&&b) serie++; else if(jetzt>e+PUENKTLICH) serie=0;    // laufende Nacht bricht die Serie noch nicht
+    });
+    NAMEN.forEach(function(n){ $('sterne-'+n).textContent='⭐ '+sterne[n]; });
+    var kr=null;
+    if(naechte.length){
+      var e=naechte[naechte.length-1], ta=wann('Boboo',e,6*3600000), tb=wann('Bobii',e,6*3600000);
+      if(ta!==null||tb!==null) kr = tb===null||(ta!==null&&ta<=tb) ? 'Boboo' : 'Bobii';
+    }
+    NAMEN.forEach(function(n){ $(n.toLowerCase()).classList.toggle('krone-an', kr===n); });
+    $('serie').textContent = serie>1 ? '🔥 '+serie+' nights in a row on time, together'
+                           : serie===1 ? '🔥 1 night on time together. Keep it going!'
+                           : 'Both asleep on time = one night for your streak 🔥';
+  }
+
+  // ---- Geteilten Zustand laden (Bettzeit + Status) ----
+  function ladeZustand(){
+    return hole('?select=id,name,text,created_at&name=in.(%23bedtime,%23status)&order=id.desc&limit=400')
+      .then(function(rows){
+        var bett=false, gesehen={};
+        rows.forEach(function(z){
+          var teile=String(z.text).split('|');
+          if(z.name==='#bedtime' && !bett){
+            var e=Date.parse(teile[0]), st=Date.parse(teile[1]);
+            if(!isNaN(e)){ ende=e; start=isNaN(st)?null:st; bett=true; }
+          }
+          if(z.name==='#status' && NAMEN.indexOf(teile[0])>=0 && !gesehen[teile[0]]){
+            gesehen[teile[0]]=1;
+            status[teile[0]]={s:teile[1]==='asleep'?'asleep':'awake', t:Date.parse(z.created_at)||null};
+          }
+        });
+        geladen=true; zeigeStatus(); spiel(rows); takt();
+      })
+      .catch(function(){ if(!geladen){ unter.textContent='offline'; } });
+  }
+  ladeZustand(); setInterval(ladeZustand,4000);
+
+  // ---- Ich schlafe / ich bin wach ----
+  $('schlafknopf').addEventListener('click',function(){
+    var ich=nameEl.value, neu = status[ich].s==='asleep' ? 'awake' : 'asleep', kn=this;
+    kn.disabled=true;
+    sende('#status', ich+'|'+neu).then(function(){
+      status[ich]={s:neu,t:Date.now()}; zeigeStatus(); takt(); ladeZustand();
+      sag(neu==='asleep' ? 'Good night, '+ich+'. Sleep tight.' : 'Good morning, '+ich+'!');
+      if(neu==='asleep') schnuppe();
+    }).catch(function(){ sag('Could not save. Try again in a moment.'); })
+      .then(function(){ kn.disabled=false; });
   });
 
-  // Zzz steigen auf, je müder desto öfter
+  // ---- Bettzeit setzen (jeden Tag neu) ----
+  var bettform=$('bettform'), bettzeit=$('bettzeit');
+  $('setzen').addEventListener('click',function(){
+    if(ende!==null){ var d=new Date(ende); bettzeit.value=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+    bettform.hidden=!bettform.hidden; if(!bettform.hidden) bettzeit.focus();
+  });
+  $('bettweg').addEventListener('click',function(){ bettform.hidden=true; });
+  bettform.addEventListener('submit',function(e){
+    e.preventDefault();
+    var hm=bettzeit.value.split(':'); if(hm.length<2) return;
+    var d=new Date(); d.setHours(Number(hm[0]),Number(hm[1]),0,0);
+    if(d.getTime()<=Date.now()) d.setDate(d.getDate()+1);      // Uhrzeit schon vorbei → morgen
+    var jetzt=new Date();
+    sende('#bedtime', d.toISOString()+'|'+jetzt.toISOString()).then(function(){
+      ende=d.getTime(); start=jetzt.getTime(); geladen=true; bettform.hidden=true; takt();
+      sag('Bedtime is '+hhmm(ende)+'. For both of you.'); schnuppe();
+    }).catch(function(){ sag('Could not save. Try again in a moment.'); });
+  });
+
+  // ---- Nur noch 5 Minuten: verschiebt die gemeinsame Bettzeit wirklich ----
+  $('plus5').addEventListener('click',function(){
+    if(ende===null || Date.now()-ende > 6*3600*1000){ sag('Set a bedtime first.'); return; }
+    var neu=Math.max(ende,Date.now())+5*60000, st=start||Date.now(), kn=this;
+    kn.disabled=true;
+    sende('#bedtime', new Date(neu).toISOString()+'|'+new Date(st).toISOString()).then(function(){
+      ende=neu; takt(); sag('Fine. 5 more minutes. For both of you.'); schnuppe();
+    }).catch(function(){ sag('Could not save. Try again in a moment.'); })
+      .then(function(){ kn.disabled=false; });
+  });
+
+  // ---- Zzz: Schlafende schnarchen, sonst je müder desto öfter ----
   function zzz(){
-    if(!ruhig){
-      var f = Math.random()<.5 ? $('boboo') : $('bobii');
-      var z = document.createElement('span');
+    var schlaefer=NAMEN.filter(function(n){return status[n].s==='asleep'});
+    var wer = schlaefer.length ? schlaefer[Math.floor(Math.random()*schlaefer.length)]
+            : (Math.random()<.25+muede*.75 ? NAMEN[Math.floor(Math.random()*2)] : null);
+    if(!ruhig && wer){
+      var z=document.createElement('span');
       z.className='z'; z.textContent = Math.random()<.5?'z':'Z';
       z.style.fontSize=(14+Math.random()*14)+'px';
-      f.appendChild(z);
+      $(wer.toLowerCase()).appendChild(z);
       setTimeout(function(){z.remove()},2700);
     }
-    setTimeout(zzz, 2600 - 2100*muede + Math.random()*600);
+    setTimeout(zzz, schlaefer.length ? 800+Math.random()*500 : 2600 - 2100*muede + Math.random()*600);
   }
   zzz();
 
-  // ---- Chat: liest/schreibt public.sleep_chat über Supabase-REST (anon, nur lesen + anhängen) ----
+  // ---- Chat: normale Zeilen desselben Logs („#“-Zeilen ausgeblendet) ----
   (function(){
-    var URL_='https://gxhkannmzpyuepxlepta.supabase.co/rest/v1/sleep_chat';
-    var K='sb_publishable__LWDlDHJbNIr6X7kRwfqqg_tZcjwaDS';
-    var liste=$('chatliste'), form=$('chatform'), nameEl=$('chatname'), textEl=$('chattext'), letzteId=-1;
-    try{ var n=localStorage.getItem('rfs-name'); if(n==='Boboo'||n==='Bobii') nameEl.value=n; }catch(e){}
-    nameEl.addEventListener('change',function(){ try{localStorage.setItem('rfs-name',nameEl.value)}catch(e){} });
+    var liste=$('chatliste'), form=$('chatform'), textEl=$('chattext'), letzteId=-1;
     function hinweis(t){ liste.textContent=''; var li=document.createElement('li'); li.className='leer'; li.textContent=t; liste.appendChild(li); }
     function zeige(rows){
       var neu = rows.length ? rows[rows.length-1].id : 0;
@@ -322,8 +490,7 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
       liste.scrollTop=liste.scrollHeight;
     }
     function lade(){
-      return fetch(URL_+'?select=id,name,text&order=id.desc&limit=30',{headers:{apikey:K}})
-        .then(function(a){ if(!a.ok) throw 0; return a.json(); })
+      return hole('?select=id,name,text&name=not.like.%23*&order=id.desc&limit=30')
         .then(function(rows){ zeige(rows.reverse()); })
         .catch(function(){ if(letzteId<0) hinweis('Chat is not available right now.'); });
     }
@@ -331,9 +498,8 @@ body.fertig .koerper,body.fertig .panzer{animation:schlaf 3.5s ease-in-out infin
       e.preventDefault();
       var t=textEl.value.trim(); if(!t) return;
       $('chatsend').disabled=true;
-      fetch(URL_,{method:'POST',headers:{apikey:K,'Content-Type':'application/json',Prefer:'return=minimal'},
-        body:JSON.stringify({name:nameEl.value,text:t.slice(0,200)})})
-        .then(function(a){ if(!a.ok) throw 0; textEl.value=''; return lade(); })
+      sende(nameEl.value,t.slice(0,200))
+        .then(function(){ textEl.value=''; return lade(); })
         .catch(function(){ hinweis('Could not send. Try again in a moment.'); letzteId=-1; })
         .then(function(){ $('chatsend').disabled=false; textEl.focus(); });
     });
